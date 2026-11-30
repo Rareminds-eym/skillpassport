@@ -26,6 +26,7 @@ import SchoolTimetableView from './tabs/TimetableViewTab';
 import SchoolCoCurricularsTab from './tabs/CoCurricularsTab';
 import SchoolExamsTab from './tabs/ExamsTab';
 import SchoolResultsTab from './tabs/ResultsTab';
+import SchoolCoursesSkeleton from './tabs/SchoolCoursesSkeleton';
 import TabNavigation from './modals/TabNavigation';
 import AssignmentUploadModal from './modals/AssignmentUploadModal';
 import AssignmentDetailsModal from './modals/AssignmentDetailsModal';
@@ -62,8 +63,9 @@ import {
   getlearnerResultStats
 } from '@/features/learner-profile/api';
 
-type TabType = 'overview' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results';
+type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results';
 type TimetableViewType = 'week' | 'day';
+const SchoolCoursesTab = React.lazy(() => import('./tabs/SchoolCoursesTab'));
 
 /**
  * SchoolMyClass - Optimized Main Container Component
@@ -260,12 +262,13 @@ const SchoolMyClass: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50 py-4 sm:py-6 px-4 sm:px-6 lg:px-8">
       <SkeletonStyles />
-      <div className="max-w-7xl mx-auto">
+      <div className="mx-auto w-full max-w-[1800px]">
         <SchoolClassHeader classInfo={classInfo} />
         
         <TabNavigation activeTab={activeTab} onTabChange={setActiveTab} />
 
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+        <div className={`bg-white rounded-xl shadow-sm border border-gray-200 ${activeTab === 'courses' ? '' : 'p-4 sm:p-6'}`}>
+          {activeTab === 'courses' && <React.Suspense fallback={<SchoolCoursesSkeleton />}><SchoolCoursesTab /></React.Suspense>}
           {activeTab === 'overview' && (
             overviewHook.loading ? <OverviewSkeletonLoader /> : (
               <OverviewTab

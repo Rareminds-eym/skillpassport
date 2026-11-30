@@ -26,6 +26,7 @@ export interface LessonPlanFormData {
 
 export interface ResourceFile {
   id: string;
+  title?: string;
   name: string;
   size: number;
   type: string;
@@ -104,12 +105,6 @@ export async function getLessonPlans(): Promise<{ data: LessonPlan[] | null; err
           if (userData.role === 'school_admin' && userData.schoolId) {
             schoolId = userData.schoolId;
           }
-        }
-        if (!schoolId) {
-          const orgResult: any = await apiPost('/educator-copilot/actions', {
-            action: 'getCurrentEducatorId',
-          });
-          schoolId = null;
         }
       } catch { }
     }

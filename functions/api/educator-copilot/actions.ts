@@ -1,3 +1,4 @@
+import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
@@ -219,13 +220,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getCurriculums': {
         const { subject, className } = params;
-        const { data, error } = await supabase.from('curriculums').select('id, subject, class, academic_year, status').eq('subject', subject).eq('class', className).eq('status', 'approved').order('academic_year', { ascending: false });
+        const { schoolId } = await resolveCurriculumSchool(supabase, user);
+        const { data, error } = await supabase.from('curriculums').select('id, subject, class, academic_year, status').eq('school_id', schoolId).eq('subject', subject).eq('class', className).eq('status', 'approved').order('academic_year', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'getChapters': {
         const { curriculumId } = params;
+        const { schoolId } = await resolveCurriculumSchool(supabase, user);
+        const { data: parent, error: parentError } = await supabase.from('curriculums').select('id')
+          .eq('id', curriculumId).eq('school_id', schoolId).eq('status', 'approved').maybeSingle();
+        if (parentError) return apiDbError(parentError, context.request, { startTime });
+        if (!parent) return apiError(404, 'NOT_FOUND', 'Approved curriculum not found in your school.', context.request);
+
         const { data, error } = await supabase.from('curriculum_chapters').select('*').eq('curriculum_id', curriculumId).order('order_number', { ascending: true });
         if (error) return apiDbError(error, context.request, { startTime });
         const transformedData = data?.map((chapter: any) => ({
@@ -237,6 +245,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getLearningOutcomes': {
         const { chapterId } = params;
+        const { schoolId } = await resolveCurriculumSchool(supabase, user);
+        const { data: parent, error: parentError } = await supabase.from('curriculum_chapters')
+          .select('id,curriculums!inner(school_id,status)').eq('id', chapterId)
+          .eq('curriculums.school_id', schoolId).eq('curriculums.status', 'approved').maybeSingle();
+        if (parentError) return apiDbError(parentError, context.request, { startTime });
+        if (!parent) return apiError(404, 'NOT_FOUND', 'Approved chapter not found in your school.', context.request);
+
         const { data, error } = await supabase.from('curriculum_learning_outcomes').select('*').eq('chapter_id', chapterId);
         if (error) return apiDbError(error, context.request, { startTime });
         const transformedData = data?.map((outcome: any) => ({ id: outcome.id, chapterId: outcome.chapter_id, outcome: outcome.outcome, bloomLevel: outcome.bloom_level }));
@@ -771,6 +786,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
     }
   } catch (error: any) {
+    if (error instanceof SchoolCurriculumError) return apiError(error.status, 'VALIDATION_ERROR', error.message, context.request);
     console.error(`[educator-copilot POST] action=${action}:`, error?.message || error);
     return apiDbError(error, context.request, { startTime });
   }

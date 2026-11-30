@@ -7,12 +7,16 @@
  */
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import ApexChartImport from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
 import { cn } from '@/shared/lib/utils';
 import type { AcademicStatusOverview } from '@/entities/course-analytics';
 import { resolveStatusIcon } from './iconMaps';
 import { statusToneBadgeClasses, statusToneIconClasses } from './styleTokens';
+
+// Support both a direct component and Vite's CommonJS default wrapper.
+const ReactApexChart =
+  (ApexChartImport as unknown as { default?: typeof ApexChartImport }).default ?? ApexChartImport;
 
 interface AcademicStatusCardProps {
   data: AcademicStatusOverview;
