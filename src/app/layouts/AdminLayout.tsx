@@ -7,6 +7,7 @@ import { useAdminNavFeatures } from '@/features/admin/model/useAdminNavFeatures'
 import { matchAdminNavFeature } from '@/features/admin/model/adminNavFeatureMatcher';
 import { useUserRole } from '@/shared/model/authStore';
 import { AdminFeatureLockedState } from '@/features/subscription/ui/shared/AdminFeatureLockedState';
+import { AdminRouteErrorBoundary } from './AdminRouteErrorBoundary';
 
 const AdminLayout = () => {
     const [showMobileMenu, setShowMobileMenu] = useState(false);
@@ -96,7 +97,9 @@ const AdminLayout = () => {
                         ) : lockedFeature ? (
                             <AdminFeatureLockedState key={lockedFeature.key} feature={lockedFeature} role={effectiveRole} />
                         ) : (
-                            <Outlet />
+                            <AdminRouteErrorBoundary key={location.pathname}>
+                                <Outlet />
+                            </AdminRouteErrorBoundary>
                         )}
                     </div>
                     <footer className="bg-white border-t border-gray-200 py-4 px-6">

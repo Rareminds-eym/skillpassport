@@ -18,7 +18,10 @@ import {
     XCircleIcon 
 } from 'lucide-react';
 import React, { useState } from 'react'
-import ReactApexChart from 'react-apexcharts';
+import RawReactApexChart from 'react-apexcharts';
+const ReactApexChart = (typeof RawReactApexChart === 'function'
+  ? RawReactApexChart
+  : (RawReactApexChart as any)?.default || RawReactApexChart) as typeof RawReactApexChart;
 import toast from 'react-hot-toast';
 import { AttendanceRecord, AttendanceSession } from '@/features/college-admin';
 import { Learner } from '@/entities/learner/model/types';
