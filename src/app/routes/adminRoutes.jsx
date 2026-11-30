@@ -3,6 +3,7 @@ import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 import { OrganizationGuard } from "@/app/guards";
 import AdminLayout from "../layouts/AdminLayout";
+import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 
 // Role constants
 const COLLEGE_ADMIN_ROLES = ["college_admin"];
@@ -335,6 +336,7 @@ export const collegeAdminRoutes = (
   <Route
     key="college-admin-routes"
     path="/college-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={COLLEGE_ADMIN_ROLES}
@@ -402,6 +404,7 @@ export const schoolAdminRoutes = (
   <Route
     key="school-admin-routes"
     path="/school-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={SCHOOL_ADMIN_ROLES}
@@ -460,6 +463,7 @@ export const universityAdminRoutes = (
   <Route
     key="university-admin-routes"
     path="/university-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={UNIVERSITY_ADMIN_ROLES}

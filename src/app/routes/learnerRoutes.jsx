@@ -2,6 +2,7 @@ import { lazy, Outlet } from "react";
 import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 import LearnerLayout from "../layouts/LearnerLayout";
+import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 import { DigitalPortfolioThemeProvider } from "@/features/digital-portfolio/providers/DigitalPortfolioThemeProvider";
 
 // Digital Passport imports - lazy loaded

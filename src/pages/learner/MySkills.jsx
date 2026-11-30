@@ -11,7 +11,7 @@ import {
   X,
   MessageCircle as MessageCircleIcon
 } from 'lucide-react';
-import { useLearnerProfile, useLearnerActivity, useLearnerMessages } from '@/features/learner-profile';
+import { useLearnerProfile, useLearnerActivity, useLearnerMessages, SkillsEditModal } from '@/features/learner-profile';
 import { useLearnerDataByEmail, useLearnerMessageNotifications, useLearnerUnreadCount } from '@/entities/learner';
 import { useLearnerRealtimeActivities } from '@/entities/learner/model/useLearnerRealtimeActivities';
 

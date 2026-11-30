@@ -50,7 +50,10 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import React, { useEffect, useMemo, useState, useRef } from "react";
-import ReactApexChart from "react-apexcharts";
+import RawReactApexChart from "react-apexcharts";
+const ReactApexChart = (typeof RawReactApexChart === 'function'
+  ? RawReactApexChart
+  : (RawReactApexChart as any)?.default || RawReactApexChart) as typeof RawReactApexChart;
 import { KPICard } from '@/features/analytics';
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious, PaginationEllipsis } from '@/shared/ui';
 import { SearchBar } from '@/shared/ui';

@@ -2,7 +2,10 @@ import { AttendanceRecord, AttendanceSession, Learner } from '@/features/college
 import { AcademicCapIcon, ChartBarIcon, DocumentArrowDownIcon, ExclamationCircleIcon, UserGroupIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { BookOpenIcon, CalendarIcon, CheckCircleIcon, ClockIcon, ShieldCheckIcon, SparklesIcon, XCircleIcon } from 'lucide-react';
 import React, { useState } from 'react'
-import ReactApexChart from 'react-apexcharts';
+import RawReactApexChart from 'react-apexcharts';
+const ReactApexChart = (typeof RawReactApexChart === 'function'
+  ? RawReactApexChart
+  : (RawReactApexChart as any)?.default || RawReactApexChart) as typeof RawReactApexChart;
 
 // ==================== UTILITIES ====================
 const formatDate = (date: string) => {
