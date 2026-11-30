@@ -337,15 +337,18 @@ describe('authoritative recruiter contact consent', () => {
     const terms = projection(); terms.bundle.draft.features = [{ key: 'synthetic_feature', type: 'metered', enabled: true, limit: { kind: 'allocation_policy' } }];
     io.projection.mockResolvedValue({ projection: terms });
   });
-  it('reveals only explicitly consented fields after a paid unlock and verification', async () => {
+  it('reveals only explicitly consented fields after a paid unlock', async () => {
     const permissions = await read(); expect(permissions).toBeInstanceOf(Map);
     if (permissions instanceof Response) throw new Error('Unexpected denial');
     const view = recruiterCandidateView(candidate, permissions.get(plan)!);
     expect(view).toMatchObject({ name: candidate.name, email: candidate.email, contact_number: null });
     expect(JSON.stringify(view)).not.toContain('never-disclose'); expect(view).not.toHaveProperty('profile'); expect(view).not.toHaveProperty('resumeUrl');
   });
-  it.each(['pending', 'rejected', null])('denies unverified organization state %s', async status => {
-    verification = status; expect(await read()).toMatchObject({ status: 403 });
+  it.each(['pending', 'rejected', null])('does not require company verification approval (state %s)', async status => {
+    verification = status; unlocked = false;
+    const permissions = await read();
+    if (permissions instanceof Response) throw new Error('Unexpected denial');
+    expect(permissions.get(plan)).toMatchObject({ visible: true, unlocked: false, email: false, phone: false });
   });
   it.each(['missing', 'private', 'contact_revoked', 'malformed'])('does not infer consent from %s settings', async defect => {
     if (defect === 'missing') settings = null;
@@ -375,7 +378,7 @@ describe('authoritative recruiter contact consent', () => {
     if (permissions instanceof Response) throw new Error('Unexpected transport denial');
     expect(permissions.get(plan)?.visible).toBe(false);
   });
-  it('denies failed consent and verification reads', async () => {
+  it('denies failed consent reads', async () => {
     unavailable = true; expect(await read()).toMatchObject({ status: 503 });
   });
   it('permits previously paid contact reads during owner read-only retention', async () => {

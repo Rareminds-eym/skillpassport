@@ -123,10 +123,8 @@ export async function readRecruiterContactPermissions(input: RecruiterRequest, c
     const decision = await requireSubscriptionAccess({ ...input, subject: { kind: 'organization', id: organizationId },
       mode: 'read', actionKey: 'recruiter.contact.read' });
     if (decision instanceof Response) return decision;
-    const verification = await input.database.from('organization_recruitment_verification')
-      .select('organization_id,verification_status').eq('organization_id', organizationId).maybeSingle();
-    if (verification.error) throw new Error('Recruiter verification unavailable');
-    if (!verification.data || verification.data.organization_id !== organizationId || verification.data.verification_status !== 'approved') return subscriptionFailure(403);
+    // Company verification approval is not required for recruiter access (product decision).
+    // Contact details stay protected by learner consent and paid unlocks below.
     const result = new Map<string, CandidateContactPermission>();
     if (!candidates.length) return result;
     const [settings, unlocks] = await Promise.all([

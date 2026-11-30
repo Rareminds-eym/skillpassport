@@ -88,9 +88,9 @@ describe('Copilot current candidate disclosure',()=>{
   const response=await request(onRequestPost,{action:'fetch-pipeline-with-learners',opportunity_ids:['job']});
   const body=await response.json();expect(body.data[0].learners.email).toBeNull();expect(JSON.stringify(body)).not.toContain('cached');
  });
- it('denies unverified recruiters before disclosing candidates',async()=>{
-  verified=false;const response=await request(onRequestPost,{action:'fetch-learners'});expect(response.status).toBe(403);
-  expect(await response.text()).not.toContain(legacy.name);
+ it('allows unverified recruiters but keeps contacts locked without an unlock',async()=>{
+  verified=false;const response=await request(onRequestPost,{action:'fetch-learners'});expect(response.status).toBe(200);
+  expect((await response.json()).data).toEqual([expect.objectContaining({id:legacy.id,email:null,contact_number:null})]);
  });
  it('surfaces identity/consent query failure',async()=>{
   failure=true;const response=await request(onRequestPost,{action:'fetch-learners'});expect(response.status).toBeGreaterThanOrEqual(400);
