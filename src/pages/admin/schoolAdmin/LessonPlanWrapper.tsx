@@ -61,7 +61,7 @@ const LessonPlanWrapper: React.FC = () => {
       onCreateLessonPlan={lessonPlansHook.create}
       onUpdateLessonPlan={lessonPlansHook.update}
       onDeleteLessonPlan={lessonPlansHook.remove}
-      subjects={Array.isArray(subjects) ? subjects.map((s) => s.name || s) : []}
+      subjects={Array.isArray(subjects) ? subjects : []}
       classes={Array.isArray(classes) ? classes : []}
       schoolId={schoolId}
     />

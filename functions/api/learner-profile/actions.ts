@@ -1240,6 +1240,11 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         if (!classLearnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
         const { data: classLearner, error: classLearnerErr } = await supabase.from('learners').select('school_class_id, school_id').eq('id', classLearnerId).single();
         if (classLearnerErr || !classLearner) return apiSuccess({ learner: null, classmates: [], timetable: [], educatorAssignments: [] }, context.request, { startTime });
+        const { data: schoolClass, error: schoolClassError } = classLearner.school_class_id
+          ? await supabase.from('school_classes').select('id,school_id,name,grade,section,academic_year,current_learners,max_learners')
+            .eq('id', classLearner.school_class_id).eq('school_id', classLearner.school_id).maybeSingle()
+          : { data: null, error: null };
+        if (schoolClassError) return apiDbError(schoolClassError, context.request, { startTime });
         const [classmatesRes, assignmentsRes, timetableSlotsRes] = await Promise.allSettled([
           classLearner.school_class_id ? supabase.from('zoho_recruiter_learners').select('id, name, email, profilePicture').eq('school_class_id', classLearner.school_class_id) : Promise.resolve({ data: [] }),
           classLearner.school_id ? supabase.from('school_educator_class_assignments').select('*, school_educators!inner(id, user_id, name, email)').eq('school_id', classLearner.school_id) : Promise.resolve({ data: [] }),
@@ -1247,6 +1252,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         ]);
         return apiSuccess({
           learner: classLearner,
+          classInfo: schoolClass,
           classmates: classmatesRes.status === 'fulfilled' ? classmatesRes.value.data || [] : [],
           educatorAssignments: assignmentsRes.status === 'fulfilled' ? assignmentsRes.value.data || [] : [],
           timetableSlots: timetableSlotsRes.status === 'fulfilled' ? timetableSlotsRes.value.data || [] : [],

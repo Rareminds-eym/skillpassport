@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useAuthStore } from '@/shared/model/authStore';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import toast from 'react-hot-toast';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/shared/ui/AlertDialog';
 import { FeatureGate } from '@/features/subscription';
-import { useCurriculum } from '@/features/college-admin/model/useCurriculum';
-import * as curriculumService from '@/features/college-admin';
+import { useSchoolCurriculum } from '@/features/school-admin/model/useSchoolCurriculum';
+import { curriculumService } from '@/features/school-admin/api/curriculumService';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('school-admin-curriculum-wrapper');
@@ -18,80 +19,60 @@ import CurriculumBuilder from './CurriculumBuilder';
  * Wrapped with FeatureGate for curriculum_builder add-on access control
  */
 const CurriculumBuilderWrapperContent: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const restored = location.state?.curriculumSelection;
   // Local state for selections
-  const [selectedSubject, setSelectedSubject] = useState('');
-  const [selectedClass, setSelectedClass] = useState('');
+  const [selectedSubject, setSelectedSubject] = useState(restored?.subject || '');
+  const [selectedClass, setSelectedClass] = useState(restored?.className || '');
   const [selectedAcademicYear, setSelectedAcademicYear] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   
-  // Notification state
-  const [notification, setNotification] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
-  
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: 'chapter' | 'outcome'; id: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
   // Configuration data from database
   const [subjects, setSubjects] = useState<string[]>([]);
   const [classes, setClasses] = useState<string[]>([]);
   const [academicYears, setAcademicYears] = useState<string[]>([]);
 
-  // Load configuration data on mount
+  const [isSchoolAdmin, setIsSchoolAdmin] = useState(false);
+  const [configurationLoading, setConfigurationLoading] = useState(true);
+  const [configurationError, setConfigurationError] = useState<string | null>(null);
+  const [classRows, setClassRows] = useState<{id: string; grade: string; academic_year: string}[]>([]);
+  const [subjectClasses, setSubjectClasses] = useState<{name: string; school_id: string | null; class_ids: string[]}[]>([]);
   useEffect(() => {
-    loadConfigurationData();
+    let active = true;
+    curriculumService.getConfiguration().then(data => {
+      if (!active) return;
+      setSubjects(data.subjects); setSubjectClasses(data.subjectClasses); setClassRows(data.classes); setAcademicYears(data.academicYears);
+      setIsSchoolAdmin(data.isSchoolAdmin); setSelectedAcademicYear(data.academicYears.includes(restored?.academicYear) ? restored.academicYear : data.currentAcademicYear);
+    }).catch(error => { if (active) setConfigurationError(error.message); })
+      .finally(() => { if (active) setConfigurationLoading(false); });
+    return () => { active = false; };
   }, []);
-
-  const loadConfigurationData = async () => {
-    try {
-      // Load configuration data with individual error handling
-      let subjectsData: string[] = [];
-      let classesData: string[] = [];
-      let yearsData: string[] = [];
-
-      try {
-        subjectsData = await curriculumService.getSubjects();
-      } catch (err) {
-        logger.error('Error loading subjects', err);
-      }
-
-      try {
-        classesData = await curriculumService.getClasses();
-      } catch (err) {
-        logger.error('Error loading classes', err);
-      }
-
-      try {
-        yearsData = await curriculumService.getAcademicYears();
-      } catch (err) {
-        logger.error('Error loading academic years', err);
-      }
-      
-      setSubjects(subjectsData);
-      setClasses(classesData);
-      setAcademicYears(yearsData);
-      
-      // Auto-select current academic year if available
-      try {
-        const currentYear = await curriculumService.getCurrentAcademicYear();
-        if (currentYear && yearsData.includes(currentYear)) {
-          setSelectedAcademicYear(currentYear);
-        }
-      } catch (err) {
-        logger.error('Error loading current academic year', err);
-      }
-
-      // Show warning if no data was loaded
-      if (subjectsData.length === 0 || classesData.length === 0 || yearsData.length === 0) {
-        logger.warn('Some configuration data is missing', {
-          subjects: subjectsData.length,
-          classes: classesData.length,
-          years: yearsData.length,
-        });
-      }
-    } catch (error: any) {
-      logger.error('Error loading configuration', error);
-      toast.error('Failed to load configuration data');
-    }
+  useEffect(() => {
+    if (configurationLoading) return;
+    const grades = [...new Set(classRows.filter(c => c.academic_year === selectedAcademicYear).map(c => c.grade))]
+      .sort((a,b) => a.localeCompare(b, undefined, { numeric: true }));
+    setClasses(grades);
+    setSelectedClass(previous => grades.includes(previous) ? previous : '');
+  }, [classRows, selectedAcademicYear, configurationLoading]);
+  const handleCreateSubject = () => {
+    navigate('/school-admin/settings?tab=classes&action=create-subject', {
+      state: { curriculumReturn: { subject: selectedSubject, className: selectedClass, academicYear: selectedAcademicYear } },
+    });
   };
+
+  const availableSubjects = useMemo(() => subjects.filter(name => {
+    const config = subjectClasses.find(item => item.name === name && item.school_id !== null) || subjectClasses.find(item => item.name === name);
+    if (!config || config.school_id === null) return true;
+    return classRows.some(c => c.academic_year === selectedAcademicYear && (!selectedClass || c.grade === selectedClass) && config.class_ids.includes(c.id));
+  }), [subjects, subjectClasses, classRows, selectedAcademicYear, selectedClass]);
+  useEffect(() => {
+    if (!configurationLoading && selectedSubject && !availableSubjects.includes(selectedSubject)) setSelectedSubject('');
+  }, [availableSubjects, configurationLoading, selectedSubject]);
 
   // Use the curriculum hook
   const {
@@ -103,6 +84,9 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
     rejectionReason,
     loading,
     saveStatus,
+    error: curriculumError,
+    createAssessmentType,
+    reload,
     addChapter,
     updateChapter,
     deleteChapter,
@@ -112,7 +96,7 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
     submitForApproval,
     approveCurriculum,
     rejectCurriculum,
-  } = useCurriculum(selectedSubject, selectedClass, selectedAcademicYear);
+  } = useSchoolCurriculum(availableSubjects.includes(selectedSubject) ? selectedSubject : '', selectedClass, selectedAcademicYear, isSchoolAdmin);
 
   // Handler wrappers to match the original component's interface
   const handleAddChapter = async (chapter: any) => {
@@ -138,23 +122,14 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
           durationUnit: chapter.durationUnit,
         });
       }
-      toast.success('Chapter saved successfully');
+      toast.success('Chapter saved successfully', { id: 'school-curriculum-operation' });
     } catch (error: any) {
-      toast.error('Error saving chapter: ' + error.message);
       throw error;
     }
   };
 
   const handleDeleteChapter = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this chapter?')) return;
-    
-    try {
-      await deleteChapter(id);
-      toast.success('Chapter deleted successfully');
-    } catch (error: any) {
-      toast.error('Error deleting chapter: ' + error.message);
-      throw error;
-    }
+    setDeleteError(''); setDeleteTarget({ kind: 'chapter', id });
   };
 
   const handleAddOutcome = async (outcome: any) => {
@@ -176,46 +151,38 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
           assessmentMappings: outcome.assessmentMappings,
         });
       }
-      toast.success('Learning outcome saved successfully');
+      toast.success('Learning outcome saved successfully', { id: 'school-curriculum-operation' });
     } catch (error: any) {
-      toast.error('Error saving learning outcome: ' + error.message);
       throw error;
     }
   };
 
   const handleDeleteOutcome = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this outcome?')) return;
-    
+    setDeleteError(''); setDeleteTarget({ kind: 'outcome', id });
+  };
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true); setDeleteError('');
     try {
-      await deleteLearningOutcome(id);
-      toast.success('Learning outcome deleted successfully');
-    } catch (error: any) {
-      toast.error('Error deleting outcome: ' + error.message);
-      throw error;
-    }
+      if (deleteTarget.kind === 'chapter') await deleteChapter(deleteTarget.id);
+      else await deleteLearningOutcome(deleteTarget.id);
+      toast.success(deleteTarget.kind === 'chapter' ? 'Chapter deleted successfully' : 'Learning outcome deleted successfully', { id: 'school-curriculum-operation' });
+      setDeleteTarget(null);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : 'Could not delete. Please try again.');
+    } finally { setDeleting(false); }
   };
 
   const handleSubmitForApproval = async () => {
     try {
-      // Check if user is school_admin to show appropriate message - use maybeSingle() to avoid 406 error
-      const { user } = { data: { user: useAuthStore.getState().user } };
-      let isSchoolAdmin = false;
-      
-      if (user) {
-        isSchoolAdmin = user.role === 'school_admin';
-      }
-
       await submitForApproval();
       
       const message = isSchoolAdmin
         ? 'Curriculum approved and published successfully!'
         : 'Curriculum submitted for approval! The Academic Coordinator will review it.';
       
-      setNotification({ type: 'success', message });
-      setTimeout(() => setNotification(null), 5000);
+      toast.success(message, { id: 'school-curriculum-operation' });
     } catch (error: any) {
-      setNotification({ type: 'error', message: 'Error submitting curriculum: ' + error.message });
-      setTimeout(() => setNotification(null), 5000);
       throw error;
     }
   };
@@ -225,11 +192,8 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
     
     try {
       await approveCurriculum();
-      setNotification({ type: 'success', message: 'Curriculum approved successfully!' });
-      setTimeout(() => setNotification(null), 5000);
+      toast.success('Curriculum approved successfully!', { id: 'school-curriculum-operation' });
     } catch (error: any) {
-      setNotification({ type: 'error', message: 'Error approving curriculum: ' + error.message });
-      setTimeout(() => setNotification(null), 5000);
       throw error;
     }
   };
@@ -240,11 +204,8 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
     
     try {
       await rejectCurriculum(reason);
-      setNotification({ type: 'success', message: 'Curriculum rejected. Teacher will be notified.' });
-      setTimeout(() => setNotification(null), 5000);
+      toast.success('Curriculum rejected. The reason is saved with the curriculum.', { id: 'school-curriculum-operation' });
     } catch (error: any) {
-      setNotification({ type: 'error', message: 'Error rejecting curriculum: ' + error.message });
-      setTimeout(() => setNotification(null), 5000);
       throw error;
     }
   };
@@ -252,41 +213,35 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
   // Pass all props to the original component
   return (
     <>
-      {/* Notification Banner */}
-      {notification && (
-        <div className="fixed top-4 right-4 z-50 animate-in slide-in-from-top-2">
-          <div
-            className={`rounded-lg border px-6 py-4 shadow-lg ${
-              notification.type === 'success'
-                ? 'bg-green-50 border-green-200 text-green-800'
-                : 'bg-red-50 border-red-200 text-red-800'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              {notification.type === 'success' ? (
-                <svg className="h-5 w-5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                </svg>
-              ) : (
-                <svg className="h-5 w-5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                </svg>
-              )}
-              <p className="text-sm font-medium">{notification.message}</p>
-              <button
-                onClick={() => setNotification(null)}
-                className="ml-4 text-current opacity-70 hover:opacity-100"
-              >
-                <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-                </svg>
-              </button>
-            </div>
-          </div>
+      <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open && !deleting) setDeleteTarget(null); }}>
+        <AlertDialogContent className="max-w-[calc(100vw-2rem)] rounded-xl bg-white sm:max-w-md" onEscapeKeyDown={event => { if (deleting) event.preventDefault(); }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{deleteTarget?.kind === 'chapter' ? 'Delete chapter?' : 'Delete learning outcome?'}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget?.kind === 'chapter'
+                ? 'This will delete the chapter and all its learning outcomes and assessment mappings. This cannot be undone.'
+                : 'This will delete the learning outcome and its assessment mappings. This cannot be undone.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError && <p role="alert" className="text-sm text-red-700">{deleteError}</p>}
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <button type="button" disabled={deleting} onClick={() => void confirmDelete()}
+              className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+              {deleting ? 'Deleting...' : 'Delete'}
+            </button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {(configurationError || curriculumError) && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          {configurationError || curriculumError}
         </div>
       )}
-      
       <CurriculumBuilder
+      onCreateSubject={isSchoolAdmin ? handleCreateSubject : undefined}
+      onCreateAssessmentType={isSchoolAdmin ? createAssessmentType : undefined}
+      onCurriculumCopied={reload}
       // Selections
       selectedSubject={selectedSubject}
       setSelectedSubject={setSelectedSubject}
@@ -295,7 +250,7 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
       selectedAcademicYear={selectedAcademicYear}
       setSelectedAcademicYear={setSelectedAcademicYear}
       // Configuration data from database
-      subjects={subjects}
+      subjects={availableSubjects}
       classes={classes}
       academicYears={academicYears}
       // Data from hook
@@ -305,7 +260,7 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
       assessmentTypes={assessmentTypes}
       status={status}
       rejectionReason={rejectionReason}
-      loading={loading}
+      loading={loading || configurationLoading}
       saveStatus={saveStatus}
       // Search
       searchQuery={searchQuery}
