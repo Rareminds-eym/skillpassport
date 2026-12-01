@@ -152,7 +152,7 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
   if (catalog.has(action)) {
     // These actions select catalogue/institution metadata, never learner rows.
   } else if (lists.has(action)) {
-    const scope = await academic(true);
+    const scope = await academic(false);
     for (const [key, kind] of [['schoolId', 'school'], ['collegeId', 'college'], ['college_id', 'college'], ['universityId', 'university']]) {
       if (params[key] !== undefined) check(params[key] === scope.id && kind === scope.kind);
     }
