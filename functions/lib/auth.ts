@@ -1,13 +1,15 @@
 /// <reference types="@cloudflare/workers-types" />
+import { HYBRID_PLAN_ID } from './subscription-config';
 import type { VerifiedAuthUser as SSOAuthUser, VerifiedAuthContext } from "@rareminds-eym/auth-core";
 import { createAuth } from "@rareminds-eym/auth-core";
 import { createSsoGateway } from "@rareminds-eym/sso-gateway";
 import { APPROVED_ORIGINS } from "./app-origins";
-import { hasAnyFeature } from "./entitlements";
+import { hasAnyFeature, type FeatureRequirement } from "./entitlements";
 import { requireAdminRequestFeature } from './admin-feature-request';
 import { ADMIN_ROLES } from "./roleCategories";
 import { getServiceClient } from "./supabase";
 import type { PagesEnv } from "./types";
+import { guardExternalTeachingRequest } from './external-teaching-access';
 
 // NOTE: Do NOT cache the auth instance across requests.
 // env.SSO_SERVICE is a request-scoped service binding — caching it in a
@@ -96,6 +98,12 @@ export function withAuth(handler: (context: any) => Promise<Response>) {
 
       const blocked = requireVerifiedEmail(authedContext.user);
       if (blocked) return blocked;
+      if (authedContext.user.user_metadata?.must_change_password === true) {
+        return Response.json({ error: 'Change your temporary password before accessing teaching data',
+          code: 'PASSWORD_CHANGE_REQUIRED' }, { status: 403 });
+      }
+      const teachingDenied=await guardExternalTeachingRequest(authedContext.user,env,context.request);
+      if(teachingDenied)return teachingDenied;
 
       // Async self-heal (eventual, no block) where SYNC_QUEUE consumer is absent.
       // Gated by heal-user flag (Flagship binding or env HEAL_MODE). Fail-soft never blocks request.
@@ -125,9 +133,79 @@ export function withAuth(handler: (context: any) => Promise<Response>) {
       }
 
       if (/^\/api\/(college-admin|school-admin|university-admin)(\/|$)/.test(new URL(context.request.url).pathname)) {
-        const featureDenied = await requireAdminRequestFeature(getServiceClient(env as unknown as PagesEnv), context.request, authedContext.user);
+        const featureDenied = await requireAdminRequestFeature(getServiceClient(env as unknown as PagesEnv), context.request, authedContext.user,
+          HYBRID_PLAN_ID);
         if (featureDenied) return featureDenied;
       }
+
+      // LAYER 1: Check college_educator accountStatus on every authenticated request
+      if (authedContext.user.roles?.includes('college_educator')) {
+        try {
+          const supabase = getServiceClient(env as unknown as PagesEnv);
+          const { data: lecturer, error } = await supabase
+            .from('college_lecturers')
+            .select('accountStatus')
+            .eq('user_id', authedContext.user.sub)
+            .maybeSingle();
+
+          if (error) {
+            console.error('[Auth] Layer 1 college_educator status check failed:', error);
+            return new Response(
+              JSON.stringify({
+                error: 'Authentication service temporarily unavailable. Please try again.',
+                message: 'Authentication service temporarily unavailable. Please try again.',
+                code: 'AUTH_SERVICE_UNAVAILABLE'
+              }),
+              { status: 503, headers: { 'Content-Type': 'application/json', 'X-Error-Code': 'AUTH_SERVICE_UNAVAILABLE' } }
+            );
+          }
+
+          if (!lecturer) {
+            // User has college_educator role but no lecturer record - fail closed
+            console.error('[Auth] Layer 1 college_educator has no lecturer record:', authedContext.user.sub);
+            return new Response(
+              JSON.stringify({
+                error: 'Account configuration error. Please contact your administrator.',
+                message: 'Account configuration error. Please contact your administrator.',
+                code: 'ACCOUNT_DATA_MISSING'
+              }),
+              { status: 403, headers: { 'Content-Type': 'application/json', 'X-Error-Code': 'ACCOUNT_DATA_MISSING' } }
+            );
+          }
+
+          if (lecturer.accountStatus !== 'active') {
+            console.log('[Auth] Layer 1 blocked college_educator request:', {
+              userId: authedContext.user.sub,
+              accountStatus: lecturer.accountStatus
+            });
+            const messages = {
+              'deactivated': 'Your account has been deactivated. Please contact your administrator.',
+              'suspended': 'Your account has been suspended. Please contact your administrator.',
+              'pending': 'Your account is pending approval. Please contact your administrator.',
+            };
+            const message = messages[lecturer.accountStatus] || 'Your account is not active. Please contact your administrator.';
+            return new Response(
+              JSON.stringify({
+                error: message,
+                message: message,
+                code: 'ACCOUNT_INACTIVE'
+              }),
+              { status: 403, headers: { 'Content-Type': 'application/json', 'X-Error-Code': 'ACCOUNT_INACTIVE' } }
+            );
+          }
+        } catch (err) {
+          console.error('[Auth] Layer 1 exception:', err);
+          return new Response(
+            JSON.stringify({
+              error: 'Authentication service temporarily unavailable. Please try again.',
+              message: 'Authentication service temporarily unavailable. Please try again.',
+              code: 'AUTH_SERVICE_UNAVAILABLE'
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json', 'X-Error-Code': 'AUTH_SERVICE_UNAVAILABLE' } }
+          );
+        }
+      }
+
       return handler(context);
     });
 
@@ -225,14 +303,14 @@ export function requireAdmin(handler: (context: any) => Promise<Response>) {
   return requireRole([...ADMIN_ROLES], handler);
 }
 
-async function entitlementCheck(context: any, keys: string[]): Promise<boolean> {
+async function entitlementCheck(context: any, keys: readonly FeatureRequirement[]): Promise<boolean> {
   const supabase = getServiceClient(context.env as unknown as PagesEnv);
   const userId = getContextUser(context).id;
   return hasAnyFeature(supabase, userId, keys);
 }
 
 export const requireFeatureAccess = (
-  featureKey: string | string[],
+  featureKey: FeatureRequirement | FeatureRequirement[],
   handler: (context: any) => Promise<Response> | Response
 ) => {
   const keys = Array.isArray(featureKey) ? featureKey : [featureKey];

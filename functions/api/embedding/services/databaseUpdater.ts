@@ -2,7 +2,8 @@
  * Database Updater Service
  * 
  * Handles all database operations for embeddings.
- * This is the ONLY place that should update embedding columns in the database.
+ * Shared legacy embedding-column updater. Versioned recommendation vectors use
+ * the guarded recommendation-state publication RPC instead.
  */
 
 import { SupabaseClient } from '@supabase/supabase-js';
@@ -47,7 +48,7 @@ function validateEmbeddingVector(embedding: number[], space: EmbeddingSpace = 'l
   // Check if every element is a finite number
   for (let i = 0; i < embedding.length; i++) {
     const value = embedding[i];
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
       throw new EmbeddingError(
         `Invalid embedding value at index ${i}: must be a finite number`,
         'INVALID_RESPONSE',
@@ -59,6 +60,9 @@ function validateEmbeddingVector(embedding: number[], space: EmbeddingSpace = 'l
         }
       );
     }
+  }
+  if (!embedding.some(value => Math.fround(value) !== 0)) {
+    throw new EmbeddingError('Invalid embedding: vector must be non-zero', 'INVALID_RESPONSE');
   }
 }
 
@@ -119,10 +123,10 @@ export async function updateEmbedding(
       );
     }
 
-    if (!data) {
+    if (!data || data.length !== 1) {
       console.error('[DatabaseUpdater] Update succeeded but no data returned');
       throw new EmbeddingError(
-        'Database update succeeded but no data returned',
+        'Embedding update did not affect exactly one record',
         'API_ERROR',
         { table, id }
       );

@@ -1,3 +1,6 @@
+import {useAssignedTeaching} from '@/features/external-teaching/model/teachingContext';
+import { markCombinedLearners, teaching } from '@/features/external-teaching/api/teachingApi';
+import { combinedMarkPayload, groupSessionEvents, type GroupClassRoster } from '@/features/external-teaching/model/combinedClass';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useAuthStore } from '@/shared/model/authStore';
 import {
@@ -37,6 +40,13 @@ interface TimetableSlot {
   total_learners: number;
   attendance_marked?: boolean;
   is_locked?: boolean;
+  // Assigned-training (platform) sessions carry revisions for mark_learners.
+  version?: number;
+  attendanceRevision?: number;
+  // Combined class session: the sibling rows (one per class) are shown as one event.
+  combined_group_id?: string;
+  group_session_ids?: string[];
+  group_classes?: GroupClassRoster[];
 }
 
 interface Learner {
@@ -87,6 +97,7 @@ const isSlotLocked = (slotDate: string): boolean => {
 
 // ==================== MAIN COMPONENT ====================
 const MarkAttendance: React.FC = () => {
+  const assignedTeaching=useAssignedTeaching();
   const [selectedDate, setSelectedDate] = useState<string>(
     new Date().toISOString().split("T")[0]
   );
@@ -110,6 +121,7 @@ const MarkAttendance: React.FC = () => {
   // Get current educator info (school or college)
   useEffect(() => {
     const fetchEducatorInfo = async () => {
+      if(assignedTeaching){setLoading(false);return;}
       try {
         const { data: { user } } = { data: { user: useAuthStore.getState().user } };
         if (!user) {
@@ -190,6 +202,9 @@ const MarkAttendance: React.FC = () => {
     if (educatorId && (schoolId || collegeId) && educatorType) {
       logger.info('All conditions met, loading schedule');
       loadTodaySchedule();
+    } else if (assignedTeaching) {
+      logger.info('Assigned teaching educator, loading assigned sessions');
+      loadAssignedSchedule();
     } else {
       logger.info('Conditions not met for loading schedule', {
         hasEducatorId: !!educatorId,
@@ -197,7 +212,50 @@ const MarkAttendance: React.FC = () => {
         hasEducatorType: !!educatorType
       });
     }
-  }, [educatorId, schoolId, collegeId, selectedDate, educatorType]);
+  }, [educatorId, schoolId, collegeId, selectedDate, educatorType, assignedTeaching]);
+
+  // Assigned-training educators have no school/college record — their
+  // schedule is their assigned platform sessions for the selected date,
+  // rendered in the same ScheduleView as every other educator.
+  const loadAssignedSchedule = async () => {
+    setLoading(true);
+    try {
+      const rows: any[] = await teaching('sessions');
+      // The sibling rows of a combined class session become one event; single-class sessions are unchanged.
+      const events = groupSessionEvents((rows || []).filter((session: any) => session.date === selectedDate && session.status !== 'cancelled'));
+      const slots: TimetableSlot[] = events.map((event, index: number) => {
+        const session: any = event.representative;
+        const grouped = Boolean(event.groupId);
+        return {
+          id: event.key,
+          day_of_week: new Date(selectedDate).getDay(),
+          period_number: index + 1,
+          start_time: session.start_time,
+          end_time: session.end_time,
+          subject_name: session.subject_name,
+          room_number: session.room_number || '',
+          class_id: grouped ? `combined-${event.groupId}` : `${session.department_name}-${session.program_name}-${session.semester}-${session.section}`,
+          class_name: grouped
+            ? `${session.program_name} - Sem ${session.semester} · Combined (${event.sessions.length} classes)`
+            : `${session.program_name} - Sem ${session.semester} ${session.section}`,
+          class_grade: `Semester ${session.semester}`,
+          class_section: grouped ? 'Combined' : session.section,
+          total_learners: event.sessions.reduce((sum: number, s: any) => sum + (s.total_learners || 0), 0),
+          attendance_marked: event.sessions.every((s: any) => s.status === 'completed'),
+          is_locked: isSlotLocked(selectedDate) && !assignedTeaching?.retainExpiredAssignments,
+          version: grouped ? undefined : session.version,
+          attendanceRevision: grouped ? undefined : session.attendance_revision,
+          ...(grouped ? { combined_group_id: event.groupId as string, group_session_ids: event.sessions.map((s: any) => s.id) } : {}),
+        };
+      });
+      setTodaySlots(slots);
+    } catch (error) {
+      logger.error('Error loading assigned schedule', error);
+      setTodaySlots([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const loadTodaySchedule = async () => {
     if (!educatorId || (!schoolId && !collegeId) || !educatorType) return;
@@ -357,10 +415,12 @@ const MarkAttendance: React.FC = () => {
       alert("Error: Invalid slot information. Please refresh the page and try again.");
       return;
     }
-    
+
     setLoading(true);
     try {
-      if (educatorType === 'school') {
+      if (assignedTeaching) {
+        await startAssignedAttendanceSession(slot);
+      } else if (educatorType === 'school') {
         await startSchoolAttendanceSession(slot);
       } else if (educatorType === 'college') {
         await startCollegeAttendanceSession(slot);
@@ -369,6 +429,91 @@ const MarkAttendance: React.FC = () => {
       alert("Failed to load learners. Please try again.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Same MarkingView as other educators, backed by the assigned session roster.
+  const startAssignedAttendanceSession = async (slot: TimetableSlot) => {
+    if (slot.group_session_ids) return startAssignedGroupSession(slot);
+    try {
+      const roster: any = await teaching('session_roster', { sessionId: slot.id });
+      const session = roster?.session;
+      if (!session) throw new Error('Session roster unavailable');
+      const formattedlearners: Learner[] = (roster.learners || []).map((s: any) => ({
+        id: s.learner_id,
+        name: s.learner_name,
+        roll_number: s.roll_number || "N/A",
+        grade: String(s.semester ?? slot.class_grade),
+        section: s.section || slot.class_section,
+      }));
+      const recordsMap = new Map<string, AttendanceRecord>();
+      const submitted = session.status === 'completed';
+      formattedlearners.forEach((learner) => {
+        const existing = (roster.learners || []).find((s: any) => s.learner_id === learner.id);
+        const status = submitted && existing?.status ? existing.status : "present";
+        recordsMap.set(learner.id, {
+          learner_id: learner.id,
+          status,
+          time_in: undefined,
+          remarks: "",
+        });
+      });
+      setActiveSession({
+        slot: { ...slot, version: session.version, attendanceRevision: session.attendance_revision },
+        learners: formattedlearners,
+        records: recordsMap,
+        isSubmitted: submitted,
+        submittedAt: submitted ? undefined : undefined,
+      });
+      setViewMode("marking");
+    } catch (error) {
+      logger.error('Error starting assigned attendance session', error);
+      alert("Failed to load learners. Please try again.");
+    }
+  };
+
+  // Combined class session: one merged roster, one marking screen. Each class keeps its own session, version and students.
+  const startAssignedGroupSession = async (slot: TimetableSlot) => {
+    try {
+      const ids = slot.group_session_ids || [];
+      const rosters: any[] = await Promise.all(ids.map((sessionId) => teaching('session_roster', { sessionId })));
+      if (rosters.some((roster) => !roster?.session)) throw new Error('Session roster unavailable');
+      const formattedlearners: Learner[] = [];
+      const recordsMap = new Map<string, AttendanceRecord>();
+      const classes: GroupClassRoster[] = rosters.map((roster, index) => {
+        const submitted = roster.session.status === 'completed';
+        (roster.learners || []).forEach((s: any) => {
+          formattedlearners.push({
+            id: s.learner_id,
+            name: s.learner_name,
+            roll_number: s.roll_number || "N/A",
+            grade: String(s.semester ?? slot.class_grade),
+            section: `Class ${index + 1}`,
+          });
+          recordsMap.set(s.learner_id, {
+            learner_id: s.learner_id,
+            status: submitted && s.status ? s.status : "present",
+            time_in: undefined,
+            remarks: "",
+          });
+        });
+        return {
+          sessionId: ids[index],
+          version: roster.session.version,
+          attendanceRevision: roster.session.attendance_revision,
+          learnerIds: (roster.learners || []).map((s: any) => s.learner_id),
+        };
+      });
+      setActiveSession({
+        slot: { ...slot, group_classes: classes },
+        learners: formattedlearners,
+        records: recordsMap,
+        isSubmitted: rosters.every((roster) => roster.session.status === 'completed'),
+      });
+      setViewMode("marking");
+    } catch (error) {
+      logger.error('Error starting combined attendance session', error);
+      alert("Failed to load learners. Please try again.");
     }
   };
 
@@ -554,7 +699,11 @@ const MarkAttendance: React.FC = () => {
   };
 
   const submitAttendance = async () => {
-    if (!activeSession || !educatorUserId || (!schoolId && !collegeId)) return;
+    if (!activeSession || !educatorUserId || (!schoolId && !collegeId)) {
+      // Assigned-training educators authenticate via the teaching context,
+      // not a school/college record — route them to the teaching API.
+      if (!activeSession || !assignedTeaching) return;
+    }
 
     if (!activeSession.slot.id) {
       alert("Error: Invalid slot information. Please refresh and try again.");
@@ -564,7 +713,7 @@ const MarkAttendance: React.FC = () => {
     // Validate that all learners have attendance marked
     const totallearners = activeSession.learners.length;
     const markedlearners = activeSession.records.size;
-    
+
     if (markedlearners < totallearners) {
       const unmarkedCount = totallearners - markedlearners;
       alert(`Please mark attendance for all learners. ${unmarkedCount} learner${unmarkedCount > 1 ? 's' : ''} still need${unmarkedCount === 1 ? 's' : ''} attendance marked.`);
@@ -575,7 +724,9 @@ const MarkAttendance: React.FC = () => {
 
     setSubmitting(true);
     try {
-      if (educatorType === 'school') {
+      if (assignedTeaching) {
+        await submitAssignedAttendance();
+      } else if (educatorType === 'school') {
         await submitSchoolAttendance();
       } else if (educatorType === 'college') {
         await submitCollegeAttendance();
@@ -586,6 +737,54 @@ const MarkAttendance: React.FC = () => {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const submitAssignedAttendance = async () => {
+    if (!activeSession) return;
+    if (activeSession.slot.combined_group_id && activeSession.slot.group_classes) {
+      // One all-or-nothing request for every class of the combined session.
+      const statuses = Object.fromEntries(Array.from(activeSession.records.values()).filter((record) => record.status).map((record) => [record.learner_id, record.status]));
+      const payload = combinedMarkPayload(activeSession.slot.combined_group_id, activeSession.slot.group_classes, statuses);
+      if (!payload) {
+        alert("Select at least one learner attendance status.");
+        return;
+      }
+      await markCombinedLearners(payload);
+      setActiveSession({
+        ...activeSession,
+        isSubmitted: true,
+        submittedAt: new Date().toISOString(),
+      });
+      setViewMode("schedule");
+      loadAssignedSchedule();
+      return;
+    }
+    const version = activeSession.slot.version;
+    const attendanceRevision = activeSession.slot.attendanceRevision;
+    if (!version && version !== 0) {
+      alert("Session data is stale. Please go back and reopen the class.");
+      return;
+    }
+    const records = Array.from(activeSession.records.values())
+      .filter((record) => record.status)
+      .map((record) => ({ learnerId: record.learner_id, status: record.status }));
+    if (records.length === 0) {
+      alert("Select at least one learner attendance status.");
+      return;
+    }
+    await teaching('mark_learners', {
+      sessionId: activeSession.slot.id,
+      version,
+      attendanceRevision,
+      records,
+    });
+    setActiveSession({
+      ...activeSession,
+      isSubmitted: true,
+      submittedAt: new Date().toISOString(),
+    });
+    setViewMode("schedule");
+    loadAssignedSchedule();
   };
 
   const submitSchoolAttendance = async () => {

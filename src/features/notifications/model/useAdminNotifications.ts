@@ -27,6 +27,8 @@ export type AdminNotificationType =
 export type AdminNotification = {
   id: string;
   recipient_id: string;
+  curriculum_change_id?: string | null;
+  action_url?: string | null;
   type: AdminNotificationType;
   title: string;
   message: string;
@@ -149,7 +151,7 @@ export function useAdminNotifications(
       if (event.type !== 'change') return;
       const row = event.payload as AdminNotification;
       if (event.event === 'INSERT') {
-        setItems((prev) => [row, ...prev]);
+        setItems((prev) => prev.some(item => item.id === row.id) ? prev : [row, ...prev]);
       }
     });
 
@@ -186,6 +188,29 @@ export function useAdminNotifications(
   useEffect(() => {
     if (adminContext.userId) fetchNotifications(true);
   }, [adminContext.userId]);
+
+  // SK-92: lazily sweep this college for unmarked attendance sessions and
+  // notify the responsible faculty. Runs at most once per browser session
+  // per day (sessionStorage flag) — the backend also dedupes per session+
+  // recipient, so this is a cost guard, not a correctness requirement.
+  useEffect(() => {
+    if (adminContext.adminType !== 'college_admin' || !adminContext.collegeId) return;
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const flagKey = `sk92:missing-attendance-checked:${adminContext.collegeId}:${todayStr}`;
+    if (sessionStorage.getItem(flagKey)) return;
+    sessionStorage.setItem(flagKey, '1');
+
+    apiPost('/college-admin/erp-notifications', {
+      action: 'check-missing-attendance',
+      college_id: adminContext.collegeId,
+    })
+      .then(() => refresh())
+      .catch(() => {
+        // Best-effort: clear the flag so the next page load can retry.
+        sessionStorage.removeItem(flagKey);
+      });
+  }, [adminContext.adminType, adminContext.collegeId]);
 
   const markRead = async (id: string) => {
     await apiPost('/notifications', { action: 'mark-read', ids: [id] });

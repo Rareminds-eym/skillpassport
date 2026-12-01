@@ -3,6 +3,7 @@ import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 import { OrganizationGuard } from "@/app/guards";
 import AdminLayout from "../layouts/AdminLayout";
+import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 
 // Role constants
 const COLLEGE_ADMIN_ROLES = ["college_admin"];
@@ -111,6 +112,9 @@ const CollegeAdminAssessmentResults = lazy(() =>
 );
 const LessonPlanManagement = lazy(() =>
   import("@/pages/admin/collegeAdmin/LessonPlanManagement")
+);
+const CollegeAdminTasksAssignments = lazy(() =>
+  import("@/pages/admin/collegeAdmin/TasksAssignments")
 );
 const MentorAllocation = lazy(() =>
   import("@/pages/admin/collegeAdmin/MentorAllocation")
@@ -332,6 +336,7 @@ export const collegeAdminRoutes = (
   <Route
     key="college-admin-routes"
     path="/college-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={COLLEGE_ADMIN_ROLES}
@@ -365,6 +370,7 @@ export const collegeAdminRoutes = (
     <Route path="courses/:courseId/learn" element={<CoursePlayer />} />
     <Route path="academics/curriculum" element={<CollegeCurriculumBuilder />} />
     <Route path="academics/lesson-plans" element={<LessonPlanManagement />} />
+    <Route path="academics/assignments" element={<CollegeAdminTasksAssignments />} />
     <Route path="academics/coverage-tracker" element={<AcademicCoverageTracker />} />
     <Route path="academics/programs" element={<ProgramManagement />} />
     <Route path="academics/program-sections" element={<ProgramSectionManagement />} />
@@ -398,6 +404,7 @@ export const schoolAdminRoutes = (
   <Route
     key="school-admin-routes"
     path="/school-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={SCHOOL_ADMIN_ROLES}
@@ -456,6 +463,7 @@ export const universityAdminRoutes = (
   <Route
     key="university-admin-routes"
     path="/university-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={UNIVERSITY_ADMIN_ROLES}

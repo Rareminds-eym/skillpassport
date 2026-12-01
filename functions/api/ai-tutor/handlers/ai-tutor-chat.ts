@@ -10,7 +10,8 @@
  * reasoning executes in ai-worker instead of direct provider calls.
  */
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { handleTeachingChat } from './teaching-chat';
+import { ROLE_CATEGORIES } from '../../../lib/roleCategories';
 import { apiError } from '../../../lib/response';
 import type { PagesEnv } from '../../../lib/types';
 import { getContextUser, getServiceClient } from '../../../lib/auth';
@@ -35,7 +36,7 @@ interface RequiredEnv {
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
 }
-type TypedContext = AuthenticatedContext<PagesEnv> & { env: RequiredEnv };
+type TypedContext = { request: Request; env: PagesEnv & RequiredEnv; data?: Parameters<typeof getContextUser>[0]['data'] };
 interface StoredMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -77,7 +78,28 @@ export interface TutorChatPorts {
   }) => Promise<Response>;
 }
 
+// Explicit request routing, never a provider fallback. QA's richer teaching
+// flows retain their own contract until their AiService migration is complete.
 export const handleAiTutorChat = async (context: TypedContext, ports?: TutorChatPorts) => {
+  if (!ports && context.request.method === 'POST') {
+    let body: AiTutorChatRequest & {
+      inputMode?: string; facilitatorMode?: string; contextScope?: string; guideSubmissionId?: string;
+    };
+    try { body = await context.request.clone().json(); } catch { return handleWorkerTutorChat(context, ports); }
+    if (body && typeof body === 'object') {
+      const user = getContextUser(context);
+      const educator = user.roles?.some(role => (ROLE_CATEGORIES.educator as readonly string[]).includes(role));
+      const richerTeaching = body.inputMode !== undefined || body.facilitatorMode !== undefined ||
+        body.contextScope !== undefined || body.guideSubmissionId !== undefined ||
+        body.worksheetConfig?.difficultyLevels !== undefined ||
+        (educator && !body.worksheetConfig && !body.lessonPlanConfig);
+      if (richerTeaching) return handleTeachingChat(context);
+    }
+  }
+  return handleWorkerTutorChat(context, ports);
+};
+
+async function handleWorkerTutorChat(context: TypedContext, ports?: TutorChatPorts) {
   const { request, env } = context;
   const user = getContextUser(context);
   const p = ports ?? {};
@@ -345,7 +367,7 @@ export const handleAiTutorChat = async (context: TypedContext, ports?: TutorChat
       'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     }
   });
-};
+}
 
 // Educator material generation via worker (single/two-pass owned by ai-worker)
 async function handleEducatorMaterialRpc(args: {

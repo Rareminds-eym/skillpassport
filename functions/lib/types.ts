@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import type { VerifiedAuthUser } from '@rareminds-eym/auth-core';
 import type { R2Bucket } from '@cloudflare/workers-types';
 import type {
   EmailWorkerRpc,
@@ -18,15 +19,25 @@ import type {
  * Standard environment variables available to all Pages Functions
  */
 export interface PagesEnv {
+  /** Sales enquiry recipient and published phone (owner configuration; required for sales enquiries). */
+  SALES_ENQUIRY_EMAIL?: string;
+  SALES_ENQUIRY_PHONE?: string;
+  /** Deployment environment name used by platform integrations. */
+  ENVIRONMENT?: string;
+  ZOHO_CANDIDATE_SOURCE?: {
+    getSubjectSyncPolicy?(input: { userId: string }): Promise<unknown>;
+    getProjectionSnapshot(reference: unknown): Promise<unknown>;
+    confirmProjection(proof: unknown): Promise<unknown>;
+  };
   // SSO / Auth configuration
   /** Cloudflare Service Binding to the SSO worker (sso-api) */
   SSO_SERVICE?: SsoWorkerRpc;
-  /** LTE app base URL used for cross-app SSO callback redirects. */
+  /** LTE base URL used for API requests and cross-app SSO callback redirects. */
   LTE_APP_URL?: string;
-  /** Shared HMAC secret for the LTE ↔ SkillPassport internal gateway (server-only). */
+  /** Shared server-only signing secret for LTE gateway, catalogue and learning requests. */
   LTE_INTERNAL_SECRET?: string;
+  /** Managed catalogue origin supplied by the deployment's Wrangler variables. */
   SP_DASH_CATALOG_URL?: string;
-  LTE_CATALOG_SYNC_SECRET?: string;
   /**
    * Cookie domain for refresh-token scoping across subdomains.
    * Production: ".rareminds.in"  →  __Secure-refresh_token; Domain=.rareminds.in
@@ -44,7 +55,11 @@ export interface PagesEnv {
 
   // Supabase configuration
   SUPABASE_URL?: string;
+  /** Existing database URL fallback; SUPABASE_URL takes precedence. */
+  VITE_SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
+  /** Existing shared client's configuration alias, declared for its established use. */
+  VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
 
   // Payment Worker configuration
@@ -61,6 +76,13 @@ export interface PagesEnv {
   // Embedding Worker configuration
   /** Cloudflare Service Binding to the Embedding worker */
   EMBEDDING_SERVICE?: EmbeddingWorkerRpc;
+  /** Explicit rollout kill switch. "false" disables both matching aliases. */
+  JOB_MATCHING_ENABLED?: string;
+  /** Verified worker model and catalog/entity vector-space attestation. */
+  MATCHING_EMBEDDING_MODEL?: string;
+  MATCHING_CATALOG_MODEL?: string;
+  /** Enable personalization only after ALL retained entity/job writers are fenced or disabled. */
+  MATCHING_VECTOR_PIPELINE_VERIFIED?: string;
 
   // Email Worker configuration
   /** Cloudflare Service Binding to the Email worker */
@@ -71,6 +93,13 @@ export interface PagesEnv {
 
   // Career AI credit wallet (30-credit plan): product_id is SSO-canonical
   // (RPC/sync payloads), never local configuration. Scope career_ai pins rows.
+
+  // AI API keys
+
+  OPENROUTER_API_KEY?: string;
+  /** Additional approved resource download hosts, comma-separated (no URLs). */
+  AI_RESOURCE_ALLOWED_HOSTS?: string;
+
 
   // R2 Storage configuration
   CLOUDFLARE_R2_PUBLIC_URL?: string;
@@ -142,3 +171,10 @@ export type PagesFunction<Env = PagesEnv> = (context: {
   next: () => Promise<Response>;
   data: Record<string, any>;
 }) => Response | Promise<Response>;
+
+
+/** The Pages request envelope plus the user installed by withAuth. */
+export type AuthenticatedPagesContext<Env = PagesEnv> =
+  Omit<Parameters<PagesFunction<Env>>[0], 'data'> & {
+    data: Record<string, unknown> & { user: VerifiedAuthUser };
+  };

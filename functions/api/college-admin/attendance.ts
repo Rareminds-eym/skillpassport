@@ -2,8 +2,11 @@
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
-import { getServiceClient } from '../../lib/supabase';
+import { getServiceClient as getUnscopedServiceClient } from '../../lib/supabase';
+import { legacyTeachingClient } from '../../lib/legacy-teaching-client';
+const getServiceClient = (env: Parameters<typeof getUnscopedServiceClient>[0]) => legacyTeachingClient(getUnscopedServiceClient(env));
 import { createLogger } from '../../lib/logger';
+import { publishErpNotification } from '../../lib/college-erp-notifications';
 
 const logger = createLogger('college-admin-attendance');
 
@@ -28,7 +31,7 @@ interface ImportRowError { row: number; field?: string; message: string; }
  * so duplicate program names cannot misroute an import.
  * Never writes — the import action reuses this, then calls the atomic RPC.
  */
-export async function validateAttendanceImport(supabase: any, body: any): Promise<{
+export async function validateAttendanceImport(supabase: any, body: any, trainingRoster?: any[]): Promise<{
   ok: boolean;
   fatal?: { status: number; code: string; message: string };
   errors: ImportRowError[];
@@ -58,6 +61,7 @@ export async function validateAttendanceImport(supabase: any, body: any): Promis
   if (!session) return fail(404, 'NOT_FOUND', 'Attendance session not found');
 
   // ── Session state: single-write-once, re-upload is never allowed ──
+  if (session.locked_at) return fail(409, 'CONFLICT', 'This attendance session is locked');
   if (session.status === 'cancelled') {
     return fail(400, 'VALIDATION_ERROR', 'This session is cancelled — attendance cannot be imported into it');
   }
@@ -65,11 +69,13 @@ export async function validateAttendanceImport(supabase: any, body: any): Promis
     return fail(409, 'CONFLICT', 'Attendance already marked for this session — re-upload is not allowed');
   }
   {
-    const { count: existingCount, error: existingError } = await supabase
+    let existingQuery = supabase
       .from('college_attendance_records')
       .select('id', { count: 'exact', head: true })
       .eq('session_id', session.id)
       .eq('date', session.date);
+    if (trainingRoster) existingQuery = existingQuery.not('status', 'is', null);
+    const { count: existingCount, error: existingError } = await existingQuery;
     if (existingError) return fail(503, 'CATALOG_UNAVAILABLE', 'Unable to check existing attendance');
     if ((existingCount || 0) > 0) {
       return fail(409, 'CONFLICT', 'Attendance already exists for this session — re-upload is not allowed');
@@ -135,7 +141,7 @@ export async function validateAttendanceImport(supabase: any, body: any): Promis
   }
 
   // ── Roster ──
-  const { data: roster, error: rosterError } = await supabase
+  const { data: roster, error: rosterError } = trainingRoster ? { data: trainingRoster, error: null } : await supabase
     .from('learners')
     .select('id, name, roll_number, email')
     .eq('is_deleted', false)
@@ -277,11 +283,48 @@ export async function validateAttendanceImport(supabase: any, body: any): Promis
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
+  const rawDb = getUnscopedServiceClient(env as any);
   const body: any = await context.request.json();
   const { action } = body;
   const startTime = Date.now();
 
   try {
+    // Bulk operations alone may include trainer sessions after an explicit college-admin check.
+    // Other legacy routes retain their existing delegated-session isolation.
+    let importDb = supabase;
+    let trainingSession: any = null;
+    let trainingRoster: any[] | undefined;
+    if (['get-import-sessions', 'download-attendance-template', 'validate-attendance-import', 'import-attendance', 'submit-attendance'].includes(action)) {
+      // submit-attendance uses collegeId (camelCase); import actions use college_id (snake_case).
+      // For submit-attendance, college_id may not be sent — resolve it from the session row instead.
+      const resolvedCollegeId = body.college_id || body.collegeId;
+      const raw = getUnscopedServiceClient(env as any);
+      const actor = getContextUser(context);
+      if (action === 'submit-attendance' && !resolvedCollegeId) {
+        // Resolve college_id from the session row directly — no need to block.
+        importDb = raw;
+      } else {
+        if (!resolvedCollegeId) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request);
+        const permission = await raw.rpc('external_teaching_college_admin', { p_actor: actor.id, p_college: resolvedCollegeId });
+        if (permission.error || permission.data !== true) return apiError(403, 'FORBIDDEN', 'College administration required', context.request);
+        importDb = raw;
+      }
+      if (body.session_id) {
+        const found = await raw.from('college_attendance_sessions').select('*').eq('id', body.session_id).eq('college_id', body.college_id).maybeSingle();
+        if (found.error) return apiDbError(found.error, context.request);
+        if (!found.data) return apiError(404, 'NOT_FOUND', 'Attendance session not found', context.request);
+        if (found.data.instructor_source === 'platform_staff') {
+          trainingSession = found.data;
+          const snapshot = await raw.from('college_attendance_records').select('learner_id,learner_name,roll_number').eq('session_id', found.data.id);
+          if (snapshot.error) return apiDbError(snapshot.error, context.request);
+          const ids = (snapshot.data || []).map((row: any) => row.learner_id);
+          const emails = ids.length ? await raw.from('learners').select('id,email').in('id', ids) : { data: [], error: null };
+          if (emails.error) return apiDbError(emails.error, context.request);
+          const byId = new Map((emails.data || []).map((row: any) => [row.id, row.email]));
+          trainingRoster = (snapshot.data || []).map((row: any) => ({ id: row.learner_id, name: row.learner_name, roll_number: row.roll_number, email: byId.get(row.learner_id) || '' }));
+        }
+      }
+    }
     switch (action) {
       // ─────────────────────────────────────────────────
       // Resolve college ID from authenticated user
@@ -325,7 +368,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (searchQuery) {
           const escapedQuery = escapeLikePattern(searchQuery);
           query = query.or(
-            `subject.ilike.%${escapedQuery}%,faculty.ilike.%${escapedQuery}%,department.ilike.%${escapedQuery}%`
+            `subject.ilike.%${escapedQuery}%,faculty.ilike.%${escapedQuery}%,department.ilike.%${escapedQuery}%,course.ilike.%${escapedQuery}%`
           );
         }
 
@@ -343,7 +386,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             query = query.in('section', filters.sections);
           }
           if (filters.statuses?.length > 0) {
-            query = query.in('latest_status', filters.statuses);
+            const statusVariants = Array.from(new Set(
+              filters.statuses.flatMap((s: string) => [
+                s.toLowerCase(),
+                s.charAt(0).toUpperCase() + s.slice(1).toLowerCase(),
+                s.toUpperCase(),
+              ])
+            ));
+            query = query.in('latest_status', statusVariants);
           }
           if (filters.faculty?.length > 0) {
             query = query.in('faculty', filters.faculty);
@@ -359,6 +409,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             query = query.lte('last_date', dateRange.to);
           }
         }
+
+        query = query.order('subject', { ascending: true });
 
         if (currentPage && itemsPerPage) {
           const startIndex = (currentPage - 1) * itemsPerPage;
@@ -398,7 +450,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const last30Days = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
-        const { data, error } = await supabase
+        const { data, error } = await rawDb
           .from('college_attendance_sessions')
           .select('id,status,attendance_percentage,total_learners,present_count,absent_count')
           .eq('college_id', collegeId)
@@ -414,7 +466,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           : '0';
 
         // Get unique learner count from attendance records
-        const { data: recordsData } = await supabase
+        const { data: recordsData } = await rawDb
           .from('college_attendance_records')
           .select('learner_id')
           .eq('college_id', collegeId)
@@ -446,7 +498,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const last30Days = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
-        const { data, error } = await supabase
+        const { data, error } = await rawDb
           .from('college_attendance_sessions')
           .select('department_name, attendance_percentage, status')
           .eq('college_id', collegeId)
@@ -503,7 +555,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const dateStrings = weekData.map(d => d.date);
 
-        const { data, error } = await supabase
+        const { data, error } = await rawDb
           .from('college_attendance_sessions')
           .select('date, attendance_percentage, status')
           .eq('college_id', collegeId)
@@ -544,59 +596,105 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ─────────────────────────────────────────────────
       case 'get-filter-options': {
         const { collegeId } = body;
+        if (!collegeId) return apiError(400, 'VALIDATION_ERROR', 'Missing collegeId', context.request, { startTime });
 
-        const [departmentsResult, programsResult, semestersResult, sectionsResult, facultyResult, subjectsResult] =
-          await Promise.all([
-            supabase.from('program_sections_view')
-              .select('department_name, department_id')
-              .eq('status', 'active')
-              .not('department_name', 'is', null),
-            supabase.from('program_sections_view')
-              .select('program_name, program_id')
-              .eq('status', 'active')
-              .not('program_name', 'is', null),
-            supabase.from('program_sections_view')
-              .select('semester')
-              .eq('status', 'active')
-              .not('semester', 'is', null),
-            supabase.from('program_sections_view')
-              .select('section')
-              .eq('status', 'active')
-              .not('section', 'is', null),
-            supabase.from('college_lecturers')
-              .select('id,first_name,last_name,email,department,"collegeId",metadata')
-              .eq('"accountStatus"', 'active')
-              .eq('"collegeId"', collegeId),
-            supabase.from('college_courses')
-              .select('course_name, course_code, id, college_id')
-              .eq('is_active', true)
-              .eq('college_id', collegeId),
-          ]);
+        // The service-role client bypasses RLS, so the caller must administer the requested college.
+        const actor = getContextUser(context);
+        const permission = await supabase.rpc('external_teaching_college_admin', { p_actor: actor.id, p_college: collegeId });
+        if (permission.error || permission.data !== true) {
+          return apiError(403, 'FORBIDDEN', 'College administration required', context.request, { startTime });
+        }
 
-        const departmentsMap = new Map<string, string>();
-        (departmentsResult.data || []).forEach((d: any) => {
-          if (d.department_name) departmentsMap.set(d.department_name, d.department_id);
+        // program_sections_view has no college column; scope it through the college's departments.
+        const collegeDepartments = await supabase.from('departments').select('id').eq('college_id', collegeId);
+        if (collegeDepartments.error) return apiDbError(collegeDepartments.error, context.request, { startTime });
+        const departmentIds = (collegeDepartments.data || []).map((d: any) => d.id);
+        const noRows = Promise.resolve({ data: [] as any[], error: null });
+        const collegeSections = (columns: string, requiredColumn: string) => departmentIds.length === 0
+          ? noRows
+          : supabase.from('program_sections_view')
+            .select(columns)
+            .eq('status', 'active')
+            .in('department_id', departmentIds)
+            .not(requiredColumn, 'is', null);
+
+        const [summaryResult, subjectsResult] = await Promise.all([
+          supabase
+            .from('college_subject_attendance_summary')
+            .select('department, course, semester, section, faculty, latest_status')
+            .eq('college_id', collegeId),
+          supabase.from('college_courses')
+            .select('course_name, course_code, id, college_id')
+            .eq('is_active', true)
+            .eq('college_id', collegeId),
+        ]);
+
+        const summaryRows = summaryResult.data || [];
+
+        // Build distinct options with counts directly from the college's attendance summary data
+        const deptCounts = new Map<string, number>();
+        const courseCounts = new Map<string, number>();
+        const semesterCounts = new Map<number, number>();
+        const sectionCounts = new Map<string, number>();
+        const facultyCounts = new Map<string, number>();
+        const statusCounts = new Map<string, number>();
+
+        summaryRows.forEach((row: any) => {
+          if (row.department) {
+            deptCounts.set(row.department, (deptCounts.get(row.department) || 0) + 1);
+          }
+          if (row.course) {
+            courseCounts.set(row.course, (courseCounts.get(row.course) || 0) + 1);
+          }
+          if (row.semester != null) {
+            const semNum = Number(row.semester);
+            semesterCounts.set(semNum, (semesterCounts.get(semNum) || 0) + 1);
+          }
+          if (row.section) {
+            sectionCounts.set(row.section, (sectionCounts.get(row.section) || 0) + 1);
+          }
+          if (row.faculty) {
+            facultyCounts.set(row.faculty, (facultyCounts.get(row.faculty) || 0) + 1);
+          }
+          if (row.latest_status) {
+            const st = String(row.latest_status).toLowerCase();
+            statusCounts.set(st, (statusCounts.get(st) || 0) + 1);
+          }
         });
 
-        const uniqueDepartments = Array.from(departmentsMap.keys());
-        const uniquePrograms = [...new Set((programsResult.data || []).map((p: any) => p.program_name))];
-        const uniqueSemesters = [...new Set((semestersResult.data || []).map((s: any) => s.semester))].sort((a: number, b: number) => a - b);
-        const uniqueSections = [...new Set((sectionsResult.data || []).map((s: any) => s.section))].sort();
+        const departments = Array.from(deptCounts.entries())
+          .map(([name, count]) => ({ value: name, label: name, count }))
+          .sort((a, b) => a.label.localeCompare(b.label));
 
-        const facultyOptions = (facultyResult.data || []).map((f: any) => {
-          const metadata = f.metadata || {};
-          const firstName = metadata.first_name || '';
-          const lastName = metadata.last_name || '';
-          const displayName = firstName && lastName ? `${firstName} ${lastName}` : f.email;
-          return { value: f.id, label: `${displayName} (${f.department || 'No Dept'})` };
-        });
+        const courses = Array.from(courseCounts.entries())
+          .map(([name, count]) => ({ value: name, label: name, count }))
+          .sort((a, b) => a.label.localeCompare(b.label));
+
+        const semesters = Array.from(semesterCounts.entries())
+          .map(([sem, count]) => ({ value: sem, label: `Semester ${sem}`, count }))
+          .sort((a, b) => a.value - b.value);
+
+        const sections = Array.from(sectionCounts.entries())
+          .map(([sec, count]) => ({ value: sec, label: `Section ${sec}`, count }))
+          .sort((a, b) => a.label.localeCompare(b.label));
+
+        const faculty = Array.from(facultyCounts.entries())
+          .map(([name, count]) => ({ value: name, label: name, count }))
+          .sort((a, b) => a.label.localeCompare(b.label));
+
+        const statuses = [
+          { value: 'completed', label: 'Completed', count: statusCounts.get('completed') || 0 },
+          { value: 'ongoing', label: 'Ongoing', count: statusCounts.get('ongoing') || 0 },
+          { value: 'scheduled', label: 'Scheduled', count: statusCounts.get('scheduled') || 0 },
+        ];
 
         return apiSuccess({
-          departments: uniqueDepartments,
-          courses: uniquePrograms,
-          semesters: uniqueSemesters,
-          sections: uniqueSections,
-          faculty: facultyOptions,
+          departments,
+          courses,
+          semesters,
+          sections,
+          faculty,
+          statuses,
           subjects: subjectsResult.data || [],
         }, context.request, { startTime });
       }
@@ -679,6 +777,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const sessions = (data || []).map((session: any) => ({
           id: session.id,
+          instructorSource: session.instructor_source,
+          program_id: session.program_id,
           date: session.date,
           startTime: session.start_time,
           endTime: session.end_time,
@@ -780,6 +880,28 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'delete-sessions': {
         const { subjectGroup } = body;
 
+        // Educator attendance history is retained separately: refusing here
+        // beats a raw FK violation from ON DELETE RESTRICT.
+        const { data: doomed, error: lookupError } = await supabase
+          .from('college_attendance_sessions')
+          .select('id')
+          .eq('subject_name', subjectGroup.subject)
+          .eq('department_name', subjectGroup.department)
+          .eq('program_name', subjectGroup.course)
+          .eq('semester', subjectGroup.semester)
+          .eq('section', subjectGroup.section);
+        if (lookupError) return apiDbError(lookupError, context.request, { startTime });
+        if ((doomed || []).length > 0) {
+          const { count: guarded, error: guardError } = await supabase
+            .from('organization_staff_attendence')
+            .select('id', { count: 'exact', head: true })
+            .in('session_id', doomed.map((s: any) => s.id));
+          if (guardError) return apiDbError(guardError, context.request, { startTime });
+          if ((guarded || 0) > 0) {
+            return apiError(409, 'CONFLICT', 'These sessions have recorded educator attendance which is retained for history — cancel the sessions instead of deleting them', context.request, { startTime });
+          }
+        }
+
         const { error } = await supabase
           .from('college_attendance_sessions')
           .delete()
@@ -830,7 +952,12 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Create a new attendance session
       // ─────────────────────────────────────────────────
       case 'create-session': {
-        const { sessionData, departmentName, programName, subjectName, facultyName, collegeId, createdBy } = body;
+        const { sessionData, departmentName, programName, subjectName, facultyName, collegeId } = body;
+        const actor = getContextUser(context);
+        const authority = await supabase.rpc('external_teaching_college_admin', { p_actor: actor.id, p_college: collegeId });
+        if (authority.error || authority.data !== true) return apiError(403, 'FORBIDDEN', 'College administration required', context.request, { startTime });
+        const faculty = await supabase.from('college_lecturers').select('id').eq('id', sessionData?.faculty).eq('collegeId', collegeId).maybeSingle();
+        if (faculty.error || !faculty.data) return apiError(400, 'VALIDATION_ERROR', 'Faculty must belong to the selected college', context.request, { startTime });
 
         const { error } = await supabase
           .from('college_attendance_sessions')
@@ -851,7 +978,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             remarks: sessionData.remarks,
             status: 'scheduled',
             college_id: collegeId,
-            created_by: createdBy,
+            created_by: actor.id,
           })
           .select()
           .single();
@@ -870,7 +997,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         // select * (never the new program_id by name): this list must keep
         // working on DBs where the bulk-import migration hasn't applied yet.
-        let query = supabase
+        let query = importDb
           .from('college_attendance_sessions')
           .select('*')
           .eq('college_id', college_id)
@@ -898,7 +1025,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         )) as string[];
         let byId: Record<string, any> = {};
         if (ids.length > 0) {
-          const { data: progs, error: progError } = await supabase
+          const { data: progs, error: progError } = await importDb
             .from('programs')
             .select('id, name, code, specializations')
             .in('id', ids);
@@ -922,7 +1049,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'college_id and session_id are required', context.request, { startTime });
         }
 
-        const { data: session, error: sessionError } = await supabase
+        const { data: session, error: sessionError } = await importDb
           .from('college_attendance_sessions')
           .select('*')
           .eq('id', session_id)
@@ -933,7 +1060,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         let programId = session.program_id;
         if (!programId) {
-          const { data: byName } = await supabase
+          const { data: byName } = await importDb
             .from('programs')
             .select('id')
             .eq('name', session.program_name)
@@ -944,7 +1071,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           programId = (byName as any[])[0].id;
         }
 
-        const { data: roster, error } = await supabase
+        const { data: roster, error } = trainingRoster ? { data: trainingRoster, error: null } : await importDb
           .from('learners')
           .select('roll_number, name, email')
           .eq('is_deleted', false)
@@ -979,7 +1106,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Bulk import: dry-run validation (no writes)
       // ─────────────────────────────────────────────────
       case 'validate-attendance-import': {
-        const result = await validateAttendanceImport(supabase, body);
+        const result = await validateAttendanceImport(importDb, body, trainingRoster);
         if (!result.ok) {
           if (result.fatal) return apiError(result.fatal.status, result.fatal.code, result.fatal.message, context.request, { startTime });
           return apiSuccess({ valid: false, errors: result.errors, summary: result.summary }, context.request, { startTime });
@@ -991,20 +1118,43 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Bulk import: all-or-nothing write via atomic RPC
       // ─────────────────────────────────────────────────
       case 'import-attendance': {
-        const result = await validateAttendanceImport(supabase, body);
+        const result = await validateAttendanceImport(importDb, body, trainingRoster);
         if (!result.ok) {
           if (result.fatal) return apiError(result.fatal.status, result.fatal.code, result.fatal.message, context.request, { startTime });
           return apiError(422, 'VALIDATION_ERROR', `Import blocked: ${result.errors.length} row error(s). Fix the file and retry — nothing was written.`, context.request, { startTime });
         }
 
         const user = getContextUser(context);
-        const { error: rpcError, data: rpcData } = await supabase.rpc('import_college_attendance_records', {
+        const { error: rpcError, data: rpcData } = await importDb.rpc(trainingSession ? 'import_training_attendance_records' : 'import_college_attendance_records', {
+          ...(trainingSession ? { p_version: result.session.version, p_attendance_revision: result.session.attendance_revision } : {}),
           p_session_id: result.session?.id,
           p_records: result.recordsJson,
           p_marked_by: user?.id || null,
         });
 
         if (rpcError) return apiDbError(rpcError, context.request, { startTime });
+
+        if (!trainingSession) {
+          const attendancePercentage = (rpcData as Record<string, unknown> | null)?.attendance_percentage as number | undefined;
+          const session = result.session;
+
+          if (typeof attendancePercentage === 'number' && attendancePercentage < 75) {
+            context.waitUntil(publishErpNotification(importDb, context.env, 'low_attendance', {
+              college_id: session.college_id,
+              subject_name: session.subject_name,
+              session_date: session.date,
+              attendance_percentage: attendancePercentage,
+            }));
+          }
+
+          context.waitUntil(publishErpNotification(importDb, context.env, 'attendance_submitted', {
+            college_id: session.college_id,
+            faculty_name: session.faculty_name,
+            subject_name: session.subject_name,
+            session_date: session.date,
+          }));
+        }
+
         return apiSuccess({ imported: true, ...(rpcData as Record<string, unknown> || {}) }, context.request, { startTime });
       }
 
@@ -1226,7 +1376,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           const fromDate = new Date(dateRange.from);
           const dayOfWeek = fromDate.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
           const mondayOffset = dayOfWeek === 0 ? -6 : -(dayOfWeek - 1);
-          
+
           weekStartDate = new Date(fromDate);
           weekStartDate.setDate(fromDate.getDate() + mondayOffset);
         } else {
@@ -1287,14 +1437,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         // Count completed sessions per day
         const dateMap = new Map<string, number>();
-        
+
         // Count sessions per department for the week
         const departmentMap = new Map<string, number>();
 
         (data || []).forEach((session: any) => {
           if (session.status === 'completed') {
             dateMap.set(session.date, (dateMap.get(session.date) || 0) + 1);
-            
+
             const dept = session.department_name || 'Unknown';
             departmentMap.set(dept, (departmentMap.get(dept) || 0) + 1);
           }
@@ -1305,7 +1455,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           dayName,
           count: dateMap.get(date) || 0,
         }));
-        
+
         // Convert department map to sorted array
         const departmentBreakdown = Array.from(departmentMap.entries())
           .map(([department, count]) => ({ department, count }))
@@ -1341,7 +1491,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           const firstName = metadata.first_name || f.first_name || '';
           const lastName = metadata.last_name || f.last_name || '';
           const fullName = `${firstName} ${lastName}`.trim() || f.email;
-          
+
           return {
             id: f.id,
             name: fullName,
@@ -1368,6 +1518,121 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (error) return apiDbError(error, context.request, { startTime });
 
         return apiSuccess({ deleted: true }, context.request, { startTime });
+      }
+
+      // ─────────────────────────────────────────────────
+      // Manual attendance marking/editing from the modal
+      // Works for both college_admin and platform_staff sessions.
+      // Direct upsert — no RPC, no re-import restriction.
+      // ─────────────────────────────────────────────────
+      case 'submit-attendance': {
+        const { sessionId, records, collegeId: submitCollegeId } = body;
+        if (!sessionId || !Array.isArray(records) || records.length === 0) {
+          return apiError(400, 'VALIDATION_ERROR', 'sessionId and records are required', context.request, { startTime });
+        }
+
+        const user = getContextUser(context);
+
+        // Use importDb (unscoped service client) — same as bulk import, needed to see platform_staff sessions.
+        const { data: sessionRow, error: sessionErr } = await importDb
+          .from('college_attendance_sessions')
+          .select('*')
+          .eq('id', sessionId)
+          .maybeSingle();
+
+        if (sessionErr) return apiDbError(sessionErr, context.request, { startTime });
+        if (!sessionRow) return apiError(404, 'NOT_FOUND', 'Session not found', context.request, { startTime });
+        if (submitCollegeId && sessionRow.college_id !== submitCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'Session does not belong to your college', context.request, { startTime });
+        }
+        if (sessionRow.status === 'cancelled') {
+          return apiError(400, 'VALIDATION_ERROR', 'Session is cancelled — attendance cannot be marked', context.request, { startTime });
+        }
+        if (sessionRow.locked_at) {
+          return apiError(409, 'CONFLICT', 'Session is locked — attendance cannot be changed', context.request, { startTime });
+        }
+
+        // Check for existing records so we know whether to INSERT or UPDATE.
+        const { data: existing } = await importDb
+          .from('college_attendance_records')
+          .select('learner_id')
+          .eq('session_id', sessionId);
+
+        const existingIds = new Set((existing || []).map((r: any) => r.learner_id));
+
+        const toUpdate = records.filter((r: any) => existingIds.has(r.learnerId));
+        const toInsert = records.filter((r: any) => !existingIds.has(r.learnerId));
+
+        // UPDATE existing rows.
+        for (const r of toUpdate) {
+          await importDb
+            .from('college_attendance_records')
+            .update({
+              status: r.status,
+              time_in: r.timeIn || null,
+              remarks: r.remarks || null,
+              marked_by: user?.id || null,
+              marked_at: new Date().toISOString(),
+            })
+            .eq('session_id', sessionId)
+            .eq('learner_id', r.learnerId);
+        }
+
+        // INSERT new rows (learners who had no record yet).
+        if (toInsert.length > 0) {
+          const insertRows = toInsert.map((r: any) => ({
+            session_id: sessionId,
+            learner_id: r.learnerId,
+            learner_name: r.learnerName || '',
+            roll_number: r.rollNumber || '',
+            department_name: sessionRow.department_name,
+            program_name: sessionRow.program_name,
+            program_id: sessionRow.program_id || null,
+            semester: sessionRow.semester,
+            section: sessionRow.section,
+            date: sessionRow.date,
+            status: r.status,
+            time_in: r.timeIn || null,
+            remarks: r.remarks || null,
+            subject_name: sessionRow.subject_name,
+            faculty_name: sessionRow.faculty_name,
+            college_id: sessionRow.college_id,
+            marked_by: user?.id || null,
+            marked_at: new Date().toISOString(),
+          }));
+          await importDb.from('college_attendance_records').insert(insertRows);
+        }
+
+        // Recount and update session summary.
+        const { data: counts } = await importDb
+          .from('college_attendance_records')
+          .select('status')
+          .eq('session_id', sessionId)
+          .not('status', 'is', null);
+
+        const countRows = counts || [];
+        const present = countRows.filter((r: any) => r.status === 'present').length;
+        const absent = countRows.filter((r: any) => r.status === 'absent').length;
+        const late = countRows.filter((r: any) => r.status === 'late').length;
+        const excused = countRows.filter((r: any) => r.status === 'excused').length;
+        const total = countRows.length;
+        const pct = total > 0 ? Math.round(((present + late + excused) / total) * 100 * 100) / 100 : 0;
+
+        await importDb
+          .from('college_attendance_sessions')
+          .update({
+            present_count: present,
+            absent_count: absent,
+            late_count: late,
+            excused_count: excused,
+            total_learners: total,
+            attendance_percentage: pct,
+            status: 'completed',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', sessionId);
+
+        return apiSuccess({ saved: true, present, absent, late, excused, total, attendance_percentage: pct }, context.request, { startTime });
       }
 
       default:

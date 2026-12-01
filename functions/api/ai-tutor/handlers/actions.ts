@@ -1,23 +1,25 @@
-import { withAuth } from '../../../lib/auth';
+import { withAuth, getContextUser } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym-auth/core';
-import { apiSuccess, apiDbError } from '../../../lib/response';
+type AuthenticatedContext = Parameters<PagesFunction>[0];
+import { apiSuccess, apiDbError, apiError } from '../../../lib/response';
+import { isValidUUID } from '../../../lib/validation';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const startTime = Date.now();
-  const env = context.env as Record<string, string>;
+  const env = context.env as unknown as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
   let body: any;
   try {
     body = await context.request.json();
   } catch {
-    return apiDbError(new Error('Invalid JSON body'), context.request, { startTime });
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid JSON body', context.request);
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError(400, 'VALIDATION_ERROR', 'Request body must be an object', context.request);
   const { action, ...params } = body;
   if (!action) {
-    return apiDbError(new Error('action is required'), context.request, { startTime });
+    return apiError(400, 'VALIDATION_ERROR', 'action is required', context.request);
   }
 
   try {
@@ -34,13 +36,19 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ─── OPPORTUNITY INTERACTIONS ─────────────────────────────────
 
       case 'track-interaction': {
-        const { learner_id, opportunity_id, action: interactionAction } = params;
-        if (!learner_id || !opportunity_id || !interactionAction) return apiDbError(new Error('learner_id, opportunity_id, action required'), context.request, { startTime });
+        const { learner_id, opportunity_id, interaction_type: interactionAction } = params;
+        if (!isValidUUID(learner_id) || !isValidUUID(opportunity_id) || !['view','save','apply','dismiss'].includes(interactionAction)) {
+          return apiError(400, 'VALIDATION_ERROR', 'Valid learner, opportunity and interaction_type required', context.request);
+        }
+        const actor = getContextUser(context);
+        const {data: own, error: identityError} = await supabase.from('learners').select('id, user_id').eq('user_id', actor.id).maybeSingle();
+        if (identityError) return apiError(503, 'PROFILE_UNAVAILABLE', 'Learner profile unavailable', context.request);
+        if (!own || ![own.id, own.user_id].includes(learner_id)) return apiError(403, 'FORBIDDEN', 'Only your own feedback may be recorded', context.request);
         const { error } = await supabase.from('opportunity_interactions').upsert({
-          learner_id, opportunity_id, action: interactionAction,
+          learner_id: own.user_id, opportunity_id, action: interactionAction,
         }, { onConflict: 'learner_id,opportunity_id,action' });
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess({ success: true }, context.request, { startTime });
+        return apiSuccess({ success: true, learnerId: own.id }, context.request, { startTime });
       }
 
       case 'get-opportunity': {
@@ -81,7 +89,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-conversations': {
         const { course_id } = params;
         if (!course_id) return apiDbError(new Error('course_id required'), context.request, { startTime });
-        const { data, error } = await supabase.from('tutor_conversations').select('id, title, course_id, lesson_id, created_at, updated_at, messages').eq('course_id', course_id).order('updated_at', { ascending: false });
+        const { data, error } = await supabase.from('tutor_conversations').select('id, title, course_id, lesson_id, created_at, updated_at, messages').eq('learner_id', getContextUser(context).id).eq('course_id', course_id).order('updated_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data || [], context.request, { startTime });
       }
@@ -89,7 +97,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-conversation': {
         const { id } = params;
         if (!id) return apiDbError(new Error('id required'), context.request, { startTime });
-        const { data, error } = await supabase.from('tutor_conversations').select('id, title, course_id, lesson_id, created_at, updated_at, messages').eq('id', id).maybeSingle();
+        const { data, error } = await supabase.from('tutor_conversations').select('id, title, course_id, lesson_id, created_at, updated_at, messages').eq('learner_id', getContextUser(context).id).eq('id', id).maybeSingle();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
@@ -97,6 +105,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'delete-conversation': {
         const { id } = params;
         if (!id) return apiDbError(new Error('id required'), context.request, { startTime });
+        const { data: owned, error: ownershipError } = await supabase.from('tutor_conversations').select('id').eq('id', id).eq('learner_id', getContextUser(context).id).maybeSingle();
+        if (ownershipError) return apiDbError(ownershipError, context.request, { startTime });
+        if (!owned) return apiSuccess({ success: true }, context.request, { startTime });
         await supabase.from('tutor_feedback').delete().eq('conversation_id', id);
         const { error } = await supabase.from('tutor_conversations').delete().eq('id', id);
         if (error) return apiDbError(error, context.request, { startTime });

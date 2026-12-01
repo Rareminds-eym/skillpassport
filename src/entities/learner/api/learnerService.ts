@@ -1,5 +1,3 @@
-import { ssoClient } from '@/shared/api/ssoClient';
-import { useAuthStore } from '@/shared/model/authStore';
 /**
  * Consolidated Learner Service
  * Handles all learner-related operations with TypeScript types
@@ -7,17 +5,44 @@ import { useAuthStore } from '@/shared/model/authStore';
 
 import { apiGet, apiPut, apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
-import { apiGet, apiPost } from '@/shared/api/apiClient';
 import {
   ServiceResponse,
-  UserCreateData,
   LearnerUpdateData,
-  LearnerApiResponse,
-  Learner,
+  Learner, LearnerDetailRecord, LearnerProfileInput,
+  SkillRecord, EducationRecord, TrainingRecord, CertificateRecord, ExperienceRecord, ProjectRecord,
+  TrainingUpdateDataFull, SkillData, SkillUpdateData, ExperienceUpdateData, EducationUpdateData,
+  CertificateUpdateData, ProjectUpdateData,
 } from '@/entities/learner/model/types';
 
 
 const logger = getLogger('learner-service');
+type LearnerRecord = Pick<Learner, 'id' | 'email'>;
+type DatabaseUpdateData = Record<string, unknown> & { id?: string };
+
+
+function recommendationsChanged(learnerId: string) {
+  if (typeof window !== 'undefined' && learnerId) window.dispatchEvent(new CustomEvent('learner-profile-updated', { detail: { learnerId } }));
+}
+
+export type LearnerMutationResponse = ServiceResponse & {
+  committed?: boolean;
+  refreshError?: string;
+  partial?: boolean;
+};
+
+// The write acknowledgement, not a later read, is the invalidation boundary.
+// A failed refresh must not make callers retry an already committed save.
+async function refreshAfterMutation(email: string): Promise<LearnerMutationResponse> {
+  try {
+    const result = await getlearnerByEmail(email);
+    if (result.success) return { ...result, committed: true };
+    return { success: true, data: null, error: null, committed: true,
+      refreshError: result.error || 'Unable to refresh the saved learner profile' };
+  } catch {
+    return { success: true, data: null, error: null, committed: true,
+      refreshError: 'Unable to refresh the saved learner profile' };
+  }
+}
 
 // ==================== UTILITY FUNCTIONS ====================
 
@@ -39,7 +64,7 @@ const generateUuid = (): string => {
 /**
  * Format phone number with country code
  */
-function formatPhoneNumber(number?: string, dialCode: number = 91): string {
+function formatPhoneNumber(number?: string | null, dialCode: number = 91): string {
   if (!number) return '';
   const code = typeof dialCode === 'number' ? dialCode : 91;
   return `+${code} ${number}`;
@@ -63,7 +88,7 @@ function calculateAge(dateOfBirth?: string): number | null {
 /**
  * Generate avatar URL from name
  */
-function generateAvatar(name?: string): string {
+function generateAvatar(name?: string | null): string {
   if (!name) return 'https://ui-avatars.com/api/?name=Learner&background=4F46E5&color=fff';
   const initials = name.split(' ').map(n => n[0]).join('').substring(0, 2);
   return `https://ui-avatars.com/api/?name=${encodeURIComponent(initials)}&background=4F46E5&color=fff&size=200`;
@@ -80,6 +105,7 @@ export const updateLearner = async (learnerId: string, updates: LearnerUpdateDat
     };
     const response: any = await apiPost('/learners', body);
     const data = response?.data?.learner ?? response?.learner;
+    recommendationsChanged(learnerId);
     return { success: true, data: data ?? body, error: null };
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
@@ -118,7 +144,7 @@ export const softDeleteLearner = async (learnerId: string, educatorId: string): 
 /**
  * Transform profile data to consistent format
  */
-function transformProfileData(profile: ProfileInput | null, email: string, learnerRecord: LearnerRecordInput | null = null): TransformedProfile | null {
+function transformProfileData(profile: LearnerProfileInput | null, email: string, learnerRecord: Partial<LearnerDetailRecord> | null = null) {
   if (!profile && !learnerRecord) {
     return null;
   }
@@ -159,6 +185,7 @@ function transformProfileData(profile: ProfileInput | null, email: string, learn
       summary: data.bio || profileData.bio || '',
       github_link: data.github_link || profileData.github_link || '',
       portfolio_link: data.portfolio_link || profileData.portfolio_link || '',
+      youtube_link: data.youtube_link || profileData.youtube_link || '',
       linkedin_link: data.linkedin_link || profileData.linkedin_link || '',
       twitter_link: data.twitter_link || profileData.twitter_link || '',
       instagram_link: data.instagram_link || profileData.instagram_link || '',
@@ -205,20 +232,13 @@ function transformProfileData(profile: ProfileInput | null, email: string, learn
 export const getlearnerByEmail = async (email: string, publicProfileLearnerId?: string): Promise<ServiceResponse> => {
   try {
     // Route through the secure backend endpoint to bypass RLS
-    const user = useAuthStore.getState().user;
 
-    const origin = window.location.origin;
     const params = new URLSearchParams({ email });
     if (publicProfileLearnerId) {
       params.set('learnerId', publicProfileLearnerId);
     }
 
-    const response = await ssoClient.fetch(`${origin}/api/learners/by-email?${params.toString()}`, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
-    });
-
-    const result = await response.json();
+    const result = await apiGet<{ success: boolean; data: LearnerDetailRecord | null; error?: string }>(`/learners/by-email?${params.toString()}`);
 
     if (!result.success || !result.data) {
       const errorMsg = result.error || 'No data found for this email.';
@@ -227,7 +247,6 @@ export const getlearnerByEmail = async (email: string, publicProfileLearnerId?: 
     }
 
     const data = result.data;
-    const error = null;
 
     // Create profile data from individual columns
     const profileData = {
@@ -387,7 +406,7 @@ export const getlearnerByEmail = async (email: string, publicProfileLearnerId?: 
     // Fetch training certificates and skills
     const trainingIds = approvedTrainings.map((t: TrainingRecord) => t.id).filter(Boolean);
     let trainingCertificates: CertificateRecord[] = [];
-    let trainingSkills: SkillRecord[] = [];
+    let trainingSkills: Pick<SkillRecord, 'training_id' | 'name' | 'type' | 'level' | 'description'>[] = [];
     const fetchLearnerId = (data as any)?.id || (data as any)?.learner_id;
 
     if (trainingIds.length > 0 && fetchLearnerId) {
@@ -525,7 +544,7 @@ export const getlearnerByEmail = async (email: string, publicProfileLearnerId?: 
       id: data.id,
       learner_id: data.learner_id,
       universityId: data.universityId,
-      email: data.email || transformedProfile.email,
+      email: data.email || transformedProfile.profile.email,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
 
@@ -534,6 +553,9 @@ export const getlearnerByEmail = async (email: string, publicProfileLearnerId?: 
       learner_type: data.learner_type || null,
 
       school_id: data.school_id,
+      school_name: data.school_name,
+      program_id: data.program_id,
+      course_name: data.course_name,
       university_college_id: data.university_college_id,
       school: data.school || null,
       universityCollege: data.university_colleges || null,
@@ -543,27 +565,26 @@ export const getlearnerByEmail = async (email: string, publicProfileLearnerId?: 
       roll_number: data.roll_number,
       admission_number: data.admission_number,
 
-      profile: transformedProfile,
       ...transformedProfile,
 
-      name: data.name || transformedProfile.name,
+      name: data.name || transformedProfile.profile.name,
       approval_status: data.approval_status,
-      age: data.age || transformedProfile.age,
-      date_of_birth: data.date_of_birth || transformedProfile.date_of_birth,
-      contact_number: data.contact_number || transformedProfile.contact_number,
-      university: data.university || transformedProfile.university,
-      branch_field: data.branch_field || transformedProfile.branch_field,
-      college_school_name: data.college_school_name || transformedProfile.college,
+      age: data.age || transformedProfile.profile.age,
+      date_of_birth: data.date_of_birth || transformedProfile.profile.dateOfBirth,
+      contact_number: data.contact_number || transformedProfile.profile.phone,
+      university: data.university || transformedProfile.profile.university,
+      branch_field: data.branch_field || transformedProfile.profile.department,
+      college_school_name: data.college_school_name || transformedProfile.profile.college,
       college_id: data.college_id,
       bio: data.bio, // Bio field from public.learners table
       summary: data.bio, // Also map to summary for compatibility
-      github_link: data.github_link || transformedProfile.github_link,
-      linkedin_link: data.linkedin_link || transformedProfile.linkedin_link,
-      twitter_link: data.twitter_link || transformedProfile.twitter_link,
-      facebook_link: data.facebook_link || transformedProfile.facebook_link,
-      instagram_link: data.instagram_link || transformedProfile.instagram_link,
-      portfolio_link: data.portfolio_link || transformedProfile.portfolio_link,
-      youtube_link: data.youtube_link || transformedProfile.youtube_link,
+      github_link: data.github_link || transformedProfile.profile.github_link,
+      linkedin_link: data.linkedin_link || transformedProfile.profile.linkedin_link,
+      twitter_link: data.twitter_link || transformedProfile.profile.twitter_link,
+      facebook_link: data.facebook_link || transformedProfile.profile.facebook_link,
+      instagram_link: data.instagram_link || transformedProfile.profile.instagram_link,
+      portfolio_link: data.portfolio_link || transformedProfile.profile.portfolio_link,
+      youtube_link: data.youtube_link || transformedProfile.profile.youtube_link,
 
       projects: Array.isArray(data.projects)
         ? data.projects
@@ -662,9 +683,9 @@ export const getlearnerById = async (learnerId: string): Promise<ServiceResponse
 /**
  * Find learner record by email
  */
-export async function findlearnerByEmail(email: string): Promise<ServiceResponse> {
+export async function findlearnerByEmail(email: string): Promise<{ success: true; data: LearnerRecord; error: null } | { success: false; data: null; error: string }> {
   try {
-    const response: any = await apiGet(`/learners/data/find-by-email?email=${encodeURIComponent(email)}`);
+    const response = await apiGet<{ data?: LearnerRecord; id?: string }>(`/learners/data/find-by-email?email=${encodeURIComponent(email)}`);
     const data = response?.data ?? response;
     if (!data?.id) {
       return { success: false, data: null, error: 'Learner not found' };
@@ -680,7 +701,7 @@ export async function findlearnerByEmail(email: string): Promise<ServiceResponse
 /**
  * Update learner by email
  */
-export async function updatelearnerByEmail(email: string, updates: LearnerUpdateData): Promise<ServiceResponse> {
+export async function updatelearnerByEmail(email: string, updates: LearnerUpdateData): Promise<LearnerMutationResponse> {
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) {
@@ -797,7 +818,7 @@ export async function updatelearnerByEmail(email: string, updates: LearnerUpdate
     }
 
     columnUpdates.updated_at = new Date().toISOString();
-    columnUpdates.id = (learnerRecord as LearnerRecord).id;
+    columnUpdates.id = learnerRecord.id;
 
     let updateResult: any;
     try {
@@ -807,12 +828,15 @@ export async function updatelearnerByEmail(email: string, updates: LearnerUpdate
       return { success: false, data: null, error: err.message || 'Update failed' };
     }
 
-    const updatedResult = await getlearnerByEmail(email);
+    recommendationsChanged(columnUpdates.id);
+    const updatedResult = await refreshAfterMutation(email);
 
     return {
       success: true,
-      data: updatedResult.success ? updatedResult.data : (updateResult?.data?.learner ?? updateResult?.learner),
-      error: null
+      data: updatedResult.data ?? updateResult?.data?.learner ?? updateResult?.learner ?? null,
+      error: null,
+      committed: true,
+      ...(updatedResult.refreshError ? { refreshError: updatedResult.refreshError } : {}),
     };
 
   } catch (err: unknown) {
@@ -826,12 +850,13 @@ export async function updatelearnerByEmail(email: string, updates: LearnerUpdate
 /**
  * Update training by email
  */
-export async function updateTrainingByEmail(email: string, trainingData: TrainingUpdateDataFull[] = []): Promise<ServiceResponse> {
+export async function updateTrainingByEmail(email: string, trainingData: TrainingUpdateDataFull[] = []): Promise<LearnerMutationResponse> {
+  let committed = false;
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) return findResult;
 
-    const learnerRecord = findResult.data as LearnerRecord;
+    const learnerRecord = findResult.data;
     const learnerId = learnerRecord.id;
 
     const existingResponse: any = await apiGet(`/learners/data/${learnerId}/trainings`);
@@ -933,6 +958,8 @@ export async function updateTrainingByEmail(email: string, trainingData: Trainin
       .map((existing) => existing.id);
 
     await apiPut(`/learners/data/${learnerId}/trainings`, { deleteIds: toDelete, records: formatted });
+    committed = true;
+    recommendationsChanged(learnerId);
 
     // Fetch all existing skills for skills management
     const skillsResponse: any = await apiGet(`/learners/data/${learnerId}/skills`);
@@ -947,7 +974,7 @@ export async function updateTrainingByEmail(email: string, trainingData: Trainin
         const trainingId = training.id;
         const originalTrainingData = trainingData.find((t: TrainingUpdateDataFull) => t.id === trainingId);
 
-        let skillsFromTraining: SkillData[] = [];
+        let skillsFromTraining: (SkillData | string)[] = [];
         if (originalTrainingData?.skills && Array.isArray(originalTrainingData.skills)) {
           skillsFromTraining = originalTrainingData.skills;
         } else if (originalTrainingData?.skillsList && Array.isArray(originalTrainingData.skillsList)) {
@@ -961,7 +988,7 @@ export async function updateTrainingByEmail(email: string, trainingData: Trainin
             existingSkillsForTraining.map((s: any) => [`${s.name.toLowerCase().trim()}_${s.type}`, s])
           );
 
-          const skillsToProcess = skillsFromTraining.map((skill: SkillData) => {
+          const skillsToProcess = skillsFromTraining.map((skill: SkillData | string) => {
             if (typeof skill === 'object' && skill && skill.name) {
               return { name: skill.name.trim(), type: skill.type };
             } else if (typeof skill === 'string') {
@@ -1003,26 +1030,29 @@ export async function updateTrainingByEmail(email: string, trainingData: Trainin
 
       if (allSkillDeleteIds.length > 0 || allSkillRecords.length > 0) {
         await apiPut(`/learners/data/${learnerId}/skills`, { deleteIds: allSkillDeleteIds, records: allSkillRecords });
+        recommendationsChanged(learnerId);
       }
     }
 
-    return await getlearnerByEmail(email);
+    return await refreshAfterMutation(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateTrainingByEmail', err instanceof Error ? err : new Error(String(err)));
-    return { success: false, data: null, error: errorMessage };
+    return { success: false, data: null,
+      error: committed ? `Training changes were saved, but the remaining update failed: ${errorMessage}` : errorMessage,
+      committed, ...(committed ? { partial: true } : {}) };
   }
 }
 
 /**
  * Update technical skills by email
  */
-export async function updateTechnicalSkillsByEmail(email: string, skillsData: SkillUpdateData[] = []): Promise<ServiceResponse> {
+export async function updateTechnicalSkillsByEmail(email: string, skillsData: SkillUpdateData[] = []): Promise<LearnerMutationResponse> {
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) return findResult;
 
-    const learnerRecord = findResult.data as LearnerRecord;
+    const learnerRecord = findResult.data;
     const learnerId = learnerRecord.id;
 
     const existingResponse: any = await apiGet(`/learners/data/${learnerId}/skills?type=technical`);
@@ -1062,8 +1092,9 @@ export async function updateTechnicalSkillsByEmail(email: string, skillsData: Sk
       .map((existing) => existing.id);
 
     await apiPut(`/learners/data/${learnerId}/skills`, { deleteIds: toDelete, records: formatted });
+    recommendationsChanged(learnerId);
 
-    return await getlearnerByEmail(email);
+    return await refreshAfterMutation(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateTechnicalSkillsByEmail', err instanceof Error ? err : new Error(String(err)));
@@ -1074,12 +1105,12 @@ export async function updateTechnicalSkillsByEmail(email: string, skillsData: Sk
 /**
  * Update soft skills by email
  */
-export async function updateSoftSkillsByEmail(email: string, skillsData: SkillUpdateData[] = []): Promise<ServiceResponse> {
+export async function updateSoftSkillsByEmail(email: string, skillsData: SkillUpdateData[] = []): Promise<LearnerMutationResponse> {
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) return findResult;
 
-    const learnerRecord = findResult.data as LearnerRecord;
+    const learnerRecord = findResult.data;
     const learnerId = learnerRecord.id;
 
     const existingResponse: any = await apiGet(`/learners/data/${learnerId}/skills?type=soft`);
@@ -1119,8 +1150,9 @@ export async function updateSoftSkillsByEmail(email: string, skillsData: SkillUp
       .map((existing) => existing.id);
 
     await apiPut(`/learners/data/${learnerId}/skills`, { deleteIds: toDelete, records: formatted });
+    recommendationsChanged(learnerId);
 
-    return await getlearnerByEmail(email);
+    return await refreshAfterMutation(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateSoftSkillsByEmail', err instanceof Error ? err : new Error(String(err)));
@@ -1131,12 +1163,12 @@ export async function updateSoftSkillsByEmail(email: string, skillsData: SkillUp
 /**
  * Update experience by email
  */
-export async function updateExperienceByEmail(email: string, experienceData: ExperienceUpdateData[] = []): Promise<ServiceResponse> {
+export async function updateExperienceByEmail(email: string, experienceData: ExperienceUpdateData[] = []): Promise<LearnerMutationResponse> {
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) return findResult;
 
-    const learnerRecord = findResult.data as LearnerRecord;
+    const learnerRecord = findResult.data;
     const learnerId = learnerRecord.id;
 
     const existingResponse: any = await apiGet(`/learners/data/${learnerId}/experience`);
@@ -1177,8 +1209,9 @@ export async function updateExperienceByEmail(email: string, experienceData: Exp
       .map((existing) => existing.id);
 
     await apiPut(`/learners/data/${learnerId}/experience`, { deleteIds: toDelete, records: formatted });
+    recommendationsChanged(learnerId);
 
-    return await getlearnerByEmail(email);
+    return await refreshAfterMutation(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateExperienceByEmail', err instanceof Error ? err : new Error(String(err)));
@@ -1189,12 +1222,12 @@ export async function updateExperienceByEmail(email: string, experienceData: Exp
 /**
  * Update education by email
  */
-export async function updateEducationByEmail(email: string, educationData: EducationUpdateData[] = []): Promise<ServiceResponse> {
+export async function updateEducationByEmail(email: string, educationData: EducationUpdateData[] = []): Promise<LearnerMutationResponse> {
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) return findResult;
 
-    const learnerRecord = findResult.data as LearnerRecord;
+    const learnerRecord = findResult.data;
     const learnerId = learnerRecord.id;
 
     const existingResponse: any = await apiGet(`/learners/data/${learnerId}/education`);
@@ -1239,8 +1272,9 @@ export async function updateEducationByEmail(email: string, educationData: Educa
       .map((existing) => existing.id);
 
     await apiPut(`/learners/data/${learnerId}/education`, { deleteIds: toDelete, records: formatted });
+    recommendationsChanged(learnerId);
 
-    return await getlearnerByEmail(email);
+    return await refreshAfterMutation(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateEducationByEmail', err instanceof Error ? err : new Error(String(err)));
@@ -1251,12 +1285,12 @@ export async function updateEducationByEmail(email: string, educationData: Educa
 /**
  * Update certificates by email
  */
-export async function updateCertificatesByEmail(email: string, certificatesData: CertificateUpdateData[] = []): Promise<ServiceResponse> {
+export async function updateCertificatesByEmail(email: string, certificatesData: CertificateUpdateData[] = []): Promise<LearnerMutationResponse> {
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) return findResult;
 
-    const learnerRecord = findResult.data as LearnerRecord;
+    const learnerRecord = findResult.data;
     const learnerId = learnerRecord.id;
 
     const existingResponse: any = await apiGet(`/learners/data/${learnerId}/certificates`);
@@ -1302,8 +1336,9 @@ export async function updateCertificatesByEmail(email: string, certificatesData:
       .map((existing) => existing.id);
 
     await apiPut(`/learners/data/${learnerId}/certificates`, { deleteIds: toDelete, records: formatted });
+    recommendationsChanged(learnerId);
 
-    return await getlearnerByEmail(email);
+    return await refreshAfterMutation(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateCertificatesByEmail', err instanceof Error ? err : new Error(String(err)));
@@ -1314,7 +1349,8 @@ export async function updateCertificatesByEmail(email: string, certificatesData:
 /**
  * Update skills by email - handles both technical and soft skills
  */
-export async function updateSkillsByEmail(email: string, skillsData: SkillUpdateData[] = []): Promise<ServiceResponse> {
+export async function updateSkillsByEmail(email: string, skillsData: SkillUpdateData[] = []): Promise<LearnerMutationResponse> {
+  let lastResult: LearnerMutationResponse | undefined;
   try {
     // Separate skills by type
     const technicalSkills = skillsData.filter(skill => skill.type === 'technical');
@@ -1326,17 +1362,21 @@ export async function updateSkillsByEmail(email: string, skillsData: SkillUpdate
       if (!techResult.success) {
         return techResult;
       }
+      lastResult = techResult;
     }
 
     // Update soft skills if any
     if (softSkills.length > 0) {
       const softResult = await updateSoftSkillsByEmail(email, softSkills);
       if (!softResult.success) {
-        return softResult;
+        return lastResult?.committed ? { ...softResult, committed: true, partial: true,
+          error: `Technical skills were saved, but soft skills could not be saved: ${softResult.error}` } : softResult;
       }
+      lastResult = softResult;
     }
 
-    return await getlearnerByEmail(email);
+    // Each child already refreshed and invalidated its acknowledged write.
+    return lastResult ?? await getlearnerByEmail(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateSkillsByEmail', err instanceof Error ? err : new Error(String(err)));
@@ -1347,12 +1387,12 @@ export async function updateSkillsByEmail(email: string, skillsData: SkillUpdate
 /**
  * Update projects by email
  */
-export async function updateProjectsByEmail(email: string, projectsData: ProjectUpdateData[] = []): Promise<ServiceResponse> {
+export async function updateProjectsByEmail(email: string, projectsData: ProjectUpdateData[] = []): Promise<LearnerMutationResponse> {
   try {
     const findResult = await findlearnerByEmail(email);
     if (!findResult.success) return findResult;
 
-    const learnerRecord = findResult.data as LearnerRecord;
+    const learnerRecord = findResult.data;
     const learnerId = learnerRecord.id;
 
     const existingResponse: any = await apiGet(`/learners/data/${learnerId}/projects`);
@@ -1400,8 +1440,9 @@ export async function updateProjectsByEmail(email: string, projectsData: Project
       .map((existing) => existing.id);
 
     await apiPut(`/learners/data/${learnerId}/projects`, { deleteIds: toDelete, records: formatted });
+    recommendationsChanged(learnerId);
 
-    return await getlearnerByEmail(email);
+    return await refreshAfterMutation(email);
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
     logger.error('Exception in updateProjectsByEmail', err instanceof Error ? err : new Error(String(err)));
@@ -1441,6 +1482,8 @@ export async function updateSingleTrainingById(trainingId: string, updateData: T
       return { success: false, data: null, error: 'Failed to update training' };
     }
 
+    recommendationsChanged(updatedTraining.learner_id);
+
     return { success: true, data: updatedTraining, error: null };
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';
@@ -1460,8 +1503,8 @@ export const getLearnerByUserId = async (userId: string): Promise<ServiceRespons
   }
 
   try {
-    const response = await apiGet<LearnerApiResponse>(`/learners?id=${encodeURIComponent(userId)}`);
-    const learnerData: Learner | undefined = response?.learner || (response as Learner);
+    const response = await apiGet<{ data: { learner: Learner | null } }>(`/learners?id=${encodeURIComponent(userId)}`);
+    const learnerData = response?.data?.learner;
 
     if (!learnerData || !learnerData.id) {
       logger.warn('No learner data in response', { userId });

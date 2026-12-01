@@ -23,11 +23,22 @@ const logger = createLogger('ai-config');
  */
 export { CF_PRIMARY_MODEL, CF_FALLBACK_MODEL };
 
+// QA teaching/resource operations have not moved to AiService yet. Keep their
+// explicit provider metadata separate from the migrated Cloudflare helpers.
+export const AI_MODELS = {
+    GPT_4O_MINI: 'openai/gpt-4o-mini',
+    GEMINI_3_1_FLASH_LITE: 'google/gemini-3.1-flash-lite',
+} as const;
+
 // ============================================================================
 // API Configuration
 // ============================================================================
 
 export const API_CONFIG = {
+    OPENROUTER: {
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        headers: { 'Content-Type': 'application/json', 'X-Title': 'SkillPassport Teaching' },
+    },
     RETRY: {
         maxRetries: 3,
         baseDelay: 1000, // ms
@@ -42,6 +53,22 @@ export const API_CONFIG = {
 /**
  * Delay execution for a specified number of milliseconds
  */
+export function getAPIKeys(env: { OPENROUTER_API_KEY?: string }) {
+    const openRouter = env.OPENROUTER_API_KEY;
+
+    if (!openRouter) {
+        logger.error('Missing OPENROUTER_API_KEY environment variable - AI services will not work');
+        throw new Error('OPENROUTER_API_KEY is not configured. Set it in your environment variables.');
+    }
+
+    logger.debug('API keys validated', { hasOpenRouter: !!openRouter });
+
+    return {
+        openRouter,
+    };
+}
+
+
 export function delay(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
 }

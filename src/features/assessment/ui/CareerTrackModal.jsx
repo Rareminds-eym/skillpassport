@@ -10,7 +10,6 @@ import { useAuthStore } from '@/shared/model/authStore';
 import { authClient } from '@/shared/api/authClient';
 // import { useStrengthsGrowthPlan } from '@/features/assessment/lib/useStrengthsGrowthPlan';
 import { generateLteCode } from '@/features/auth/api/lteSsoApi';
-import { CourseEnrollmentModal } from '@/shared/ui';
 
 /**
  * Career Track Modal Component
@@ -20,13 +19,12 @@ import { CourseEnrollmentModal } from '@/shared/ui';
 const CareerTrackModal = ({ selectedTrack, onClose, skillGap, roadmap, results, attemptId, learnerId, assessmentResultId: assessmentResultIdProp }) => {
     const navigate = useNavigate();
     const authUser = useAuthStore.getState().user;
-    const effectiveLearnerId = authUser?.id || learnerId || '';
+    const effectiveLearnerId = learnerId || results?.learnerId || authUser?.id || '';
     // Use assessmentResultId prop, or get from results object (id field)
-    const effectiveAssessmentResultId = assessmentResultIdProp || results?.id || '';
+    const effectiveAssessmentResultId = assessmentResultIdProp || results?.id || results?._original?.id || '';
     const [selectedRole, setSelectedRole] = useState(null);
     const [currentPage, setCurrentPage] = useState(0); // 0 = role selection, 1-5 = wizard pages
     const [showReminderModal, setShowReminderModal] = useState(false);
-    const [showInterestModal, setShowInterestModal] = useState(false);
 
     // RAG Course Matching State
     const [aiMatchedCourses, setAiMatchedCourses] = useState([]);
@@ -134,6 +132,7 @@ const CareerTrackModal = ({ selectedTrack, onClose, skillGap, roadmap, results, 
 
             const roleName = getRoleName(selectedRole);
             const occupationId = selectedRole?.occupationId;
+            setAiMatchedCourses([]);
             setCourseMatchingLoading(true);
 
             try {
@@ -194,9 +193,10 @@ const CareerTrackModal = ({ selectedTrack, onClose, skillGap, roadmap, results, 
                     console.warn('[CareerTrackModal] HTTP endpoint failed, trying RAG fallback:', httpError);
                 }
 
-                // Fallback: Use RAG for old assessments (non-college)
+                // A mapped role must use its LTE capabilities. Unrelated LMS matches
+                // must not replace that learning path when LTE is temporarily unavailable.
                 const gradeLevel = results?.gradeLevel || results?.attempt_data?.gradeLevel;
-                if (gradeLevel !== 'college') {
+                if (!occupationId && gradeLevel !== 'college') {
                     console.log('[CareerTrackModal] Using RAG fallback for old assessment');
                     const response = await apiGet('/courses/embeddings');
                     const coursesWithEmbeddings = response?.data || [];
@@ -276,17 +276,8 @@ const CareerTrackModal = ({ selectedTrack, onClose, skillGap, roadmap, results, 
         return roadmap.projects.slice(0, 3);
     };
 
-    // TEMPORARY: Recommended Courses access is disabled pending re-enable.
-    // When flipped back to true, both handlers fall through to the original
-    // LTE/navigation flow unchanged. TODO(anand): re-enable when ready [2026-08-18]
-    const RECOMMENDED_COURSES_ENABLED = false;
-
     // Handle enrolling in first relevant course
     const handleEnrollFirstCourse = () => {
-        if (!RECOMMENDED_COURSES_ENABLED) {
-            setShowInterestModal(true);
-            return;
-        }
         if (relevantCourses.length > 0) {
             const firstCourse = relevantCourses[0];
             const courseId = firstCourse.course_id || firstCourse.id;
@@ -303,10 +294,6 @@ const CareerTrackModal = ({ selectedTrack, onClose, skillGap, roadmap, results, 
 
     // Handle redirecting to LTE course detail page
     const handleLearnMore = async (capabilityCode) => {
-        if (!RECOMMENDED_COURSES_ENABLED) {
-            setShowInterestModal(true);
-            return;
-        }
         try {
             if (!capabilityCode) return;
 
@@ -1718,10 +1705,6 @@ END:VCALENDAR`;
                 </div>
             </motion.div>
         </motion.div>
-        <CourseEnrollmentModal
-            isOpen={showInterestModal}
-            onClose={() => setShowInterestModal(false)}
-        />
         </>
     );
 };

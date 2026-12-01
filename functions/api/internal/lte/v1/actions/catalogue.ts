@@ -40,8 +40,9 @@ export const handleCatalogue: GatewayAction = async (ctx, payload) => {
         message: "Role is not recommended for this learner",
       },
     };
-  const secret = ctx.env.LTE_CATALOG_SYNC_SECRET;
-  if (!ctx.env.SP_DASH_CATALOG_URL || !secret || secret.length < 32)
+  const secret = ctx.env.LTE_INTERNAL_SECRET;
+  const catalogUrl = ctx.env.SP_DASH_CATALOG_URL;
+  if (!catalogUrl || !secret || secret.length < 32)
     return {
       ok: false,
       error: {
@@ -49,7 +50,7 @@ export const handleCatalogue: GatewayAction = async (ctx, payload) => {
         message: "Managed catalogue source is not configured",
       },
     };
-  const url = new URL("/api/internal/lte/catalog", ctx.env.SP_DASH_CATALOG_URL);
+  const url = new URL("/api/internal/lte/catalog", catalogUrl);
   if (
     url.protocol !== "https:" &&
     !["localhost", "127.0.0.1"].includes(url.hostname)

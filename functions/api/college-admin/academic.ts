@@ -2,6 +2,7 @@ import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { publishErpNotification } from '../../lib/college-erp-notifications';
 
 
 async function getUserCollegeId(userId: string, supabase: any): Promise<string | null> {
@@ -28,6 +29,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action, ...params } = body;
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
+
+  if (!action.startsWith('get-') && !action.startsWith('is-') && !action.startsWith('validate-')) {
+    const { data: actor, error: actorError } = await supabase.from('users').select('role,isActive').eq('id', user.id).maybeSingle();
+    const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
+    if (actorError || !actor?.isActive || (actor.role !== 'college_admin' && !jwtIsCollegeAdmin)) {
+      return apiError(403, 'FORBIDDEN', 'Only a college administrator can change course mappings.', context.request);
+    }
+  }
 
   const startTime = Date.now();
 
@@ -444,7 +453,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data: educatorUsers } = await supabase
           .from('users')
           .select('id, firstName, lastName, email')
-          .eq('role', 'college_educator');
+          .eq('role', 'college_educator')
+          .eq('organizationId', collegeId);
 
         const facultyMap = new Map<string, any>();
 
@@ -459,6 +469,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
                 id: lec.user_id,
                 name,
                 email: lec.email || '',
+                department: lec.department || '',
                 maxWorkload: 18,
                 currentWorkload: 0,
               });
@@ -866,9 +877,18 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         if (error) return apiDbError(error, context.request, { startTime });
 
-        // If HOD specified in metadata, assign
+        // If HOD specified in metadata, assign and notify — same pattern as
+        // the dedicated assign-hod action. If assignHodInternal throws, this
+        // line is never reached, so no notification is sent for a failed
+        // assignment; if metadata.hod_id is empty, the condition above is
+        // already false, so nothing is sent for "no faculty selected" either.
         if (data && metadata?.hod_id) {
           await assignHodInternal(supabase, data.id, metadata.hod_id, user.id);
+          context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_assigned', {
+            lecturer_ids: [metadata.hod_id],
+            department_name: data.name,
+            is_hod: true,
+          }));
         }
 
         return apiSuccess(data, context.request, { startTime });
@@ -1018,7 +1038,25 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'department_id and lecturer_id are required', context.request, { startTime });
         }
 
+        const { data: currentHod } = await supabase
+          .from('department_faculty_assignments')
+          .select('lecturer_id')
+          .eq('department_id', department_id)
+          .eq('is_hod', true)
+          .eq('is_active', true)
+          .maybeSingle();
+
         await assignHodInternal(supabase, department_id, lecturer_id, user.id);
+
+        if (currentHod?.lecturer_id !== lecturer_id) {
+          const { data: dept } = await supabase.from('departments').select('name').eq('id', department_id).maybeSingle();
+          context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_assigned', {
+            lecturer_ids: [lecturer_id],
+            department_name: dept?.name || 'your department',
+            is_hod: true,
+          }));
+        }
+
         return apiSuccess({ success: true }, context.request, { startTime });
       }
 
@@ -1027,6 +1065,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!department_id || !lecturer_ids || !Array.isArray(lecturer_ids)) {
           return apiError(400, 'VALIDATION_ERROR', 'department_id and lecturer_ids array are required', context.request, { startTime });
         }
+
+        const { data: beforeState } = await supabase
+          .from('department_faculty_assignments')
+          .select('lecturer_id')
+          .eq('department_id', department_id)
+          .eq('is_active', true);
+        const previousLecturerIds: string[] = (beforeState || []).map((row: { lecturer_id: string }) => row.lecturer_id);
 
         // Deactivate existing
         await supabase
@@ -1052,6 +1097,21 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             });
 
           if (error) return apiDbError(error, context.request, { startTime });
+        }
+
+        const addedLecturerIds = lecturer_ids.filter((lid: string) => !previousLecturerIds.includes(lid));
+        const removedLecturerIds = previousLecturerIds.filter((lid: string) => !lecturer_ids.includes(lid));
+
+        if (addedLecturerIds.length > 0 || removedLecturerIds.length > 0) {
+          const { data: dept } = await supabase.from('departments').select('name').eq('id', department_id).maybeSingle();
+          const department_name = dept?.name || 'your department';
+
+          if (addedLecturerIds.length > 0) {
+            context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_assigned', { lecturer_ids: addedLecturerIds, department_name }));
+          }
+          if (removedLecturerIds.length > 0) {
+            context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_unassigned', { lecturer_ids: removedLecturerIds, department_name }));
+          }
         }
 
         return apiSuccess({ success: true }, context.request, { startTime });

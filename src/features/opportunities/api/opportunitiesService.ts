@@ -42,6 +42,9 @@ export interface Opportunity {
   posted_date?: string;
   closing_date?: string;
   requirements?: string[] | string;
+  learning_requirements?: any[];
+  learning_requirements_version?: number;
+  learning_eligibility?: {state:string;canApply:boolean;criteria:any[]};
   responsibilities?: string[] | string;
   benefits?: string[] | string;
   applications_count: number;
@@ -274,6 +277,7 @@ class OpportunitiesService {
     sortBy?: string;
     filters?: any;
     activeOnly?: boolean;
+    signal?: AbortSignal;
   }): Promise<{ data: Opportunity[]; count: number }> {
     try {
       const {
@@ -282,7 +286,8 @@ class OpportunitiesService {
         searchTerm = '',
         sortBy = 'newest',
         filters = {},
-        activeOnly = true
+        activeOnly = true,
+        signal
       } = options;
 
       const params = new URLSearchParams();
@@ -295,22 +300,19 @@ class OpportunitiesService {
       if (filters.experienceLevel?.length) params.set('experienceLevel', filters.experienceLevel.join(','));
       if (filters.mode?.length) params.set('mode', filters.mode.join(','));
       if (filters.department?.length) params.set('department', filters.department.join(','));
+      if (filters.location?.length) params.set('location', filters.location.join(','));
       if (filters.salaryMin) params.set('salaryMin', filters.salaryMin);
       if (filters.salaryMax) params.set('salaryMax', filters.salaryMax);
       if (filters.postedWithin) params.set('postedWithin', filters.postedWithin);
+      if (filters.skills?.length) params.set('skills', JSON.stringify(filters.skills));
 
-      const response = await apiGet<ApiResponse<{ opportunities: Opportunity[]; total: number }>>(`/opportunities?${params.toString()}`);
-      const data = response?.data?.opportunities ?? [];
-      const total = response?.data?.total ?? data.length;
+      const response = await apiGet<ApiResponse<{ opportunities: Opportunity[]; total: number }>>(`/opportunities?${params.toString()}`, { signal });
+      if (!Array.isArray(response?.data?.opportunities) || !Number.isSafeInteger(response?.data?.total) || response.data.total < 0) throw new Error('Invalid opportunities response. Please retry.');
+      const data = response.data.opportunities;
+      const total = response.data.total;
       return { data, count: total };
     } catch (error: any) {
-      console.error('[opportunitiesService] Error in getPaginatedOpportunities:', error);
-      if (error?.message?.includes('416') || error?.message?.includes('Range Not Satisfiable')) {
-        return {
-          data: [],
-          count: 0
-        };
-      }
+      if (error?.name !== 'AbortError') console.error('[opportunitiesService] Error in getPaginatedOpportunities:', error);
       throw error;
     }
   }
@@ -380,6 +382,46 @@ class OpportunitiesService {
     } catch (error) {
       console.error('Error in getOpportunitiesStats:', error);
       throw error;
+    }
+  }
+
+  /**
+   * Fetch distinct filter values and counts from active jobs.
+   * Used by the AdvancedFilters UI so its options always match real DB data with item counts.
+   */
+  async getFacets(): Promise<{
+    departments: string[];
+    experienceLevels: string[];
+    locations?: string[];
+    counts?: {
+      employmentType?: Record<string, number>;
+      experienceLevel?: Record<string, number>;
+      mode?: Record<string, number>;
+      department?: Record<string, number>;
+      skills?: Record<string, number>;
+      location?: Record<string, number>;
+    };
+  }> {
+    try {
+      const response = await apiGet<ApiResponse<{
+        departments: string[];
+        experienceLevels: string[];
+        locations?: string[];
+        counts?: {
+          employmentType?: Record<string, number>;
+          experienceLevel?: Record<string, number>;
+          mode?: Record<string, number>;
+          department?: Record<string, number>;
+          skills?: Record<string, number>;
+          location?: Record<string, number>;
+        };
+      }>>(
+        '/opportunities/facets',
+      );
+      return response?.data ?? { departments: [], experienceLevels: [] };
+    } catch (error) {
+      console.error('[opportunitiesService] Failed to load facets:', error);
+      return { departments: [], experienceLevels: [] };
     }
   }
 }

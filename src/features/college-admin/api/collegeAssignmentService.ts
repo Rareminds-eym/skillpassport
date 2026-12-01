@@ -13,18 +13,22 @@ import type {
 
 export * from './collegeAssignmentTypes';
 
-export const fetchEducatorDepartments = async (educatorUserId: string): Promise<ServiceResponse<Department[]>> => {
+export const fetchEducatorDepartments = async (educatorUserId: string, departmentIds?: string[]): Promise<ServiceResponse<Department[]>> => {
   try {
-    const result: any = await apiPost('/college-admin/assignments', { action: 'get-educator-departments', educator_user_id: educatorUserId });
+    const payload: any = { action: 'get-educator-departments', educator_user_id: educatorUserId };
+    if (departmentIds && departmentIds.length > 0) payload.department_ids = departmentIds;
+    const result: any = await apiPost('/college-admin/assignments', payload);
     return { data: result.data || [], error: null };
   } catch (err: any) {
     return { data: null, error: err.message || 'Failed to fetch departments' };
   }
 };
 
-export const fetchEducatorPrograms = async (educatorUserId: string, departmentId?: string): Promise<ServiceResponse<Program[]>> => {
+export const fetchEducatorPrograms = async (educatorUserId: string, departmentId?: string, programIds?: string[]): Promise<ServiceResponse<Program[]>> => {
   try {
-    const result: any = await apiPost('/college-admin/assignments', { action: 'get-educator-programs', educator_user_id: educatorUserId, department_id: departmentId });
+    const payload: any = { action: 'get-educator-programs', educator_user_id: educatorUserId, department_id: departmentId };
+    if (programIds && programIds.length > 0) payload.program_ids = programIds;
+    const result: any = await apiPost('/college-admin/assignments', payload);
     return { data: result.data || [], error: null };
   } catch (err: any) {
     return { data: null, error: err.message || 'Failed to fetch programs' };
@@ -43,6 +47,15 @@ export const fetchEducatorProgramSections = async (educatorUserId: string): Prom
 export const fetchEducatorCoursesByProgram = async (educatorUserId: string, programId: string): Promise<ServiceResponse<Course[]>> => {
   try {
     const result: any = await apiPost('/college-admin/assignments', { action: 'get-educator-courses', educator_user_id: educatorUserId, program_id: programId });
+    return { data: result.data || [], error: null };
+  } catch (err: any) {
+    return { data: null, error: err.message || 'Failed to fetch courses' };
+  }
+};
+
+export const fetchEducatorCoursesBySection = async (educatorUserId: string, programId: string, sectionId: string): Promise<ServiceResponse<Course[]>> => {
+  try {
+    const result: any = await apiPost('/college-admin/assignments', { action: 'get-educator-courses', educator_user_id: educatorUserId, program_id: programId, section_id: sectionId });
     return { data: result.data || [], error: null };
   } catch (err: any) {
     return { data: null, error: err.message || 'Failed to fetch courses' };
@@ -169,5 +182,120 @@ export const updateAssignment = async (assignmentId: string, updateData: Partial
     return { data: result.data || null, error: null };
   } catch (err: any) {
     return { data: null, error: err.message || 'Failed to update assignment' };
+  }
+};
+
+export interface CollegeAssignmentsFilterParams {
+  college_id: string;
+  educator_type?: 'all' | 'internal' | 'external';
+  department_id?: string;
+  program_id?: string;
+  program_section_id?: string;
+}
+
+export interface CollegeAssignmentsMetrics {
+  totalAssignments: number;
+  totalAssigned?: number;
+  internalAssignmentsCount: number;
+  externalAssignmentsCount: number;
+  totalSubmissions: number;
+  totalGraded: number;
+  pendingReviews: number;
+}
+
+export interface CollegeLearnerEvaluation {
+  id: string;
+  learner_id: string;
+  learner_name: string;
+  learner_email: string;
+  roll_number: string;
+  status: 'todo' | 'in-progress' | 'submitted' | 'graded';
+  grade_received?: number | null;
+  grade_percentage?: number | null;
+  instructor_feedback?: string | null;
+  feedback_date?: string | null;
+  graded_date?: string | null;
+  submission_date?: string | null;
+  submission_files?: Array<{ name?: string; url?: string; size?: number; type?: string }>;
+  submission_url?: string | null;
+  submission_content?: string | null;
+  is_late?: boolean;
+}
+
+export interface CollegeAssignmentItem extends CollegeAssignment {
+  educator_type: 'internal' | 'external';
+  educator_role_label: string;
+  educator_name: string;
+  educator_email?: string;
+  educator_user_id?: string;
+  department_code?: string;
+  program_code?: string;
+  stats: {
+    totalAssigned: number;
+    submittedCount: number;
+    gradedCount: number;
+    pendingCount: number;
+  };
+  learners?: CollegeLearnerEvaluation[];
+}
+
+export const fetchCollegeAllAssignments = async (
+  params: CollegeAssignmentsFilterParams
+): Promise<ServiceResponse<{
+  assignments: CollegeAssignmentItem[];
+  metrics: CollegeAssignmentsMetrics;
+}>> => {
+  try {
+    const result: any = await apiPost('/college-admin/assignments', {
+      action: 'get-college-all-assignments',
+      ...params,
+    });
+    return { data: result.data || { assignments: [], metrics: {} }, error: null };
+  } catch (err: any) {
+    return { data: null, error: err.message || 'Failed to fetch college assignments' };
+  }
+};
+
+
+// Bulk Task Upload
+export interface BulkTaskRow {
+  title: string;
+  due_date: string;
+  assignment_type?: string;
+  total_points?: number;
+  description?: string;
+  instructions?: string;
+  skill_outcomes?: string[];
+  allow_late_submission?: boolean;
+  instruction_files?: Array<{ name: string; url: string; size: number; type: string }>;
+}
+
+export interface BulkCreatePayload {
+  educator_user_id: string;
+  department_id: string;
+  program_id: string;
+  course_id: string;
+  course_name: string;
+  course_code: string;
+  section_id: string;
+  section: string;
+  semester: number;
+  academic_year: string;
+  college_id: string;
+  auto_assign: boolean;
+  tasks: BulkTaskRow[];
+}
+
+export const bulkCreateCollegeAssignments = async (
+  payload: BulkCreatePayload
+): Promise<ServiceResponse<{ count: number; assignment_ids?: string[] }>> => {
+  try {
+    const result: any = await apiPost('/college-admin/assignments', {
+      action: 'bulk-create-assignments',
+      ...payload,
+    });
+    return { data: result.data, error: null };
+  } catch (err: any) {
+    return { data: null, error: err.message || 'Failed to bulk create assignments' };
   }
 };

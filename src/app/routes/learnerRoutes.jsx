@@ -2,10 +2,13 @@ import { lazy, Outlet } from "react";
 import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 import LearnerLayout from "../layouts/LearnerLayout";
+import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 import { DigitalPortfolioThemeProvider } from "@/features/digital-portfolio/providers/DigitalPortfolioThemeProvider";
 
 // Digital Passport imports - lazy loaded
 const HomePage = lazy(() => import('@/pages/digital-pp/HomePage'));
+const LearningEvidence = lazy(() => import('@/pages/learner/LearningEvidence'));
+const LearningJobs = lazy(() => import('@/pages/learner/LearningJobs'));
 const DigitalPassportPage = lazy(() => import('@/pages/digital-pp/PassportPage'));
 const DigitalPortfolioPage = lazy(() => import('@/pages/digital-pp/PortfolioPage'));
 const DigitalVideoPortfolioPage = lazy(() => import('@/pages/digital-pp/VideoPortfolioPage'));
@@ -33,6 +36,7 @@ const BrowseJobs = lazy(() => import("@/pages/learner/BrowseJobs"));
 const Messages = lazy(() => import("@/pages/learner/Messages"));
 const LearnerAnalytics = lazy(() => import("@/pages/learner/Analytics"));
 const MyClass = lazy(() => import("@/pages/learner/MyClass"));
+const CollegeCourse = lazy(() => import("@/pages/learner/CollegeCourse"));
 const Clubs = lazy(() => import("@/pages/learner/Clubs"));
 const TimelinePage = lazy(() => import("@/pages/learner/TimelinePage"));
 const AchievementsPage = lazy(() => import("@/pages/learner/AchievementsPage"));
@@ -71,6 +75,8 @@ export const learnerRoutes = (
     <Route path="profile/:email" element={<Profile />} />
     <Route path="my-skills" element={<MySkills />} />
     <Route path="my-learning" element={<MyLearning />} />
+    <Route path="learning-evidence" element={<LearningEvidence />} />
+    <Route path="learning-jobs" element={<LearningJobs />} />
     <Route path="my-training" element={<MyLearning />} />
     <Route path="courses" element={<Courses />} />
     <Route path="courses/:courseId/learn" element={<CoursePlayer />} />
@@ -87,6 +93,7 @@ export const learnerRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="analytics" element={<LearnerAnalytics />} />
     <Route path="my-class" element={<MyClass />} />
+      <Route path="my-class/courses/:curriculumId" element={<CollegeCourse />} />
     <Route path="assignments" element={<Navigate to="/learner/my-class" replace />} />
     <Route path="clubs" element={<Clubs />} />
     <Route path="timeline" element={<TimelinePage />} />

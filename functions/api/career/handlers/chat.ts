@@ -596,29 +596,47 @@ export async function handleCareerChat(
     let assistantMessage = '';
     let finalConversationId: string | null = sessionId;
 
+    let outputCancelled = false;
+    let providerReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          const text = await workerResponse.text();
-          for (const line of text.split('\n')) {
+          const reader = workerResponse.body?.getReader();
+          if (!reader) throw new Error('No worker response body');
+          providerReader = reader;
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let providerCompleted = false;
+          const consumeWorkerLine = (line: string) => {
             const trimmed = line.trim();
-            if (!trimmed.startsWith('data: ')) continue;
-            const data = trimmed.replace('data: ', '').trim();
-            if (!data) continue;
-            let event: { type?: string; text?: string; error?: { code?: string; message?: string } };
-            try {
-              event = JSON.parse(data) as typeof event;
-            } catch {
-              continue;
-            }
-            if (event.type === 'delta' && typeof event.text === 'string' && event.text) {
+            if (providerCompleted || outputCancelled || !trimmed.startsWith('data: ')) return;
+            const data = trimmed.slice(6).trim();
+            if (!data) return;
+            const event = JSON.parse(data) as { type?: string; text?: string };
+            if (event.type === 'failed') throw new Error('WORKER_FAILED');
+            if (event.type === 'completed') { providerCompleted = true; return; }
+            if (event.type === 'delta' && typeof event.text === 'string') {
               assistantMessage += event.text;
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({ content: event.text })}\n\n`));
-            } else if (event.type === 'failed') {
-              throw new Error('WORKER_FAILED');
             }
-            // started/completed/clarification/unsupported carry no browser payload.
+          };
+          try {
+            while (!providerCompleted && !outputCancelled) {
+              const { done, value } = await reader.read();
+              buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+              for (const line of lines) consumeWorkerLine(line);
+              if (done) { if (buffer.trim()) consumeWorkerLine(buffer); break; }
+            }
+          } finally {
+            await reader.cancel().catch(() => undefined);
+            reader.releaseLock();
+            providerReader = undefined;
           }
+          if (outputCancelled) return;
+          if (request.signal.aborted) throw new Error('Request cancelled');
+          if (!providerCompleted || !assistantMessage.trim()) throw new Error('AI provider response was interrupted');
 
           // ==================== VALIDATE + SAVE (legacy-identical) ====================
           const responseValidation = validateResponse(assistantMessage);
@@ -655,6 +673,7 @@ export async function handleCareerChat(
                 return { success: true as const, conversation_id: row.conversation_id ?? '' };
               })();
 
+          if (outputCancelled) return;
           if (!saved.success) {
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, error: 'DB_ERROR' })}\n\n`));
             controller.close();
@@ -681,6 +700,7 @@ export async function handleCareerChat(
           );
           controller.close();
         } catch (error) {
+          if (outputCancelled) return;
           if (error instanceof Error && error.message === 'WORKER_FAILED') {
             controller.enqueue(
               encoder.encode(`data: ${JSON.stringify({ error: 'Worker generation failed' })}\n\n`),
@@ -691,6 +711,10 @@ export async function handleCareerChat(
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: 'Stream processing error' })}\n\n`));
           controller.close();
         }
+      },
+      async cancel(reason) {
+        outputCancelled = true;
+        await providerReader?.cancel(reason);
       },
     });
 

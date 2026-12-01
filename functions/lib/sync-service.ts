@@ -1,3 +1,4 @@
+import { readZohoProjectionConfig } from './zoho-config';
 import { z } from 'zod';
 import { createDb, type DbClient } from './db';
 import { LEARNER_SSO_ROLES, mapRolesToOrgMemberRole } from './role-mapper';
@@ -16,7 +17,7 @@ import {
   UserEmailVerifiedSchema,
   type MembershipPayloadData
 } from './sync-schemas';
-import { syncUserShadow } from './sync-shadow';
+import { syncPlanCache, syncUserShadow } from './sync-shadow';
 import { isValidUUID } from './validation';
 import type { PagesEnv } from './types';
 
@@ -154,8 +155,29 @@ export class SyncService {
   private env: PagesEnv;
 
   constructor(env: PagesEnv) {
-    this.db = createDb(env);
     this.env = env;
+    this.db = createDb(env);
+  }
+
+  /** Obsolete generic replay must never reconstruct a private imported identity. */
+  private async genericIdentitySyncAllowed(userId: string): Promise<boolean> {
+    const { data, error } = await this.db.rpc('zoho_generic_identity_sync_policy', { p_user: userId });
+    if (error || !data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length !== 3 ||
+        data.version !== 1 || typeof data.genericSyncAllowed !== 'boolean' || typeof data.requiresCanonicalPolicy !== 'boolean')
+      throw new Error('Identity synchronization policy unavailable');
+    if (!data.genericSyncAllowed) return false;
+    const source = this.env.ZOHO_CANDIDATE_SOURCE;
+    if (!data.requiresCanonicalPolicy && !source && !readZohoProjectionConfig(this.env).projectionDelivery) return true;
+    if (typeof source?.getSubjectSyncPolicy !== 'function') throw new Error('Canonical identity policy unavailable');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([Promise.resolve().then(() => source.getSubjectSyncPolicy!({ userId })),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Canonical identity policy unavailable')), 5000); })]);
+      if (!result || typeof result !== 'object' || Array.isArray(result) || Object.keys(result).length !== 2 ||
+          !('version' in result) || result.version !== 1 || !('genericSyncAllowed' in result) || typeof result.genericSyncAllowed !== 'boolean')
+        throw new Error('Canonical identity policy unavailable');
+      return result.genericSyncAllowed;
+    } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
   async syncUser(data: unknown): Promise<SyncResult> {
@@ -165,6 +187,7 @@ export class SyncService {
     } catch (err) {
       return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid user data', false);
     }
+    if (!await this.genericIdentitySyncAllowed(parsed.id)) return ok();
     const userMetadata = parsed.user_metadata ?? {};
 
     const updatePayload: Record<string, unknown> = { id: parsed.id };
@@ -331,6 +354,7 @@ export class SyncService {
     let parsed: z.infer<typeof MembershipPayloadSchema>;
     try { parsed = MembershipPayloadSchema.parse(data); }
     catch (err) { return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid membership data', false); }
+    if (!await this.genericIdentitySyncAllowed(parsed.user_id)) return ok();
     const roles = parsed.roles ?? ['member'];
 
     const inviteEducator = parsed.source === 'invite'
@@ -714,6 +738,12 @@ export class SyncService {
       assigned_seats: parsed.assigned_seats ?? (existing ? (existing.assigned_seats as number) : 0),
       product_id: parsed.product_id ?? null,
       auth_updated_at: parsed.updated_at ?? new Date().toISOString(),
+      ...(parsed.plan_revision_id === undefined ? {} : {
+        plan_revision_id: parsed.plan_revision_id,
+        lifecycle_state: parsed.lifecycle_state,
+        lifecycle_policy: parsed.lifecycle_policy,
+        lifecycle_activated_at: parsed.lifecycle_activated_at,
+      }),
     };
 
     // Guard for org create with no capacity: already failed above, but double-check
@@ -742,6 +772,23 @@ export class SyncService {
 
     const { error } = await this.db.from('subscription_cache').upsert(subPayload, { onConflict: 'id' });
     if (error) return fail('DB_ERROR', error.message, true);
+    return ok();
+  }
+
+  /** A queue event is a reference, never a cached authorization snapshot.
+   * Read the current canonical row so delayed publication events cannot undo a retirement. */
+  async syncPlanUpdated(data: unknown): Promise<SyncResult> {
+    const reference = z.object({ id: z.string().uuid() }).strict().safeParse(data);
+    if (!reference.success) return fail('VALIDATION_ERROR', 'Exact plan reference required', false);
+    if (!this.env.SSO_SERVICE) return fail('UNAVAILABLE', 'Canonical plan owner unavailable', true);
+    const required = ['plan_code', 'name', 'business_type', 'applicable_entities', 'pricing_matrix', 'base_features',
+      'entity_config', 'display_order', 'product_id', 'updated_at'];
+    const current = z.object({ plans: z.array(z.object({ id: z.string().uuid(), is_active: z.boolean() }).passthrough()
+      .refine(row => required.every(key => Object.hasOwn(row, key)), 'Complete canonical plan required')) })
+      .parse(await this.env.SSO_SERVICE.syncPlans());
+    const matches = current.plans.filter(plan => plan.id === reference.data.id);
+    if (matches.length !== 1) return fail('NOT_FOUND', 'Canonical plan does not resolve exactly once', false);
+    await syncPlanCache(this.db, matches[0]);
     return ok();
   }
 
@@ -799,6 +846,12 @@ export class SyncService {
       // Preserve locally maintained assigned_seats
     }
     if (parsed.product_id !== undefined) subPayload.product_id = parsed.product_id;
+    if (parsed.plan_revision_id !== undefined) {
+      subPayload.plan_revision_id = parsed.plan_revision_id;
+      subPayload.lifecycle_state = parsed.lifecycle_state;
+      subPayload.lifecycle_policy = parsed.lifecycle_policy;
+      subPayload.lifecycle_activated_at = parsed.lifecycle_activated_at;
+    }
 
     subPayload.auth_updated_at = parsed.updated_at ?? new Date().toISOString();
 

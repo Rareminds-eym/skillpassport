@@ -74,41 +74,27 @@ export async function streamCareerChat(
       return { success: false, error: 'Please log in to use Career AI' };
     }
 
-    let result: CareerChatResult = { success: true };
+    let result: CareerChatResult = { success: false, error: 'The response did not include a completion confirmation.' };
 
-    await new Promise<void>((resolve) => {
-      careerApiService.sendCareerChatMessage(
-        { conversationId: conversationId || undefined, message, selectedChips, turnId },
-        (content) => onChunk(content),
-        (data) => {
-          const response = data as any;
-          if (response.conversationId) result.conversationId = response.conversationId;
-          if (response.messageId) result.messageId = response.messageId;
-          if (response.intent) result.intent = response.intent;
-          if (response.intentConfidence) result.intentConfidence = response.intentConfidence;
-          if (response.phase) result.phase = response.phase;
-          if (response.replayed) result.replayed = true;
-          if (response.error) {
-            result.success = false;
-            result.error = typeof response.error === 'string' ? response.error : response.error.message;
-            result.errorCode = parseCreditErrorCode(response.error);
-          }
-          resolve();
-        },
-        (error) => {
-          logger.error('Career AI service request failed', error as Error);
-          result.success = false;
-          result.error = error.message;
-          result.errorCode = parseCreditErrorCode(error);
-          resolve();
-        },
-        abortSignal
-      );
-    });
+    await careerApiService.sendCareerChatMessage(
+      { conversationId: conversationId || undefined, message, selectedChips, turnId },
+      onChunk,
+      (data) => {
+        const response = data as CareerChatResult;
+        result = { ...response, success: !response.error };
+        if (response.error) result.errorCode = parseCreditErrorCode(response.error);
+      },
+      (error) => {
+        result = { success: false, error: error.message, errorCode: parseCreditErrorCode(error) };
+      },
+      abortSignal,
+    );
+    if (abortSignal?.aborted) throw new DOMException('Request aborted', 'AbortError');
 
     return result;
 
   } catch (error: any) {
+    if (abortSignal?.aborted) throw new DOMException('Request aborted', 'AbortError');
     logger.error('Career AI stream processing failed', error as Error);
     return {
       success: false,

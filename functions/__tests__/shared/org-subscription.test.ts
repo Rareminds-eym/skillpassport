@@ -1,7 +1,9 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { promoPaymentRequired } from '../../shared/lib/promo-access';
+import { HYBRID_PLAN_ID } from '../../lib/subscription-config';
 import { completePlanSelection, isSubscriptionCurrent, resolveUserEntitlement, subscriptionScope } from '../../shared/lib/org-subscription';
 
 type Row = Record<string, any>;
@@ -20,23 +22,26 @@ function validateColumn(table: string, column: string) {
 }
 
 function client(failingTable?: string): SupabaseClient {
-  return { from(table: string) {
-    let rows = [...(tables[table] ?? [])];
-    let update: Row | undefined;
-    const result = () => ({ data: rows, error: table === failingTable ? { message: 'database unavailable' } : null });
-    const query: any = {
-      select: (columns: string) => { if (columns !== '*') columns.split(',').forEach(column => validateColumn(table, column.trim())); return query; },
-      eq: (key: string, value: unknown) => { validateColumn(table, key); rows = rows.filter(row => row[key] === value); return query; },
-      in: (key: string, values: unknown[]) => { rows = rows.filter(row => values.includes(row[key])); return query; },
-      order: () => query,
-      limit: (count: number) => { rows = rows.slice(0, count); return query; },
-      update: (value: Row) => { update = value; return query; },
-      maybeSingle: async () => ({ ...result(), data: rows[0] ?? null }),
-      single: async () => { if (update) rows.forEach(row => Object.assign(row, update)); return { ...result(), data: rows[0] ?? null }; },
-      then: (resolve: (value: unknown) => unknown) => Promise.resolve(result()).then(resolve),
-    };
-    return query;
-  } } as unknown as SupabaseClient;
+  return {
+    from(table: string) {
+      let rows = [...(tables[table] ?? [])];
+      let update: Row | undefined;
+      const result = () => ({ data: rows, count: rows.length, error: table === failingTable ? { message: 'database unavailable' } : null });
+      const query: any = {
+        select: (columns: string) => { if (columns !== '*') columns.split(',').forEach(column => validateColumn(table, column.trim())); return query; },
+        eq: (key: string, value: unknown) => { validateColumn(table, key); rows = rows.filter(row => row[key] === value); return query; },
+        not: (key: string, _operator: string, value: unknown) => { rows = rows.filter(row => row[key] !== value && row[key] !== undefined); return query; },
+        in: (key: string, values: unknown[]) => { rows = rows.filter(row => values.includes(row[key])); return query; },
+        order: () => query,
+        limit: (count: number) => { rows = rows.slice(0, count); return query; },
+        update: (value: Row) => { update = value; return query; },
+        maybeSingle: async () => ({ ...result(), data: rows[0] ?? null }),
+        single: async () => { if (update) rows.forEach(row => Object.assign(row, update)); return { ...result(), data: rows[0] ?? null }; },
+        then: (resolve: (value: unknown) => unknown) => Promise.resolve(result()).then(resolve),
+      };
+      return query;
+    }
+  } as unknown as SupabaseClient;
 }
 const resolve = (roles = ['learner'], scope?: any) => resolveUserEntitlement(client(), 'user', { roles, org_id: 'org', scope });
 
@@ -50,6 +55,84 @@ beforeEach(() => {
 });
 
 describe('Catalogue-backed subscription gateway', () => {
+  it.each(['school', 'college'])('identifies %s Hybrid only by the canonical organization plan id', async type => {
+    tables.organizations[0].organization_type = type;
+    tables.plans_cache = [{ ...orgPlan, id: HYBRID_PLAN_ID, name: 'Negotiated institution contract', applicable_entities: [type] }];
+    tables.subscription_cache = [{ ...coverage, plan_id: HYBRID_PLAN_ID }];
+    expect(await resolve([`${type}_admin`])).toMatchObject({ is_hybrid: true, organization_id: 'org' });
+    tables.plans_cache = [{ ...orgPlan, name: 'Hybrid', applicable_entities: [type] }];
+    tables.subscription_cache = [{ ...coverage, plan_type: 'Hybrid' }];
+    expect(await resolve([`${type}_admin`])).toMatchObject({ is_hybrid: false });
+  });
+  it('passes a cancelled initialized free contract to the live dashboard authorizer without changing it', async () => {
+    tables.plans_cache = [{ ...personalPlan, plan_family: 'individual' }];
+    tables.subscription_cache = [{ ...personal, status: 'cancelled', billing_cycle: 'free', subscription_end_date: null, plan_revision_id: 'revision' }];
+    const snapshot = JSON.stringify(tables);
+    const authorizeRead = vi.fn(async sub => ({ ...sub, lifecycle_access: 'read_only' }));
+    expect(await resolveUserEntitlement(client(), 'user', { roles: ['learner'] }, { authorizeRead }))
+      .toMatchObject({ status: 'cancelled', lifecycle_access: 'read_only' });
+    expect(authorizeRead).toHaveBeenCalledOnce(); expect(JSON.stringify(tables)).toBe(snapshot);
+    authorizeRead.mockResolvedValueOnce(null);
+    expect(await resolveUserEntitlement(client(), 'user', { roles: ['learner'] }, { authorizeRead })).toBeNull();
+  });
+  it('does not pass another organization or a revoked seat to the live dashboard authorizer', async () => {
+    const authorizeRead = vi.fn(async sub => sub);
+    tables.subscription_cache = [{ ...coverage, plan_revision_id: 'revision', status: 'cancelled', subscription_end_date: null, billing_cycle: 'free' }];
+    tables.license_assignments = [{ id: 'seat', user_id: 'user', organization_subscription_id: coverage.id, status: 'revoked' }];
+    expect(await resolveUserEntitlement(client(), 'user', { roles: ['learner'] }, { authorizeRead })).toBeNull();
+    tables.subscription_cache[0].organization_id = 'another-org';
+    expect(await resolveUserEntitlement(client(), 'user', { roles: ['college_admin'] }, { authorizeRead })).toBeNull();
+    expect(authorizeRead).not.toHaveBeenCalled();
+  });
+  it('preserves organization dashboard and assigned-seat coverage without calling the personal owner reader', async () => {
+    const authorizeRead = vi.fn(async sub => sub);
+    tables.subscription_cache = [{ ...coverage, plan_revision_id: 'revision' }];
+    expect(await resolveUserEntitlement(client(), 'user', { roles: ['college_admin'], org_id: 'org' }, { authorizeRead })).toMatchObject({ id: coverage.id });
+    tables.license_assignments = [{ id: 'seat', user_id: 'user', organization_subscription_id: coverage.id, status: 'active' }];
+    expect(await resolveUserEntitlement(client(), 'user', { roles: ['learner'] }, { authorizeRead })).toMatchObject({ license_assignment_id: 'seat' });
+    expect(authorizeRead).not.toHaveBeenCalled();
+  });
+  it('retains a paid old purchase when automatic free access is newer', async () => {
+    tables.users[0].metadata.subscription_selection_required = true;
+    tables.plans_cache.push({ ...personalPlan, id: 'free-plan', plan_family: 'individual' });
+    tables.subscription_cache = [
+      { ...personal, id: 'free', plan_id: 'free-plan', billing_cycle: 'free', subscription_end_date: null, plan_amount: 0 },
+      { ...personal, plan_amount: 499, plan_revision_id: null, lifecycle_state: null },
+    ];
+    expect((await resolve())?.id).toBe('individual');
+  });
+  it('does not revive expired paid access ahead of a valid free subscription', async () => {
+    tables.plans_cache.push({ ...personalPlan, id: 'free-plan', plan_family: 'individual' });
+    tables.subscription_cache = [
+      { ...personal, plan_amount: 499, subscription_end_date: '2020-01-01' },
+      { ...personal, id: 'free', plan_id: 'free-plan', billing_cycle: 'free', subscription_end_date: null, plan_amount: 0 },
+    ];
+    expect((await resolve())?.id).toBe('free');
+  });
+  it('does not let retained cancelled paid access hide an active free contract', async () => {
+    tables.plans_cache.push({ ...personalPlan, id: 'free-plan', plan_family: 'individual' });
+    tables.subscription_cache = [
+      { ...personal, status: 'cancelled', subscription_end_date: null, plan_amount: 499, plan_revision_id: 'paid-revision' },
+      { ...personal, id: 'free', plan_id: 'free-plan', plan_revision_id: 'free-revision', billing_cycle: 'free', subscription_end_date: null, plan_amount: 0 },
+    ];
+    const authorizeRead = vi.fn(async sub => ({ ...sub, lifecycle_access: sub.status === 'cancelled' ? 'read_only' : 'full' }));
+    expect(await resolveUserEntitlement(client(), 'user', { roles: ['learner'] }, { authorizeRead })).toMatchObject({ id: 'free', lifecycle_access: 'full' });
+    expect(authorizeRead).toHaveBeenCalledOnce();
+  });
+  it('keeps an unexpired paid cancellation ahead of free access under its existing date policy', async () => {
+    tables.plans_cache.push({ ...personalPlan, id: 'free-plan', plan_family: 'individual' });
+    tables.subscription_cache = [
+      { ...personal, status: 'cancelled', plan_amount: 499 },
+      { ...personal, id: 'free', plan_id: 'free-plan', billing_cycle: 'free', subscription_end_date: null, plan_amount: 0 },
+    ];
+    expect((await resolve())?.id).toBe(personal.id);
+  });
+  it('preserves a retired paid plan despite old onboarding selection metadata', async () => {
+    tables.users[0].metadata.subscription_selection_required = true;
+    tables.plans_cache[0].is_active = false;
+    tables.subscription_cache = [{ ...personal, razorpay_payment_id: 'pay_historical' }];
+    expect((await resolve())?.id).toBe('individual');
+  });
   it('finds assigned bulk coverage through its parent subscription without a license organization_id', async () => {
     tables.organization_members = [];
     tables.subscription_cache = [{ ...coverage, plan_id: personalPlan.id }];
@@ -70,9 +153,40 @@ describe('Catalogue-backed subscription gateway', () => {
     tables.subscription_cache = [coverage];
     expect(await resolveUserEntitlement(client(), 'user', { roles: ['learner'] })).toBeNull();
   });
+  it('grants a personal individual-family catalog plan regardless of the learner organization type', async () => {
+    tables.plans_cache = [{ ...personalPlan, applicable_entities: ['individual'], plan_family: 'individual' }, orgPlan];
+    tables.organizations = [{ id: 'org', organization_type: null }];
+    tables.subscription_cache = [personal];
+    expect((await resolve())?.plan_code).toBe(personalPlan.plan_code);
+    tables.plans_cache[0] = { ...tables.plans_cache[0], plan_family: 'institution' };
+    expect(await resolve()).toBeNull();
+    tables.plans_cache[0] = { ...tables.plans_cache[0], plan_family: 'individual' };
+    tables.subscription_cache = [{ ...personal, is_organization_subscription: true }];
+    expect(await resolve()).toBeNull();
+  });
   it('accepts any eligible personal plan without hardcoded names or prices', async () => {
     tables.subscription_cache = [personal];
     expect((await resolve())?.plan_code).toBe(personalPlan.plan_code);
+  });
+  it('admits the verified perpetual free individual plan without another selection or metadata write', async () => {
+    tables.users[0].metadata.subscription_selection_required = true;
+    tables.plans_cache = [{ ...personalPlan, plan_family: 'individual', applicable_entities: ['individual'] }];
+    tables.subscription_cache = [{ ...personal, billing_cycle: 'free', subscription_end_date: null }];
+    const snapshot = JSON.stringify(tables);
+    expect(await resolve()).toMatchObject({ id: personal.id, status: 'active', subscription_end_date: null });
+    expect(JSON.stringify(tables)).toBe(snapshot);
+    expect(await resolve(['school_admin'])).toBeNull();
+  });
+  it.each(['expired', 'pending', 'cancelled'])('does not admit a %s free subscription', async status => {
+    tables.users[0].metadata.subscription_selection_required = true;
+    tables.plans_cache = [{ ...personalPlan, plan_family: 'individual' }];
+    tables.subscription_cache = [{ ...personal, status, billing_cycle: 'free', subscription_end_date: null }];
+    expect(await resolve()).toBeNull();
+  });
+  it('does not infer automatic free access from a name, price or an unrelated plan family', async () => {
+    tables.users[0].metadata.subscription_selection_required = true;
+    tables.subscription_cache = [{ ...personal, billing_cycle: 'free', subscription_end_date: null, plan_amount: 0, plan_type: 'Free' }];
+    expect(await resolve()).toBeNull();
   });
   it('requires explicit plan selection for a new self-signup despite a default subscription', async () => {
     tables.users[0].metadata.subscription_selection_required = true;
@@ -214,6 +328,99 @@ describe('Subscription validity', () => {
     expect(isSubscriptionCurrent({ status: 'active' })).toBe(false);
     expect(isSubscriptionCurrent({ status: 'active', subscription_end_date: '2020-01-01' })).toBe(false);
     expect(isSubscriptionCurrent({ status: 'active', billing_cycle: 'lifetime' })).toBe(true);
+    expect(isSubscriptionCurrent({ status: 'active', billing_cycle: 'free' })).toBe(true);
+    expect(isSubscriptionCurrent({ status: 'active', billing_cycle: 'free', subscription_end_date: '2020-01-01' })).toBe(false);
+    expect(isSubscriptionCurrent({ status: 'active', billing_cycle: 'free', subscription_start_date: '2098-01-01' })).toBe(false);
     expect(isSubscriptionCurrent({ status: 'cancelled', billing_cycle: 'lifetime' })).toBe(false);
   });
+});
+
+
+it.each(['inactive', 'suspended', 'expired'])('does not restore removed organization coverage from a stale JWT/profile when membership is %s', async status => {
+  tables.subscription_cache = [coverage];
+  tables.organization_members[0].status = status;
+  tables.learners = [{ user_id: 'user', college_id: 'org', is_deleted: false }];
+  expect(await resolve(['learner'])).toBeNull();
+  expect(await resolve(['college_admin'])).toBeNull();
+});
+
+
+describe('promo checkout cannot be bypassed with free access', () => {
+  function promoAccount(role: string) {
+    tables.users[0].metadata = { referralCode: 'TESTCODE' };
+    tables.promo_codes = [{ id: 'promo', code: 'TESTCODE', active: true, overall_max_uses: 100, starts_at: '2020-01-01', expires_at: '2099-01-01', role_quotas: { [role]: 100 } }];
+    tables.promo_redemptions = [];
+    if (role === 'learner') {
+      tables.plans_cache = [{ ...personalPlan, plan_family: 'individual' }];
+      tables.subscription_cache = [{ ...personal, plan_amount: 0, billing_cycle: 'free', subscription_end_date: null }];
+    } else {
+      const entity = role.split('_')[0];
+      tables.organizations[0].organization_type = entity;
+      tables.plans_cache = [{ ...orgPlan, applicable_entities: [entity] }];
+      tables.subscription_cache = [{ ...coverage, plan_amount: 0, billing_cycle: 'free', subscription_end_date: null }];
+    }
+  }
+  it.each(['learner', 'college_admin', 'school_admin'])('blocks the %s free plan before and after locking a promo', async role => {
+    promoAccount(role);
+    expect(await resolve([role])).toBeNull();
+    tables.promo_redemptions = [{ promo_code_id: 'promo', user_id: 'user', role, accepted_plan_id: 'paid' }];
+    expect(await resolve([role])).toBeNull();
+  });
+  it.each(['learner', 'college_admin', 'school_admin'])('allows %s after paid coverage is synchronized', async role => {
+    promoAccount(role); tables.subscription_cache[0].plan_amount = 100;
+    expect(await resolve([role])).not.toBeNull();
+  });
+  it.each(['learner', 'college_admin', 'school_admin'])('preserves ordinary free access for %s without a promo', async role => {
+    promoAccount(role); tables.users[0].metadata = {};
+    expect(await resolve([role])).not.toBeNull();
+  });
+  it.each(['learner', 'college_admin', 'school_admin'])('does not block %s for a never-accepted expired code', async role => {
+    promoAccount(role); tables.promo_codes[0].expires_at = '2020-01-02';
+    expect(await resolve([role])).not.toBeNull();
+  });
+  it('retains the paid requirement for an accepted code after campaign expiry', async () => {
+    promoAccount('learner'); tables.promo_codes[0].expires_at = '2020-01-02';
+    tables.promo_redemptions = [{ promo_code_id: 'promo', user_id: 'user', role: 'learner', accepted_plan_id: 'paid' }];
+    expect(await resolve()).toBeNull();
+  });
+  it('fails closed when promo storage is unavailable', async () => {
+    promoAccount('learner');
+    await expect(resolveUserEntitlement(client('promo_codes'), 'user', { roles: ['learner'] })).rejects.toThrow('Unable to verify promo');
+  });
+});
+
+
+it.each(['learner', 'school_admin', 'college_admin'])('checks normalized code and role ownership without mutating promo records for %s', async role => {
+  tables.users[0] = { id: 'user', role, metadata: { referralCode: '  mixedcode  ' } };
+  tables.promo_codes = [{ id: 'promo', code: 'MIXEDCODE', active: true, overall_max_uses: 100, starts_at: '2020-01-01', expires_at: '2099-01-01', role_quotas: { [role]: 1 } }];
+  tables.promo_redemptions = [];
+  const before = JSON.stringify(tables);
+  expect(await promoPaymentRequired(client(), 'user')).toBe(true);
+  expect(JSON.stringify(tables)).toBe(before);
+  tables.promo_codes[0].role_quotas = { recruiter: 10 };
+  expect(await promoPaymentRequired(client(), 'user')).toBe(false);
+});
+
+
+it.each(['learner', 'school_admin', 'college_admin'])('cannot bypass an accepted %s promotion by changing the signup code', async role => {
+  tables.users[0] = { id: 'user', role, metadata: { referralCode: 'OTHER-CODE' } };
+  tables.promo_redemptions = [{ user_id: 'user', role, accepted_plan_id: 'paid', promo_code_id: 'old-campaign' }];
+  expect(await promoPaymentRequired(client(), 'user')).toBe(true);
+  tables.users[0].metadata = {};
+  expect(await promoPaymentRequired(client(), 'user')).toBe(true);
+});
+
+
+it.each(['learner', 'school_admin', 'college_admin'])('does not apply an exhausted promo to a new %s account', async role => {
+  tables.users[0] = { id: 'user', role, metadata: { referralCode: 'FULL' } };
+  tables.promo_codes = [{ id: 'full', code: 'FULL', active: true, starts_at: '2020-01-01', expires_at: '2099-01-01', overall_max_uses: 1, role_quotas: { [role]: 1 } }];
+  tables.promo_redemptions = [{ user_id: 'someone-else', role, promo_code_id: 'full', accepted_plan_id: 'paid' }];
+  expect(await promoPaymentRequired(client(), 'user')).toBe(false);
+});
+
+
+it('does not make existing paid access depend on campaign storage availability', async () => {
+  tables.users[0].metadata = { referralCode: 'STORED' };
+  tables.plans_cache = [personalPlan]; tables.subscription_cache = [{ ...personal, plan_amount: 100 }];
+  await expect(resolveUserEntitlement(client('promo_codes'), 'user', { roles: ['learner'] })).resolves.toMatchObject({ id: personal.id });
 });

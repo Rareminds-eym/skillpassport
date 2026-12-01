@@ -29,6 +29,7 @@ import { useUser } from '@/shared/model/authStore';
 
 // Keep the initial personal profile eager; defer optional screens and editors.
 const NotificationsTab = lazy(() => import('./NotificationsTab'));
+const CareerPreferencesTab = lazy(() => import('./CareerPreferencesTab'));
 const PrivacyTab = lazy(() => import('./PrivacyTab'));
 const SecurityTab = lazy(() => import('./SecurityTab'));
 const SubscriptionSettingsSection = lazy(() => import('@/features/subscription/ui/shared/SubscriptionSettingsSection'));
@@ -62,6 +63,7 @@ const MainSettings = () => {
     loading: learnerLoading,
     error: learnerError,
     updateProfile,
+    updateInstitutionProfile,
     updatePassword,
     refreshData: refreshLearnerSettings,
   } = useLearnerSettings(userEmail);
@@ -388,16 +390,12 @@ const MainSettings = () => {
         setCustomSchoolName(learnerData.school_name);
       }
 
-      // Custom school class - derive from grade field, NOT from section
-      // Section field should remain independent for roll numbers
-      if (learnerData.grade && (!learnerData.schoolClassId || learnerData.schoolClassId === '') && (learnerData.schoolId || learnerData.school_name) && !isUniversityPath) {
-        // Extract numeric grade from grade field (e.g., "Grade 10" -> "10")
-        const gradeMatch = learnerData.grade.match(/Grade\s*(\d+)/i);
-        if (gradeMatch) {
-          setShowCustomSchoolClass(true);
-          setCustomSchoolClassName(gradeMatch[1]); // Just the number, e.g., "10"
-        }
-      }
+      // Classroom section is saved independently of the academic grade.
+      const hasCustomSchoolSection = Boolean(
+        learnerData.section && !learnerData.schoolClassId && hasSchoolData && !isUniversityPath
+      );
+      setShowCustomSchoolClass(hasCustomSchoolSection);
+      setCustomSchoolClassName(hasCustomSchoolSection ? learnerData.section : '');
 
       // Custom university name
       console.log('🔍 Checking university:', {
@@ -1149,7 +1147,8 @@ const MainSettings = () => {
         }
       }
 
-      await updateProfile(dataToSave);
+      const result = await updateInstitutionProfile(dataToSave);
+      if (!result?.success) throw new Error(result?.error || 'Failed to update institution details');
       toast.success("Institution details updated successfully");
 
       window.dispatchEvent(new CustomEvent('learner_settings_updated', {
@@ -1460,6 +1459,7 @@ const MainSettings = () => {
 
   const tabs = [
     { id: "profile", label: "Profile", icon: User },
+    { id: "career", label: "Career preferences", icon: SettingsIcon },
     { id: "security", label: "Security", icon: Lock },
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "privacy", label: "Privacy", icon: Shield },
@@ -1602,6 +1602,7 @@ const MainSettings = () => {
           <div className="lg:col-span-3 order-2 lg:order-2">
             <Suspense fallback={<TabSkeleton />} >
             {/* Profile Settings */}
+            {activeTab === "career" && <SettingsErrorBoundary section="Career preferences" variant="compact"><CareerPreferencesTab /></SettingsErrorBoundary>}
             {activeTab === "profile" && (
               <SettingsErrorBoundary section="Profile" variant="compact">
                 <ProfileTab

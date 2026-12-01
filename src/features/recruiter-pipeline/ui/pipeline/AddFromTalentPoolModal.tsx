@@ -1,3 +1,4 @@
+import { loadRecruiterTalentRows } from '../../api/talentPoolService';
 import React, { useState } from 'react';
 import {
   XMarkIcon,
@@ -18,19 +19,22 @@ const logger = getLogger('AddFromTalentPoolModal');
 interface AddFromTalentPoolModalProps {
   isOpen: boolean;
   onClose: () => void;
-  requisitionId: number | null;
+  requisitionId: string | null;
   targetStage: string | null;
   onSuccess?: () => void;
 }
 
-export const AddFromTalentPoolModal: React.FC<AddFromTalentPoolModalProps> = ({
+export const AddFromTalentPoolModal: React.FC<AddFromTalentPoolModalProps> = props =>
+  props.isOpen ? <OpenTalentPoolModal {...props} /> : null;
+
+const OpenTalentPoolModal: React.FC<AddFromTalentPoolModalProps> = ({
   isOpen,
   onClose,
   requisitionId,
   targetStage,
   onSuccess
 }) => {
-  const { learners, loading: learnersLoading } = useLearners();
+  const { learners, loading: learnersLoading, error: discoveryError } = useLearners({ loadRows: loadRecruiterTalentRows });
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedlearners, setSelectedlearners] = useState<any[]>([]);
   const [adding, setAdding] = useState(false);
@@ -144,21 +148,21 @@ export const AddFromTalentPoolModal: React.FC<AddFromTalentPoolModalProps> = ({
               <h3 className="text-lg font-medium text-gray-900">Add Candidates from Talent Pool</h3>
               <p className="text-sm text-gray-500">Select candidates to add to {targetStage} stage</p>
             </div>
-            <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+            <button onClick={onClose} className="text-gray-600 hover:text-gray-600">
               <XMarkIcon className="h-6 w-6" />
             </button>
           </div>
 
-          {error && (
+          {(error || discoveryError) && (
             <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md">
-              <p className="text-sm text-red-800">{error}</p>
+              <p className="text-sm text-red-800">{error || discoveryError}</p>
             </div>
           )}
 
           {/* Search */}
           <div className="mb-4">
             <div className="relative">
-              <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
+              <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-600" />
               <input
                 type="text"
                 value={searchQuery}
@@ -180,6 +184,8 @@ export const AddFromTalentPoolModal: React.FC<AddFromTalentPoolModalProps> = ({
           <div className="max-h-96 overflow-y-auto border border-gray-200 rounded-md">
             {learnersLoading ? (
               <div className="p-8 text-center text-gray-500">Loading candidates...</div>
+            ) : discoveryError ? (
+              <div role="alert" className="p-8 text-center text-red-700">Candidates could not be loaded.</div>
             ) : filteredlearners.length === 0 ? (
               <div className="p-8 text-center text-gray-500">No candidates found</div>
             ) : (

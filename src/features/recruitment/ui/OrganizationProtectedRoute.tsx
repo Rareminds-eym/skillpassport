@@ -190,6 +190,14 @@ const OrganizationProtectedRoute: React.FC<OrganizationProtectedRouteProps> = ({
         pathname: location.pathname
     });
 
+    // An owner/admin whose company has no recruitment setup yet has not finished onboarding
+    // (onboarding step-1 creates organization_recruitment_settings). Send them there instead of
+    // blocking them. Invited members still see the block screen below.
+    if (orgContext && !orgContext.hasRecruitmentAccess && orgContext.isAdmin && !isSubscriptionPage) {
+        console.log('[OrganizationProtectedRoute] Admin without recruitment setup, redirecting to onboarding');
+        return <Navigate to="/recruitment/onboarding/step-1" replace />;
+    }
+
     if (orgContext && !orgContext.hasRecruitmentAccess && !isSubscriptionPage) {
         console.log('[OrganizationProtectedRoute] No recruitment access, showing upgrade message');
         return (

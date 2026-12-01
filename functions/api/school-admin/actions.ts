@@ -2,6 +2,7 @@ import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
 
 interface AssessmentLearnerRow {
   id: string;
@@ -225,8 +226,23 @@ async function handleFetchClasses(supabase: any, context: AuthenticatedContext, 
     if (cls.current_learners !== learnerCount) {
       await supabase.from('school_classes').update({ current_learners: learnerCount }).eq('id', cls.id);
     }
+    // Fetch educator assignments from school_educator_class_assignments joined with school_educators
+    const { data: assignments } = await supabase
+      .from('school_educator_class_assignments')
+      .select('id, subject, is_primary, educator_id, school_educators(id, first_name, last_name, email)')
+      .eq('class_id', cls.id);
     const meta = cls.metadata || {};
-    return { ...cls, current_learners: learnerCount, learners: classlearners || [], avg_progress: 0, performance_band: 'N/A', skillAreas: meta.skillAreas || [], educator: meta.educator || '', educatorEmail: meta.educatorEmail || '' };
+    return {
+      ...cls,
+      current_learners: learnerCount,
+      learners: classlearners || [],
+      avg_progress: 0,
+      performance_band: 'N/A',
+      skillAreas: meta.skillAreas || [],
+      educator: meta.educator || '',
+      educatorEmail: meta.educatorEmail || '',
+      assignments: assignments || [],
+    };
   }));
 
   return apiSuccess(enriched, context.request);
@@ -397,9 +413,9 @@ async function handleFetchAttendanceLearners(supabase: any, context: Authenticat
 // ──────────────────────────────────────────────
 
 async function handleFetchBrowseCourses(supabase: any, context: AuthenticatedContext, body: any) {
-  const { data, error } = await supabase.from('courses').select('*').in('status', ['Active', 'Upcoming']).is('deleted_at', null).order('created_at', { ascending: false });
+  const { data, error } = await supabase.from('courses').select(COURSE_CATALOG_SELECT).in('status', ['Active', 'Upcoming']).is('deleted_at', null).order('created_at', { ascending: false });
   if (error) throw error;
-  return apiSuccess(data || [], context.request);
+  return apiSuccess((data || []).map(presentCatalogCourse), context.request);
 }
 
 // ──────────────────────────────────────────────
