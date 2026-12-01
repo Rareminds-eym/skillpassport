@@ -6,6 +6,7 @@ import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+import { publishErpNotification } from '../../lib/college-erp-notifications';
 
 async function getUserSchoolContext(supabase: any, userId: string): Promise<{ schoolId: string; type: 'educator' | 'admin'; id: string } | null> {
   const { data: educator } = await supabase.from('school_educators').select('id, school_id').eq('user_id', userId).maybeSingle();
@@ -95,6 +96,24 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: existing } = await supabase.from('club_memberships').select('*').eq('club_id', club_id).eq('learner_email', learner_email).maybeSingle();
 
+        // Resolved once, used for the club-enrollment notification regardless of which
+        // success path below is taken. Never blocks the enrollment itself — a learner
+        // without a linked user_id (not yet onboarded to SSO) just gets no recipient
+        // resolved, matching how publishErpNotification already handles 0 recipients.
+        const notifyClubEnrollment = () => {
+          context.waitUntil((async () => {
+            const [{ data: club }, { data: learner }] = await Promise.all([
+              supabase.from('clubs').select('name').eq('club_id', club_id).maybeSingle(),
+              supabase.from('learners').select('user_id').eq('email', learner_email).maybeSingle(),
+            ]);
+            if (!learner?.user_id) return;
+            await publishErpNotification(supabase, context.env, 'club_enrollment', {
+              recipient_id: learner.user_id,
+              club_name: club?.name || 'a club',
+            });
+          })());
+        };
+
         if (existing) {
           if (existing.status === 'active') return apiError(400, 'VALIDATION_ERROR', 'Learner is already enrolled in this club', context.request, { startTime });
           if (existing.status === 'withdrawn') {
@@ -104,6 +123,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
               ...(ctx.type === 'educator' ? { enrolled_by_educator_id: ctx.id, enrolled_by_admin_id: null } : { enrolled_by_admin_id: ctx.id, enrolled_by_educator_id: null }),
             }).eq('membership_id', existing.membership_id).select().single();
             if (error) return apiDbError(error, context.request, { startTime });
+            notifyClubEnrollment();
             return apiSuccess(data, context.request, { startTime });
           }
         }
@@ -115,6 +135,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data, error } = await supabase.from('club_memberships').insert([membership]).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
+        notifyClubEnrollment();
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -130,6 +151,21 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!data || data.length === 0) {
           return apiError(404, 'NOT_FOUND', 'Learner is not an active member of this club', context.request, { startTime });
         }
+
+        // Fire-and-forget, same pattern as enroll-learner's notification above —
+        // never blocks or fails the removal response itself.
+        context.waitUntil((async () => {
+          const [{ data: club }, { data: learner }] = await Promise.all([
+            supabase.from('clubs').select('name').eq('club_id', club_id).maybeSingle(),
+            supabase.from('learners').select('user_id').eq('email', learner_email).maybeSingle(),
+          ]);
+          if (!learner?.user_id) return;
+          await publishErpNotification(supabase, context.env, 'club_removal', {
+            recipient_id: learner.user_id,
+            club_name: club?.name || 'a club',
+          });
+        })());
+
         return apiSuccess(null, context.request, { startTime });
       }
 
@@ -183,6 +219,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
 
         return apiSuccess(null, context.request, { startTime });
+      }
+
+      case 'get-club-attendance': {
+        const { club_id, session_date } = params;
+        const { data: session } = await supabase.from('club_attendance').select('attendance_id, session_topic').eq('club_id', club_id).eq('session_date', session_date).maybeSingle();
+
+        if (!session) {
+          return apiSuccess({ session_topic: null, records: [] }, context.request, { startTime });
+        }
+
+        const { data: records, error } = await supabase.from('club_attendance_records').select('learner_email, status').eq('attendance_id', session.attendance_id);
+        if (error) return apiDbError(error, context.request, { startTime });
+
+        return apiSuccess({ session_topic: session.session_topic, records: records || [] }, context.request, { startTime });
       }
 
       case 'get-club-details': {

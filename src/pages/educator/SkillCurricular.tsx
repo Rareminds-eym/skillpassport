@@ -751,8 +751,7 @@ export default function ClubsActivitiesPage() {
     const [registrationForm, setRegistrationForm] = useState({
         learnerEmail: "",
         teamMembers: "",
-        notes: "",
-        status: "upcoming"
+        notes: ""
     });
     
     const [editCompModal, setEditCompModal] = useState<Competition | null>(null);
@@ -1694,26 +1693,11 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
                 });
             }
 
-            // Update competition status if changed
-            if (registerCompModal && registrationForm.status && registrationForm.status !== registerCompModal?.status) {
-                await competitionsService.updateCompetition(registerCompModal.comp_id, {
-                    status: registrationForm.status
-                });
-                
-                // Update local state
-                const updatedCompetitions = competitions.map(c => 
-                    c.comp_id === registerCompModal.comp_id 
-                        ? { ...c, status: registrationForm.status }
-                        : c
-                );
-                setCompetitions(updatedCompetitions);
-            }
-
             // Reload registrations
             await loadCompetitionRegistrations(registerCompModal.comp_id);
-            
+
             // Reset form
-            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
             setEditingRegistration(null);
         } catch (error: any) {
             logger.error('Error registering for competition', error);
@@ -1726,8 +1710,7 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
         setRegistrationForm({
             learnerEmail: registration.learner_email,
             teamMembers: registration.team_members?.members?.join(', ') || '',
-            notes: registration.notes || '',
-            status: registration.status || 'upcoming'
+            notes: registration.notes || ''
         });
     };
 
@@ -1748,7 +1731,7 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
 
     const handleCancelEdit = () => {
         setEditingRegistration(null);
-        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
     };
 
     // Bulk upload functionality
@@ -3652,7 +3635,7 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
                     onClose={() => {
                         setRegisterCompModal(null);
                         setEditingRegistration(null);
-                        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+                        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
                         setRegistrationTab("individual");
                         setBulkUploadFile(null);
                         setBulkUploadProgress(null);
@@ -3799,21 +3782,6 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
                                         </div>
 
                                         <div>
-                                            <label className="block text-sm font-medium mb-1">Competition Status</label>
-                                            <select
-                                                value={registrationForm.status || registerCompModal?.status || 'upcoming'}
-                                                onChange={(e) => setRegistrationForm({ ...registrationForm, status: e.target.value })}
-                                                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                            >
-                                                <option value="upcoming">Upcoming</option>
-                                                <option value="ongoing">Ongoing</option>
-                                                <option value="completed">Completed</option>
-                                                <option value="cancelled">Cancelled</option>
-                                            </select>
-                                            <p className="text-xs text-slate-500 mt-1">Current status of the competition</p>
-                                        </div>
-
-                                        <div>
                                             <label className="block text-sm font-medium mb-1">Additional Notes</label>
                                             <textarea
                                                 value={registrationForm.notes}
@@ -3845,7 +3813,7 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
                                         onClick={() => {
                                             setRegisterCompModal(null);
                                             setEditingRegistration(null);
-                                            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+                                            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
                                         }}
                                         className="px-4 py-2 border rounded-md hover:bg-gray-50"
                                     >

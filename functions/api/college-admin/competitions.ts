@@ -6,6 +6,7 @@ import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+import { publishErpNotification } from '../../lib/college-erp-notifications';
 
 function isPastDateStr(dateStr: string | undefined | null): boolean {
   if (!dateStr) return false;
@@ -69,7 +70,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
         const { name, level, date, participatingClubs, ...rest } = params;
         if (!date) return apiError(400, 'VALIDATION_ERROR', 'Competition date is required', context.request, { startTime });
-        if (isPastDateStr(date)) return apiError(400, 'VALIDATION_ERROR', 'Competition date cannot be in the past', context.request, { startTime });
         const newCompetition: any = { ...rest, school_id: ctx.schoolId, name, level, competition_date: date, status: rest.status || 'upcoming', team_size_min: 1, team_size_max: 1, created_by_type: ctx.type };
         if (ctx.type === 'educator') newCompetition.created_by_educator_id = ctx.id;
         else newCompetition.created_by_admin_id = ctx.id;
@@ -95,6 +95,22 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const registration = { comp_id, learner_email, status: 'registered', ...regData };
         const { data, error } = await supabase.from('competition_registrations').insert([registration]).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
+
+        // Fire-and-forget, same pattern as clubs.ts's enroll-learner notification —
+        // never blocks or fails the registration response itself. A learner with no
+        // linked user_id yet (not onboarded to SSO) simply gets no recipient resolved.
+        context.waitUntil((async () => {
+          const [{ data: competition }, { data: learner }] = await Promise.all([
+            supabase.from('competitions').select('name').eq('comp_id', comp_id).maybeSingle(),
+            supabase.from('learners').select('user_id').eq('email', learner_email).maybeSingle(),
+          ]);
+          if (!learner?.user_id) return;
+          await publishErpNotification(supabase, context.env, 'competition_registration', {
+            recipient_id: learner.user_id,
+            competition_name: competition?.name || 'a competition',
+          });
+        })());
+
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -129,8 +145,32 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'delete-registration': {
         const { registration_id } = params;
-        const { error } = await supabase.from('competition_registrations').delete().eq('registration_id', registration_id);
+        // .select() here returns the deleted row so comp_id/learner_email are still
+        // available for the notification below — the row no longer exists to look
+        // up separately once the delete has gone through.
+        const { data: deleted, error } = await supabase.from('competition_registrations')
+          .delete()
+          .eq('registration_id', registration_id)
+          .select('comp_id, learner_email')
+          .maybeSingle();
         if (error) return apiDbError(error, context.request, { startTime });
+
+        if (deleted) {
+          // Fire-and-forget, same pattern as the register action's notification above —
+          // never blocks or fails the removal response itself.
+          context.waitUntil((async () => {
+            const [{ data: competition }, { data: learner }] = await Promise.all([
+              supabase.from('competitions').select('name').eq('comp_id', deleted.comp_id).maybeSingle(),
+              supabase.from('learners').select('user_id').eq('email', deleted.learner_email).maybeSingle(),
+            ]);
+            if (!learner?.user_id) return;
+            await publishErpNotification(supabase, context.env, 'competition_removal', {
+              recipient_id: learner.user_id,
+              competition_name: competition?.name || 'a competition',
+            });
+          })());
+        }
+
         return apiSuccess(null, context.request, { startTime });
       }
 
