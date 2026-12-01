@@ -2,7 +2,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {ActionButton} from './shared/RecruitmentControls';
 import { Frame } from './components/RequisitionDialogs';
 import { useWorkspaceKey } from './shared/RecruitmentControls';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { AppliedJobsService } from '@/features/opportunities';
 import { getAllPipelineCandidatesByStage, moveCandidateToStage } from '@/features/opportunities';
@@ -21,6 +21,7 @@ const logger = getLogger('ApplicantsList');
 
 interface Learner {
   id: string;
+  user_id?: string; // learners.user_id — what the conversations table references (BUG-160)
   name: string;
   email: string;
   phone?: string;
@@ -106,6 +107,22 @@ const ApplicantsList: React.FC = () => {
 
   // Get recruiter ID from auth context
   const recruiterId = user?.id ?? null;
+  // The conversations table keys recruiters by recruiters.id, not the auth user id,
+  // so resolve the recruiter record id for messaging (BUG-160).
+  const [recruiterRecordId, setRecruiterRecordId] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (!recruiterId) { setRecruiterRecordId(null); return; }
+    apiPost<{ data?: { id?: string } | null }>('/recruiter-copilot', {
+      action: 'fetch-recruiter-by-user-id',
+      user_id: recruiterId,
+    })
+      .then((resp) => { if (active && resp?.data?.id) setRecruiterRecordId(resp.data.id); })
+      .catch(() => { /* fall back to the auth id below */ });
+    return () => { active = false; };
+  }, [recruiterId]);
+  // Identifier to use for messaging: the recruiter record id when resolved.
+  const messagingRecruiterId = recruiterRecordId ?? recruiterId;
   const queryClient = useQueryClient();
 
   // Function to refresh applicants list
@@ -1196,20 +1213,20 @@ const ApplicantsList: React.FC = () => {
 
       {viewingApplicant && <Frame title={viewingApplicant.learner?.name || 'Applicant details'} description={viewingApplicant.opportunity?.job_title || viewingApplicant.opportunity?.title || 'Application details'} onClose={() => setViewingApplicant(null)}><div className="space-y-6 overflow-y-auto p-6"><dl className="grid gap-5 text-sm sm:grid-cols-2">{[['Status', viewingApplicant.application_status.replace(/_/g, ' ')], ['Applied', new Date(viewingApplicant.applied_at).toLocaleString()], ['Email', viewingApplicant.learner?.email], ['Phone', viewingApplicant.learner?.phone], ['College', viewingApplicant.learner?.university], ['Department', viewingApplicant.learner?.department], ['Pipeline stage', viewingApplicant.pipeline_stage?.replace(/_/g, ' ')]].map(([label, value]) => <div key={label}><dt className="font-medium text-gray-600">{label}</dt><dd className="mt-1 break-words text-gray-900">{value || 'Not provided'}</dd></div>)}</dl><section><h3 className="text-sm font-semibold text-gray-900">Application notes</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-700">{viewingApplicant.notes || 'No notes recorded.'}</p></section></div></Frame>}
       {/* Message Modal */}
-      {selectedApplicant && recruiterId && (
+      {selectedApplicant && messagingRecruiterId && (
         <MessageModal
           isOpen={messageModalOpen}
           onClose={() => {
             setMessageModalOpen(false);
             setSelectedApplicant(null);
           }}
-          learnerId={selectedApplicant.learner_id}
-          recruiterId={recruiterId}
+          learnerId={selectedApplicant.learner?.user_id || selectedApplicant.learner_id}
+          recruiterId={messagingRecruiterId}
           learnerName={selectedApplicant.learner?.name || 'Candidate'}
           applicationId={selectedApplicant.id}
           opportunityId={selectedApplicant.opportunity_id}
           jobTitle={selectedApplicant.opportunity?.job_title || selectedApplicant.opportunity?.title}
-          currentUserId={recruiterId}
+          currentUserId={messagingRecruiterId}
           currentUserType="recruiter"
         />
       )}
