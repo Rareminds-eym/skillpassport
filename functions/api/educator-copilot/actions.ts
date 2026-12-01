@@ -23,6 +23,48 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const startTime = Date.now();
 
   try {
+    const lessonActions = ['getLessonPlans','getLessonPlan','createLessonPlan','updateLessonPlan','deleteLessonPlan','submitLessonPlan','getSubjects','getClasses'];
+    if (lessonActions.includes(action)) {
+      const scope = await resolveCurriculumSchool(supabase, user);
+      // Derive tenancy from authentication, never from cached browser school IDs.
+      params.schoolId = scope.schoolId;
+      const staff = await supabase.from('school_educators').select('id,user_id,account_status')
+        .eq('school_id', scope.schoolId);
+      if (staff.error) throw staff.error;
+      const ownStaff = staff.data?.find(item => item.user_id === user.id && item.account_status === 'active');
+      if (['getLessonPlan','updateLessonPlan','deleteLessonPlan','submitLessonPlan'].includes(action)) {
+        const plan = await supabase.from('lesson_plans').select('id,educator_id,class_id').eq('id', params.id).maybeSingle();
+        if (plan.error) throw plan.error;
+        if (!plan.data || !staff.data?.some(item => item.id === plan.data.educator_id))
+          return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+        if (!scope.isAdmin && plan.data.educator_id !== ownStaff?.id)
+          return apiError(403, 'FORBIDDEN', 'You can only manage your own lesson plans.', context.request);
+        if (plan.data.class_id) {
+          const schoolClass = await supabase.from('school_classes').select('id').eq('id', plan.data.class_id).eq('school_id', scope.schoolId).maybeSingle();
+          if (schoolClass.error) throw schoolClass.error;
+          if (!schoolClass.data) return apiError(404, 'NOT_FOUND', 'Lesson class not found in your school.', context.request);
+        }
+      }
+      if (['createLessonPlan','updateLessonPlan'].includes(action)) {
+        const schoolClass = await supabase.from('school_classes').select('id,grade,academic_year').eq('id', params.classId).eq('school_id', scope.schoolId).eq('account_status','active').maybeSingle();
+        if (schoolClass.error) throw schoolClass.error;
+        if (!schoolClass.data) return apiError(400, 'VALIDATION_ERROR', 'Select a class in your school.', context.request);
+        const chapter = await supabase.from('curriculum_chapters').select('id,curriculums!inner(id)')
+          .eq('id', params.formData?.chapterId).eq('curriculums.school_id', scope.schoolId)
+          .eq('curriculums.class', schoolClass.data.grade).eq('curriculums.academic_year', schoolClass.data.academic_year)
+          .eq('curriculums.subject', params.formData?.subject).eq('curriculums.status','approved').maybeSingle();
+        if (chapter.error) throw chapter.error;
+        if (!chapter.data) return apiError(400, 'VALIDATION_ERROR', 'Select an approved chapter for this school, class and subject.', context.request);
+        if (action === 'createLessonPlan') {
+          if (!ownStaff) return apiError(400, 'VALIDATION_ERROR', 'Your account needs a school staff record before creating a lesson plan.', context.request);
+          params.educatorId = ownStaff.id;
+        }
+      }
+      if (action === 'getLessonPlans') {
+        params.educatorId = scope.isAdmin ? null : ownStaff?.id;
+        if (!scope.isAdmin && !ownStaff) return apiSuccess([], context.request);
+      }
+    }
     switch (action) {
 
       // ==================== TEACHER SERVICE ====================
@@ -152,6 +194,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'getLessonPlans': {
         const { educatorId, schoolId } = params;
         let lpQuery = supabase.from('lesson_plans').select(`*, school_classes(academic_year)`).order('date', { ascending: false });
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School access required.', context.request);
         if (educatorId) {
           lpQuery = lpQuery.eq('educator_id', educatorId);
         } else if (schoolId) {
@@ -160,6 +203,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           if (educatorIds.length > 0) lpQuery = lpQuery.in('educator_id', educatorIds);
           else return apiSuccess([], context.request, { startTime });
         }
+        const classScope = await supabase.from('school_classes').select('id').eq('school_id', schoolId);
+        if (classScope.error) throw classScope.error;
+        const classIds = (classScope.data || []).map(item => item.id);
+        lpQuery = classIds.length ? lpQuery.or(`class_id.is.null,class_id.in.(${classIds.join(',')})`) : lpQuery.is('class_id', null);
         const { data, error } = await lpQuery;
         if (error) return apiDbError(error, context.request, { startTime });
         const flattenedData = data?.map(plan => ({ ...plan, academic_year: (plan as any).school_classes?.academic_year || null, school_classes: undefined }));

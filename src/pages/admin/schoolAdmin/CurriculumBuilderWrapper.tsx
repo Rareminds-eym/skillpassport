@@ -1,3 +1,4 @@
+import { useUser } from '@/shared/model/authStore';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState, useMemo } from 'react';
 import toast from 'react-hot-toast';
@@ -281,10 +282,11 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
 /**
  * Wrapped CurriculumBuilderWrapper with FeatureGate for curriculum_builder add-on
  */
-const CurriculumBuilderWrapper: React.FC = () => (
-  <FeatureGate featureKey="curriculum_builder" showUpgradePrompt={true}>
-    <CurriculumBuilderWrapperContent />
-  </FeatureGate>
-);
+const CurriculumBuilderWrapper: React.FC = () => {
+  const user = useUser();
+  return <FeatureGate featureKey="curriculum_builder" showUpgradePrompt={true}>
+    <CurriculumBuilderWrapperContent key={`${user?.id}:${(user as any)?.organizationId || (user as any)?.org_id || ''}`} />
+  </FeatureGate>;
+};
 
 export default CurriculumBuilderWrapper;

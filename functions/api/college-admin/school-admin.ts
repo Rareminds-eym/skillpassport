@@ -1,3 +1,4 @@
+import { resolveCurriculumSchool } from '../../lib/school-curriculum';
 /**
  * School Admin API
  * POST: Action-based dispatch for school-level admin operations
@@ -411,6 +412,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Curriculum ──
       case 'copy-curriculum-template': {
+        const scope = await resolveCurriculumSchool(supabase, user);
+        if (!scope.isAdmin || params.target_school_id !== scope.schoolId)
+          return apiError(403, 'FORBIDDEN', 'Curricula can only be copied within your own school.', context.request);
+        const source = await supabase.from('curriculums').select('id').eq('id', params.source_curriculum_id).eq('school_id', scope.schoolId).maybeSingle();
+        if (source.error) return apiDbError(source.error, context.request);
+        if (!source.data) return apiError(404, 'NOT_FOUND', 'Source curriculum not found in your school.', context.request);
+        params.created_by = user.id;
         const { source_curriculum_id, target_school_id, target_subject, target_class, target_academic_year, created_by } = params;
         if (!source_curriculum_id) return apiError(400, 'VALIDATION_ERROR', 'Missing source_curriculum_id', context.request, { startTime });
         const { data, error } = await supabase.rpc('copy_curriculum_template', {
