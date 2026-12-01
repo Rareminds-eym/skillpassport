@@ -395,6 +395,9 @@ export const handleAiTutorChat = async (context: TypedContext) => {
     if (!guideSubmissionId && sourceMaterial && !recentMessages.includes(sourceMaterial)) recentMessages.unshift(sourceMaterial);
 
     // Build messages for AI
+    if (body.inputMode === 'voice') {
+      systemPrompt += '\nVOICE LANGUAGE: This voice conversation is configured for English. Write every answer and clarification in English, even if earlier messages, source text, or the current transcript are in another language. Do not infer a language change from a garbled or foreign-language transcript. If the current question is unclear, ask the learner in English to repeat their question clearly in English; do not invent its meaning. Keep technical names and equations accurate.';
+    }
     const aiMessages = [
       { role: 'system', content: systemPrompt },
       ...recentMessages.map(m => ({ role: m.role, content: m.content })),
