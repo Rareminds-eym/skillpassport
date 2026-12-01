@@ -1,3 +1,4 @@
+import { schoolTeacherAssignmentAction } from '../../lib/school-teacher-assignments';
 import { withAuth } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
@@ -89,47 +90,12 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiSuccess({ removed: true }, context.request, { startTime });
       }
 
-      case 'fetch-assignments': {
-        const { classId } = params as { classId: string };
-        if (!classId) return apiError(400, 'VALIDATION_ERROR', 'classId is required', context.request, { startTime });
-
-        const { data, error } = await supabase
-          .from('school_educator_class_assignments')
-          .select('*, school_educators!inner(id, first_name, last_name, email)')
-          .eq('class_id', classId);
-        if (error) return apiDbError(error, context.request, { startTime });
-
-        return apiSuccess(data, context.request, { startTime });
-      }
-
-      case 'assign-educator': {
-        const { educatorId, classId, subject, academicYear, isPrimary, assignedBy } = params as {
-          educatorId: string; classId: string; subject: string; academicYear: string; isPrimary: boolean; assignedBy: string;
-        };
-        if (!educatorId || !classId) return apiError(400, 'VALIDATION_ERROR', 'educatorId and classId are required', context.request, { startTime });
-
-        const { data, error } = await supabase
-          .from('school_educator_class_assignments')
-          .insert({ educator_id: educatorId, class_id: classId, subject, academic_year: academicYear, is_primary: isPrimary, assigned_by: assignedBy })
-          .select()
-          .single();
-        if (error) return apiDbError(error, context.request, { startTime });
-
-        return apiSuccess(data, context.request, { startTime });
-      }
-
-      case 'remove-assignment': {
-        const { assignmentId } = params as { assignmentId: string };
-        if (!assignmentId) return apiError(400, 'VALIDATION_ERROR', 'assignmentId is required', context.request, { startTime });
-
-        const { error } = await supabase
-          .from('school_educator_class_assignments')
-          .delete()
-          .eq('id', assignmentId);
-        if (error) return apiDbError(error, context.request, { startTime });
-
-        return apiSuccess({ deleted: true }, context.request, { startTime });
-      }
+      case 'assignment-configuration':
+      case 'link-assignment-subject':
+      case 'fetch-assignments':
+      case 'assign-educator':
+      case 'remove-assignment':
+        return schoolTeacherAssignmentAction(context, action, params);
 
       default:
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
