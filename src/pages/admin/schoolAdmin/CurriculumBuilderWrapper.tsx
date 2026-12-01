@@ -60,6 +60,11 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
     setClasses(grades);
     setSelectedClass(previous => grades.includes(previous) ? previous : '');
   }, [classRows, selectedAcademicYear, configurationLoading]);
+  const handleCreateAcademicYear = () => {
+    navigate('/school-admin/settings?tab=academic&action=create-academic-year', {
+      state: { curriculumReturn: { subject: selectedSubject, className: selectedClass, academicYear: selectedAcademicYear } },
+    });
+  };
   const handleCreateSubject = () => {
     navigate('/school-admin/settings?tab=classes&action=create-subject', {
       state: { curriculumReturn: { subject: selectedSubject, className: selectedClass, academicYear: selectedAcademicYear } },
@@ -241,6 +246,7 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
       )}
       <CurriculumBuilder
       onCreateSubject={isSchoolAdmin ? handleCreateSubject : undefined}
+      onCreateAcademicYear={isSchoolAdmin ? handleCreateAcademicYear : undefined}
       onCreateAssessmentType={isSchoolAdmin ? createAssessmentType : undefined}
       onCurriculumCopied={reload}
       // Selections

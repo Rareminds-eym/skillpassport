@@ -846,7 +846,7 @@ const AcademicYearModal = ({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSaved: (year: AcademicYear) => void;
+  onSaved: (year: AcademicYear) => Promise<void>;
   editYear?: AcademicYear | null;
 }) => {
   const [formData, setFormData] = useState({
@@ -894,18 +894,18 @@ const AcademicYearModal = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = () => {
-    if (!validate()) return;
+  const handleSubmit = async () => {
+    if (submitting || !validate()) return;
 
     setSubmitting(true);
-    setTimeout(() => {
+    try {
       const start = new Date(formData.startDate);
       const end = new Date(formData.endDate);
       const totalDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
       const today = new Date();
       const daysElapsed = today > start ? Math.ceil((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) : 0;
 
-      onSaved({
+      await onSaved({
         id: editYear?.id || Date.now().toString(),
         year: formData.year.trim(),
         startDate: formData.startDate,
@@ -914,15 +914,16 @@ const AcademicYearModal = ({
         totalDays,
         daysElapsed: Math.min(daysElapsed, totalDays),
       });
-      setSubmitting(false);
-      onClose();
-    }, 400);
+      // Successful saves are closed by the parent after navigation is decided.
+    } catch (error) {
+      setErrors({ submit: error instanceof Error ? error.message : 'Could not save academic year.' });
+    } finally { setSubmitting(false); }
   };
 
   return (
     <ModalWrapper
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!submitting) onClose(); }}
       title={editYear ? "Edit Academic Year" : "Add Academic Year"}
       subtitle={editYear ? "Update academic year details" : "Create a new academic year"}
     >
@@ -985,7 +986,7 @@ const AcademicYearModal = ({
 
       <div className="mt-8 flex justify-end gap-3">
         <button
-          onClick={onClose}
+          onClick={() => { if (!submitting) onClose(); }}
           disabled={submitting}
           className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
@@ -1654,6 +1655,7 @@ const Settings = () => {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const curriculumReturn = location.state?.curriculumReturn;
+  const createAcademicYearRequested = searchParams.get('action') === 'create-academic-year';
   const createSubjectRequested = searchParams.get('action') === 'create-subject';
   const [activeTab, setActiveTab] = useState<
     "users" | "roles" | "classes" | "academic" | "system" | "audit" | "subscription"
@@ -1721,6 +1723,17 @@ const Settings = () => {
   useEffect(() => {
     if (createSubjectRequested) { setActiveTab('classes'); setEditSubject(null); setShowSubjectModal(true); }
   }, [createSubjectRequested]);
+  useEffect(() => {
+    if (createAcademicYearRequested) { setActiveTab('academic'); setEditAcademicYear(null); setShowAcademicModal(true); }
+  }, [createAcademicYearRequested]);
+  const closeAcademicYearModal = () => {
+    setShowAcademicModal(false); setEditAcademicYear(null);
+    if (createAcademicYearRequested && curriculumReturn) {
+      navigate('/school-admin/academics/curriculum', { replace: true, state: { curriculumSelection: curriculumReturn } });
+    } else if (createAcademicYearRequested) {
+      const next = new URLSearchParams(searchParams); next.delete('action'); setSearchParams(next, { replace: true });
+    }
+  };
   const closeSubjectModal = () => {
     setShowSubjectModal(false); setEditSubject(null);
     if (createSubjectRequested && curriculumReturn) {
@@ -2110,7 +2123,7 @@ const Settings = () => {
   };
 
   const handleSaveAcademicYear = async (year: AcademicYear) => {
-    if (!currentSchoolId) return;
+    if (!currentSchoolId) throw new Error('Wait for your school to load.');
 
     try {
       if (editAcademicYear) {
@@ -2136,9 +2149,16 @@ const Settings = () => {
         setAcademicYears([...academicYears, { ...year, id: createResp.data.id }]);
         toast.success("Academic year created successfully");
       }
+      setShowAcademicModal(false); setEditAcademicYear(null);
+      if (createAcademicYearRequested && curriculumReturn) {
+        navigate('/school-admin/academics/curriculum', { replace: true,
+          state: { curriculumSelection: { ...curriculumReturn, academicYear: year.year } } });
+      } else if (createAcademicYearRequested) {
+        const next = new URLSearchParams(searchParams); next.delete('action'); setSearchParams(next, { replace: true });
+      }
     } catch (error) {
       logger.error('Error saving academic year', error);
-      toast.error("Failed to save academic year");
+      throw error;
     }
   };
 
@@ -3207,10 +3227,7 @@ const Settings = () => {
 
       <AcademicYearModal
         isOpen={showAcademicModal}
-        onClose={() => {
-          setShowAcademicModal(false);
-          setEditAcademicYear(null);
-        }}
+        onClose={closeAcademicYearModal}
         onSaved={handleSaveAcademicYear}
         editYear={editAcademicYear}
       />

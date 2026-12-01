@@ -1574,6 +1574,7 @@ interface CurriculumBuilderProps {
   onApprove?: () => Promise<void>;
   onReject?: () => Promise<void>;
   onCreateSubject?: () => void;
+  onCreateAcademicYear?: () => void;
   onCreateAssessmentType?: (name: string) => Promise<AssessmentType>;
   onCurriculumCopied?: () => void;
 }
@@ -2321,7 +2322,10 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
               </label>
               <select
                 value={selectedAcademicYear}
-                onChange={(e) => setSelectedAcademicYear(e.target.value)}
+                onChange={(e) => {
+                  if (e.target.value === '__create_academic_year__') props.onCreateAcademicYear?.();
+                  else setSelectedAcademicYear(e.target.value);
+                }}
                 disabled={loading || saveStatus === "saving"}
                 className={`w-full rounded-lg border ${
                   errors.academicYear ? "border-red-300" : "border-gray-300"
@@ -2333,6 +2337,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
                     {year}
                   </option>
                 ))}
+                {props.onCreateAcademicYear && <option value="__create_academic_year__">+ Add academic year...</option>}
               </select>
             </div>
 
