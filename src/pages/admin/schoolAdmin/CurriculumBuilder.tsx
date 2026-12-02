@@ -2337,7 +2337,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
                     {year}
                   </option>
                 ))}
-                {props.onCreateAcademicYear && <option value="__create_academic_year__">+ Add academic year...</option>}
+                {props.onCreateAcademicYear && <option value="__create_academic_year__">+ Add academic year</option>}
               </select>
             </div>
 
