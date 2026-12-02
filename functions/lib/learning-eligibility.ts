@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { hasFeatureEntitlement } from './entitlements';
 
 export const requirementSchema = z.object({
   levelId: z.string().uuid(), fingerprint: z.string().regex(/^[a-f0-9]{32}$/),
@@ -115,7 +114,8 @@ export async function readLearningEquivalents(db:SupabaseClient,learnerId:string
 export async function learningDecisions(db: SupabaseClient, env: Record<string, any>, userId: string, learnerId: string, jobs: any[]) {
   const structured = jobs.filter(j=>Array.isArray(j.learning_requirements)&&j.learning_requirements.length);
   if (!structured.length) return jobs;
-  if (!await hasFeatureEntitlement(db,userId,'ai_job_matching')) return jobs.map(j=>j.learning_requirements?.length ? {...j,learning_eligibility:{state:'subscription_required',canApply:false,criteria:[]}} : j);
+  // Job eligibility depends only on the learning requirements, not on the AI Job Matching add-on (RQD-259).
+  // AI features keep their own add-on checks at their entry points.
   try {
     const ids = [...new Set<string>(structured.flatMap(j=>j.learning_requirements.map((r:LearningRequirement)=>r.levelId)))];
     if (ids.length>100) throw new LearningError('LEARNING_UNAVAILABLE','Too many levels in this request.');
@@ -128,7 +128,7 @@ export async function learningDecisions(db: SupabaseClient, env: Record<string, 
 
 export async function verifyLearningApplication(db: SupabaseClient, env: Record<string, any>, userId: string, learnerId: string, job: any): Promise<string | null> {
   if (!job.learning_requirements?.length) return null;
-  if (!await hasFeatureEntitlement(db,userId,'ai_job_matching')) throw new LearningError('FEATURE_ACCESS_DENIED','Your subscription does not include learning-based job applications.',403);
+  // Applying is decided by the learning requirements only, not by the AI Job Matching add-on (RQD-259).
   const policy=await learningEvaluationPolicy(db,userId,learnerId);
   const snapshot=await readLearningSnapshot(env,userId,job.learning_requirements.map((r:LearningRequirement)=>r.levelId),policy);
   const equivalents=await readLearningEquivalents(db,learnerId,policy);
