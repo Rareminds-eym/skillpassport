@@ -101,6 +101,11 @@ export async function markClubAttendance(
     });
 }
 
+export async function getClubAttendance(clubId: string, sessionDate: string): Promise<{ session_topic: string | null; records: { learner_email: string; status: string }[] }> {
+    const result: any = await apiPost('/college-admin/clubs', { action: 'get-club-attendance', club_id: clubId, session_date: sessionDate });
+    return result.data || { session_topic: null, records: [] };
+}
+
 export async function getClubDetails(clubId: string): Promise<any> {
     const result: any = await apiPost('/college-admin/clubs', { action: 'get-club-details', club_id: clubId });
     return result.data || null;
@@ -114,13 +119,25 @@ export async function updateClub(clubId: string, clubData: {
     meeting_day?: string;
     meeting_time?: string;
     location?: string;
+    mentor_type?: 'educator' | 'school' | null;
+    mentor_educator_id?: string | null;
+    mentor_school_id?: string | null;
 }): Promise<void> {
+    // mentor_* fields are handled separately from the rest: a null value for
+    // them means "clear the mentor" and must still reach the backend, whereas
+    // the generic cleanData filter below strips null/"" to avoid touching
+    // fields the caller didn't intend to change.
+    const { mentor_type, mentor_educator_id, mentor_school_id, ...rest } = clubData;
     const cleanData = Object.fromEntries(
-        Object.entries(clubData).filter(([_, value]) =>
+        Object.entries(rest).filter(([_, value]) =>
             value !== undefined && value !== null && value !== ""
         )
     );
-    await apiPost('/college-admin/clubs', { action: 'update-club', club_id: clubId, ...cleanData });
+    const payload: Record<string, any> = { ...cleanData };
+    if (mentor_type !== undefined) payload.mentor_type = mentor_type;
+    if (mentor_educator_id !== undefined) payload.mentor_educator_id = mentor_educator_id;
+    if (mentor_school_id !== undefined) payload.mentor_school_id = mentor_school_id;
+    await apiPost('/college-admin/clubs', { action: 'update-club', club_id: clubId, ...payload });
 }
 
 export async function deleteClub(clubId: string): Promise<void> {
