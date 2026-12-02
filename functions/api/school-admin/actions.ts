@@ -1,3 +1,4 @@
+import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
@@ -141,31 +142,13 @@ async function handleInitUser(supabase: any, context: AuthenticatedContext, body
 
 async function handleFetchSchoolId(supabase: any, context: AuthenticatedContext, body: any) {
   const user = getContextUser(context);
-  let schoolId: string | null = null;
-
-  // §7.8 fix (task 12.1): do NOT trust the client-supplied stored-user role.
-  // The school_admin authorization decision now comes from the verified JWT
-  // roles only. (Residual: the client-hinted schoolId is still honored for a
-  // JWT-verified school_admin — flagged for review, not part of §7.8.)
-  const storedUser = body.storedUser;
-  if (storedUser && user.roles.includes('school_admin')) {
-    try {
-      const parsed = JSON.parse(storedUser);
-      if (parsed.schoolId) {
-        return apiSuccess({ schoolId: parsed.schoolId }, context.request);
-      }
-    } catch { /* ignore */ }
+  try {
+    const scope = await resolveCurriculumSchool(supabase, user);
+    return apiSuccess({ schoolId: scope.schoolId }, context.request);
+  } catch (error) {
+    if (error instanceof SchoolCurriculumError) return apiError(error.status, 'FORBIDDEN', error.message, context.request);
+    throw error;
   }
-
-  const { data: educator } = await supabase.from('school_educators').select('school_id').eq('user_id', user.id).maybeSingle();
-  if (educator?.school_id) {
-    schoolId = educator.school_id;
-  } else {
-    const { data: org } = await supabase.from('organizations').select('id').eq('organization_type', 'school').or(`admin_id.eq.${user.id},email.eq.${user.email}`).maybeSingle();
-    schoolId = org?.id || null;
-  }
-
-  return apiSuccess({ schoolId }, context.request);
 }
 
 async function handleFindClassId(supabase: any, context: AuthenticatedContext, body: any) {

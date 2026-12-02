@@ -16,7 +16,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action } = body;
   try {
-    const academicActions = ['fetchSchoolClasses','fetchSubjects','createClass','updateClass','deleteClass','createSubject','updateSubject','deleteSubject'];
+    const academicActions = ['createAcademicYear','fetchSchoolClasses','fetchSubjects','createClass','updateClass','deleteClass','createSubject','updateSubject','deleteSubject'];
     if (academicActions.includes(action)) {
       const scope = await resolveCurriculumSchool(supabase, getContextUser(context));
       if (!scope.isAdmin) return apiError(403, 'FORBIDDEN', 'School administrator access is required.', context.request);

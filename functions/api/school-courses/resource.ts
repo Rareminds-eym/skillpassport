@@ -12,7 +12,30 @@ export const onRequestGet = withAuth(async context => {
   if (!planId || !/^[0-9a-f-]{36}$/i.test(planId) || !resourceId || resourceId.length > 100)
     return apiError(400, 'VALIDATION_ERROR', 'Select a lesson resource.', context.request);
   try {
-    const schoolClass = await schoolLearnerClass(db, getContextUser(context).id);
+    const actor = getContextUser(context);
+    let schoolClass = await schoolLearnerClass(db, actor.id);
+    if (!schoolClass) {
+      const plan = await db.from('lesson_plans').select('class_id,subject').eq('id', planId).eq('status', 'approved').maybeSingle();
+      if (plan.error) return apiDbError(plan.error, context.request);
+      if (plan.data) {
+        const classResult = await db.from('school_classes').select('id,school_id,grade,academic_year')
+          .eq('id', plan.data.class_id).eq('account_status', 'active').maybeSingle();
+        if (classResult.error) return apiDbError(classResult.error, context.request);
+        const candidate = classResult.data;
+        if (candidate && (!actor.org_id || actor.org_id === candidate.school_id)) {
+          const teachers = await db.from('school_educators').select('id').eq('user_id', actor.id)
+            .eq('school_id', candidate.school_id).eq('account_status', 'active').in('role', ['subject_teacher', 'class_teacher']);
+          if (teachers.error) return apiDbError(teachers.error, context.request);
+          if (teachers.data?.length) {
+            const assignments = await db.from('school_educator_class_assignments').select('id')
+              .in('educator_id', teachers.data.map(item => item.id)).eq('class_id', candidate.id)
+              .eq('subject', plan.data.subject).eq('academic_year', candidate.academic_year).limit(1);
+            if (assignments.error) return apiDbError(assignments.error, context.request);
+            if (assignments.data?.length) schoolClass = candidate;
+          }
+        }
+      }
+    }
     if (!schoolClass) return apiError(403, 'FORBIDDEN', 'School class access required.', context.request);
     const result = await db.from('lesson_plans').select('chapter_id,subject,resource_files').eq('id', planId)
       .eq('class_id', schoolClass.id).eq('status', 'approved').maybeSingle();
