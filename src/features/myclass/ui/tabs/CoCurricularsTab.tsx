@@ -878,6 +878,12 @@ const CoCurricularsTab: React.FC<SchoolCoCurricularsTabProps> = ({
                           )}
                         </div>
                       )}
+
+                      {cert.metadata?.performance_notes && (
+                        <p className="text-xs text-gray-500 italic">
+                          "{cert.metadata.performance_notes}"
+                        </p>
+                      )}
                     </div>
                   </div>
 

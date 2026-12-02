@@ -4,7 +4,8 @@ import { notifyRealtime } from './realtime';
 /**
  * ERP notification types for SK-89/90 (faculty assignment), SK-91 (low attendance),
  * SK-92 (missing attendance), SK-93 (attendance submitted), club enrollment/removal,
- * and competition registration/removal.
+ * competition registration/removal, and Competition Certificates' results-published/
+ * certificate-issued notifications.
  */
 export type ErpNotificationType =
   | 'faculty_assigned'
@@ -15,7 +16,9 @@ export type ErpNotificationType =
   | 'club_enrollment'
   | 'club_removal'
   | 'competition_registration'
-  | 'competition_removal';
+  | 'competition_removal'
+  | 'competition_results_published'
+  | 'certificate_issued';
 
 export const ERP_NOTIFICATION_TYPES: ErpNotificationType[] = [
   'faculty_assigned',
@@ -27,6 +30,8 @@ export const ERP_NOTIFICATION_TYPES: ErpNotificationType[] = [
   'club_removal',
   'competition_registration',
   'competition_removal',
+  'competition_results_published',
+  'certificate_issued',
 ];
 
 export interface ErpNotificationContext {
@@ -51,8 +56,11 @@ export interface ErpNotificationContext {
   session_id?: string;
   /** club_enrollment / club_removal */
   club_name?: string;
-  /** competition_registration / competition_removal */
+  /** competition_registration / competition_removal / competition_results_published /
+   * certificate_issued */
   competition_name?: string;
+  /** certificate_issued */
+  certificate_title?: string;
 }
 
 function buildContent(type: ErpNotificationType, ctx: ErpNotificationContext): { title: string; message: string } {
@@ -83,6 +91,15 @@ function buildContent(type: ErpNotificationType, ctx: ErpNotificationContext): {
       return { title: 'Registered for Competition', message: `You have been registered for the ${ctx.competition_name} competition.` };
     case 'competition_removal':
       return { title: 'Registration Cancelled', message: `Your registration for the ${ctx.competition_name} competition has been cancelled.` };
+    case 'competition_results_published':
+      return { title: 'Results Published', message: `Results for the ${ctx.competition_name} competition have been published.` };
+    case 'certificate_issued':
+      return {
+        title: 'Certificate Issued',
+        message: ctx.certificate_title
+          ? `Your certificate "${ctx.certificate_title}" for the ${ctx.competition_name} competition has been issued.`
+          : `Your certificate for the ${ctx.competition_name} competition has been issued.`,
+      };
   }
 }
 
@@ -119,6 +136,8 @@ async function resolveRecipients(db: SupabaseClient, type: ErpNotificationType, 
     case 'club_removal':
     case 'competition_registration':
     case 'competition_removal':
+    case 'competition_results_published':
+    case 'certificate_issued':
       return ctx.recipient_id ? [ctx.recipient_id] : [];
   }
 }

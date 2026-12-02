@@ -60,7 +60,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const withClubs = await Promise.all((competitions || []).map(async (comp: any) => {
           const { data: clubsData } = await supabase.from('competition_clubs').select('club_id').eq('comp_id', comp.comp_id);
           const { data: resultsData } = await supabase.from('competition_results').select('*').eq('comp_id', comp.comp_id);
-          return { ...comp, participatingClubs: clubsData?.map((c: any) => c.club_id) || [], results: resultsData || [] };
+          const { count: registrationsCount } = await supabase.from('competition_registrations').select('*', { count: 'exact', head: true }).eq('comp_id', comp.comp_id);
+          return { ...comp, participatingClubs: clubsData?.map((c: any) => c.club_id) || [], results: resultsData || [], registrations_count: registrationsCount || 0 };
         }));
         return apiSuccess(withClubs, context.request, { startTime });
       }

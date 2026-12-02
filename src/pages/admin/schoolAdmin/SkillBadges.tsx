@@ -1,7 +1,8 @@
 
 import jsPDF from 'jspdf';
 import { AlertCircle, Award, Download, Eye, FileText, Grid3X3, List, Loader2, Medal, Search, Trophy, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import toast from 'react-hot-toast';
 import { KPICard } from '@/features/analytics';
 import { getLogger } from '@/shared/config/logging';
 import { useAuthStore } from '@/shared/model/authStore';
@@ -11,12 +12,23 @@ import { apiPost } from '@/shared/api/apiClient';
 
 const logger = getLogger('school-admin-skill-badges');
 
+// Display-only formatting — never mutates the underlying competition name.
+const capitalizeFirstLetter = (text: string) => text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+
 const CompetitionResults = () => {
   const [activeTab, setActiveTab] = useState('results'); // 'results' or 'certificates'
   const [competitions, setCompetitions] = useState([]);
   const [certificates, setCertificates] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState(null);
+  // Routes straight to a toast instead of rendering an inline banner — same
+  // approach as SkillCurricular.tsx's setNotice, kept as a drop-in so every
+  // existing setNotice({...}) call site below needs no change.
+  const setNotice = (n: { type: 'success' | 'error' | 'warning' | 'info'; text: string } | null) => {
+    if (!n) return;
+    if (n.type === 'success') toast.success(n.text);
+    else if (n.type === 'error') toast.error(n.text);
+    else toast(n.text, { icon: 'ℹ️', duration: 4000 });
+  };
   const [currentUser, setCurrentUser] = useState(null);
   
   // Search and filter states
@@ -40,62 +52,71 @@ const CompetitionResults = () => {
   // Certificate Preview Modal
   const [certificatePreview, setCertificatePreview] = useState({ open: false, certificate: null });
 
+  // Competition card description "Show More" / "Show Less"
+  const [expandedDescriptions, setExpandedDescriptions] = useState<Record<string, boolean>>({});
+  const [clampedDescriptions, setClampedDescriptions] = useState<Record<string, boolean>>({});
+  const descriptionRefs = useRef<Record<string, HTMLParagraphElement | null>>({});
+
+  // Certificate card description "Show More" / "Show Less" (Certificates tab only)
+  const [expandedCertDescriptions, setExpandedCertDescriptions] = useState<Record<string, boolean>>({});
+  const [clampedCertDescriptions, setClampedCertDescriptions] = useState<Record<string, boolean>>({});
+  const certDescriptionRefs = useRef<Record<string, HTMLParagraphElement | null>>({});
+
+  // Tab sliding indicator — measured from the actual buttons rather than assumed
+  // percentages, since the two tabs' labels aren't equal widths.
+  const resultsTabRef = useRef(null);
+  const certificatesTabRef = useRef(null);
+  const [tabIndicatorStyle, setTabIndicatorStyle] = useState({ left: 0, width: 0 });
+
+  useEffect(() => {
+    const activeRef = activeTab === 'results' ? resultsTabRef.current : certificatesTabRef.current;
+    if (activeRef) {
+      setTabIndicatorStyle({ left: activeRef.offsetLeft, width: activeRef.offsetWidth });
+    }
+  }, [activeTab, certificates.length]);
+
   // Load current user and initial data
   useEffect(() => {
     loadCurrentUser();
   }, []);
 
   useEffect(() => {
+    // Load both up front (not gated on activeTab) so the "Certificates" KPI card is
+    // accurate immediately, instead of showing 0 until the Certificates tab is opened.
     if (currentUser) {
       loadCompetitions();
-      if (activeTab === 'certificates') {
-        loadCertificates();
-      }
+      loadCertificates();
     }
-  }, [currentUser, activeTab]);
+  }, [currentUser]);
 
   const loadCurrentUser = async () => {
     try {
-      // First, check if user is logged in via AuthContext (for school admins)
-      const storedUser = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"));
-      if (storedUser) {
-        try {
-          const userData = JSON.parse(storedUser);
-          logger.info('Found user in localStorage', { email: userData.email, role: userData.role });
-
-          if (userData.role === 'school_admin' && userData.schoolId) {
-            setCurrentUser({
-              id: userData.id,
-              school_id: userData.schoolId,
-              email: userData.email,
-              educator_id: null,
-              role: 'school_admin'
-            });
-            return;
-          }
-        } catch (e) {
-          logger.error('Error parsing stored user', e as Error);
-        }
+      const authUser = useAuthStore.getState().user;
+      if (!authUser || authUser.role !== 'school_admin') {
+        setNotice({ type: 'error', text: 'Please log in to continue' });
+        setLoading(false);
+        return;
       }
 
-      // If not found in localStorage, use API to get user data
-      try {
-        const response = await apiPost<any>('/school-admin/actions', {
-          action: 'fetchSkillBadgesUserData'
-        });
+      // Resolve school_id server-side the same way SkillCurricular.tsx does
+      // (the known-working path), since the client-side user object has no schoolId field.
+      // apiPost returns the raw apiSuccess() envelope ({ success, data, error, meta }),
+      // so the payload is nested under `.data`.
+      const response = await apiPost<{ data?: { schoolId?: string } }>('/school-admin/actions', {
+        action: 'fetchSchoolId'
+      });
 
-        if (response?.school_id) {
-          setCurrentUser({
-            id: response.id,
-            school_id: response.school_id,
-            email: response.email,
-            educator_id: response.educator_id,
-            role: response.role
-          });
-          return;
-        }
-      } catch (error) {
-        logger.error('Error getting user data from API', error);
+      const schoolId = response?.data?.schoolId;
+      if (schoolId) {
+        setNotice(null);
+        setCurrentUser({
+          id: authUser.id,
+          school_id: schoolId,
+          email: authUser.email,
+          educator_id: null,
+          role: 'school_admin'
+        });
+        return;
       }
 
       setNotice({ type: 'error', text: 'Please log in to continue' });
@@ -111,12 +132,16 @@ const CompetitionResults = () => {
     try {
       setLoading(true);
 
-      const response = await apiPost<any>('/school-admin/actions', {
-        action: 'fetchSkillBadges',
-        schoolId: currentUser.school_id
+      // Competitions are created/managed via the Clubs & Competitions page, which writes
+      // to the `competitions` table through /college-admin/competitions ('get-all'/'create').
+      // The `skill_competitions` table queried by the old `fetchSkillBadges` action is a
+      // different, unrelated table that this flow never populates — hence it always
+      // returned an empty list here, independent of the auth fix above.
+      const response = await apiPost<any>('/college-admin/competitions', {
+        action: 'get-all'
       });
 
-      setCompetitions(response?.competitions || []);
+      setCompetitions(response?.data || []);
     } catch (error) {
       logger.error('Error loading competitions', error as Error, { schoolId: currentUser?.school_id });
       setNotice({ type: 'error', text: 'Failed to load competitions' });
@@ -129,12 +154,15 @@ const CompetitionResults = () => {
     try {
       setLoading(true);
 
+      // This reads the real `club_certificates` table that certificate generation writes
+      // to (see generateCertificatesForCompetition below) — not the legacy, unrelated
+      // `skill_certificates` table the old `fetchSkillBadges` action queried.
       const response = await apiPost<any>('/school-admin/actions', {
-        action: 'fetchSkillBadges',
+        action: 'fetchCompetitionCertificates',
         schoolId: currentUser.school_id
       });
 
-      setCertificates(response?.certificates || []);
+      setCertificates(response?.data || []);
     } catch (error) {
       logger.error('Error loading certificates', error as Error, { schoolId: currentUser?.school_id });
       setNotice({ type: 'error', text: 'Failed to load certificates' });
@@ -148,18 +176,22 @@ const CompetitionResults = () => {
       setResultsModal({ open: true, competition });
 
       // Load registered learners and results from API
-      const registrations = await apiPost<any[]>('/school-admin/actions', {
+      // apiPost returns the raw apiSuccess() envelope ({ success, data, error, meta }),
+      // so the array payload is nested under `.data`.
+      const registrationsResponse = await apiPost<{ data?: any[] }>('/school-admin/actions', {
         action: 'getCompetitionRegistrations',
         schoolId: currentUser.school_id,
         competitionId: competition.comp_id
       });
+      const registrations = registrationsResponse?.data || [];
 
       // Load existing results if any
-      const existingResults = await apiPost<any[]>('/school-admin/actions', {
+      const existingResultsResponse = await apiPost<{ data?: any[] }>('/school-admin/actions', {
         action: 'getCompetitionResults',
         schoolId: currentUser.school_id,
         competitionId: competition.comp_id
       });
+      const existingResults = existingResultsResponse?.data || [];
 
       // Load certificates for this competition - using fetchSkillBadges data if available
       const competitionCerts = (competitions?.find(c => c.comp_id === competition.comp_id)?.certificates || []).filter(
@@ -331,7 +363,8 @@ const CompetitionResults = () => {
             award: result.award,
             competition_level: resultsModal.competition.level,
             competition_category: resultsModal.competition.category,
-            competition_date: resultsModal.competition.competition_date
+            competition_date: resultsModal.competition.competition_date,
+            performance_notes: result.notes || null
           }
         };
 
@@ -452,6 +485,44 @@ const CompetitionResults = () => {
   // Get paginated data
   const paginatedCompetitions = getCurrentPageData(filteredCompetitions);
   const paginatedCertificates = getCurrentPageData(filteredCertificates);
+
+  // Detect which (collapsed, 2-line-clamped) descriptions actually overflow, so the
+  // "Show More" button only appears where the text is genuinely longer than 2 lines.
+  // `paginatedCompetitions` is a fresh array every render, so this effect re-runs on
+  // every render regardless — only call setState when a value actually changed, or
+  // this loops forever (setState -> re-render -> new array -> effect -> setState...).
+  useLayoutEffect(() => {
+    const next: Record<string, boolean> = {};
+    let changed = false;
+    paginatedCompetitions.forEach(comp => {
+      const el = descriptionRefs.current[comp.comp_id];
+      if (el && !expandedDescriptions[comp.comp_id]) {
+        const isClamped = el.scrollHeight > el.clientHeight + 1;
+        next[comp.comp_id] = isClamped;
+        if (clampedDescriptions[comp.comp_id] !== isClamped) changed = true;
+      }
+    });
+    if (changed) {
+      setClampedDescriptions(prev => ({ ...prev, ...next }));
+    }
+  }, [paginatedCompetitions, expandedDescriptions, clampedDescriptions]);
+
+  // Same overflow-detection as above, for certificate card descriptions.
+  useLayoutEffect(() => {
+    const next: Record<string, boolean> = {};
+    let changed = false;
+    paginatedCertificates.forEach(cert => {
+      const el = certDescriptionRefs.current[cert.certificate_id];
+      if (el && !expandedCertDescriptions[cert.certificate_id]) {
+        const isClamped = el.scrollHeight > el.clientHeight + 1;
+        next[cert.certificate_id] = isClamped;
+        if (clampedCertDescriptions[cert.certificate_id] !== isClamped) changed = true;
+      }
+    });
+    if (changed) {
+      setClampedCertDescriptions(prev => ({ ...prev, ...next }));
+    }
+  }, [paginatedCertificates, expandedCertDescriptions, clampedCertDescriptions]);
 
   // Get total pages for current tab
   const totalPages = activeTab === 'results' 
@@ -688,15 +759,16 @@ const CompetitionResults = () => {
           <div className="flex items-center justify-between p-6 border-b border-gray-200">
             <div className="relative flex items-center p-2 gap-2 min-w-fit">
               {/* Sliding Background Indicator */}
-              <div 
+              <div
                 className={`absolute top-2 bottom-2 rounded-md transition-all duration-500 ease-in-out shadow-lg bg-blue-600`}
-                style={{ 
-                  width: 'calc(70% - 6px)',
-                  left: activeTab === "results" ? '10px' : 'calc(90% + 2px)',
+                style={{
+                  left: tabIndicatorStyle.left,
+                  width: tabIndicatorStyle.width,
                 }}
               />
-              
+
               <button
+                ref={resultsTabRef}
                 onClick={() => handleTabChange("results")}
                 className={`relative z-10 px-8 py-3 rounded-md font-medium transition-all duration-300 min-w-fit ${
                   activeTab === "results"
@@ -711,8 +783,9 @@ const CompetitionResults = () => {
                   <span>Competition Results</span>
                 </div>
               </button>
-              
+
               <button
+                ref={certificatesTabRef}
                 onClick={() => handleTabChange("certificates")}
                 className={`relative z-10 px-8 py-3 rounded-md font-medium transition-all duration-300 min-w-fit ${
                   activeTab === "certificates"
@@ -720,12 +793,12 @@ const CompetitionResults = () => {
                     : "text-gray-600 hover:text-gray-900"
                 }`}
               >
-                {/* <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3">
                   <FileText size={18} className={`transition-all duration-300 ${
                     activeTab === "certificates" ? "scale-110" : ""
                   }`} />
-                  <span>Certificates ({certificates.length})</span>
-                </div> */}
+                  <span>Certificates</span>
+                </div>
               </button>
             </div>
           </div>
@@ -837,20 +910,6 @@ const CompetitionResults = () => {
           </div>
         </div>
 
-        {/* Notice */}
-        {notice && (
-          <div className={`mb-6 p-4 rounded-lg ${
-            notice.type === 'error' ? 'bg-red-50 text-red-700' :
-            notice.type === 'success' ? 'bg-green-50 text-green-700' :
-            'bg-blue-50 text-blue-700'
-          }`}>
-            <div className="flex items-center justify-between">
-              <span>{notice.text}</span>
-              <button onClick={() => setNotice(null)} className="text-sm underline">Dismiss</button>
-            </div>
-          </div>
-        )}
-
         {/* Competitions List */}
         {activeTab === 'results' && (
           <div className="space-y-4">
@@ -872,17 +931,21 @@ const CompetitionResults = () => {
                   {paginatedCompetitions.map(comp => (
                   <div
                     key={comp.comp_id}
-                    className="bg-white rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 overflow-hidden min-h-[280px]"
+                    className="bg-white rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 overflow-hidden min-h-[280px] h-full flex flex-col"
                   >
                     {/* Competition Header */}
-                    <div className="bg-blue-50 p-6 border-b border-gray-100">
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="bg-white rounded-lg p-2 shadow-sm">
+                    <div className="bg-blue-50 p-6 border-b border-gray-100 h-[88px] overflow-hidden shrink-0">
+                      <div className="flex items-start justify-between h-full">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <div className="bg-white rounded-lg p-2 shadow-sm shrink-0">
                             <Trophy size={20} className="text-blue-600" />
                           </div>
-                          <div>
-                            <h3 className="font-semibold text-gray-900">{comp.name}</h3>
+                          <div className="min-w-0">
+                            {/* Clamped to a single line so the date/level row below always
+                                stays visible at the same position, regardless of title length. */}
+                            <h3 className="font-semibold text-gray-900 text-base leading-6 truncate" title={comp.name}>
+                              {capitalizeFirstLetter(comp.name)}
+                            </h3>
                             <div className="flex items-center gap-2 mt-1">
                               <span className="text-xs text-gray-500 capitalize">{comp.level}</span>
                               <span className="text-xs text-gray-400">•</span>
@@ -892,7 +955,7 @@ const CompetitionResults = () => {
                             </div>
                           </div>
                         </div>
-                        <span className={`px-3 py-1 text-xs font-semibold rounded-full ${
+                        <span className={`shrink-0 px-3 py-1 text-xs font-semibold rounded-full ${
                           comp.status === 'completed' ? 'bg-green-100 text-green-700' :
                           comp.status === 'ongoing' ? 'bg-blue-100 text-blue-700' :
                           comp.status === 'cancelled' ? 'bg-red-100 text-red-700' :
@@ -906,9 +969,26 @@ const CompetitionResults = () => {
                     {/* Competition Content */}
                     <div className="p-6 flex flex-col justify-between flex-1">
                       {comp.description && (
-                        <p className="text-sm text-gray-600 mb-4">{comp.description}</p>
+                        // Fixed-height box so Category/Participants below never shift —
+                        // expanding scrolls inside this box instead of growing the card.
+                        <div className={`h-[72px] mb-4 ${expandedDescriptions[comp.comp_id] ? 'overflow-y-auto' : 'overflow-hidden'}`}>
+                          <p
+                            ref={(el) => { descriptionRefs.current[comp.comp_id] = el; }}
+                            className={`text-sm text-gray-600 ${expandedDescriptions[comp.comp_id] ? '' : 'line-clamp-2'}`}
+                          >
+                            {comp.description}
+                          </p>
+                          {clampedDescriptions[comp.comp_id] && (
+                            <button
+                              onClick={() => setExpandedDescriptions(prev => ({ ...prev, [comp.comp_id]: !prev[comp.comp_id] }))}
+                              className="text-xs font-semibold text-blue-600 hover:text-blue-700 mt-1"
+                            >
+                              {expandedDescriptions[comp.comp_id] ? 'Show Less' : 'Show More'}
+                            </button>
+                          )}
+                        </div>
                       )}
-                      
+
                       <div className="grid grid-cols-2 gap-4 mb-6">
                         <div>
                           <p className="text-xs text-gray-600">Category</p>
@@ -1004,10 +1084,10 @@ const CompetitionResults = () => {
                   {paginatedCertificates.map(cert => (
                     <div
                       key={cert.certificate_id}
-                      className="bg-white rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 overflow-hidden min-h-[280px]"
+                      className="bg-white rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 overflow-hidden min-h-[280px] h-full flex flex-col"
                     >
                       {/* Certificate Header */}
-                      <div className="bg-blue-50 p-6 border-b border-gray-100">
+                      <div className="bg-blue-50 p-6 border-b border-gray-100 shrink-0">
                       <div className="flex items-start justify-between">
                         <div className="flex items-center gap-3">
                           <div className="bg-white rounded-lg p-2 shadow-sm">
@@ -1015,7 +1095,7 @@ const CompetitionResults = () => {
                           </div>
                           <div>
                             <span className="px-2 py-1 bg-blue-100 text-blue-700 text-xs font-semibold rounded">
-                              {cert.certificate_type.toUpperCase()}
+                              {capitalizeFirstLetter(cert.competitions?.name) || cert.certificate_type.toUpperCase()}
                             </span>
                           </div>
                         </div>
@@ -1025,14 +1105,38 @@ const CompetitionResults = () => {
                     {/* Certificate Content */}
                     <div className="p-6 flex flex-col justify-between flex-1">
                       <div>
-                        
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">{cert.title}</h3>
-                        <p className="text-sm text-gray-600 mb-4 line-clamp-2">{cert.description}</p>
+                        {/* Fixed-height title box (2 lines) so it's identical across cards
+                            regardless of how long the title text is. */}
+                        <div className="h-14 mb-2 overflow-hidden">
+                          <h3 className="text-lg font-bold text-gray-900 line-clamp-2">{capitalizeFirstLetter(cert.title)}</h3>
+                        </div>
+                        {/* Fixed-height description box, same pattern as the title above —
+                            expanding scrolls inside it instead of growing the card. */}
+                        <div className={`h-[72px] mb-4 ${expandedCertDescriptions[cert.certificate_id] ? 'overflow-y-auto' : 'overflow-hidden'}`}>
+                          <p
+                            ref={(el) => { certDescriptionRefs.current[cert.certificate_id] = el; }}
+                            className={`text-sm text-gray-600 ${expandedCertDescriptions[cert.certificate_id] ? '' : 'line-clamp-2'}`}
+                          >
+                            {cert.description}
+                          </p>
+                          {clampedCertDescriptions[cert.certificate_id] && (
+                            <button
+                              onClick={() => setExpandedCertDescriptions(prev => ({ ...prev, [cert.certificate_id]: !prev[cert.certificate_id] }))}
+                              className="text-xs font-semibold text-blue-600 hover:text-blue-700 mt-1"
+                            >
+                              {expandedCertDescriptions[cert.certificate_id] ? 'Show Less' : 'Show More'}
+                            </button>
+                          )}
+                        </div>
 
+                        {/* Always render Learner/Issued/Rank/Score as 4 fixed rows (with a
+                            placeholder when Rank/Score are absent) so these fields land at
+                            the same vertical position on every card instead of shifting up
+                            when a certificate has no rank or score. */}
                         <div className="space-y-2 mb-6">
                           <div className="flex items-center justify-between text-sm">
                             <span className="text-gray-600">Learner:</span>
-                            <span className="font-semibold text-gray-900 text-xs">{cert.learner_email}</span>
+                            <span className="font-semibold text-gray-900 text-xs">{cert.learners?.name || cert.learner_email}</span>
                           </div>
                           <div className="flex items-center justify-between text-sm">
                             <span className="text-gray-600">Issued:</span>
@@ -1040,18 +1144,14 @@ const CompetitionResults = () => {
                               {new Date(cert.issued_date).toLocaleDateString()}
                             </span>
                           </div>
-                          {cert.metadata?.rank && (
-                            <div className="flex items-center justify-between text-sm">
-                              <span className="text-gray-600">Rank:</span>
-                              <span className="font-bold text-blue-600">#{cert.metadata.rank}</span>
-                            </div>
-                          )}
-                          {cert.metadata?.score && (
-                            <div className="flex items-center justify-between text-sm">
-                              <span className="text-gray-600">Score:</span>
-                              <span className="font-bold text-green-600">{cert.metadata.score}</span>
-                            </div>
-                          )}
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-gray-600">Rank:</span>
+                            <span className="font-bold text-blue-600">{cert.metadata?.rank ? `#${cert.metadata.rank}` : '—'}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-gray-600">Score:</span>
+                            <span className="font-bold text-green-600">{cert.metadata?.score ?? '—'}</span>
+                          </div>
                         </div>
                       </div>
 
@@ -1122,7 +1222,7 @@ const CompetitionResults = () => {
               <div className="px-6 py-4 border-b border-gray-200 bg-blue-600 text-white">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-xl font-bold">{resultsModal.competition?.name}</h3>
+                    <h3 className="text-xl font-bold">{capitalizeFirstLetter(resultsModal.competition?.name)}</h3>
                     <p className="text-sm text-indigo-100 mt-1">
                       Enter scores and results for all participants
                     </p>

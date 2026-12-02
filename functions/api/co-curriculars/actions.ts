@@ -55,6 +55,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .from('club_certificates')
             .select(`certificate_id, title, description, certificate_type, issued_date, credential_id, metadata, competitions(name, level, category)`)
             .eq('learner_email', userEmail)
+            // Only show certificates that are actually verified — an unverified/revoked
+            // cert (is_verified=false) was previously displayed identically to a real one.
+            .eq('is_verified', true)
             .order('issued_date', { ascending: false }),
           supabase
             .from('club_memberships')
