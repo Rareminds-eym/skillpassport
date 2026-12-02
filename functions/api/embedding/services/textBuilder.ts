@@ -491,8 +491,10 @@ export async function buildLearnerRecommendationContext(
       throw new EmbeddingError('Career context changed during collection', 'CONTEXT_CHANGED');
 
     console.log(`[TextBuilder] Built enriched learner text (${text.length} chars) for ${learnerId}`);
-    return { text: readiness.state === 'ready' ? text : '', readiness, inputRevision, preferences, skillNames: usableSkills.map(row => str(row.name)), softSkillNames: usableSkills.filter(row => row.type === 'soft').map(row => str(row.name)), inferredRoles,
-      sourceStatus: { assessment: !preferences.useAssessmentRecommendations ? 'not_requested' : inferredRoles.length ? 'available_inferred' : 'absent', learning: !learning ? 'not_requested' : learning.truncated ? 'available_truncated' : 'available' } };
+    return {
+      text: readiness.state === 'ready' ? text : '', readiness, inputRevision, preferences, skillNames: usableSkills.map(row => str(row.name)), softSkillNames: usableSkills.filter(row => row.type === 'soft').map(row => str(row.name)), inferredRoles,
+      sourceStatus: { assessment: !preferences.useAssessmentRecommendations ? 'not_requested' : inferredRoles.length ? 'available_inferred' : 'absent', learning: !learning ? 'not_requested' : learning.truncated ? 'available_truncated' : 'available' }
+    };
 
   } catch (error) {
     if (error instanceof EmbeddingError) {
@@ -529,7 +531,7 @@ export async function buildCourseTextFromDatabase(
     const { data: course, error } = await supabase
       .from('courses')
       .select('*')
-      .eq('id', courseId)
+      .eq('course_id', courseId)
       .single();
 
     if (error || !course) {

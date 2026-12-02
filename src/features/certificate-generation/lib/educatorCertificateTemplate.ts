@@ -4,16 +4,17 @@
  * Based on Rareminds_Transparent_Gold_Design
  */
 
-interface EducatorCertificateData {
-  studentName: string;
-  studentId: string;
-  courseName: string;
-  completionDate: string;
-  instructorName?: string;
-  credentialId: string;
-  courseType?: 'course' | 'webinar';
-  collegeName?: string;
-  issuedDate?: string; // NEW: Separate issue date (defaults to completionDate if not provided)
+export interface EducatorCertificateData {
+    studentName: string;
+    studentId: string;
+    courseName: string;
+    completionDate: string;
+    instructorName?: string;
+    credentialId: string;
+    courseType?: 'course' | 'webinar';
+    collegeName?: string;
+    issuedDate?: string; // NEW: Separate issue date (defaults to completionDate if not provided)
+    educatorType?: string; // NEW: educator_type from event_registrations metadata (e.g. Professor, Assistant Professor, Lecturer, Teacher)
 }
 
 /**
@@ -22,42 +23,42 @@ interface EducatorCertificateData {
  * @returns Escaped text safe for HTML insertion
  */
 function escapeHtml(text: string): string {
-  const htmlEscapeMap: { [key: string]: string } = {
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-    '/': '&#x2F;',
-  };
-  
-  return text.replace(/[&<>"']/g, (char) => htmlEscapeMap[char]);
+    const htmlEscapeMap: { [key: string]: string } = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+        '/': '&#x2F;',
+    };
+
+    return text.replace(/[&<>"']/g, (char) => htmlEscapeMap[char]);
 }
 
 export function generateEducatorCertificateHTML(data: EducatorCertificateData, baseUrl: string = ''): string {
-  const formatDate = (dateString: string): string => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { 
-      year: 'numeric', 
-      month: 'long', 
-      day: 'numeric' 
-    });
-  };
+    const formatDate = (dateString: string): string => {
+        const date = new Date(dateString);
+        return date.toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric'
+        });
+    };
 
-  const isWebinar = data.courseType === 'webinar';
-  const certificateType = isWebinar ? 'OF PARTICIPATION' : 'OF COMPLETION';
-  const achievementText = isWebinar 
-    ? 'participated in' 
-    : 'successfully completed the course on';
-  const dateLabel = isWebinar ? 'conducted by Rareminds on' : 'completed on';
-  const college = data.collegeName || 'Rareminds Skill Ecosystem';
-  
-  // NEW: Use separate issue date if provided, otherwise use completion date
-  // For webinars: completionDate = event date, issuedDate = certificate generation date
-  // For courses: both dates are the same (generation date)
-  const issueDate = data.issuedDate || data.completionDate;
+    const isWebinar = data.courseType === 'webinar';
+    const certificateType = isWebinar ? 'OF PARTICIPATION' : 'OF COMPLETION';
+    const achievementText = isWebinar
+        ? 'participated in'
+        : 'successfully completed the course on';
+    const dateLabel = isWebinar ? 'conducted by Rareminds on' : 'completed on';
+    const college = data.collegeName || 'Rareminds Skill Ecosystem';
 
-  return `<!doctype html>
+    // NEW: Use separate issue date if provided, otherwise use completion date
+    // For webinars: completionDate = event date, issuedDate = certificate generation date
+    // For courses: both dates are the same (generation date)
+    const issueDate = data.issuedDate || data.completionDate;
+
+    return `<!doctype html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -68,7 +69,7 @@ export function generateEducatorCertificateHTML(data: EducatorCertificateData, b
         :root {
             --gold: #f4c64d;
             --bright: #ffdb60;
-            --ink: #050505
+            --ink: #050505;
         }
 
         * {
@@ -212,6 +213,12 @@ export function generateEducatorCertificateHTML(data: EducatorCertificateData, b
             font-weight: 700;
         }
 
+        .educator-type {
+            color: var(--gold);
+            font-weight: 700;
+            text-transform: capitalize;
+        }
+
         .event {
             font-family: 'Cormorant Garamond', Georgia, serif;
             font-size: 79px;
@@ -337,7 +344,7 @@ export function generateEducatorCertificateHTML(data: EducatorCertificateData, b
             <div class="subhead">${escapeHtml(certificateType)}</div>
             <div class="certify">This is to certify that</div>
             <div class="recipient">${escapeHtml(data.studentName.toUpperCase())}</div>
-            <div class="college">of <span class="gold">${escapeHtml(college)}</span> ${escapeHtml(achievementText)}</div>
+            <div class="college">${data.educatorType ? `<span class="educator-type">${escapeHtml(data.educatorType)}</span> of ` : ''}<span class="gold">${escapeHtml(college)}</span> ${escapeHtml(achievementText)}</div>
             <h2 class="event">"${escapeHtml(data.courseName)}"</h2>
             <div class="event-sub">A Future Educator Discovery Session</div>
             <div class="conducted">${escapeHtml(dateLabel)} <span class="gold">${formatDate(data.completionDate)}</span></div>

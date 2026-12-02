@@ -60,8 +60,12 @@ export {
 } from './lib/certificateTemplate';
 
 export {
-  generateEducatorCertificateHTML  // ✅ NEW: Educator certificate template
+  generateEducatorCertificateHTML  // ✅ Educator certificate template (gold design)
 } from './lib/educatorCertificateTemplate';
+
+export {
+  generateLearner100kCertificateHTML  // ✅ 100k Learners certificate template (purple design with initiative branding)
+} from './lib/learner100kCertificateTemplate';
 
 // Hooks - UI logic with business feature integration
 export { 
