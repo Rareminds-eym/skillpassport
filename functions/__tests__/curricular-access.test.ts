@@ -14,6 +14,10 @@ let failing: string | undefined;
 type QueryMode = 'read' | 'insert' | 'update' | 'delete';
 let queryCalls: { table: string; mode: string }[];
 let failures: { table: string; mode: QueryMode; occurrence?: number; code?: string }[];
+let backgroundCount: number;
+let onBackground: (() => void) | undefined;
+const realtimeSend = vi.fn<(message: unknown) => Promise<void>>().mockResolvedValue(undefined);
+const rpc = vi.fn();
 function query(table: string) {
   const predicates: ((row: Row) => boolean)[] = [];
   let single = false;
@@ -75,17 +79,23 @@ function query(table: string) {
 
 async function request(kind: 'club' | 'competition' | 'school', action: unknown, params: Row = {},
   roles = ['school_admin'], org: string | undefined = 'school-a') {
+  const background: Promise<unknown>[] = [];
   const context: AuthenticatedPagesContext = {
     request: new Request(`https://synthetic.invalid/api/${kind}`, { method: 'POST', body: JSON.stringify({ action, ...params }) }),
-    env: {}, params: {}, next: async () => new Response(), waitUntil: () => {},
+    env: { REALTIME_EVENTS_QUEUE: { send: realtimeSend, sendBatch: async () => {} } }, params: {}, next: async () => new Response(),
+    waitUntil: promise => { background.push(promise); backgroundCount++; onBackground?.(); },
     data: { user: { sub: 'actor', email: 'actor@example.test', roles, org_id: org,
       products: [], membership_status: 'active', is_email_verified: true } },
   };
-  return (kind === 'club' ? clubs : kind === 'competition' ? competitions : school)(context);
+  const response = await (kind === 'club' ? clubs : kind === 'competition' ? competitions : school)(context);
+  await Promise.all(background);
+  return response;
 }
 
 beforeEach(() => {
   writes = []; failing = undefined;
+  backgroundCount = 0; onBackground = undefined;
+  realtimeSend.mockClear(); rpc.mockReset().mockResolvedValue({ data: 'attendance-a', error: null });
   queryCalls = []; failures = [];
   tables = {
     organizations: [{ id: 'school-a', organization_type: 'school', admin_id: 'actor' }, { id: 'school-b', organization_type: 'school' }],
@@ -104,7 +114,82 @@ beforeEach(() => {
     club_attendance: [{ attendance_id: 'attendance-a', club_id: 'club-a', session_date: '2099-01-01' }],
     club_attendance_records: [], competition_results: [], competition_clubs: [],
   };
-  mocks.client.mockReset().mockReturnValue({ from: query });
+  mocks.client.mockReset().mockReturnValue({ from: query, rpc });
+});
+
+describe('curricular background notifications', () => {
+  const cases = [
+    { kind: 'club', action: 'enroll-learner', type: 'club_enrollment', params: { club_id: 'club-a', learner_email: 'own@example.test' } },
+    { kind: 'club', action: 'remove-learner', type: 'club_removal', params: { club_id: 'club-a', learner_email: 'own@example.test' } },
+    { kind: 'competition', action: 'register', type: 'competition_registration', params: { comp_id: 'comp-a', learner_email: 'own@example.test' } },
+    { kind: 'competition', action: 'delete-registration', type: 'competition_removal', params: { registration_id: 'reg-a' } },
+  ] as const;
+  function prepare(action: string) {
+    tables.learners[0].user_id = 'learner-user-a';
+    if (action === 'enroll-learner') tables.club_memberships[0].status = 'withdrawn';
+  }
+  it.each(cases)('$type persists the correct recipient and queues the saved notification', async ({ kind, action, type, params }) => {
+    prepare(action);
+    expect((await request(kind, action, params)).status).toBe(200);
+    expect(backgroundCount).toBe(1);
+    expect(tables.notifications).toHaveLength(1);
+    expect(tables.notifications[0]).toMatchObject({ type, recipient_id: 'learner-user-a', read: false });
+    expect(realtimeSend).toHaveBeenCalledExactlyOnceWith({ target: 'broadcast', event: {
+      table: 'notifications', type: 'INSERT', payload: tables.notifications[0],
+    } });
+  });
+  it.each(cases)('$type does not resolve a learner who leaves the active school before background lookup', async ({ kind, action, params }) => {
+    prepare(action);
+    onBackground = () => { tables.learners[0].school_id = 'school-b'; };
+    expect((await request(kind, action, params)).status).toBe(200);
+    expect(backgroundCount).toBe(1);
+    expect(tables.notifications).toBeUndefined();
+    expect(realtimeSend).not.toHaveBeenCalled();
+  });
+  it('also publishes enrollment for a newly inserted membership', async () => {
+    prepare('enroll-learner');
+    tables.club_memberships = [];
+    expect((await request('club', 'enroll-learner', { club_id: 'club-a', learner_email: 'own@example.test' })).status).toBe(200);
+    expect(tables.club_memberships).toMatchObject([{ club_id: 'club-a', learner_email: 'own@example.test', status: 'active' }]);
+    expect(tables.notifications).toMatchObject([{ type: 'club_enrollment', recipient_id: 'learner-user-a' }]);
+    expect(realtimeSend).toHaveBeenCalledTimes(1);
+  });
+  it.each(cases)('$type creates no notification for a learner without a linked user', async ({ kind, action, params }) => {
+    prepare(action);
+    tables.learners[0].user_id = null;
+    expect((await request(kind, action, params)).status).toBe(200);
+    expect(backgroundCount).toBe(1);
+    expect(tables.notifications).toBeUndefined();
+    expect(realtimeSend).not.toHaveBeenCalled();
+  });
+  it.each(cases)('$type logs a failed insert and emits no realtime event while retaining the primary mutation', async ({ kind, action, type, params }) => {
+    prepare(action);
+    failures = [{ table: 'notifications', mode: 'insert' }];
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await request(kind, action, params)).status).toBe(200);
+      expect(backgroundCount).toBe(1);
+      expect(tables.notifications).toBeUndefined();
+      expect(realtimeSend).not.toHaveBeenCalled();
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('Failed to insert ERP notification'));
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining(type));
+      if (action === 'enroll-learner') expect(tables.club_memberships[0].status).toBe('active');
+      if (action === 'remove-learner') expect(tables.club_memberships[0].status).toBe('withdrawn');
+      if (action === 'register') expect(tables.competition_registrations).toHaveLength(3);
+      if (action === 'delete-registration') expect(tables.competition_registrations.some(row => row.registration_id === 'reg-a')).toBe(false);
+    } finally { errors.mockRestore(); }
+  });
+  it.each(cases)('$type is not published after a failed primary mutation', async ({ kind, action, params }) => {
+    prepare(action);
+    const before = structuredClone(tables);
+    failures = [{ table: kind === 'club' ? 'club_memberships' : 'competition_registrations',
+      mode: kind === 'club' ? 'update' : action === 'register' ? 'insert' : 'delete' }];
+    expect((await request(kind, action, params)).status).toBeGreaterThanOrEqual(500);
+    expect(backgroundCount).toBe(0);
+    expect(tables).toEqual(before);
+    expect(tables.notifications).toBeUndefined();
+    expect(realtimeSend).not.toHaveBeenCalled();
+  });
 });
 
 describe('curricular ownership boundary', () => {
@@ -155,25 +240,36 @@ describe('curricular ownership boundary', () => {
     expect((await request('competition', 'update', { comp_id: 'comp-a', date: '2099-02-01' })).status).toBeGreaterThanOrEqual(500);
     expect(writes).toEqual([]);
   });
-  it('does not create an attendance session after its lookup fails', async () => {
-    failures = [{ table: 'club_attendance', mode: 'read' }];
+  it('surfaces a failed atomic attendance save without performing separate table writes', async () => {
+    const before = structuredClone(tables);
+    rpc.mockResolvedValueOnce({ data: null, error: { code: 'XX000', message: 'Synthetic transaction failure' } });
     expect((await request('club', 'mark-attendance', { club_id: 'club-a', session_date: '2099-01-01', session_topic: 'Fixture',
       attendance_records: [{ learner_email: 'own@example.test', status: 'present' }] })).status).toBeGreaterThanOrEqual(500);
     expect(writes).toEqual([]);
+    expect(tables).toEqual(before);
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
-  it('stops attendance replacement if duplicate-record cleanup fails', async () => {
-    failures = [{ table: 'club_attendance_records', mode: 'insert', occurrence: 1, code: '23505' },
-      { table: 'club_attendance_records', mode: 'delete' }];
+  it('does not retry or substitute table writes when the attendance function is unavailable', async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'Function unavailable' } });
     expect((await request('club', 'mark-attendance', { club_id: 'club-a', session_date: '2099-01-01', session_topic: 'Fixture',
       attendance_records: [{ learner_email: 'own@example.test', status: 'present' }] })).status).toBeGreaterThanOrEqual(500);
-    expect(queryCalls.filter(call => call.table === 'club_attendance_records' && call.mode === 'insert')).toHaveLength(1);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
   });
-  it('preserves successful attendance replacement after the existing duplicate trigger', async () => {
-    failures = [{ table: 'club_attendance_records', mode: 'insert', occurrence: 1, code: '23505' }];
+  it('sends attendance to one transaction with the authenticated school and marker', async () => {
     expect((await request('club', 'mark-attendance', { club_id: 'club-a', session_date: '2099-01-01', session_topic: 'Fixture',
       attendance_records: [{ learner_email: 'own@example.test', status: 'present' }] })).status).toBe(200);
-    expect(queryCalls.filter(call => call.table === 'club_attendance_records' && call.mode === 'insert')).toHaveLength(2);
-    expect(tables.club_attendance_records).toHaveLength(1);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('save_club_attendance', {
+      p_school_id: 'school-a', p_club_id: 'club-a', p_session_date: '2099-01-01', p_session_topic: 'Fixture',
+      p_actor_type: 'admin', p_actor_id: 'school-a', p_records: [{ learner_email: 'own@example.test', status: 'present' }],
+    });
+    expect(writes).toEqual([]);
+  });
+  it('preserves the database denial when attendance references change after authorization', async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'Reference changed' } });
+    expect((await request('club', 'mark-attendance', { club_id: 'club-a', session_date: '2099-01-01', session_topic: 'Fixture',
+      attendance_records: [] })).status).toBe(403);
+    expect(writes).toEqual([]);
   });
   it('preserves valid own-school competition relationship updates and deletion', async () => {
     expect((await request('competition', 'update', { comp_id: 'comp-a', name: 'Changed', participatingClubs: ['club-a'] })).status).toBe(200);

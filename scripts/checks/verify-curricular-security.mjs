@@ -7,11 +7,12 @@ import { ESLint } from 'eslint';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 process.chdir(root);
 const owners = ['functions/lib/curricular-access.ts', 'functions/__tests__/curricular-access.test.ts'].map(path => resolve(root, path));
+const handlers = ['functions/api/college-admin/clubs.ts', 'functions/api/college-admin/competitions.ts'].map(path => resolve(root, path));
 const config = ts.readConfigFile(resolve(root, 'tsconfig.functions.json'), ts.sys.readFile);
 assert.equal(config.error, undefined);
 const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
 assert.deepEqual(parsed.errors, []);
-function compile(extra, targets = owners) {
+function compile(extra, targets = [...owners, ...handlers]) {
   const host = ts.createCompilerHost(parsed.options);
   const read = host.readFile.bind(host);
   host.readFile = path => {

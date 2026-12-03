@@ -138,7 +138,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         context.waitUntil((async () => {
           const [{ data: club }, { data: learner }] = await Promise.all([
             supabase.from('clubs').select('name').eq('club_id', club_id).maybeSingle(),
-            supabase.from('learners').select('user_id').eq('email', learner_email).maybeSingle(),
+            supabase.from('learners').select('user_id').eq('email', learner_email).eq('school_id', ctx.schoolId).maybeSingle(),
           ]);
           if (!learner?.user_id) return;
           await publishErpNotification(supabase, context.env, 'club_removal', {
@@ -160,43 +160,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'mark-attendance': {
         const { club_id, session_date, session_topic, attendance_records } = params;
 
-        let sessionData: any;
-        const { data: existingSession, error: sessionError } = await supabase.from('club_attendance').select('attendance_id').eq('club_id', club_id).eq('session_date', session_date).maybeSingle();
-        if (sessionError) return apiDbError(sessionError, context.request, { startTime });
-
-        if (existingSession) {
-          const { error: ue } = await supabase.from('club_attendance').update({ session_topic }).eq('attendance_id', existingSession.attendance_id);
-          if (ue) return apiDbError(ue, context.request, { startTime });
-          sessionData = existingSession;
-        } else {
-          const session = {
-            club_id, session_date, session_topic,
-            created_by_type: ctx.type,
-            ...(ctx.type === 'educator' ? { created_by_educator_id: ctx.id } : { created_by_admin_id: ctx.id }),
-          };
-          const { data: newSession, error: se } = await supabase.from('club_attendance').insert([session]).select().single();
-          if (se) return apiDbError(se, context.request, { startTime });
-          sessionData = newSession;
-        }
-
-        const records = (attendance_records || []).map((r: any) => ({
-          attendance_id: sessionData.attendance_id,
-          learner_email: r.learner_email,
-          status: r.status,
-          marked_by_type: ctx.type,
-          ...(ctx.type === 'educator' ? { marked_by_educator_id: ctx.id } : { marked_by_admin_id: ctx.id }),
-        }));
-
-        const { error: re } = await supabase.from('club_attendance_records').insert(records);
-        if (re) {
-          if (re.code === '23505') {
-            const { error: cleanupError } = await supabase.from('club_attendance_records').delete().eq('attendance_id', sessionData.attendance_id);
-            if (cleanupError) return apiDbError(cleanupError, context.request, { startTime });
-            const { error: re2 } = await supabase.from('club_attendance_records').insert(records);
-            if (re2) return apiDbError(re2, context.request, { startTime });
-          } else {
-            return apiDbError(re, context.request, { startTime });
-          }
+        const { error } = await supabase.rpc('save_club_attendance', {
+          p_school_id: ctx.schoolId, p_club_id: club_id, p_session_date: session_date,
+          p_session_topic: session_topic, p_actor_type: ctx.type, p_actor_id: ctx.id,
+          p_records: attendance_records,
+        });
+        if (error) {
+          if (error.code === '42501') return apiError(403, 'FORBIDDEN', 'Attendance references are outside the active school or club', context.request, { startTime });
+          return apiDbError(error, context.request, { startTime });
         }
 
         return apiSuccess(null, context.request, { startTime });
