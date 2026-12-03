@@ -31,6 +31,7 @@ const DEFAULT_FEATURES: Record<string, readonly string[]> = {
   events: ['events'], 'lesson-plans': ['lesson_plans'], admissions: ['admissions_data'],
   'digital-portfolio': ['digital_portfolio'], curriculum: ['curriculum_builder'], mentors: ['mentors'],
   'school-finance': ['fee_setup_payments'], 'school-library': ['library_assets'],
+  'faculty-credentials': ['faculty', 'user_management'],
 };
 
 /** null is explicitly ungated; [] denies Hybrid; groups are AND, keys within a group are OR. */

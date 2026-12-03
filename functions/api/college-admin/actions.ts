@@ -42,6 +42,30 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-org-by-admin-or-email': {
         const { userId, email, select: selectField } = params;
         if (!userId && !email) return apiError(400, 'VALIDATION_ERROR', 'Missing userId or email', context.request, { startTime });
+        
+        // 🔑 MULTI-ADMIN: Check SSO membership first
+        if (userId) {
+          try {
+            const { data: membership, error: membershipError } = await supabase
+              .from('organization_members')
+              .select('organization_id, role, status, organizations(*)')
+              .eq('user_id', userId)
+              .eq('status', 'active')
+              .in('role', ['owner', 'admin'])
+              .eq('organizations.organization_type', 'college')
+              .maybeSingle();
+            
+            if (!membershipError && membership && membership.organizations) {
+              console.log(`[get-org] Found via SSO membership: ${membership.organization_id}`);
+              return apiSuccess(selectField ? { id: membership.organizations.id } : membership.organizations, context.request, { startTime });
+            }
+          } catch (membershipErr) {
+            console.error('[get-org] SSO membership check failed:', membershipErr);
+            // Continue to fallback
+          }
+        }
+        
+        // Fallback: Check admin_id column or email
         let q = selectField ? supabase.from('organizations').select(selectField) : supabase.from('organizations').select('id');
         q = q.eq('organization_type', 'college');
         if (userId && email) {
@@ -121,21 +145,48 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { college_id: requestedCollegeId } = params;
         if (!requestedCollegeId) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
 
-        // Resolve authoritative org: look up organizations where admin_id = logged-in user.
-        // This bypasses the JWT org_id mismatch when a user has multiple memberships.
+        // 🔑 MULTI-ADMIN: Check SSO membership for access authorization
         const user = getContextUser(context);
         if (!user?.id) return apiError(401, 'UNAUTHORIZED', 'User not found', context.request, { startTime });
 
-        // Verify the logged-in user is actually the admin of the requested college
-        const { data: orgByAdmin, error: authError } = await supabase
-          .from('organizations')
-          .select('id')
-          .eq('admin_id', user.id)
-          .eq('organization_type', 'college')
-          .maybeSingle();
-        if (authError) return apiDbError(authError, context.request, { startTime });
+        // Check SSO membership first
+        let hasAccess = false;
+        try {
+          const { data: membership, error: membershipError } = await supabase
+            .from('organization_members')
+            .select('organization_id, role, status')
+            .eq('user_id', user.id)
+            .eq('organization_id', requestedCollegeId)
+            .eq('status', 'active')
+            .in('role', ['owner', 'admin'])
+            .maybeSingle();
+          
+          if (!membershipError && membership) {
+            console.log(`[dashboard-stats] Access granted via SSO membership, role: ${membership.role}`);
+            hasAccess = true;
+          }
+        } catch (membershipErr) {
+          console.error('[dashboard-stats] SSO membership check failed:', membershipErr);
+        }
 
-        if (!orgByAdmin?.id || orgByAdmin.id !== requestedCollegeId) {
+        // Fallback: Check admin_id column (legacy single-admin)
+        if (!hasAccess) {
+          const { data: orgByAdmin, error: authError } = await supabase
+            .from('organizations')
+            .select('id')
+            .eq('admin_id', user.id)
+            .eq('organization_type', 'college')
+            .maybeSingle();
+          
+          if (authError) return apiDbError(authError, context.request, { startTime });
+
+          if (orgByAdmin?.id === requestedCollegeId) {
+            console.log(`[dashboard-stats] Access granted via admin_id column`);
+            hasAccess = true;
+          }
+        }
+
+        if (!hasAccess) {
           return apiError(403, 'FORBIDDEN', 'Access denied to this college', context.request, { startTime });
         }
 
@@ -551,7 +602,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const [deptRes, progRes, facultyRes, sectionsRes] = await Promise.all([
           supabase.from('departments').select('*').eq('college_id', college_id).eq('status', 'active'),
           supabase.from('programs').select('*, departments!inner(college_id)').eq('departments.college_id', college_id).eq('status', 'active'),
-          supabase.from('college_lecturers').select('id, user_id, users!fk_college_lecturers_user(firstName, lastName, email)').eq('collegeId', college_id).eq('accountStatus', 'active'),
+          supabase.from('college_lecturers').select('id, user_id, first_name, last_name, users!fk_college_lecturers_user(firstName, lastName, email)').eq('collegeId', college_id).eq('accountStatus', 'active'),
           supabase.from('program_sections').select('*, programs!inner(name, code, specializations, departments!inner(name, college_id))').eq('programs.departments.college_id', college_id).order('semester', { ascending: true }).order('section', { ascending: true })
         ]);
 
@@ -559,11 +610,25 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (progRes.error) return apiDbError(progRes.error, context.request, { startTime });
         if (sectionsRes.error) return apiDbError(sectionsRes.error, context.request, { startTime });
 
+        const facultyMap = new Map<string, string>();
+        for (const f of facultyRes.data || []) {
+          const name = f.users
+            ? `${f.users.firstName || ''} ${f.users.lastName || ''}`.trim() || f.users.email
+            : (f.first_name ? `${f.first_name} ${f.last_name || ''}`.trim() : 'Unknown');
+          if (f.id) facultyMap.set(f.id, name);
+          if (f.user_id) facultyMap.set(f.user_id, name);
+        }
+
+        const enrichedSections = (sectionsRes.data || []).map((s: any) => ({
+          ...s,
+          faculty_name: s.faculty_id ? (facultyMap.get(s.faculty_id) || null) : null,
+        }));
+
         return apiSuccess({
           deptData: deptRes.data,
           progData: progRes.data,
           facultyData: facultyRes.data || [],
-          sectionsData: sectionsRes.data
+          sectionsData: enrichedSections
         }, context.request, { startTime });
       }
 
