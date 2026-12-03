@@ -12,6 +12,7 @@ import {
   SubscriptionCancelledSchema,
   SubscriptionCreatedSchema,
   SubscriptionUpdatedSchema,
+  TeacherCreatedSchema,
   UserCreatedSchema,
   UserDeletedSchema,
   UserEmailVerifiedSchema,
@@ -664,6 +665,107 @@ export class SyncService {
     if (lecturerError) return fail('DB_ERROR', lecturerError.message, true);
 
     return ok();
+  }
+
+  /**
+   * Sync a school teacher created via the bulk CSV import (event teacher.created).
+   * Mirrors /user/create-teacher's app-DB rows. Idempotent: users insert-if-absent,
+   * school_educators skipped when a row already exists for the user. Missing school
+   * org -> NOT_FOUND (retried). Bulk teachers are active without documents; the
+   * Teachers list offers "Upload documents" (metadata.source = 'bulk_teacher_import').
+   * No temporary password is stored.
+   */
+  async syncTeacher(data: unknown): Promise<SyncResult> {
+    let parsed: z.infer<typeof TeacherCreatedSchema>;
+    try { parsed = TeacherCreatedSchema.parse(data); }
+    catch (err) { return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid teacher data', false); }
+
+    const email = parsed.email.toLowerCase();
+
+    const { data: org, error: orgError } = await this.db.from('organizations')
+      .select('organization_type')
+      .eq('id', parsed.school_id)
+      .maybeSingle();
+    if (orgError) return fail('DB_ERROR', orgError.message, true);
+    if (!org) return fail('NOT_FOUND', `School organization ${parsed.school_id} not found`, true);
+    if (org.organization_type !== 'school') return fail('VALIDATION_ERROR', 'Teacher import target is not a school', false);
+
+    const { data: existingUser, error: userReadError } = await this.db.from('users')
+      .select('id')
+      .eq('id', parsed.user_id)
+      .maybeSingle();
+    if (userReadError) return fail('DB_ERROR', userReadError.message, true);
+    if (!existingUser) {
+      const { error: userError } = await this.db.from('users').insert({
+        id: parsed.user_id,
+        email,
+        firstName: parsed.first_name,
+        lastName: parsed.last_name,
+        role: 'school_educator',
+        organizationId: parsed.school_id,
+        isActive: true,
+        metadata: {
+          source: 'bulk_teacher_import',
+          schoolId: parsed.school_id,
+          addedBy: parsed.admin_id ?? null,
+          teacherRole: parsed.role,
+          entityType: 'educator',
+        },
+      });
+      if (userError) return fail('DB_ERROR', userError.message, true);
+    }
+
+    const { data: existingTeacher, error: teacherReadError } = await this.db.from('school_educators')
+      .select('id')
+      .eq('user_id', parsed.user_id)
+      .maybeSingle();
+    if (teacherReadError) return fail('DB_ERROR', teacherReadError.message, true);
+    if (existingTeacher) return ok();
+
+    const row = {
+      user_id: parsed.user_id,
+      school_id: parsed.school_id,
+      email,
+      first_name: parsed.first_name,
+      last_name: parsed.last_name,
+      phone_number: parsed.phone ?? null,
+      dob: parsed.dob ?? null,
+      address: parsed.address ?? null,
+      qualification: parsed.qualification ?? null,
+      designation: parsed.designation ?? null,
+      department: parsed.department ?? null,
+      specialization: parsed.specialization ?? null,
+      experience_years: parsed.experience_years ?? null,
+      date_of_joining: new Date().toISOString().split('T')[0],
+      role: parsed.role,
+      subject_expertise: parsed.subject_expertise,
+      subjects_handled: parsed.subject_expertise.map((s) => s.name),
+      onboarding_status: 'active',
+      account_status: 'active',
+      employee_id: parsed.employee_id ?? null,
+      gender: parsed.gender ?? null,
+      city: parsed.city ?? null,
+      state: parsed.state ?? null,
+      country: parsed.country ?? null,
+      pincode: parsed.pincode ?? null,
+      metadata: { source: 'bulk_teacher_import', created_by: parsed.admin_id ?? null, documents_pending: true },
+    };
+    const { error: insertError } = await this.db.from('school_educators').insert(row);
+    if (!insertError) return ok();
+
+    // Employee ID taken since the precheck (unique per school): keep the teacher, drop the ID, record it.
+    const employeeIdTaken = insertError.code === '23505' && (insertError.message ?? '').includes('employee_id');
+    if (employeeIdTaken && row.employee_id) {
+      console.warn('[sync] teacher employee_id already used; importing without it', { user_id: parsed.user_id, school_id: parsed.school_id });
+      const { error: retryError } = await this.db.from('school_educators').insert({
+        ...row,
+        employee_id: null,
+        metadata: { ...row.metadata, requested_employee_id: row.employee_id },
+      });
+      if (!retryError) return ok();
+      return this.classifyProfileError(retryError, 'school_educators');
+    }
+    return this.classifyProfileError(insertError, 'school_educators');
   }
 
   async removeMembership(data: unknown): Promise<SyncResult> {

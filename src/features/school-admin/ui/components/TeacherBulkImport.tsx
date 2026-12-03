@@ -1,326 +1,184 @@
-import React, { useState } from 'react';
-import { Upload, Download, FileText, CheckCircle, AlertCircle, X } from 'lucide-react';
-import Papa from 'papaparse';
-import toast from 'react-hot-toast';
-import { bulkImportTeachers } from '@/entities/teacher';
+import { AlertCircle, CheckCircle, Download, FileText, Upload } from 'lucide-react';
+import React, { useId, useRef } from 'react';
+import { useTeacherBulkImport } from '../../model/useTeacherBulkImport';
+import {
+  buildErrorReportCsv,
+  buildTeacherTemplateCsv,
+  downloadCsv,
+  MAX_TEACHER_ROWS,
+  TEACHER_CSV_COLUMNS,
+} from '../../lib/teacherCsv';
 
-interface ImportRow {
-  first_name: string;
-  last_name: string;
-  email: string;
-  phone_number?: string;
-  role: string;
-  designation?: string;
-  department?: string;
-  qualification?: string;
-  specialization?: string;
-  experience_years?: number;
-  date_of_joining?: string;
-  subjects?: string; // Comma-separated
+const primaryButton =
+  'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
+const secondaryButton =
+  'inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2';
+const card = 'rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6';
+const th = 'whitespace-nowrap px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-gray-600 sm:px-4';
+const td = 'px-3 py-2 text-sm text-gray-700 sm:px-4';
+
+function Alert({ children }: { children: React.ReactNode }) {
+  return (
+    <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+      <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <div>{children}</div>
+    </div>
+  );
 }
 
-interface ValidationError {
-  row: number;
-  field: string;
-  message: string;
-}
-
+/** Bulk-import teachers from a CSV file (School Admin -> Teacher Onboarding). */
 const TeacherBulkImport: React.FC = () => {
-  const [file, setFile] = useState<File | null>(null);
-  const [data, setData] = useState<ImportRow[]>([]);
-  const [errors, setErrors] = useState<ValidationError[]>([]);
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ success: number; failed: number } | null>(null);
+  const state = useTeacherBulkImport();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileInputId = useId();
 
-  const downloadTemplate = () => {
-    const template = `first_name,last_name,email,phone_number,role,designation,department,qualification,specialization,experience_years,date_of_joining,subjects
-John,Doe,john.doe@school.edu,+1234567890,subject_teacher,Senior Teacher,Mathematics,M.Sc Mathematics,Algebra,5,2020-01-15,"Mathematics,Algebra"
-Jane,Smith,jane.smith@school.edu,+1234567891,class_teacher,Class Teacher,Science,M.Sc Physics,Quantum Physics,8,2018-06-01,"Physics,Chemistry"
-`;
-
-    const blob = new Blob([template], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'teacher_import_template.csv';
-    a.click();
-    window.URL.revokeObjectURL(url);
+  const resetAll = () => {
+    state.reset();
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (!selectedFile) return;
-
-    if (!selectedFile.name.endsWith('.csv')) {
-      toast.error('Please upload a CSV file');
-      return;
-    }
-
-    setFile(selectedFile);
-    parseCSV(selectedFile);
+  const onFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) void state.loadFile(file);
   };
 
-  const parseCSV = (file: File) => {
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (results) => {
-        const parsedData = results.data as ImportRow[];
-        setData(parsedData);
-        validateData(parsedData);
-      },
-      error: (error) => {
-        toast.error('Failed to parse CSV file');
-      },
-    });
-  };
-
-  const validateData = (rows: ImportRow[]) => {
-    const validationErrors: ValidationError[] = [];
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const validRoles = ['school_admin', 'principal', 'it_admin', 'class_teacher', 'subject_teacher'];
-
-    rows.forEach((row, index) => {
-      // Required fields
-      if (!row.first_name?.trim()) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'first_name',
-          message: 'First name is required',
-        });
-      }
-
-      if (!row.last_name?.trim()) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'last_name',
-          message: 'Last name is required',
-        });
-      }
-
-      if (!row.email?.trim()) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'email',
-          message: 'Email is required',
-        });
-      } else if (!emailRegex.test(row.email)) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'email',
-          message: 'Invalid email format',
-        });
-      }
-
-      if (!row.role?.trim()) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'role',
-          message: 'Role is required',
-        });
-      } else if (!validRoles.includes(row.role)) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'role',
-          message: `Invalid role. Must be one of: ${validRoles.join(', ')}`,
-        });
-      }
-
-      // Optional field validation
-      if (row.experience_years && isNaN(Number(row.experience_years))) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'experience_years',
-          message: 'Experience years must be a number',
-        });
-      }
-
-      if (row.date_of_joining && isNaN(Date.parse(row.date_of_joining))) {
-        validationErrors.push({
-          row: index + 1,
-          field: 'date_of_joining',
-          message: 'Invalid date format (use YYYY-MM-DD)',
-        });
-      }
-    });
-
-    setErrors(validationErrors);
-  };
-
-  const handleImport = async () => {
-    if (errors.length > 0) {
-      toast.error('Please fix all validation errors before importing');
-      return;
-    }
-
-    setImporting(true);
-    setImportResult(null);
-
-    try {
-      // Get school_id from current user
-      const schoolId = 'your-school-id'; // Replace with actual
-
-      // Transform data for import
-      const teachersToImport = data.map((row) => ({
-        first_name: row.first_name,
-        last_name: row.last_name,
-        email: row.email,
-        phone_number: row.phone_number || null,
-        role: row.role as any,
-        designation: row.designation || null,
-        department: row.department || null,
-        qualification: row.qualification || null,
-        specialization: row.specialization || null,
-        experience_years: row.experience_years ? Number(row.experience_years) : null,
-        date_of_joining: row.date_of_joining || null,
-        subjects_handled: row.subjects ? row.subjects.split(',').map(s => s.trim()) : [],
-        school_id: schoolId,
-        onboarding_status: 'pending' as const,
-      }));
-
-      const result = await bulkImportTeachers(teachersToImport);
-      
-      setImportResult({
-        success: result.length,
-        failed: data.length - result.length,
-      });
-
-      // Clear form on success
-      if (result.length === data.length) {
-        setFile(null);
-        setData([]);
-      }
-    } catch (error: any) {
-      toast.error(`Import failed: ${error.message}`);
-    } finally {
-      setImporting(false);
-    }
-  };
+  const { status } = state;
+  // Stage 1: logins processed / total rows. Stage 2: teacher profiles ready / logins created.
+  const [done, total] = state.isSyncingProfiles && status
+    ? [status.profiles_ready ?? 0, status.success_count]
+    : [status?.processed_rows ?? 0, status?.total_rows ?? 0];
+  const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
 
   return (
-    <div className="p-6 space-y-6">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold text-gray-900">Bulk Import Teachers</h2>
-        <p className="text-gray-600 mt-1">Import multiple teachers at once using a CSV file</p>
+    <section aria-labelledby="teacher-bulk-import-title" className="space-y-6">
+      <div className={card}>
+        <h2 id="teacher-bulk-import-title" className="text-lg font-semibold text-gray-900 sm:text-xl">
+          Bulk import teachers
+        </h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Add up to {MAX_TEACHER_ROWS} teachers at once from a CSV file. Each teacher gets a login and an email with a
+          temporary password. Documents can be uploaded later from the Teachers list.
+        </p>
       </div>
 
-      {/* Instructions */}
-      <div className="bg-blue-50 border border-blue-200 rounded-xl p-6">
-        <h3 className="font-semibold text-blue-900 mb-3">How to Import</h3>
-        <ol className="list-decimal list-inside space-y-2 text-sm text-blue-800">
-          <li>Download the CSV template below</li>
-          <li>Fill in teacher information following the template format</li>
-          <li>Upload the completed CSV file</li>
-          <li>Review any validation errors</li>
-          <li>Click "Import Teachers" to complete the process</li>
-        </ol>
-      </div>
+      {state.fileError && <Alert>{state.fileError}</Alert>}
+      {state.queueError && <Alert>{state.queueError}</Alert>}
 
-      {/* Download Template */}
-      <div className="flex gap-4">
-        <button
-          onClick={downloadTemplate}
-          className="flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition font-medium"
-        >
-          <Download className="h-5 w-5" />
-          Download CSV Template
-        </button>
-      </div>
-
-      {/* File Upload */}
-      <div className="bg-white rounded-xl border-2 border-dashed border-gray-300 p-8">
-        <div className="text-center">
-          <Upload className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-          <label className="cursor-pointer">
-            <span className="text-indigo-600 hover:text-indigo-700 font-medium">
-              Click to upload
-            </span>
-            <span className="text-gray-600"> or drag and drop</span>
-            <input
-              type="file"
-              accept=".csv"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-          </label>
-          <p className="text-sm text-gray-500 mt-2">CSV file only</p>
-          {file && (
-            <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-gray-100 rounded-lg">
-              <FileText className="h-5 w-5 text-gray-600" />
-              <span className="text-sm font-medium text-gray-900">{file.name}</span>
-              <button
-                onClick={() => {
-                  setFile(null);
-                  setData([]);
-                  setErrors([]);
-                }}
-                className="text-gray-500 hover:text-gray-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      {/* Step 1 + 2: template and file */}
+      {!state.batchId && !state.rows && (
+        <div className={`${card} space-y-6`}>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-base font-semibold text-gray-900">Step 1: Download the template</h3>
+              <p className="mt-1 text-sm text-gray-500">Replace the 2 example rows with your teachers. Keep the header row.</p>
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Validation Errors */}
-      {errors.length > 0 && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <AlertCircle className="h-5 w-5 text-red-600" />
-            <h3 className="font-semibold text-red-900">
-              {errors.length} Validation Error{errors.length !== 1 ? 's' : ''} Found
-            </h3>
+            <button type="button" className={primaryButton} onClick={() => downloadCsv('teacher-import-template.csv', buildTeacherTemplateCsv())}>
+              <Download aria-hidden="true" className="h-4 w-4" />
+              Download template
+            </button>
           </div>
-          <div className="space-y-2 max-h-64 overflow-y-auto">
-            {errors.map((error, index) => (
-              <div key={index} className="text-sm text-red-800 bg-red-100 rounded p-2">
-                <span className="font-medium">Row {error.row}</span> - {error.field}: {error.message}
-              </div>
-            ))}
+
+          <details className="rounded-lg border border-gray-200 p-3">
+            <summary className="cursor-pointer text-sm font-medium text-indigo-700">Column guide</summary>
+            <div className="mt-3 overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th scope="col" className={th}>Column</th>
+                    <th scope="col" className={th}>Required</th>
+                    <th scope="col" className={th}>Format</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {TEACHER_CSV_COLUMNS.map((column) => (
+                    <tr key={column.field}>
+                      <td className={`${td} font-mono`}>{column.field}</td>
+                      <td className={td}>{column.required ? 'Yes' : 'No'}</td>
+                      <td className={td}>{column.hint}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          <div className="flex flex-col gap-4 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            <div>
+              <h3 className="text-base font-semibold text-gray-900">Step 2: Upload your completed CSV</h3>
+              <p className="mt-1 text-sm text-gray-500">.csv only, up to 1 MB and {MAX_TEACHER_ROWS} rows.</p>
+            </div>
+            <div>
+              <label htmlFor={fileInputId} className={`${secondaryButton} cursor-pointer focus-within:ring-2 focus-within:ring-indigo-600`}>
+                <Upload aria-hidden="true" className="h-4 w-4" />
+                {state.parsing ? 'Reading file...' : 'Choose CSV file'}
+              </label>
+              <input
+                id={fileInputId}
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="sr-only"
+                onChange={onFileChange}
+                disabled={state.parsing}
+              />
+            </div>
           </div>
         </div>
       )}
 
-      {/* Preview Data */}
-      {data.length > 0 && (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <div className="p-4 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
+      {/* Step 3: preview */}
+      {!state.batchId && state.rows && (
+        <div className={`${card} space-y-4`}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h3 className="font-semibold text-gray-900">Preview ({data.length} teachers)</h3>
-              <p className="text-sm text-gray-600">Review the data before importing</p>
+              <h3 className="text-base font-semibold text-gray-900">Step 3: Review</h3>
+              <p className="mt-1 flex items-center gap-1 text-sm text-gray-600">
+                <FileText aria-hidden="true" className="h-4 w-4" />
+                {state.fileName}: {state.validCount} ready, {state.invalidCount} with errors
+              </p>
             </div>
-            {errors.length === 0 && (
-              <CheckCircle className="h-6 w-6 text-green-600" />
-            )}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button type="button" className={secondaryButton} onClick={resetAll}>
+                Choose another file
+              </button>
+              <button type="button" className={primaryButton} onClick={state.startImport} disabled={state.validCount === 0 || state.isQueueing}>
+                {state.isQueueing ? 'Starting import...' : `Import ${state.validCount} teacher${state.validCount === 1 ? '' : 's'}`}
+              </button>
+            </div>
           </div>
-          
-          <div className="overflow-x-auto max-h-96">
-            <table className="w-full">
-              <thead className="bg-gray-50 sticky top-0">
+          {state.precheckWarning && <p className="rounded-lg bg-yellow-50 p-3 text-sm text-yellow-800">{state.precheckWarning}</p>}
+          {state.invalidCount > 0 && (
+            <p className="text-sm text-gray-600">Rows with errors are skipped. Fix them in the file and import them later.</p>
+          )}
+          <div className="max-h-96 overflow-auto rounded-lg border border-gray-200">
+            <table className="min-w-full divide-y divide-gray-200">
+              <caption className="sr-only">Teacher rows found in the file</caption>
+              <thead className="sticky top-0 bg-gray-50">
                 <tr>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Role</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Department</th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Subjects</th>
+                  {['Row', 'Name', 'Email', 'Role', 'Subjects', 'Status'].map((h) => (
+                    <th key={h} scope="col" className={th}>{h}</th>
+                  ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
-                {data.map((row, index) => (
-                  <tr key={index} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-sm text-gray-900">
-                      {row.first_name} {row.last_name}
+              <tbody className="divide-y divide-gray-100 bg-white">
+                {state.rows.map((row) => (
+                  <tr key={row.rowNumber} className={row.errors.length ? 'bg-red-50' : undefined}>
+                    <td className={td}>{row.rowNumber}</td>
+                    <td className={`${td} whitespace-nowrap`}>{`${row.firstName} ${row.lastName}`.trim() || '-'}</td>
+                    <td className={td}>{row.email || '-'}</td>
+                    <td className={`${td} whitespace-nowrap`}>{row.teacherRole.replace(/_/g, ' ')}</td>
+                    <td className={td}>{row.subjects.map((s) => s.name).join(', ') || '-'}</td>
+                    <td className={td}>
+                      {row.errors.length === 0 ? (
+                        <span className="inline-flex items-center gap-1 text-green-700">
+                          <CheckCircle aria-hidden="true" className="h-4 w-4" /> Ready
+                        </span>
+                      ) : (
+                        <ul className="list-disc space-y-0.5 pl-4 text-xs text-red-700">
+                          {row.errors.map((error) => <li key={error}>{error}</li>)}
+                        </ul>
+                      )}
                     </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">{row.email}</td>
-                    <td className="px-4 py-3 text-sm">
-                      <span className="px-2 py-1 bg-indigo-100 text-indigo-800 rounded text-xs">
-                        {row.role}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">{row.department || '-'}</td>
-                    <td className="px-4 py-3 text-sm text-gray-600">{row.subjects || '-'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -329,55 +187,114 @@ Jane,Smith,jane.smith@school.edu,+1234567891,class_teacher,Class Teacher,Science
         </div>
       )}
 
-      {/* Import Result */}
-      {importResult && (
-        <div className={`rounded-xl p-6 border ${
-          importResult.failed === 0
-            ? 'bg-green-50 border-green-200'
-            : 'bg-yellow-50 border-yellow-200'
-        }`}>
-          <div className="flex items-center gap-2 mb-2">
-            <CheckCircle className={`h-6 w-6 ${
-              importResult.failed === 0 ? 'text-green-600' : 'text-yellow-600'
-            }`} />
-            <h3 className={`font-semibold ${
-              importResult.failed === 0 ? 'text-green-900' : 'text-yellow-900'
-            }`}>
-              Import Complete
-            </h3>
-          </div>
-          <p className={`text-sm ${
-            importResult.failed === 0 ? 'text-green-800' : 'text-yellow-800'
-          }`}>
-            Successfully imported {importResult.success} teacher{importResult.success !== 1 ? 's' : ''}.
-            {importResult.failed > 0 && ` ${importResult.failed} failed.`}
-          </p>
+      {/* Step 4: processing */}
+      {state.isProcessing && (
+        <div className={`${card} space-y-3`}>
+          <h3 className="text-base font-semibold text-gray-900">
+            {state.isSyncingProfiles ? 'Setting up teacher profiles...' : 'Importing teachers...'}
+          </h3>
+          {state.statusError ? (
+            <>
+              <Alert>{state.statusError}</Alert>
+              <p className="text-sm text-gray-600">Checking the status again will not import the file twice.</p>
+              <button type="button" className={primaryButton} onClick={state.checkStatus}>Check status</button>
+            </>
+          ) : (
+            <>
+              <div
+                role="progressbar"
+                aria-label="Import progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                className="h-3 w-full overflow-hidden rounded-full bg-gray-100"
+              >
+                <div className="h-3 rounded-full bg-indigo-600 transition-all duration-500" style={{ width: `${percent}%` }} />
+              </div>
+              <p aria-live="polite" className="text-sm text-gray-600">
+                {!status
+                  ? 'Starting...'
+                  : state.isSyncingProfiles
+                    ? `${done} of ${total} teachers ready in the Teachers list.`
+                    : `${done} of ${total} processed.`}{' '}
+                You can leave this page and come back later.
+              </p>
+            </>
+          )}
         </div>
       )}
 
-      {/* Import Button */}
-      {data.length > 0 && (
-        <div className="flex justify-end">
-          <button
-            onClick={handleImport}
-            disabled={importing || errors.length > 0}
-            className="px-8 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition font-medium flex items-center gap-2"
-          >
-            {importing ? (
-              <>
-                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-                Importing...
-              </>
-            ) : (
-              <>
-                <Upload className="h-5 w-5" />
-                Import {data.length} Teacher{data.length !== 1 ? 's' : ''}
-              </>
+      {/* Step 5: result */}
+      {state.isFinished && status && (
+        <div className={`${card} space-y-4`}>
+          <h3 className="text-base font-semibold text-gray-900">
+            {status.status === 'failed' ? 'Import failed' : status.failed_count > 0 ? 'Import finished with errors' : 'Import complete'}
+          </h3>
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-green-200 bg-green-50 p-4">
+              <dt className="text-sm text-green-700">Imported</dt>
+              <dd className="text-2xl font-bold text-green-800">{status.success_count}</dd>
+            </div>
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+              <dt className="text-sm text-red-700">Failed</dt>
+              <dd className="text-2xl font-bold text-red-800">{status.failed_count}</dd>
+            </div>
+            <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+              <dt className="text-sm text-gray-600">Total</dt>
+              <dd className="text-2xl font-bold text-gray-800">{status.total_rows}</dd>
+            </div>
+          </dl>
+
+          {state.failuresError && (
+            <div className="space-y-2">
+              <Alert>{state.failuresError}</Alert>
+              <button type="button" className={secondaryButton} onClick={state.retryFailures}>Try again</button>
+            </div>
+          )}
+
+          {state.failures.length > 0 && (
+            <>
+              <div className="max-h-64 overflow-auto rounded-lg border border-gray-200">
+                <table className="min-w-full divide-y divide-gray-200">
+                  <caption className="sr-only">Rows that could not be imported</caption>
+                  <thead className="bg-gray-50">
+                    <tr>
+                      {['Row', 'Email', 'Error'].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {state.failures.map((failure) => (
+                      <tr key={`${failure.row}-${failure.email}`}>
+                        <td className={td}>{failure.row}</td>
+                        <td className={td}>{failure.email}</td>
+                        <td className={`${td} text-red-700`}>{failure.error}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <button type="button" className={secondaryButton} onClick={() => downloadCsv('teacher-import-errors.csv', buildErrorReportCsv(state.failures))}>
+                <Download aria-hidden="true" className="h-4 w-4" />
+                Download error report (.csv)
+              </button>
+            </>
+          )}
+
+          {state.profilesStillPending > 0 && (
+            <p role="status" className="rounded-lg bg-yellow-50 p-3 text-sm text-yellow-800">
+              {state.profilesStillPending} teacher{state.profilesStillPending === 1 ? ' is' : 's are'} still being set up and will appear in the Teachers list in a few minutes.
+            </p>
+          )}
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            {status.success_count > 0 && (
+              <a href="/school-admin/teachers/list" className={secondaryButton}>View teachers</a>
             )}
-          </button>
+            <button type="button" className={primaryButton} onClick={resetAll}>Import another file</button>
+          </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };
 
