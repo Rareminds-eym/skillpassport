@@ -42,7 +42,8 @@ import {
   ClassmatesSkeletonLoader,
   CoCurricularsSkeletonLoader,
   ExamsSkeletonLoader,
-  ResultsSkeletonLoader
+  ResultsSkeletonLoader,
+  LibrarySkeletonLoader
 } from './modals/SkeletonLoaders';
 import {
   getlearnerClassInfo,
@@ -63,9 +64,10 @@ import {
   getlearnerResultStats
 } from '@/features/learner-profile/api';
 
-type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results';
+type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library';
 type TimetableViewType = 'week' | 'day';
 const SchoolCoursesTab = React.lazy(() => import('./tabs/SchoolCoursesTab'));
+const MyBooksTab = React.lazy(() => import('./tabs/MyBooksTab'));
 
 /**
  * SchoolMyClass - Optimized Main Container Component
@@ -293,6 +295,9 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
         <div className={`bg-white rounded-xl shadow-sm border border-gray-200 ${activeTab === 'courses' ? '' : 'p-4 sm:p-6'}`}>
           {activeTab === 'courses' && (
             <React.Suspense fallback={<SchoolCoursesSkeleton />}><SchoolCoursesTab /></React.Suspense>
+          )}
+          {activeTab === 'library' && (
+            <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>
           )}
           {hasClassAssigned && activeTab === 'overview' && (
             overviewHook.loading ? <OverviewSkeletonLoader /> : (
