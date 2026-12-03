@@ -1,6 +1,7 @@
 import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { getContextUser, withAuth } from '../../lib/auth';
+import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
@@ -322,13 +323,66 @@ async function handleUpdateCourseEducator(supabase: any, context: AuthenticatedC
 // Assessment Results
 // ──────────────────────────────────────────────
 
+async function resolveAssessmentSchoolOrg(
+  supabase: any,
+  user: ReturnType<typeof getContextUser>,
+): Promise<{ id: string; name: string } | null> {
+  if (user.org_id) {
+    const { data: jwtOrg, error: jwtOrgError } = await supabase
+      .from('organizations')
+      .select('id, name, admin_id, email')
+      .eq('id', user.org_id)
+      .eq('organization_type', 'school')
+      .maybeSingle();
+    if (jwtOrgError) throw jwtOrgError;
+
+    if (jwtOrg) {
+      const isDirectAdmin =
+        jwtOrg.admin_id === user.id ||
+        (!!user.email && !!jwtOrg.email && jwtOrg.email.toLowerCase() === user.email.toLowerCase());
+      if (isDirectAdmin) return { id: jwtOrg.id, name: jwtOrg.name };
+
+      const [{ data: member }, { data: educator }] = await Promise.all([
+        supabase
+          .from('organization_members')
+          .select('id')
+          .eq('organization_id', jwtOrg.id)
+          .eq('user_id', user.id)
+          .eq('status', 'active')
+          .maybeSingle(),
+        supabase
+          .from('school_educators')
+          .select('id')
+          .eq('school_id', jwtOrg.id)
+          .eq('user_id', user.id)
+          .maybeSingle(),
+      ]);
+      if (member || educator) return { id: jwtOrg.id, name: jwtOrg.name };
+    }
+  }
+
+  const resolved = await resolveUserOrganization(supabase, {
+    userId: user.id,
+    email: user.email ?? null,
+    orgType: 'school',
+  });
+  if (!resolved?.organizationId) return null;
+
+  const { data: org, error: orgError } = await supabase
+    .from('organizations')
+    .select('id, name')
+    .eq('id', resolved.organizationId)
+    .eq('organization_type', 'school')
+    .maybeSingle();
+  if (orgError) throw orgError;
+  return org ? { id: org.id, name: org.name } : null;
+}
+
 async function handleFetchAssessmentResults(supabase: any, context: AuthenticatedContext, body: any) {
   const user = getContextUser(context);
-  const userEmail = user.email;
-  if (!userEmail) return apiError(400, 'VALIDATION_ERROR', 'User email not found', context.request);
+  if (!user.id && !user.email) return apiError(400, 'VALIDATION_ERROR', 'User email not found', context.request);
 
-  const { data: org, error: orgError } = await supabase.from('organizations').select('id, name').eq('organization_type', 'school').ilike('email', userEmail).maybeSingle();
-  if (orgError) throw orgError;
+  const org = await resolveAssessmentSchoolOrg(supabase, user);
   if (!org) return apiSuccess({ schoolName: '', results: [] }, context.request);
 
   const { data: learnersData } = await supabase.from('learners').select('id, user_id, name, email, enrollmentNumber, grade, program_id, programs(id, name)').eq('school_id', org.id);
