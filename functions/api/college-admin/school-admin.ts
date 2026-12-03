@@ -5,8 +5,45 @@ import { resolveCurriculumSchool } from '../../lib/school-curriculum';
  */
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { getContextUser, withAuth } from '../../lib/auth';
+import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+
+// ── Teacher bulk CSV import ──
+/** SSO worker RPC methods used by the teacher bulk import (service binding SSO_SERVICE). */
+interface TeacherBulkImportRpc {
+  queueBulkTeacherUpload(data: { csv_data: string; organization_id: string; admin_id: string }): Promise<{ success: boolean; batch_id?: string; error?: string }>;
+  getBulkUploadStatus(batchId: string): Promise<{
+    batch_id: string;
+    organization_id: string;
+    status: 'pending' | 'processing' | 'completed' | 'failed';
+    total_rows: number;
+    processed_rows: number;
+    success_count: number;
+    failed_count: number;
+    created_at?: string;
+    completed_at?: string;
+    errors?: Array<{ row: number; email: string; error: string }>;
+  } | null>;
+}
+
+const MAX_TEACHER_IMPORT_ROWS = 500;
+const MAX_TEACHER_IMPORT_BYTES = 1024 * 1024;
+
+/**
+ * The caller's school, resolved server-side (never from the request body).
+ * Same resolver as /user/create-teacher, so bulk and manual teachers land in the same school.
+ */
+async function resolveCallerSchoolId(supabase: ReturnType<typeof getServiceClient>, user: { id: string; email?: string | null }): Promise<string | null> {
+  const resolved = await resolveUserOrganization(supabase, { userId: user.id, email: user.email ?? undefined, orgType: 'school' });
+  return resolved?.organizationId ?? null;
+}
+
+/** Strings only, trimmed, de-duplicated, capped. */
+function stringList(value: unknown, lowercase = false): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_TEACHER_IMPORT_ROWS || value.some((v) => typeof v !== 'string')) return null;
+  return [...new Set((value as string[]).map((v) => (lowercase ? v.trim().toLowerCase() : v.trim())).filter(Boolean))];
+}
 
 // ── Type Definitions ──
 interface LearnerSnapshot {
@@ -546,13 +583,129 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'update-teacher-document-urls': {
         const { teacher_id, degree_certificate_url, id_proof_url, experience_letters_url } = params;
         if (!teacher_id) return apiError(400, 'VALIDATION_ERROR', 'Missing teacher_id', context.request, { startTime });
+        // Only teachers of the caller's own school can be updated.
+        const callerSchoolId = await resolveCallerSchoolId(supabase, user);
+        if (!callerSchoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
         const updates: Record<string, unknown> = {};
         if (degree_certificate_url !== undefined) updates.degree_certificate_url = degree_certificate_url;
         if (id_proof_url !== undefined) updates.id_proof_url = id_proof_url;
         if (experience_letters_url !== undefined) updates.experience_letters_url = experience_letters_url;
-        const { error } = await supabase.from('school_educators').update(updates).eq('id', teacher_id);
+        const { data: updated, error } = await supabase.from('school_educators').update(updates)
+          .eq('id', teacher_id).eq('school_id', callerSchoolId).select('id');
         if (error) return apiDbError(error, context.request, { startTime });
+        if (!updated?.length) return apiError(404, 'NOT_FOUND', 'Teacher not found in your school', context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
+      }
+
+      // ── Teacher bulk CSV import (rows are re-validated by the SSO worker) ──
+      case 'bulk-teacher-precheck': {
+        const emails = stringList(params.emails, true);
+        const employeeIds = stringList(params.employee_ids);
+        if (!emails || !employeeIds) return apiError(400, 'VALIDATION_ERROR', `emails and employee_ids must be lists of at most ${MAX_TEACHER_IMPORT_ROWS} strings`, context.request, { startTime });
+        const schoolId = await resolveCallerSchoolId(supabase, user);
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+
+        const existingEmails = new Set<string>();
+        const existingEmployeeIds = new Set<string>();
+        if (emails.length > 0) {
+          // One teacher profile per account, so an email used at any school (or by any user) is taken.
+          const [educators, users] = await Promise.all([
+            supabase.from('school_educators').select('email').in('email', emails),
+            supabase.from('users').select('email').in('email', emails),
+          ]);
+          if (educators.error) return apiDbError(educators.error, context.request, { startTime });
+          if (users.error) return apiDbError(users.error, context.request, { startTime });
+          for (const row of [...(educators.data ?? []), ...(users.data ?? [])]) {
+            if (typeof row.email === 'string') existingEmails.add(row.email.toLowerCase());
+          }
+        }
+        if (employeeIds.length > 0) {
+          const { data, error } = await supabase.from('school_educators').select('employee_id')
+            .eq('school_id', schoolId).in('employee_id', employeeIds);
+          if (error) return apiDbError(error, context.request, { startTime });
+          for (const row of data ?? []) if (typeof row.employee_id === 'string') existingEmployeeIds.add(row.employee_id);
+        }
+        return apiSuccess({
+          existing_emails: emails.filter((e) => existingEmails.has(e)),
+          existing_employee_ids: employeeIds.filter((id) => existingEmployeeIds.has(id)),
+        }, context.request, { startTime });
+      }
+
+      case 'bulk-upload-teacher-csv': {
+        const csvData = params.csv_data;
+        if (typeof csvData !== 'string' || !csvData.trim()) return apiError(400, 'VALIDATION_ERROR', 'Missing csv_data', context.request, { startTime });
+        if (new TextEncoder().encode(csvData).length > MAX_TEACHER_IMPORT_BYTES) return apiError(400, 'VALIDATION_ERROR', 'CSV is larger than 1 MB', context.request, { startTime });
+        const dataRows = csvData.trim().split(/\r?\n/).filter((line) => line.trim()).length - 1;
+        if (dataRows < 1) return apiError(400, 'VALIDATION_ERROR', 'CSV has no teacher rows', context.request, { startTime });
+        if (dataRows > MAX_TEACHER_IMPORT_ROWS) return apiError(400, 'VALIDATION_ERROR', `CSV exceeds the ${MAX_TEACHER_IMPORT_ROWS} row limit`, context.request, { startTime });
+
+        const schoolId = await resolveCallerSchoolId(supabase, user);
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+        const { data: school, error: schoolError } = await supabase.from('organizations').select('id')
+          .eq('id', schoolId).eq('organization_type', 'school').maybeSingle();
+        if (schoolError) return apiDbError(schoolError, context.request, { startTime });
+        if (!school) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+
+        const sso = (context.env as Record<string, unknown>).SSO_SERVICE as TeacherBulkImportRpc | undefined;
+        if (!sso?.queueBulkTeacherUpload) return apiError(500, 'SSO_ERROR', 'Teacher bulk import is not available yet', context.request, { startTime });
+        let result: Awaited<ReturnType<TeacherBulkImportRpc['queueBulkTeacherUpload']>>;
+        try {
+          result = await sso.queueBulkTeacherUpload({ csv_data: csvData, organization_id: schoolId, admin_id: user.id });
+        } catch {
+          return apiError(500, 'QUEUE_ERROR', 'Failed to queue the teacher import. Please try again.', context.request, { startTime });
+        }
+        if (!result.success || !result.batch_id) return apiError(500, 'QUEUE_ERROR', result.error || 'Failed to queue the teacher import', context.request, { startTime });
+        return apiSuccess({ batch_id: result.batch_id, status: 'processing' }, context.request, { startTime });
+      }
+
+      case 'bulk-upload-teacher-status':
+      case 'bulk-upload-teacher-errors': {
+        const batchId = params.batch_id;
+        if (typeof batchId !== 'string' || !batchId) return apiError(400, 'VALIDATION_ERROR', 'Missing batch_id', context.request, { startTime });
+        const schoolId = await resolveCallerSchoolId(supabase, user);
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+        const sso = (context.env as Record<string, unknown>).SSO_SERVICE as TeacherBulkImportRpc | undefined;
+        if (!sso?.getBulkUploadStatus) return apiError(500, 'SSO_ERROR', 'SSO_SERVICE not configured', context.request, { startTime });
+        let batch: Awaited<ReturnType<TeacherBulkImportRpc['getBulkUploadStatus']>>;
+        try {
+          batch = await sso.getBulkUploadStatus(batchId);
+        } catch {
+          return apiError(500, 'SSO_ERROR', 'Failed to check the import status', context.request, { startTime });
+        }
+        // Ownership check: another school's batch looks exactly like a missing one.
+        if (!batch || batch.organization_id !== schoolId) return apiError(404, 'NOT_FOUND', 'Import not found', context.request, { startTime });
+        const errors = batch.errors ?? [];
+        if (action === 'bulk-upload-teacher-errors') {
+          return apiSuccess({ batch_id: batch.batch_id, errors, total_errors: errors.length }, context.request, { startTime });
+        }
+        const total = batch.total_rows || 0;
+        const processed = batch.processed_rows || 0;
+        const successCount = batch.success_count || 0;
+        // Logins are created first; the school_educators rows arrive a little later through
+        // auth-sync-consumer (teacher.created). Count the rows that exist so the UI can wait for them.
+        let profilesReady: number | null = null;
+        if (batch.status === 'completed' && successCount > 0 && batch.created_at) {
+          const { count, error } = await supabase.from('school_educators')
+            .select('id', { count: 'exact', head: true })
+            .eq('school_id', schoolId)
+            .eq('metadata->>source', 'bulk_teacher_import')
+            .gte('created_at', batch.created_at);
+          if (!error && typeof count === 'number') profilesReady = Math.min(count, successCount);
+        }
+        return apiSuccess({
+          batch_id: batch.batch_id,
+          status: batch.status,
+          total_rows: total,
+          processed_rows: processed,
+          success_count: successCount,
+          failed_count: batch.failed_count || 0,
+          pending_count: Math.max(0, total - processed),
+          progress_percentage: total > 0 ? Math.round((processed / total) * 100) : 0,
+          created_at: batch.created_at,
+          completed_at: batch.completed_at ?? null,
+          errors_count: errors.length,
+          profiles_ready: profilesReady,
+        }, context.request, { startTime });
       }
 
       // ── Subjects ──

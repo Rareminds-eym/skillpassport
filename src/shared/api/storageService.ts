@@ -50,19 +50,13 @@ class StorageService {
   }
 
   /**
-   * Helper function to get authentication token
+   * Whether a user is signed in. Requests below go through ssoClient.fetch, which attaches
+   * the auth itself, so no raw token is needed (ssoClient.getAccessToken is deprecated and
+   * may return null). This replaces a check on an undefined `session` variable left from the
+   * old Supabase auth, which always threw and made every upload fail with "Authentication required".
    */
-  private async getAuthToken(): Promise<string | null> {
-    try {
-      const user = useAuthStore.getState().user; const error = null;
-      if (error || !session) {
-        return null;
-      }
-      return ssoClient.getAccessToken();
-    } catch (error) {
-      logger.error('Error getting auth token', error as Error);
-      return null;
-    }
+  private isSignedIn(): boolean {
+    return Boolean(useAuthStore.getState().user);
   }
 
   /**
@@ -70,9 +64,7 @@ class StorageService {
    */
   async uploadFile(file: File, filename?: string): Promise<UploadResponse> {
     try {
-      const token = await this.getAuthToken();
-      
-      if (!token) {
+      if (!this.isSignedIn()) {
         return {
           success: false,
           error: 'Authentication required. Please log in.'
@@ -241,9 +233,7 @@ class StorageService {
    */
   async confirmUpload(fileKey: string, fileName?: string, fileSize?: number, fileType?: string): Promise<ConfirmResponse> {
     try {
-      const token = await this.getAuthToken();
-      
-      if (!token) {
+      if (!this.isSignedIn()) {
         return {
           success: false,
           error: 'Authentication required. Please log in.'
@@ -286,9 +276,7 @@ class StorageService {
    */
   async deleteFile(url: string): Promise<{ success: boolean; error?: string }> {
     try {
-      const token = await this.getAuthToken();
-      
-      if (!token) {
+      if (!this.isSignedIn()) {
         return {
           success: false,
           error: 'Authentication required. Please log in.'
@@ -353,9 +341,7 @@ class StorageService {
    */
   async getSignedUrl(url: string, expiresIn: number = 3600): Promise<{ success: boolean; signedUrl?: string; error?: string }> {
     try {
-      const token = await this.getAuthToken();
-      
-      if (!token) {
+      if (!this.isSignedIn()) {
         return {
           success: false,
           error: 'Authentication required. Please log in.'
