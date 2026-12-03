@@ -191,9 +191,10 @@ describe('learner library endpoint', () => {
     state.tables.learners = [
       { id: 'college-learner', user_id: 'signed-in', email: 'sam@test', school_id: null, college_id: 'college-1', is_deleted: false },
     ];
-    state.tables.library_book_issues = [
+    state.tables.library_book_issues_college = [
       {
         id: 'college-issue-1',
+        college_id: 'college-1',
         book_id: 'cbook-1',
         learner_id: 'college-learner',
         issue_date: '2026-12-01',
@@ -211,12 +212,12 @@ describe('learner library endpoint', () => {
           publisher: 'MIT Press',
           publication_year: 2022,
           description: 'Core algorithms',
-          location: 'Rack C2',
+          location_shelf: 'Rack C2',
         },
       },
     ];
-    state.tables.library_settings = [
-      { setting_key: 'max_books_per_learner', setting_value: '5' },
+    state.tables.library_settings_college = [
+      { college_id: 'college-1', setting_key: 'max_books_per_learner', setting_value: '5' },
     ];
 
     const res = await makeGetRequest('');
