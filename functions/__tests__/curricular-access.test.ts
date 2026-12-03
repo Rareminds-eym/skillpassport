@@ -108,6 +108,28 @@ beforeEach(() => {
 });
 
 describe('curricular ownership boundary', () => {
+  it('reads existing attendance only for an owned club and surfaces session lookup errors', async () => {
+    tables.club_attendance[0].session_topic = 'Existing session';
+    tables.club_attendance_records = [{ attendance_id: 'attendance-a', learner_email: 'own@example.test', status: 'late' }];
+    const params = { club_id: 'club-a', session_date: '2099-01-01' };
+    const response = await request('club', 'get-club-attendance', params);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { session_topic: 'Existing session', records: [{ learner_email: 'own@example.test', status: 'late' }] } });
+    expect((await request('club', 'get-club-attendance', { ...params, club_id: 'club-b' })).status).toBe(403);
+    expect((await request('club', 'get-club-attendance', { club_id: 'club-a' })).status).toBe(400);
+    failures = [{ table: 'club_attendance', mode: 'read' }];
+    expect((await request('club', 'get-club-attendance', params)).status).toBeGreaterThanOrEqual(500);
+    expect(writes).toEqual([]);
+  });
+  it('allows own-school mentor edits and explicit clears while rejecting foreign mentors', async () => {
+    expect((await request('club', 'update-club', { club_id: 'club-a', mentor_type: 'educator', mentor_educator_id: 'educator-b' })).status).toBe(403);
+    expect((await request('club', 'update-club', { club_id: 'club-a', mentor_type: 'school', mentor_school_id: 'school-b' })).status).toBe(403);
+    expect(writes).toEqual([]);
+    expect((await request('club', 'update-club', { club_id: 'club-a', mentor_type: 'educator', mentor_educator_id: 'educator-a', mentor_school_id: null })).status).toBe(200);
+    expect(tables.clubs[0]).toMatchObject({ mentor_type: 'educator', mentor_educator_id: 'educator-a' });
+    expect((await request('club', 'update-club', { club_id: 'club-a', mentor_type: null, mentor_educator_id: null, mentor_school_id: null })).status).toBe(200);
+    expect(tables.clubs[0]).toMatchObject({ mentor_type: null, mentor_educator_id: null, mentor_school_id: null });
+  });
   it('keeps competition children intact when the parent delete fails', async () => {
     tables.competition_clubs = [{ comp_id: 'comp-a', club_id: 'club-a' }];
     tables.competition_results = [{ comp_id: 'comp-a', registration_id: 'reg-a' }];
@@ -243,6 +265,7 @@ describe('curricular ownership boundary', () => {
   it('rejects invalid domain values before mutations', async () => {
     expect((await request('club', 'update-club', { club_id: 'club-a', category: 'unknown-fixture' })).status).toBe(400);
     expect((await request('competition', 'update', { comp_id: 'comp-a', status: 'registered' })).status).toBe(400);
+    expect((await request('competition', 'update', { comp_id: 'comp-a', status: 'past' })).status).toBe(400);
     expect((await request('club', 'mark-attendance', { club_id: 'club-a', session_date: '2099-01-01', session_topic: 'Fixture',
       attendance_records: [{ learner_email: 'own@example.test', status: 'unknown-fixture' }] })).status).toBe(400);
     expect(writes).toEqual([]);

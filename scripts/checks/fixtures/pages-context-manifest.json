@@ -434,7 +434,8 @@
       "before": "e54e123151d022f5c42f9f79218a9b866ba539dfeb3bff4cbeb8c5997c242c11",
       "after": "c6c6149688cf6a055f9384ab8b53bbeb28ca3c0de4b49498184ff351182e076b",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__class-management__actions.ts.txt"
     },
     {
       "path": "functions/api/college-admin/[[path]].ts",
@@ -665,7 +666,8 @@
       "before": "66896a1f1b03869db5b9bf780b6c3966bc472c47fa19a7884c7efbe20e8e0532",
       "after": "085944e6177ac3d992fe3eff81c467f4423cfe7ac35d26bda53a054e8710a4cc",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__college-admin__school-admin.ts.txt"
     },
     {
       "path": "functions/api/college-admin/school-finance.ts",
@@ -749,7 +751,8 @@
       "before": "595a3511728e9a253e791fba1a1fa18249ec7f79a72043de6537f22d84f461fb",
       "after": "b701158acfcf7cb239d8235b17b646e1c71731497affb2e471a247d881b62c52",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';",
+      "snapshot": "qa-merge/functions__api__educator__handlers__assessment.ts.txt"
     },
     {
       "path": "functions/api/educator/handlers/assignments.ts",
@@ -847,7 +850,8 @@
       "before": "937812f34911272dae2b34f3aa60e6cc2335cd4714cbe23b93e6ec871ff3acbb",
       "after": "3c52105e973d4084490021c361e3a36042bcfd740968703b18df909c6709a86f",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__school-admin__settings.ts.txt"
     },
     {
       "path": "functions/api/teacher/actions.ts",
@@ -1087,7 +1091,8 @@
       "before": "e56742c801058eccf69785e4642e4a80bcb91554ae9aa7beeb60799b06f442e6",
       "after": "b904ac2d9aa4f266463ffdd7939162515be51b290841ce68d8e1c8897f93faee",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__co-curriculars__actions.ts.txt"
     },
     {
       "path": "functions/api/events/actions.ts",
@@ -1143,7 +1148,8 @@
       "before": "e161357eea344b34f09568233eb9892336b22a2664832e21a4445cbfbd84eb18",
       "after": "c6fa433e30fc633d60f287af7b89ed02dc21617d67ec84928fea22bd1723aaa4",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__learner-pages__actions.ts.txt"
     },
     {
       "path": "functions/api/learners/activity.ts",
@@ -1213,7 +1219,8 @@
       "before": "511b8ef4357b486a8d42216a87e31c6c94c3bef065f1c60bd66d0e5a9df8daa7",
       "after": "766c1efa830191d5c979c04fc5590ce7c8713e9fca9a7197fac69f33688dc509",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__messaging__actions.ts.txt"
     },
     {
       "path": "functions/api/notifications/index.ts",

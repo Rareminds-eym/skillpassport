@@ -32,7 +32,8 @@ for (const name of names) {
       'functions/api/educator/handlers/learners.ts': 'educator-learners-context.ts.txt',
       'functions/api/educator/dashboard/[[path]].ts': 'educator-dashboard-types.ts.txt',
     };
-    const followup = followups[entry.path];
+    if (entry.snapshot !== undefined) assert.match(entry.snapshot, /^qa-merge\/[a-zA-Z0-9_.-]+\.txt$/, 'Invalid historical snapshot path');
+    const followup = entry.snapshot ?? followups[entry.path];
     let migrated = followup
       ? readFileSync(new URL('./fixtures/' + followup, import.meta.url)) : bytes;
     let liveImport = entry.new;

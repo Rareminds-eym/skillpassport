@@ -168,7 +168,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select(`
             membership_id, club_id, learner_email, status, enrolled_at,
             total_sessions_attended, total_sessions_held, attendance_percentage, performance_score,
-            clubs ( club_id, name, category, description, meeting_day, meeting_time, location, capacity, is_active )
+            clubs ( club_id, name, category, description, meeting_day, meeting_time, location, capacity, is_active, mentor_type, mentor_educator_id )
           `)
           .eq('learner_email', userEmail)
           .eq('status', 'active');
@@ -179,6 +179,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           description: m.clubs?.description || '', meeting_day: m.clubs?.meeting_day,
           meeting_time: m.clubs?.meeting_time, location: m.clubs?.location,
           is_active: m.clubs?.is_active, capacity: m.clubs?.capacity || 30, members: [],
+          mentor_type: m.clubs?.mentor_type, mentor_educator_id: m.clubs?.mentor_educator_id,
           membership_id: m.membership_id, enrolled_at: m.enrolled_at,
           total_sessions_attended: m.total_sessions_attended, total_sessions_held: m.total_sessions_held,
           attendance_percentage: m.attendance_percentage, performance_score: m.performance_score,
@@ -191,7 +192,18 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
               .select('*', { count: 'exact', head: true })
               .eq('club_id', club.club_id)
               .eq('status', 'active');
-            return { ...club, memberCount: count || 0 };
+
+            let mentorName: string | null = null;
+            if (club.mentor_type === 'educator' && club.mentor_educator_id) {
+              const { data: mentor } = await supabase
+                .from('school_educators')
+                .select('first_name, last_name')
+                .eq('id', club.mentor_educator_id)
+                .maybeSingle();
+              if (mentor) mentorName = `${mentor.first_name || ''} ${mentor.last_name || ''}`.trim() || null;
+            }
+
+            return { ...club, memberCount: count || 0, mentor_name: mentorName };
           })
         );
 

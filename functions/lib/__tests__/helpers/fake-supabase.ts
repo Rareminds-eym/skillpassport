@@ -14,6 +14,8 @@ export interface Injected {
   throws?: Error;
   /** Returned as `{ data }` without applying the write (simulates another writer winning a race). */
   data?: unknown;
+  /** Apply to the first matching query only. */
+  once?: boolean;
 }
 
 export interface Access { table: string; op: Op; values?: unknown; filters: Array<[string, unknown]> }
@@ -50,6 +52,7 @@ export class FakeSupabase {
     const run = (single: boolean) => {
       self.accesses.push({ table, op, values, filters: [...filters] });
       const hit = self.injected.find((i) => i.table === table && i.op === op);
+      if (hit?.once) self.injected = self.injected.filter((i) => i !== hit);
       if (hit?.throws) throw hit.throws;
       if (hit?.error) return { data: null, error: hit.error };
       if (hit && 'data' in hit) return { data: hit.data, error: null };

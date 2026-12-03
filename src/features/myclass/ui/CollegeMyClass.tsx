@@ -1,7 +1,8 @@
 import { useAuthStore } from '@/shared/model/authStore';
 import React, { useState, useEffect } from 'react';
-import { Users, Target, FileText, BookOpen, Loader2, AlertCircle, X, Upload, Paperclip, Link as LinkIcon } from 'lucide-react';
+import { Users, Target, FileText, BookOpen, Loader2, AlertCircle, X, Upload, Paperclip, Link as LinkIcon, Library } from 'lucide-react';
 import CollegeCoursesTab from './tabs/CollegeCoursesTab';
+import { LibrarySkeletonLoader } from './modals/SkeletonLoaders';
 import { useSearchParams } from 'react-router-dom';
 
 import { useLearnerDataByEmail } from '@/entities/learner/model/useLearnerDataByEmail';
@@ -38,7 +39,8 @@ import {
 import { Assignment } from '@/features/myclass';
 
 import { useUser } from '@/shared/model/authStore';
-type CollegeTabType = 'overview' | 'courses' | 'classmates' | 'assignments';
+type CollegeTabType = 'overview' | 'courses' | 'classmates' | 'assignments' | 'library';
+const MyBooksTab = React.lazy(() => import('./tabs/MyBooksTab'));
 
 /**
  * CollegeMyClass - College Learner Class Interface
@@ -58,7 +60,7 @@ const CollegeMyClass: React.FC = () => {
   // State management
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const activeTab: CollegeTabType = ['courses', 'classmates', 'assignments'].includes(requestedTab || '') ? requestedTab as CollegeTabType : 'overview';
+  const activeTab: CollegeTabType = ['courses', 'classmates', 'assignments', 'library'].includes(requestedTab || '') ? requestedTab as CollegeTabType : 'overview';
   const setActiveTab = (tab: CollegeTabType) => {
     const next = new URLSearchParams(searchParams);
     if (tab === 'overview') next.delete('tab'); else next.set('tab', tab);
@@ -588,6 +590,7 @@ const CollegeMyClass: React.FC = () => {
                 <option value="courses">Courses</option>
                 <option value="classmates">Classmates</option>
                 <option value="assignments">Assignments</option>
+                <option value="library">My Books</option>
               </select>
             </div>
 
@@ -597,7 +600,8 @@ const CollegeMyClass: React.FC = () => {
                 { id: 'overview', label: 'Overview', icon: Target },
                 { id: 'courses', label: 'Courses', icon: BookOpen },
                 { id: 'classmates', label: 'Classmates', icon: Users },
-                { id: 'assignments', label: 'Assignments', icon: FileText }
+                { id: 'assignments', label: 'Assignments', icon: FileText },
+                { id: 'library', label: 'My Books', icon: Library }
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -618,6 +622,7 @@ const CollegeMyClass: React.FC = () => {
 
           <div className="p-4 sm:p-6">
             {activeTab === 'courses' && <CollegeCoursesTab />}
+            {activeTab === 'library' && <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>}
             {/* Overview Tab */}
             {activeTab === 'overview' && (
               <OverviewTab

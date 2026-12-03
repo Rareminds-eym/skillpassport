@@ -21,6 +21,18 @@ test('migration evidence runs from a standalone application copy and rejects liv
     }
     const run = () => spawnSync(process.execPath, [join(app, 'scripts/checks/verify-pages-context-imports.mjs')], { encoding: 'utf8', cwd: directory });
     assert.equal(run().status, 0, 'Standalone copy requires external task-local evidence');
+    for (const entry of Object.values(manifest).flat().filter(entry => entry.snapshot)) {
+      const live = join(app, entry.path);
+      const source = readFileSync(live, 'utf8');
+      writeFileSync(live, source.replace('AuthenticatedPagesContext as AuthenticatedContext', 'AuthenticatedContext'));
+      assert.notEqual(run().status, 0, 'Invalid QA follow-up live import passed');
+      writeFileSync(live, source);
+      const snapshot = join(app, 'scripts/checks/fixtures', entry.snapshot);
+      const original = readFileSync(snapshot, 'utf8');
+      writeFileSync(snapshot, original + '\n// corrupted QA historical evidence');
+      assert.notEqual(run().status, 0, 'Altered QA historical proof passed');
+      writeFileSync(snapshot, original);
+    }
     const dispatcher = join(app, 'functions/api/user/[[path]].ts');
     const dispatcherSource = readFileSync(dispatcher, 'utf8');
     for (const [before, after] of [

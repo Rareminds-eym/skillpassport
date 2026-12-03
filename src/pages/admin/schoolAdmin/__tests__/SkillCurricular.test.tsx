@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Club, Competition, CompetitionRegistration } from '@/features/college-admin';
 import { updateClub, updateCompetitionRegistration } from '@/features/college-admin';
+import { COMPETITION_STATUSES } from '../../../../../shared/curricular';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), error: vi.fn(), success: vi.fn(), notice: vi.fn(),
   actor: { id: 'admin-fixture', email: 'admin@example.test', orgId: 'school-fixture' } as { id: string; email: string; orgId: string } | null }));
@@ -41,6 +42,7 @@ beforeEach(() => {
       if (body.action === 'get-clubs') return { data: [club] };
       if (body.action === 'update-club') return { data: { ...club, ...body } };
       if (body.action === 'mark-attendance') return { data: null };
+      if (body.action === 'get-club-attendance') return { data: { session_topic: null, records: [] } };
     }
     if (path === '/college-admin/competitions') {
       if (body.action === 'get-all') return { data: showCompetition ? [competition] : [] };
@@ -97,10 +99,12 @@ it('requires a session topic and sends attendance for the selected club members'
   expect(screen.queryByRole('button', { name: 'Update Club' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /View Details/ }));
   fireEvent.click(screen.getByRole('button', { name: /Mark Attendance/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save Attendance' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Save Attendance' }));
   expect(mocks.error).toHaveBeenCalledWith('Please enter a session topic');
   const topic = screen.getByPlaceholderText('e.g., Robot Assembly Workshop');
   fireEvent.change(topic, { target: { value: 'Synthetic session' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Present$/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Save Attendance' }));
   await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/college-admin/clubs', expect.objectContaining({
     action: 'mark-attendance', club_id: club.club_id, session_topic: 'Synthetic session',
@@ -126,6 +130,51 @@ it('editing a registration preserves competition status instead of copying regis
   expect(mocks.error).not.toHaveBeenCalled();
 });
 
+it('uses the persisted competition status, ignores legacy browser overrides, and saves only supported statuses', async () => {
+  const legacyKey = `sp:comp:${competition.comp_id}:manual_past`;
+  localStorage.setItem(legacyKey, '1');
+  try {
+    showCompetition = true;
+    render(<SkillCurricular />);
+    await screen.findByText(club.name);
+    fireEvent.click(screen.getByRole('tab', { name: /Competitions/ }));
+    const card = (await screen.findByText(competition.name)).closest('article');
+    if (!card) throw new Error('Competition card missing');
+    expect(within(card).getByText('Ongoing')).toBeTruthy();
+    expect(within(card).queryByText('Past')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Competition actions' }));
+    fireEvent.click(within(card).getByRole('button', { name: /^Edit$/ }));
+    const status = screen.getByRole('combobox', { name: 'Competition Status' });
+    expect(status).toHaveValue(competition.status);
+    expect(within(status).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual([...COMPETITION_STATUSES]);
+    fireEvent.change(status, { target: { value: 'completed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Competition' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/college-admin/competitions', expect.objectContaining({
+      action: 'update', comp_id: competition.comp_id, status: 'completed',
+    })));
+    await waitFor(() => expect(within(card).getByText('Completed')).toBeTruthy());
+    expect(localStorage.getItem(legacyKey)).toBe('1');
+  } finally {
+    localStorage.removeItem(legacyKey);
+  }
+});
+
+it('blocks saving attendance when its existing session cannot be loaded', async () => {
+  const original = mocks.post.getMockImplementation();
+  mocks.post.mockImplementation((path: string, body: Record<string, unknown>) => {
+    if (body.action === 'get-club-attendance') return Promise.reject(new Error('Synthetic attendance read failure'));
+    if (!original) throw new Error('Missing fixture transport');
+    return original(path, body);
+  });
+  render(<SkillCurricular />);
+  await screen.findByText(club.name);
+  fireEvent.click(screen.getByRole('button', { name: /View Details/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Mark Attendance/ }));
+  await waitFor(() => expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining('Failed to load attendance')));
+  expect(screen.getByRole('button', { name: 'Save Attendance' })).toBeDisabled();
+  expect(mocks.post.mock.calls.some(([, body]) => body.action === 'mark-attendance')).toBe(false);
+});
+
 async function openRegistration() {
   showCompetition = true;
   render(<SkillCurricular />);
@@ -138,7 +187,7 @@ async function openRegistration() {
 
 it('preserves current status across new registrations and cancelling an edit', async () => {
   await openRegistration();
-  expect(screen.getByRole('combobox', { name: 'Competition Status' })).toHaveValue('ongoing');
+  expect(screen.queryByRole('combobox', { name: 'Competition Status' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel Edit' }));
   for (let count = 1; count <= 2; count++) {
@@ -146,24 +195,9 @@ it('preserves current status across new registrations and cancelling an edit', a
     fireEvent.click(screen.getByRole('button', { name: 'Submit Registration' }));
     await waitFor(() => expect(mocks.post.mock.calls.filter(([, body]) => body.action === 'register')).toHaveLength(count));
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Learner Email' })).toHaveValue(''));
-    expect(screen.getByRole('combobox', { name: 'Competition Status' })).toHaveValue('ongoing');
+    expect(screen.queryByRole('combobox', { name: 'Competition Status' })).toBeNull();
   }
   expect(mocks.post.mock.calls.some(([, body]) => body.action === 'update')).toBe(false);
-});
-
-it('sends an explicitly chosen status once and retains it for the next registration', async () => {
-  await openRegistration();
-  fireEvent.change(screen.getByRole('combobox', { name: 'Competition Status' }), { target: { value: 'completed' } });
-  for (let count = 1; count <= 2; count++) {
-    fireEvent.change(screen.getByRole('combobox', { name: 'Learner Email' }), { target: { value: club.members[0] } });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Registration' }));
-    await waitFor(() => expect(mocks.post.mock.calls.filter(([, body]) => body.action === 'register')).toHaveLength(count));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Learner Email' })).toHaveValue(''));
-    expect(screen.getByRole('combobox', { name: 'Competition Status' })).toHaveValue('completed');
-  }
-  expect(mocks.post.mock.calls.filter(([, body]) => body.action === 'update')).toEqual([
-    ['/college-admin/competitions', { action: 'update', comp_id: competition.comp_id, status: 'completed' }],
-  ]);
 });
 
 it('sends explicit club and team clears while preserving omitted fields', async () => {
@@ -189,6 +223,23 @@ function deferred<T>() {
   const promise = new Promise<T>((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
   return { promise, resolve: resolveResult, reject: rejectResult };
 }
+
+it('ignores an attendance request failure after its modal closes', async () => {
+  const pending = deferred<{ data: { session_topic: string | null; records: [] } }>();
+  const original = mocks.post.getMockImplementation();
+  mocks.post.mockImplementation((path: string, body: Record<string, unknown>) => {
+    if (body.action === 'get-club-attendance') return pending.promise;
+    if (!original) throw new Error('Missing fixture transport');
+    return original(path, body);
+  });
+  render(<SkillCurricular />);
+  await screen.findByText(club.name);
+  fireEvent.click(screen.getByRole('button', { name: /View Details/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Mark Attendance/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Cancel$/ }));
+  await act(async () => { pending.reject(new Error('Closed attendance fixture request')); });
+  expect(mocks.error).not.toHaveBeenCalled();
+});
 
 it('keeps the current competition registrations when an older response arrives later', async () => {
   const older = deferred<{ data: CompetitionRegistration[] }>();
@@ -287,7 +338,6 @@ it('does not send a follow-up status mutation after the registration view closes
   });
   await openRegistration();
   fireEvent.change(screen.getByRole('combobox', { name: 'Learner Email' }), { target: { value: club.members[0] } });
-  fireEvent.change(screen.getByRole('combobox', { name: 'Competition Status' }), { target: { value: 'completed' } });
   fireEvent.click(screen.getByRole('button', { name: 'Submit Registration' }));
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   await act(async () => { pending.resolve({ data: registration }); });

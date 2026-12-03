@@ -103,6 +103,16 @@ export async function markClubAttendance(
     });
 }
 
+export interface ClubSessionAttendance {
+    session_topic: string | null;
+    records: Pick<ClubAttendanceRecord, 'learner_email' | 'status'>[];
+}
+
+export async function getClubAttendance(clubId: string, sessionDate: string): Promise<ClubSessionAttendance> {
+    const result = await apiPost<{ data: ClubSessionAttendance }>('/college-admin/clubs', { action: 'get-club-attendance', club_id: clubId, session_date: sessionDate });
+    return result.data;
+}
+
 export async function getClubDetails(clubId: string): Promise<unknown> {
     const result = await apiPost<{ data: unknown }>('/college-admin/clubs', { action: 'get-club-details', club_id: clubId });
     return result.data || null;
@@ -116,6 +126,9 @@ export async function updateClub(clubId: string, clubData: {
     meeting_day?: string | null;
     meeting_time?: string | null;
     location?: string | null;
+    mentor_type?: 'educator' | 'school' | null;
+    mentor_educator_id?: string | null;
+    mentor_school_id?: string | null;
 }): Promise<Omit<Club, 'members'>> {
     const cleanData = Object.fromEntries(
         Object.entries(clubData).filter(([, value]) => value !== undefined)

@@ -1,8 +1,9 @@
 import {beforeEach,expect,it,vi} from 'vitest';
-const f=vi.hoisted(()=>({decisions:vi.fn()}));
+const f=vi.hoisted(()=>({decisions:vi.fn(),entitled:vi.fn()}));
 vi.mock('../../lib/learning-eligibility',()=>({learningDecisions:f.decisions}));
+vi.mock('../../lib/entitlements',()=>({hasFeatureEntitlement:f.entitled}));
 import {dispatchLearningJobNotifications} from '../../lib/learning-job-notifications';
-beforeEach(()=>{vi.clearAllMocks();f.decisions.mockResolvedValue([{learning_eligibility:{state:'eligible'}}]);});
+beforeEach(()=>{vi.clearAllMocks();f.entitled.mockResolvedValue(true);f.decisions.mockResolvedValue([{learning_eligibility:{state:'eligible'}}]);});
 function fixture(pages:any[][],infinite=false){
  let claims=0,page=0;
  const rpc=vi.fn(async(name:string)=>{
@@ -18,6 +19,12 @@ it('drains multiple pages immediately rather than waiting for the next cron tick
  const {db,rpc}=fixture([learners(25),learners(1)]);const result=await dispatchLearningJobNotifications(db,{});
  expect(result).toEqual({pages:2,hasMore:false});expect(rpc.mock.calls.filter(c=>c[0]==='record_learning_job_notification')).toHaveLength(26);
  expect(rpc.mock.calls.filter(c=>c[0]==='finish_learning_job_notification_work')).toHaveLength(2);
+});
+it('keeps eligibility alerts for AI Job Matching add-on holders only (RQD-259)',async()=>{
+ f.entitled.mockImplementation(async(_db:unknown,userId:string)=>userId==='user-0');
+ const {db,rpc}=fixture([learners(3)]);await dispatchLearningJobNotifications(db,{});
+ expect(rpc.mock.calls.filter(c=>c[0]==='record_learning_job_notification')).toHaveLength(1);
+ expect(f.decisions).toHaveBeenCalledTimes(1);
 });
 it('bounds each invocation and signals backlog for queue continuation',async()=>{
  const {db}=fixture([learners(25)],true);expect(await dispatchLearningJobNotifications(db,{})).toEqual({pages:20,hasMore:true});

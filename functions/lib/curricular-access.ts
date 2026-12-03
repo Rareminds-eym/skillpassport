@@ -47,8 +47,9 @@ const clubActions: Record<string, readonly string[]> = {
   'create-club': ['name', 'category', 'description', 'capacity', 'meeting_day', 'meeting_time', 'location', 'mentor_email', 'mentor_type', 'mentor_educator_id', 'mentor_school_id', 'school_id'],
   'enroll-learner': ['club_id', 'learner_email'], 'remove-learner': ['club_id', 'learner_email'],
   'get-club-members': ['club_id'], 'get-club-details': ['club_id'],
+  'get-club-attendance': ['club_id', 'session_date'],
   'mark-attendance': ['club_id', 'session_date', 'session_topic', 'attendance_records'],
-  'update-club': ['club_id', 'name', 'category', 'description', 'capacity', 'meeting_day', 'meeting_time', 'location'],
+  'update-club': ['club_id', 'name', 'category', 'description', 'capacity', 'meeting_day', 'meeting_time', 'location', 'mentor_type', 'mentor_educator_id', 'mentor_school_id'],
   'delete-club': ['club_id'],
 };
 const competitionActions: Record<string, readonly string[]> = {
@@ -129,8 +130,12 @@ export async function authorizeCurricularAction(db: SupabaseClient, scope: Curri
     ensure(statuses.some(status => status === params.status), 'Invalid curricular status', 400);
   }
   if (kind === 'competition' && params.level !== undefined) ensure(COMPETITION_LEVELS.some(level => level === params.level), 'Invalid competition level', 400);
+  if (action === 'get-club-attendance') ensure(text(params.session_date), 'Session date is required', 400);
   if (action === 'create-club') {
     ensure(text(params.name) && text(params.category) && text(params.description) && params.capacity !== undefined, 'Club name, category, description and capacity are required', 400);
+  }
+  if (kind === 'club' && ['create-club', 'update-club'].includes(action)) {
+    if (params.mentor_type != null) ensure(params.mentor_type === 'educator' || params.mentor_type === 'school', 'Invalid mentor type', 400);
     if (params.mentor_school_id != null) ensure(params.mentor_school_id === scope.schoolId, 'Mentor school is outside the active school');
     if (params.mentor_educator_id != null || params.mentor_email) {
       let query = db.from('school_educators').select('id').eq('school_id', scope.schoolId).eq('account_status', 'active');

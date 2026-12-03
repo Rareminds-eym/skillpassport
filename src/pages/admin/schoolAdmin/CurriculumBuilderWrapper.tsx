@@ -1,3 +1,4 @@
+import { useUser } from '@/shared/model/authStore';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState, useMemo } from 'react';
 import toast from 'react-hot-toast';
@@ -59,6 +60,11 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
     setClasses(grades);
     setSelectedClass(previous => grades.includes(previous) ? previous : '');
   }, [classRows, selectedAcademicYear, configurationLoading]);
+  const handleCreateAcademicYear = () => {
+    navigate('/school-admin/settings?tab=academic&action=create-academic-year', {
+      state: { curriculumReturn: { subject: selectedSubject, className: selectedClass, academicYear: selectedAcademicYear } },
+    });
+  };
   const handleCreateSubject = () => {
     navigate('/school-admin/settings?tab=classes&action=create-subject', {
       state: { curriculumReturn: { subject: selectedSubject, className: selectedClass, academicYear: selectedAcademicYear } },
@@ -240,6 +246,7 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
       )}
       <CurriculumBuilder
       onCreateSubject={isSchoolAdmin ? handleCreateSubject : undefined}
+      onCreateAcademicYear={isSchoolAdmin ? handleCreateAcademicYear : undefined}
       onCreateAssessmentType={isSchoolAdmin ? createAssessmentType : undefined}
       onCurriculumCopied={reload}
       // Selections
@@ -281,10 +288,11 @@ const CurriculumBuilderWrapperContent: React.FC = () => {
 /**
  * Wrapped CurriculumBuilderWrapper with FeatureGate for curriculum_builder add-on
  */
-const CurriculumBuilderWrapper: React.FC = () => (
-  <FeatureGate featureKey="curriculum_builder" showUpgradePrompt={true}>
-    <CurriculumBuilderWrapperContent />
-  </FeatureGate>
-);
+const CurriculumBuilderWrapper: React.FC = () => {
+  const user = useUser();
+  return <FeatureGate featureKey="curriculum_builder" showUpgradePrompt={true}>
+    <CurriculumBuilderWrapperContent key={`${user?.id}:${(user as any)?.organizationId || (user as any)?.org_id || ''}`} />
+  </FeatureGate>;
+};
 
 export default CurriculumBuilderWrapper;
