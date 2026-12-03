@@ -1,3 +1,5 @@
+import { SchoolEducatorCourses } from '@/features/school-educator-courses/ui/SchoolEducatorCourses';
+import { useEducatorSchool } from '@/features/educator/model/useEducatorSchool';
 import { useUser } from '@/shared/model/authStore';
 import { EducatorMappedCourses } from '@/features/college-course-workflow';
 import {useAssignedTeaching} from '@/features/external-teaching/model/teachingContext';
@@ -25,9 +27,12 @@ const logger = getLogger('BrowseCourses');
 
 const BrowseCourses = () => {
   const assignedTeaching=useAssignedTeaching();
+  const { educatorType } = useEducatorSchool();
+  const isSchoolEducator = educatorType === 'school';
   const user = useUser();
   const [sourceTab, setSourceTab] = useState('studio');
   const isCollegeEducator = [user?.role, ...(user?.roles || [])].some(role => ['college_educator', 'college_lecturer'].includes(role));
+  const isInstitutionEducator = isCollegeEducator || isSchoolEducator;
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [courses, setCourses] = useState([]);
@@ -243,11 +248,11 @@ const BrowseCourses = () => {
       <div className="min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
         <div className="max-w-7xl mx-auto">
           <div className="mb-6 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-            {isCollegeEducator ? <>
+            {isInstitutionEducator ? <>
               <div role="tablist" aria-label="Courses and resources" className="grid grid-cols-1 divide-y divide-gray-200 md:grid-cols-2 md:divide-x md:divide-y-0">
                 {[
                   ['studio', 'Educator Resource Studio', 'Learning resources for professional development'],
-                  ['course', 'College Course', 'Your assigned courses and curriculum'],
+                  ['course', isSchoolEducator ? 'School Subjects' : 'College Course', isSchoolEducator ? 'Your assigned subjects, classes and curriculum' : 'Your assigned courses and curriculum'],
                 ].map(([value, label, description]) => <button key={value} type="button" role="tab" id={`course-source-${value}`} aria-controls="course-source-panel" aria-selected={sourceTab === value} tabIndex={sourceTab === value ? 0 : -1} onClick={() => setSourceTab(value)} onKeyDown={event => {
                   if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
                     event.preventDefault(); const next = event.key === 'Home' ? 'studio' : event.key === 'End' ? 'course' : sourceTab === 'studio' ? 'course' : 'studio';
@@ -260,8 +265,8 @@ const BrowseCourses = () => {
               </div>
             </> : <div className="flex items-start gap-3 p-6"><div className="rounded-lg bg-indigo-600 p-2"><BookOpen className="h-6 w-6 text-white" /></div><div><h1 className="text-2xl font-bold text-indigo-600">Educator Resource Studio</h1><p className="mt-1 text-sm text-gray-600">Explore our resource library and access learning resources for professional development</p></div></div>}
           </div>
-          <div id="course-source-panel" role={isCollegeEducator ? "tabpanel" : undefined} aria-labelledby={isCollegeEducator ? `course-source-${sourceTab}` : undefined} tabIndex={0}>
-          {isCollegeEducator && sourceTab === "course" ? <EducatorMappedCourses embedded /> : <>
+          <div id="course-source-panel" role={isInstitutionEducator ? "tabpanel" : undefined} aria-labelledby={isInstitutionEducator ? `course-source-${sourceTab}` : undefined} tabIndex={0}>
+          {isInstitutionEducator && sourceTab === "course" ? (isSchoolEducator ? <SchoolEducatorCourses embedded /> : <EducatorMappedCourses embedded />) : <>
           {/* Loading State */}
           {loading && (
             <div className="flex flex-col items-center justify-center min-h-[80vh]">

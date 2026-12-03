@@ -109,7 +109,7 @@ const getRelativeTime = (date: string | Date): string => {
 function VideoPortfolioPage() {
   const { role } = useUserRole();
   const roleStr = String(role || '');
-  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr === 'educator';
+  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr.includes('educator');
 
   // The "video_portfolio" add-on is purchased by learners to unlock uploading;
   // college admins/educators are never an eligible purchaser role for it, but
@@ -148,7 +148,7 @@ const VideoPortfolioPageContent: React.FC = () => {
   // the portfolio context when navigating from Digital Portfolio), rather than
   // their own - they have no learner profile of their own.
   const roleStr = String(role || '');
-  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr === 'educator';
+  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr.includes('educator');
 
   const { learnerData, loading: learnerLoading } = useLearnerDataByEmail(
     isViewingAsNonLearner ? undefined : user?.email

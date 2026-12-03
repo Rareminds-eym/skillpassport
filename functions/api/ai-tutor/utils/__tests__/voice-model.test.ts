@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { pcmWave, speechParts, VOICE_CONFIG } from '../voice-model';
 it('keeps voice settings in immutable shared constants',()=>{
-  expect(VOICE_CONFIG).toEqual({model:'heygen/heygen-voice-1-turbo:free',transcriptionModel:'openai/whisper-large-v3-turbo',voice:'nadine',format:'pcm',sampleRate:44100});
+  expect(VOICE_CONFIG).toEqual({model:'fish-audio/s2.1-pro-free:free',voice:'933563129e564b19a115bedd57b7406a',transcriptionModel:'openai/whisper-large-v3-turbo',format:'mp3',language:'en'});
   expect(Object.isFrozen(VOICE_CONFIG)).toBe(true);
 });
 it('wraps PCM in a correctly sized mono WAV header',()=>{

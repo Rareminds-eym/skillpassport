@@ -76,7 +76,14 @@ const SchoolCoursesTab = React.lazy(() => import('./tabs/SchoolCoursesTab'));
  * - Reduced initial load: Only Overview tab data loads upfront
  * - Network request reduction: From 12+N to 6 requests on initial load
  */
-const SchoolMyClass: React.FC = () => {
+interface SchoolMyClassProps {
+  // Whether the learner has an actual class (school_class_id) assigned.
+  // Defaults to true so an existing caller that omits it keeps today's
+  // behavior (all tabs enabled) rather than being newly gated.
+  hasClassAssigned?: boolean;
+}
+
+const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }) => {
   const user = useUser();
   const userEmail = (useAuthStore.getState().user?.email || localStorage.getItem("userEmail")) || user?.email;
   const { learnerData, loading: authLoading } = useLearnerDataByEmail(userEmail) as { learnerData: any; loading: boolean };
@@ -102,6 +109,11 @@ const SchoolMyClass: React.FC = () => {
   // Always load: Class info (needed for header)
   const { classInfo, loading: classInfoLoading } = useClassInfo(learnerId, authLoading);
   const classId = classInfo?.id;
+  // Tabs that need a class assignment to mean anything (timetable, classmates, exams/results use classId).
+  // Assignments is NOT included: learner_assignments is keyed purely by learner_id (an educator can assign
+  // work directly to a learner via handleAssignToLearners, independent of class membership), so it stays
+  // available even without a class.
+  const classDependentTabs: TabType[] = ['overview', 'timetable', 'classmates', 'exams', 'results'];
 
   // Overview data (loads on mount)
   const overviewHook = useOverviewData(classId, learnerId);
@@ -135,6 +147,15 @@ const SchoolMyClass: React.FC = () => {
       overviewHook.fetchData();
     }
   }, [classId, learnerId]);
+
+  // A learner with no class assignment can only ever see the Co-Curriculars
+  // tab (clubs/competitions/achievements/certificates aren't class-dependent)
+  // — once class info resolves, default them there instead of a dead "Overview".
+  useEffect(() => {
+    if (!classInfoLoading && !hasClassAssigned) {
+      setActiveTab('curriculars');
+    }
+  }, [classInfoLoading, hasClassAssigned]);
 
   // Lazy load data when tab becomes active
   useEffect(() => {
@@ -244,32 +265,36 @@ const SchoolMyClass: React.FC = () => {
     );
   }
 
-  // No Class State
-  if (!classInfo) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="text-center max-w-md">
-          <div className="bg-orange-100 rounded-full p-4 w-16 h-16 mx-auto mb-4 flex items-center justify-center">
-            <AlertCircle className="w-8 h-8 text-orange-600" />
-          </div>
-          <h2 className="text-xl font-semibold text-gray-900 mb-2">No Class Assigned</h2>
-          <p className="text-gray-600">You haven't been assigned to a class yet. Please contact your school administrator.</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-gray-50 py-4 sm:py-6 px-4 sm:px-6 lg:px-8">
       <SkeletonStyles />
       <div className="mx-auto w-full max-w-[1800px]">
-        <SchoolClassHeader classInfo={classInfo} />
-        
-        <TabNavigation activeTab={activeTab} onTabChange={setActiveTab} />
+        {hasClassAssigned ? (
+          <SchoolClassHeader classInfo={classInfo} />
+        ) : (
+          <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 sm:p-6 mb-6 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-semibold text-gray-900 mb-1">No class assigned yet</h2>
+              <p className="text-sm text-gray-600">
+                You haven't been assigned to a class yet — contact your school administrator to complete your enrollment.
+                Your clubs, competitions, achievements and certificates are still available below.
+              </p>
+            </div>
+          </div>
+        )}
+
+        <TabNavigation
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          disabledTabs={hasClassAssigned ? [] : classDependentTabs}
+        />
 
         <div className={`bg-white rounded-xl shadow-sm border border-gray-200 ${activeTab === 'courses' ? '' : 'p-4 sm:p-6'}`}>
-          {activeTab === 'courses' && <React.Suspense fallback={<SchoolCoursesSkeleton />}><SchoolCoursesTab /></React.Suspense>}
-          {activeTab === 'overview' && (
+          {activeTab === 'courses' && (
+            <React.Suspense fallback={<SchoolCoursesSkeleton />}><SchoolCoursesTab /></React.Suspense>
+          )}
+          {hasClassAssigned && activeTab === 'overview' && (
             overviewHook.loading ? <OverviewSkeletonLoader /> : (
               <OverviewTab
                 stats={overviewHook.stats}
@@ -328,7 +353,7 @@ const SchoolMyClass: React.FC = () => {
             )
           )}
 
-          {activeTab === 'timetable' && (
+          {hasClassAssigned && activeTab === 'timetable' && (
             <div>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6">
                 <div>
@@ -390,7 +415,7 @@ const SchoolMyClass: React.FC = () => {
             </div>
           )}
 
-          {activeTab === 'classmates' && (
+          {hasClassAssigned && activeTab === 'classmates' && (
             !loadedTabs.has('classmates') || classmatesHook.loading ? <ClassmatesSkeletonLoader /> : (
               <ClassmatesTab
                 classmates={classmatesHook.classmates.map(c => ({
@@ -412,11 +437,19 @@ const SchoolMyClass: React.FC = () => {
                 certificates={coCurricularsHook.certificates}
                 upcomingActivities={coCurricularsHook.upcomingActivities}
                 loading={coCurricularsHook.loading}
+                totalClubs={coCurricularsHook.totalClubs}
+                avgAttendance={coCurricularsHook.avgAttendance}
+                clubsPage={coCurricularsHook.clubsPage}
+                clubsPerPage={coCurricularsHook.clubsPerPage}
+                clubsLoading={coCurricularsHook.clubsLoading}
+                onClubsPageChange={coCurricularsHook.goToClubsPage}
+                competitions={coCurricularsHook.competitions}
+                competitionsLoading={coCurricularsHook.competitionsLoading}
               />
             )
           )}
 
-          {activeTab === 'exams' && (
+          {hasClassAssigned && activeTab === 'exams' && (
             !loadedTabs.has('exams') || examsHook.loading ? <ExamsSkeletonLoader /> : (
               <SchoolExamsTab
                 groupedExams={examsHook.groupedExams}
@@ -425,7 +458,7 @@ const SchoolMyClass: React.FC = () => {
             )
           )}
 
-          {activeTab === 'results' && (
+          {hasClassAssigned && activeTab === 'results' && (
             !loadedTabs.has('exams') || examsHook.loading ? <ResultsSkeletonLoader /> : (
               <SchoolResultsTab
                 results={examsHook.results}

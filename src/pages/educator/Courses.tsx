@@ -1,3 +1,4 @@
+import { SchoolEducatorCourses } from '@/features/school-educator-courses/ui/SchoolEducatorCourses';
 import { useUser, useIsAuthenticated } from '@/shared/model/authStore';
 import { EducatorMappedCourses } from '@/features/college-course-workflow';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -515,6 +516,10 @@ const Courses: React.FC = () => {
   /** ─────────────────────────────────────────────
    *  UI STATES
    * ───────────────────────────────────────────── */
+  if (affiliationInfo?.type === 'school') {
+    return <div className="p-4 sm:p-6 lg:p-8"><SchoolEducatorCourses /></div>;
+  }
+
   if (affiliationInfo?.type === 'college') {
     return <div className="p-4 sm:p-6 lg:p-8"><EducatorMappedCourses /></div>;
   }

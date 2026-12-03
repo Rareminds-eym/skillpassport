@@ -94,26 +94,8 @@ export async function getCurrentEducatorId(): Promise<string | null> {
 
 export async function getLessonPlans(): Promise<{ data: LessonPlan[] | null; error: any }> {
   try {
-    const educatorId = await getCurrentEducatorId();
-    let schoolId: string | null = null;
-
-    if (!educatorId) {
-      try {
-        const storedUser = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"));
-        if (storedUser) {
-          const userData = JSON.parse(storedUser);
-          if (userData.role === 'school_admin' && userData.schoolId) {
-            schoolId = userData.schoolId;
-          }
-        }
-      } catch { }
-    }
-
-    const result: any = await apiPost('/educator-copilot/actions', {
-      action: 'getLessonPlans',
-      educatorId,
-      schoolId,
-    });
+    // The API resolves school/educator scope from the authenticated session.
+    const result: any = await apiPost('/educator-copilot/actions', { action: 'getLessonPlans' });
 
     return { data: result?.data as LessonPlan[] || [], error: null };
   } catch (error) {

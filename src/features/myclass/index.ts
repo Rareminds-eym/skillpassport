@@ -73,6 +73,8 @@ export type { SchoolGroupedExam } from './ui/tabs/ExamsTab';
 
 export type { SchoolClub } from './ui/tabs/CoCurricularsTab';
 
+export type { SchoolCompetitionRegistration } from './ui/tabs/CoCurricularsTab';
+
 export { getlearnerClassInfo } from '@/features/learner-profile/api/learnerClassService';
 
 export { getUploadErrorMessage } from './lib/errorHandlers';
