@@ -490,15 +490,39 @@ async function handleFetchLibraryData(supabase: any, context: AuthenticatedConte
   const { schoolId } = body;
   if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
 
-  const { data: booksData } = await supabase.from('books').select('id, title, author, isbn, category, total_copies, available_copies, shelf_location, created_at').eq('school_id', schoolId).order('created_at', { ascending: false });
+  const { data: booksData, error: booksError } = await supabase
+    .from('library_books_school')
+    .select('*')
+    .eq('school_id', schoolId)
+    .order('created_at', { ascending: false });
+  if (booksError) throw booksError;
 
-  const { data: issuesData } = await supabase.from('book_issues').select('id, book_id, learner_id, issue_date, due_date, return_date, status').eq('school_id', schoolId).order('issue_date', { ascending: false });
+  const { data: issuesData, error: issuesError } = await supabase
+    .from('library_book_issues_school')
+    .select('*, book:library_books_school(*)')
+    .eq('school_id', schoolId)
+    .order('issue_date', { ascending: false });
+  if (issuesError) throw issuesError;
 
-  const { data: statsData } = await supabase.from('library_stats').select('*').eq('school_id', schoolId).maybeSingle();
+  const { data: categoriesData } = await supabase
+    .from('library_categories_school')
+    .select('*')
+    .eq('school_id', schoolId)
+    .order('name');
 
-  const { data: categoriesData } = await supabase.from('book_categories').select('*').eq('school_id', schoolId).eq('is_active', true);
+  const books = booksData || [];
+  const issues = issuesData || [];
+  const now = Date.now();
+  const stats = {
+    total_books: books.length,
+    total_copies: books.reduce((sum: number, b: any) => sum + (b.total_copies || 0), 0),
+    available_copies: books.reduce((sum: number, b: any) => sum + (b.available_copies || 0), 0),
+    currently_issued: issues.filter((i: any) => i.status === 'issued' && !i.return_date).length,
+    overdue_count: issues.filter((i: any) => !i.return_date && i.due_date && new Date(i.due_date).getTime() < now).length,
+    total_pending_fines: issues.reduce((sum: number, i: any) => sum + (i.fine_paid ? 0 : (i.fine_amount || 0)), 0),
+  };
 
-  return apiSuccess({ books: booksData || [], issues: issuesData || [], stats: statsData || null, categories: categoriesData || [] }, context.request);
+  return apiSuccess({ books, issues, stats, categories: categoriesData || [] }, context.request);
 }
 
 // ──────────────────────────────────────────────
@@ -786,9 +810,9 @@ async function handleGetLibraryHistory(supabase: any, context: AuthenticatedCont
 
   const { data, error } = await supabase
     .from('library_book_issues_school')
-    .select('*')
+    .select('*, book:library_books_school(*)')
     .eq('school_id', schoolId)
-    .order('issued_date', { ascending: false });
+    .order('issue_date', { ascending: false });
 
   if (error) throw error;
   return apiSuccess(data || [], context.request);
@@ -800,7 +824,7 @@ async function handleGetOverdueBooks(supabase: any, context: AuthenticatedContex
 
   const { data, error } = await supabase
     .from('library_book_issues_school')
-    .select('*')
+    .select('*, book:library_books_school(*)')
     .eq('school_id', schoolId)
     .lt('due_date', new Date().toISOString())
     .is('return_date', null)

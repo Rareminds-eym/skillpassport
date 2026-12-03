@@ -1,7 +1,7 @@
 import React from 'react';
-import { Users, Calendar, ClipboardList, GraduationCap, FileText, Award, Target, BookOpen } from 'lucide-react';
+import { Users, Calendar, ClipboardList, GraduationCap, FileText, Award, Target, BookOpen, Library } from 'lucide-react';
 
-type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results';
+type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library';
 
 interface TabNavigationProps {
   activeTab: TabType;
@@ -16,7 +16,8 @@ const tabs = [
   { id: 'classmates' as TabType, label: 'Classmates', icon: Users },
   { id: 'curriculars' as TabType, label: 'Co-Curriculars', icon: GraduationCap },
   { id: 'exams' as TabType, label: 'Exams', icon: FileText },
-  { id: 'results' as TabType, label: 'Results', icon: Award }
+  { id: 'results' as TabType, label: 'Results', icon: Award },
+  { id: 'library' as TabType, label: 'My Books', icon: Library }
 ];
 
 const TabNavigation: React.FC<TabNavigationProps> = ({ activeTab, onTabChange }) => {

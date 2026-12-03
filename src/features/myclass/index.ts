@@ -15,6 +15,7 @@ export { default as ExamsTab } from './ui/tabs/ExamsTab';
 export { default as OverviewTab } from './ui/tabs/OverviewTab';
 export { default as ResultsTab } from './ui/tabs/ResultsTab';
 export { default as TimetableViewTab } from './ui/tabs/TimetableViewTab';
+export { default as MyBooksTab } from './ui/tabs/MyBooksTab';
 
 // Modals
 export { default as AssignmentDetailsModal } from './ui/modals/AssignmentDetailsModal';
