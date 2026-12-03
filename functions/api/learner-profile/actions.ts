@@ -1093,6 +1093,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
           skills!skills_learner_id_fkey(id, name, type, level, description, verified, enabled, approval_status, created_at, updated_at),
           projects!projects_learner_id_fkey(id, title, description, status, start_date, end_date, duration, tech_stack, demo_link, github_link, approval_status, certificate_url, video_url, ppt_url, organization, enabled, created_at, updated_at),
           certificates!certificates_learner_id_fkey(id, title, issuer, level, credential_id, link, issued_on, description, status, approval_status, document_url, enabled, created_at, updated_at),
+          education!education_learner_id_fkey(id, level, degree, department, university, year_of_passing, cgpa, status, approval_status, created_at, updated_at),
           experience!experience_learner_id_fkey(id, organization, role, start_date, end_date, duration, verified, approval_status, created_at, updated_at),
           trainings!trainings_learner_id_fkey(id, title, organization, start_date, end_date, duration, description, approval_status, created_at, updated_at)
         `).eq('is_deleted', false);

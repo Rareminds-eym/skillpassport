@@ -305,7 +305,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             metadata,
             skills:skills(name, type, level, verified),
             projects:projects(title, description, status, tech_stack, demo_link, github_link, organization),
-            experience:experience(organization, role, start_date, end_date, duration, verified)
+            certificates:certificates(title, issuer, level, issued_on, status, approval_status, enabled),
+            education:education(level, degree, department, university, year_of_passing, cgpa, status, approval_status),
+            experience:experience(organization, role, start_date, end_date, duration, verified),
+            trainings:trainings(title, organization, start_date, end_date, duration, approval_status)
           `)
           .eq('college_id', college_id)
           .not('college_id', 'is', null);
