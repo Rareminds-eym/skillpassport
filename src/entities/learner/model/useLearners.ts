@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiPost } from '@/shared/api/apiClient'
 import { getProgramSectionlearners } from '@/shared/api/collegeAcademicApi'
+import { calculateEmployabilityScore } from '@/shared/lib/employabilityCalculator'
 // Skill from skills table
 interface Skill {
   id: string
@@ -84,6 +85,22 @@ interface Training {
   end_date?: string
   duration?: string
   description?: string
+  approval_status?: string
+  created_at?: string
+  updated_at?: string
+}
+
+// Education from education table
+interface Education {
+  id: string
+  learner_id: string
+  level?: string
+  degree?: string
+  department?: string
+  university?: string
+  year_of_passing?: string
+  cgpa?: string | number
+  status?: string
   approval_status?: string
   created_at?: string
   updated_at?: string
@@ -225,6 +242,7 @@ interface LearnerRow {
   skills?: Skill[]
   projects?: Project[]
   certificates?: Certificate[]
+  education?: Education[]
   experience?: Experience[]
   trainings?: Training[]
 }
@@ -243,6 +261,7 @@ export interface UICandidate {
   skills: Skill[]
   projects: Project[]
   certificates: Certificate[]
+  education: Education[]
   experience: Experience[]
   trainings: Training[]
   badges: string[]
@@ -344,11 +363,29 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
   // Use certificates from the certificates table
   const certificates = Array.isArray(row.certificates) ? row.certificates.filter(c => c.enabled !== false) : []
   
+  // Use education from the education table
+  const education = Array.isArray(row.education) ? row.education : []
+
   // Use experience from the experience table
   const experience = Array.isArray(row.experience) ? row.experience : []
-  
+
   // Use trainings from the trainings table
   const trainings = Array.isArray(row.trainings) ? row.trainings : []
+
+  // Same Employability Score shown on the learner's own dashboard
+  // (calculateEmployabilityScore in ProfileHeroEdit.jsx), reused here so College
+  // Admin sees the identical number instead of a separate score formula.
+  const ai_score_overall = calculateEmployabilityScore({
+    education,
+    technicalSkills: skills.filter(s => s?.type === 'technical'),
+    softSkills: skills.filter(s => s?.type === 'soft'),
+    training: trainings,
+    projects,
+    experience,
+    certificates,
+    name: row.name,
+    email: row.email,
+  }).employabilityScore
 
   return {
     id: row.id,
@@ -364,10 +401,11 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     skills,
     projects,
     certificates,
+    education,
     experience,
     trainings,
     badges: ['institution_verified'],
-    ai_score_overall: 0,
+    ai_score_overall,
     created_at: row.createdAt || row.created_at,
     last_updated: row.updatedAt || row.updated_at || row.imported_at || row.createdAt || row.created_at,
     // Social links

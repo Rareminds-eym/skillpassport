@@ -99,7 +99,7 @@ const LearnerCard = ({ learner, onViewProfile, onAddNote, onViewCareerPath, load
         <div className="flex flex-col items-end">
           <div className="flex items-center mb-1">
             <StarIcon className="h-4 w-4 text-yellow-400 fill-current" />
-            <span className="text-sm font-medium text-gray-700 ml-1">{learner.profile?.education?.[0]?.cgpa || '0'}</span>
+            <span className="text-sm font-medium text-gray-700 ml-1">{learner.score || learner.ai_score_overall || 'N/A'}</span>
           </div>
           <StatusBadgeComponent status={learner.admission_status || 'pending'} />
         </div>
