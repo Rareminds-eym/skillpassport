@@ -262,11 +262,16 @@ const EducatorAssessmentResults: React.FC = () => {
       logger.info('Starting fetch for user', { userId, userEmail });
 
       try {
-        const response = await apiPost<{ results: AssessmentResult[], schoolName: string }>('/educator/actions', {
+        const response = await apiPost<{
+          success?: boolean;
+          data?: { results: AssessmentResult[]; schoolName: string };
+          results?: AssessmentResult[];
+          schoolName?: string;
+        }>('/educator/actions', {
           action: 'fetch-educator-assessment-results'
         });
 
-        return response || { results: [], schoolName: '' };
+        return response?.data || (response?.results ? { results: response.results, schoolName: response.schoolName || '' } : { results: [], schoolName: '' });
       } catch (error) {
         logger.error('Error fetching assessment results from API', error);
         throw error;
