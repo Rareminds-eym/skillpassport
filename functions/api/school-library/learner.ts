@@ -121,24 +121,27 @@ export const onRequestGet = withAuth(async (context) => {
           issuesTable: 'library_book_issues_school',
           booksJoin: 'book:library_books_school(id,title,author,isbn,category,publisher,publication_year,description,location_shelf)',
           settingsTable: 'library_settings_school',
+          scopeColumn: 'school_id',
+          scopeId: learner.school_id,
         }
       : {
-          issuesTable: 'library_book_issues',
-          booksJoin: 'book:library_books(id,title,author,isbn,category,publisher,publication_year,description,location)',
-          settingsTable: 'library_settings',
+          issuesTable: 'library_book_issues_college',
+          booksJoin: 'book:library_books_college(id,title,author,isbn,category,publisher,publication_year,description,location_shelf)',
+          settingsTable: 'library_settings_college',
+          scopeColumn: 'college_id',
+          scopeId: learner.college_id,
         };
 
-    let issuesQuery = db
+    const issuesQuery = db
       .from(source.issuesTable)
       .select(`id,book_id,issue_date,due_date,return_date,status,fine_amount,fine_paid,remarks,issued_by,returned_by,${source.booksJoin}`)
       .eq('learner_id', String(learner.id))
+      .eq(source.scopeColumn, source.scopeId)
       .order('issue_date', { ascending: false });
-    let settingsQuery = db.from(source.settingsTable).select('setting_key,setting_value');
-
-    if (isSchool) {
-      issuesQuery = issuesQuery.eq('school_id', learner.school_id);
-      settingsQuery = settingsQuery.eq('school_id', learner.school_id);
-    }
+    const settingsQuery = db
+      .from(source.settingsTable)
+      .select('setting_key,setting_value')
+      .eq(source.scopeColumn, source.scopeId);
 
     const [issuesRes, settingsRes] = await Promise.all([issuesQuery, settingsQuery]);
     if (issuesRes.error) return apiDbError(issuesRes.error, context.request);

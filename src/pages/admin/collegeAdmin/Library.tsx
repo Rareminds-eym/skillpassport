@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import toast from 'react-hot-toast';
-import { LibraryBook, LibraryBookIssue, libraryService, LibrarySetting, LibraryStats, OverdueBook } from "@/features/college-admin";
+import { LibraryBook, LibraryBookIssue, libraryService, LibraryStats, OverdueBook } from "@/features/college-admin";
 import { getLogger } from '@/shared/config/logging';
 import { useAuthStore } from '@/shared/model/authStore';
 import { apiPost } from '@/shared/api/apiClient';
@@ -17,6 +17,47 @@ import {
   HistoryTab,
   OverdueTab,
 } from "@/features/college-admin/ui/components/library";
+
+const createEmptyBook = () => ({
+  title: "",
+  author: "",
+  isbn: "",
+  total_copies: 1,
+  category: "",
+  publisher: "",
+  publication_year: new Date().getFullYear(),
+  description: "",
+  location_shelf: "",
+});
+
+const EMPTY_LEARNER_FIELDS = {
+  learnerId: "",
+  learnerName: "",
+  rollNumber: "",
+  enrollmentNumber: "",
+  admissionNumber: "",
+  grade: "",
+  section: "",
+  courseName: "",
+  semester: "",
+};
+
+const createEmptyIssueForm = () => ({
+  ...EMPTY_LEARNER_FIELDS,
+  bookId: "",
+});
+
+const createEmptyReturnForm = () => ({
+  bookId: "",
+  learnerId: "",
+  learnerName: "",
+  rollNumber: "",
+  class: "",
+  bookTitle: "",
+  issueDate: "",
+  dueDate: "",
+  returnDate: new Date().toISOString().split('T')[0],
+});
 
 export default function LibraryModule() {
   const logger = getLogger('college-admin-library');
@@ -35,7 +76,6 @@ export default function LibraryModule() {
   const [borrowHistory, setBorrowHistory] = useState<LibraryBookIssue[]>([]);
   const [overdueBooks, setOverdueBooks] = useState<OverdueBook[]>([]);
   const [libraryStats, setLibraryStats] = useState<LibraryStats | null>(null);
-  const [librarySettings, setLibrarySettings] = useState<LibrarySetting[]>([]);
 
   // Library Configuration Rules
   const [LIBRARY_RULES, setLibraryRules] = useState({
@@ -45,17 +85,7 @@ export default function LibraryModule() {
   });
 
   // New book form state
-  const [newBook, setNewBook] = useState({
-    title: "",
-    author: "",
-    isbn: "",
-    total_copies: 1,
-    category: "",
-    publisher: "",
-    publication_year: new Date().getFullYear(),
-    description: "",
-    location_shelf: ""
-  });
+  const [newBook, setNewBook] = useState(createEmptyBook);
 
   // Dashboard pagination
   const [dashboardPage, setDashboardPage] = useState(1);
@@ -67,26 +97,11 @@ export default function LibraryModule() {
   const [currentPage, setCurrentPage] = useState(1);
   const booksPerPage = 6;
 
-  // Return Book - Issued books pagination and modal
-  const [issuedBooksSearch, setIssuedBooksSearch] = useState("");
-  const [issuedBooksPage, setIssuedBooksPage] = useState(1);
+  // Return Book modal state
   const [showReturnModal, setShowReturnModal] = useState(false);
-  const issuedBooksPerPage = 6;
 
   // Issue book form state
-  const [issueForm, setIssueForm] = useState({
-    learnerId: "",
-    learnerName: "",
-    rollNumber: "",
-    enrollmentNumber: "",
-    admissionNumber: "",
-    grade: "",
-    section: "",
-    courseName: "",
-    semester: "",
-    bookId: "",
-    dueDate: "",
-  });
+  const [issueForm, setIssueForm] = useState(createEmptyIssueForm);
 
   // Learner search state
   const [learnerSearch, setlearnerSearch] = useState("");
@@ -97,17 +112,7 @@ export default function LibraryModule() {
   const learnerSearchRef = useRef<HTMLDivElement>(null);
 
   // Return book form state
-  const [returnForm, setReturnForm] = useState({
-    bookId: "",
-    learnerId: "",
-    learnerName: "",
-    rollNumber: "",
-    class: "",
-    bookTitle: "",
-    issueDate: "",
-    dueDate: "",
-    returnDate: new Date().toISOString().split('T')[0],
-  });
+  const [returnForm, setReturnForm] = useState(createEmptyReturnForm);
 
   // Load initial data
   useEffect(() => {
@@ -145,16 +150,13 @@ export default function LibraryModule() {
       setError(null);
 
       const settings = await libraryService.getSettings();
-      setLibrarySettings(settings);
-
-      const maxBooks = parseInt(settings.find(s => s.setting_key === 'max_books_per_learner')?.setting_value || '3');
-      const loanPeriod = parseInt(settings.find(s => s.setting_key === 'default_loan_period_days')?.setting_value || '14');
-      const finePerDay = parseInt(settings.find(s => s.setting_key === 'fine_per_day')?.setting_value || '10');
+      const getRule = (key: string, fallback: string) =>
+        parseInt(settings.find(s => s.setting_key === key)?.setting_value || fallback, 10);
 
       setLibraryRules({
-        maxBooksPerLearner: maxBooks,
-        defaultLoanPeriodDays: loanPeriod,
-        finePerDay: finePerDay,
+        maxBooksPerLearner: getRule('max_books_per_learner', '3'),
+        defaultLoanPeriodDays: getRule('default_loan_period_days', '14'),
+        finePerDay: getRule('fine_per_day', '10'),
       });
 
       await Promise.all([
@@ -162,6 +164,7 @@ export default function LibraryModule() {
         loadIssuedBooks(),
         loadLibraryStats(),
         loadOverdueBooks(),
+        loadBorrowHistory(),
       ]);
     } catch (err) {
       logger.error('Error loading library data:', err as Error);
@@ -199,45 +202,38 @@ export default function LibraryModule() {
     }
   };
 
-  const loadIssuedBooks = async () => {
+  const loadSafely = async (logLabel: string, toastMessage: string, fn: () => Promise<void>) => {
     try {
+      await fn();
+    } catch (err) {
+      logger.error(logLabel, err as Error);
+      toast.error(toastMessage);
+    }
+  };
+
+  const loadIssuedBooks = () =>
+    loadSafely('Error loading issued books:', 'Failed to load issued books', async () => {
       const { issues } = await libraryService.getBookIssues({ status: 'issued' });
       setIssuedBooks(issues);
-    } catch (err) {
-      logger.error('Error loading issued books:', err as Error);
-      toast.error('Failed to load issued books');
-    }
-  };
+    });
 
-  const loadLibraryStats = async () => {
-    try {
+  const loadLibraryStats = () =>
+    loadSafely('Error loading library stats:', 'Failed to load library statistics', async () => {
       const stats = await libraryService.getLibraryStats();
       setLibraryStats(stats);
-    } catch (err) {
-      logger.error('Error loading library stats:', err as Error);
-      toast.error('Failed to load library statistics');
-    }
-  };
+    });
 
-  const loadOverdueBooks = async () => {
-    try {
+  const loadOverdueBooks = () =>
+    loadSafely('Error loading overdue books:', 'Failed to load overdue books', async () => {
       const overdue = await libraryService.getOverdueBooks();
       setOverdueBooks(overdue);
-    } catch (err) {
-      logger.error('Error loading overdue books:', err as Error);
-      toast.error('Failed to load overdue books');
-    }
-  };
+    });
 
-  const loadBorrowHistory = async () => {
-    try {
+  const loadBorrowHistory = () =>
+    loadSafely('Error loading borrow history:', 'Failed to load borrow history', async () => {
       const { issues } = await libraryService.getBookIssues();
       setBorrowHistory(issues);
-    } catch (err) {
-      logger.error('Error loading borrow history:', err as Error);
-      toast.error('Failed to load borrow history');
-    }
-  };
+    });
 
   // Learner search functionality
   const searchlearners = async (searchTerm: string) => {
@@ -253,40 +249,38 @@ export default function LibraryModule() {
 
       let schoolId: string | null = null;
       let collegeId: string | null = null;
-      let userRole: string | null = null;
-      let userId: string | null = null;
       let universityId: string | null = null;
 
-      const storedUser = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"));
-      if (storedUser) {
-        try {
-          const userData = JSON.parse(storedUser);
-          userRole = userData.role;
-
-          if (userData.role === 'school_admin' && userData.schoolId) {
-            schoolId = userData.schoolId;
-          } else if (userData.role === 'college_admin' && userData.collegeId) {
-            collegeId = userData.collegeId;
-          } else if (userData.role === 'university_admin' && (userData.universityId || userData.organizationId)) {
-            universityId = userData.universityId || userData.organizationId;
+      const storeUser = useAuthStore.getState().user;
+      let userData: any = storeUser;
+      if (!userData) {
+        const storedUser = localStorage.getItem("user");
+        if (storedUser) {
+          try {
+            userData = JSON.parse(storedUser);
+          } catch (e) {
+            logger.error('Error parsing stored user:', e as Error);
           }
-        } catch (e) {
-          logger.error('Error parsing stored user:', e as Error);
         }
       }
 
-      if (!schoolId && !collegeId) {
-        const user = useAuthStore.getState().user;
-        if (user) {
-          userId = user.id;
+      if (userData) {
+        if (userData.role === 'school_admin' && userData.schoolId) {
+          schoolId = userData.schoolId;
+        } else if (userData.role === 'college_admin' && userData.collegeId) {
+          collegeId = userData.collegeId;
+        } else if (userData.role === 'university_admin' && (userData.universityId || userData.organizationId)) {
+          universityId = userData.universityId || userData.organizationId;
         }
       }
+
+      const userId = !schoolId && !collegeId ? storeUser?.id ?? null : null;
 
       const res: any = await apiPost('/college-admin/actions', {
         action: 'search-library-learners',
         searchTerm,
         userId,
-        email: useAuthStore.getState().user?.email,
+        email: storeUser?.email,
         passedSchoolId: schoolId,
         passedCollegeId: collegeId,
         passedUniversityId: universityId
@@ -348,18 +342,7 @@ export default function LibraryModule() {
   const clearlearnerSelection = () => {
     setSelectedLearner(null);
     setlearnerSearch("");
-    setIssueForm({
-      ...issueForm,
-      learnerId: "",
-      learnerName: "",
-      rollNumber: "",
-      enrollmentNumber: "",
-      admissionNumber: "",
-      grade: "",
-      section: "",
-      courseName: "",
-      semester: "",
-    });
+    setIssueForm((prev) => ({ ...prev, ...EMPTY_LEARNER_FIELDS }));
     setlearnerSearchResults([]);
     setShowlearnerDropdown(false);
     toast.success('Learner selection cleared', {
@@ -393,36 +376,39 @@ export default function LibraryModule() {
     }
   };
 
+  const withLoadingToast = async (
+    loadingMessage: string,
+    errorLog: string,
+    fallbackError: string,
+    action: () => Promise<void>,
+  ) => {
+    const loadingToast = toast.loading(loadingMessage);
+    try {
+      setLoading(true);
+      await action();
+    } catch (err) {
+      logger.error(errorLog, err as Error);
+      toast.error(err instanceof Error ? err.message : fallbackError);
+    } finally {
+      toast.dismiss(loadingToast);
+      setLoading(false);
+    }
+  };
+
   const addBook = async () => {
     if (!newBook.title || !newBook.author || !newBook.isbn || newBook.total_copies < 1) {
       toast.error("Please fill all required fields correctly.");
       return;
     }
 
-    try {
-      setLoading(true);
-      const loadingToast = toast.loading('Adding book to library...');
-
+    await withLoadingToast('Adding book to library...', 'Error adding book:', 'Failed to add book', async () => {
       await libraryService.addBook({
         ...newBook,
         available_copies: newBook.total_copies,
         status: 'available' as const,
       });
 
-      toast.dismiss(loadingToast);
-
-      setNewBook({
-        title: "",
-        author: "",
-        isbn: "",
-        total_copies: 1,
-        category: "",
-        publisher: "",
-        publication_year: new Date().getFullYear(),
-        description: "",
-        location_shelf: ""
-      });
-
+      setNewBook(createEmptyBook());
       toast.success("Book added successfully!", { duration: 3000 });
 
       setBookSearch("");
@@ -433,12 +419,7 @@ export default function LibraryModule() {
       await loadLibraryStats();
 
       setActiveTab("details");
-    } catch (err) {
-      logger.error('Error adding book:', err as Error);
-      toast.error(err instanceof Error ? err.message : 'Failed to add book');
-    } finally {
-      setLoading(false);
-    }
+    });
   };
 
   const issueBook = async () => {
@@ -447,10 +428,8 @@ export default function LibraryModule() {
       return;
     }
 
-    try {
-      setLoading(true);
-      const loadingToast = toast.loading(`Issuing book to ${issueForm.learnerName}...`);
-
+    const learnerName = issueForm.learnerName;
+    await withLoadingToast(`Issuing book to ${learnerName}...`, 'Error issuing book:', 'Failed to issue book', async () => {
       const learnerIdentifier = issueForm.rollNumber || issueForm.enrollmentNumber || issueForm.admissionNumber || issueForm.learnerId;
       const classInfo = issueForm.grade && issueForm.section ? `${issueForm.grade}-${issueForm.section}` : issueForm.grade || "";
       const academicYear = issueForm.semester ? `Semester ${issueForm.semester}` : new Date().getFullYear().toString();
@@ -458,107 +437,24 @@ export default function LibraryModule() {
       await libraryService.issueBook({
         book_id: issueForm.bookId,
         learner_id: issueForm.learnerId,
-        learner_name: issueForm.learnerName,
+        learner_name: learnerName,
         roll_number: learnerIdentifier,
         class: classInfo,
         academic_year: academicYear,
       });
 
-      toast.dismiss(loadingToast);
-
-      setIssueForm({
-        learnerId: "",
-        learnerName: "",
-        rollNumber: "",
-        enrollmentNumber: "",
-        admissionNumber: "",
-        grade: "",
-        section: "",
-        courseName: "",
-        semester: "",
-        bookId: "",
-        dueDate: ""
-      });
+      setIssueForm(createEmptyIssueForm());
       clearlearnerSelection();
 
-      toast.success(`Book issued successfully to ${issueForm.learnerName}!`, { duration: 4000 });
+      toast.success(`Book issued successfully to ${learnerName}!`, { duration: 4000 });
 
       await Promise.all([
         loadBooks(),
         loadIssuedBooks(),
         loadLibraryStats(),
+        loadBorrowHistory(),
       ]);
-
-    } catch (err) {
-      logger.error('Error issuing book:', err as Error);
-      toast.error(err instanceof Error ? err.message : 'Failed to issue book');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const searchIssuedBook = async () => {
-    if (!returnForm.bookId && !returnForm.learnerId) {
-      toast.error("Please enter at least Book ID or Learner ID to search.");
-      return;
-    }
-
-    try {
-      setLoading(true);
-      const loadingToast = toast.loading('Searching for issued book...');
-
-      const issued = await libraryService.searchIssuedBook(
-        returnForm.bookId || undefined,
-        returnForm.learnerId || undefined
-      );
-
-      toast.dismiss(loadingToast);
-
-      if (issued) {
-        const today = new Date().toISOString().split('T')[0];
-        const { dueDate, overdueDays, fine } = calculateFine(issued.issue_date, today);
-
-        setReturnForm({
-          ...returnForm,
-          bookId: issued.book_id,
-          learnerId: issued.learner_id,
-          learnerName: issued.learner_name,
-          rollNumber: issued.roll_number,
-          class: issued.class,
-          bookTitle: issued.book?.title || 'Unknown Book',
-          issueDate: issued.issue_date,
-          dueDate: dueDate,
-          returnDate: new Date().toISOString().split('T')[0],
-        });
-
-        if (overdueDays > 0) {
-          toast.error(`Book found! This book is ${overdueDays} days overdue. Current fine: ₹${fine}`, {
-            icon: '⚠️',
-            duration: 5000
-          });
-        } else {
-          toast.success("Book found! No overdue charges.");
-        }
-      } else {
-        toast.error("No matching issued book found. Please check the Book ID and Learner ID.");
-        setReturnForm({
-          bookId: returnForm.bookId,
-          learnerId: returnForm.learnerId,
-          learnerName: "",
-          rollNumber: "",
-          class: "",
-          bookTitle: "",
-          issueDate: "",
-          dueDate: "",
-          returnDate: new Date().toISOString().split('T')[0],
-        });
-      }
-    } catch (err) {
-      logger.error('Error searching issued book:', err as Error);
-      toast.error(err instanceof Error ? err.message : 'Failed to search book');
-    } finally {
-      setLoading(false);
-    }
+    });
   };
 
   const returnBook = async () => {
@@ -567,13 +463,9 @@ export default function LibraryModule() {
       return;
     }
 
-    try {
-      setLoading(true);
-      const loadingToast = toast.loading(`Processing return for ${returnForm.bookTitle}...`);
-
+    await withLoadingToast(`Processing return for ${returnForm.bookTitle}...`, 'Error returning book:', 'Failed to return book', async () => {
       const issued = await libraryService.searchIssuedBook(returnForm.bookId, returnForm.learnerId);
       if (!issued) {
-        toast.dismiss(loadingToast);
         toast.error("No matching issued book found. Please search again.");
         return;
       }
@@ -584,8 +476,6 @@ export default function LibraryModule() {
 
       const { overdueDays, fine } = calculateFine(issued.issue_date, returnForm.returnDate);
 
-      toast.dismiss(loadingToast);
-
       const fineMessage = fine > 0
         ? `Overdue: ${overdueDays} days | Fine: ₹${fine} (@ ₹${LIBRARY_RULES.finePerDay}/day)`
         : "No fine. Returned on time.";
@@ -594,31 +484,16 @@ export default function LibraryModule() {
         duration: 6000,
       });
 
-      setReturnForm({
-        bookId: "",
-        learnerId: "",
-        learnerName: "",
-        rollNumber: "",
-        class: "",
-        bookTitle: "",
-        issueDate: "",
-        dueDate: "",
-        returnDate: new Date().toISOString().split('T')[0]
-      });
+      setReturnForm(createEmptyReturnForm());
 
       await Promise.all([
         loadBooks(),
         loadIssuedBooks(),
         loadLibraryStats(),
         loadOverdueBooks(),
+        loadBorrowHistory(),
       ]);
-
-    } catch (err) {
-      logger.error('Error returning book:', err as Error);
-      toast.error(err instanceof Error ? err.message : 'Failed to return book');
-    } finally {
-      setLoading(false);
-    }
+    });
   };
 
   return (
@@ -665,9 +540,6 @@ export default function LibraryModule() {
             setCurrentPage={setCurrentPage}
             booksPerPage={booksPerPage}
             loadBooks={loadBooks}
-            setActiveTab={setActiveTab}
-            setIssueFormBookId={(bookId) => setIssueForm({ ...issueForm, bookId })}
-            setReturnFormBookId={(bookId) => setReturnForm({ ...returnForm, bookId })}
             onIssueBookClick={(bookId) => {
               setIssueForm({ ...issueForm, bookId });
               setShowIssueBookModal(true);
