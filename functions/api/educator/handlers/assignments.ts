@@ -1,5 +1,5 @@
-import { getContextUser } from '../../../lib/auth';
-﻿import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { readAllRows } from '../../../lib/read-all-rows';
+﻿import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getServiceClient } from '../../../lib/supabase';
 import { apiSuccess, apiDbError, apiError } from '../../../lib/response';
 
@@ -9,18 +9,12 @@ export async function handleGetEducatorAssignedClassIds(params: any, context: Au
 const supabase = getSub(context);
   const { educatorId } = params;
   if (!educatorId) return apiError(400, 'VALIDATION_ERROR', 'Missing educatorId', context.request, { startTime });
-  const { data, error } = await supabase.from('school_educator_class_assignments').select('class_id').eq('educator_id', educatorId);
-  if (error) return apiDbError(error, context.request, { startTime });
+  const data = await readAllRows(supabase.from('school_educator_class_assignments').select('class_id').eq('educator_id', educatorId).in('class_id', params.authorizedSchoolClassIds).order('class_id'));
   return apiSuccess((data || []).map((a: any) => a.class_id), context.request, { startTime });
 }
 
 export async function handleCreateAssignment(params: any, context: AuthenticatedContext, startTime: number) {
 const supabase = getSub(context);
-  const actor = getContextUser(context);
-  const { data: collegeFaculty, error: affiliationError } = await supabase.from('college_lecturers').select('id').eq('user_id', actor.id).maybeSingle();
-  if (affiliationError) return apiError(503, 'AFFILIATION_UNAVAILABLE', 'Could not verify educator affiliation.', context.request);
-  if (collegeFaculty) return apiError(403, 'FORBIDDEN', 'College educators must create assignments through their mapped institution-owned courses.', context.request);
-
   const { assignmentData } = params;
   if (!assignmentData) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentData', context.request, { startTime });
   const { data, error } = await supabase.from('assignments').insert([{
@@ -40,11 +34,6 @@ const supabase = getSub(context);
 
 export async function handleCreateAssignmentsForClasses(params: any, context: AuthenticatedContext, startTime: number) {
  const supabase = getSub(context);
-  const actor = getContextUser(context);
-  const { data: collegeFaculty, error: affiliationError } = await supabase.from('college_lecturers').select('id').eq('user_id', actor.id).maybeSingle();
-  if (affiliationError) return apiError(503, 'AFFILIATION_UNAVAILABLE', 'Could not verify educator affiliation.', context.request);
-  if (collegeFaculty) return apiError(403, 'FORBIDDEN', 'College educators must create assignments through their mapped institution-owned courses.', context.request);
-
   const { baseData, classIds } = params;
   if (!baseData || !classIds?.length) return apiError(400, 'VALIDATION_ERROR', 'Missing baseData or classIds', context.request, { startTime });
   const toInsert = classIds.map((classId: string) => ({
@@ -62,28 +51,25 @@ export async function handleCreateAssignmentsForClasses(params: any, context: Au
 }
 
 export async function handleGetAssignmentsByEducator(params: any, context: AuthenticatedContext, startTime: number) {
- const supabase = getSub(context);
+  const supabase = getSub(context);
   const { educatorId } = params;
   if (!educatorId) return apiError(400, 'VALIDATION_ERROR', 'Missing educatorId', context.request, { startTime });
-  const { data, error } = await supabase
-    .from('assignments')
-    .select('*, assignment_attachments (*), school_classes (id, name, grade, section)')
-    .eq('educator_id', educatorId).eq('is_deleted', false)
-    .order('created_date', { ascending: false });
-  if (error) return apiDbError(error, context.request, { startTime });
-  return apiSuccess(data || [], context.request, { startTime });
+  const data = await readAllRows(supabase.from('assignments').select('*, school_classes (id, name, grade, section)')
+    .eq('educator_id', educatorId).in('assignment_id', params.authorizedAssignmentIds).eq('is_deleted', false).order('created_date', { ascending: false }).order('assignment_id'));
+  const files = await readAllRows(supabase.from('assignment_attachments').select('*').in('attachment_id', params.authorizedAttachmentIds).in('assignment_id', data.map(row => row.assignment_id)).order('attachment_id'));
+  return apiSuccess((data ?? []).map(row => ({ ...row, assignment_attachments: files.filter(file => file.assignment_id === row.assignment_id) })), context.request, { startTime });
 }
 
 export async function handleGetAssignmentById(params: any, context: AuthenticatedContext, startTime: number) {
- const supabase = getSub(context);
+  const supabase = getSub(context);
   const { assignmentId } = params;
   if (!assignmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId', context.request, { startTime });
-  const { data, error } = await supabase
-    .from('assignments')
-    .select('*, assignment_attachments (*)')
-    .eq('assignment_id', assignmentId).single();
+  const { data, error } = await supabase.from('assignments').select('*').eq('assignment_id', assignmentId)
+    .in('assignment_id', params.authorizedAssignmentIds).eq('is_deleted', false).single();
   if (error) return apiDbError(error, context.request, { startTime });
-  return apiSuccess(data, context.request, { startTime });
+  if (!data) return apiError(404, 'NOT_FOUND', 'Assignment not found', context.request, { startTime });
+  const files = await readAllRows(supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).in('attachment_id', params.authorizedAttachmentIds).order('attachment_id'));
+  return apiSuccess({ ...data, assignment_attachments: files }, context.request, { startTime });
 }
 
 export async function handleUpdateAssignment(params: any, context: AuthenticatedContext, startTime: number) {
@@ -92,7 +78,7 @@ export async function handleUpdateAssignment(params: any, context: Authenticated
   if (!assignmentId || !updates) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId or updates', context.request, { startTime });
   const { data, error } = await supabase.from('assignments').update({
     ...updates, updated_date: new Date().toISOString(),
-  }).eq('assignment_id', assignmentId).select().single();
+  }).eq('assignment_id', assignmentId).eq('educator_id', params.authorizedAssignmentOwnerId).eq('is_deleted', false).select().single();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data, context.request, { startTime });
 }
@@ -103,7 +89,7 @@ export async function handleDeleteAssignment(params: any, context: Authenticated
   if (!assignmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId', context.request, { startTime });
   const { error } = await supabase.from('assignments').update({
     is_deleted: true, updated_date: new Date().toISOString(),
-  }).eq('assignment_id', assignmentId);
+  }).eq('assignment_id', assignmentId).eq('educator_id', params.authorizedAssignmentOwnerId).eq('is_deleted', false);
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess({ deleted: true }, context.request, { startTime });
 }
@@ -125,7 +111,7 @@ export async function handleRemoveAssignmentAttachment(params: any, context: Aut
  const supabase = getSub(context);
   const { attachmentId } = params;
   if (!attachmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing attachmentId', context.request, { startTime });
-  const { error } = await supabase.from('assignment_attachments').delete().eq('attachment_id', attachmentId);
+  const { error } = await supabase.from('assignment_attachments').delete().eq('attachment_id', attachmentId).eq('assignment_id', params.assignmentId).in('attachment_id', params.authorizedAttachmentIds);
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess({ deleted: true }, context.request, { startTime });
 }
@@ -135,16 +121,12 @@ export async function handleAssignToLearners(params: any, context: Authenticated
   const { assignmentId, learnerIds } = params;
   if (!assignmentId || !learnerIds?.length) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId or learnerIds', context.request, { startTime });
 
-  const { data: existing } = await supabase.from('learner_assignments').select('learner_id').eq('assignment_id', assignmentId).in('learner_id', learnerIds);
-  const existingIds = new Set((existing || []).map((a: any) => a.learner_id));
-  const newIds = learnerIds.filter((id: string) => !existingIds.has(id));
-  if (newIds.length === 0) return apiSuccess([], context.request, { startTime });
-
-  const { data: userIdMappings } = await supabase.from('learners').select('id, user_id').in('id', newIds);
-  const mapped = (userIdMappings || []).map((s: any) => ({
-    assignment_id: assignmentId, learner_id: s.user_id,
-    status: 'todo', priority: 'medium',
-  }));
+  const recipients: string[] = params.authorizedRecipientUserIds;
+  const existing = await readAllRows(supabase.from('learner_assignments').select('learner_id').eq('assignment_id', assignmentId).in('learner_id', recipients).order('learner_assignment_id'));
+  const existingIds = new Set((existing ?? []).map(row => row.learner_id));
+  const newIds = recipients.filter(id => !existingIds.has(id));
+  if (!newIds.length) return apiSuccess([], context.request, { startTime });
+  const mapped = newIds.map(userId => ({ assignment_id: assignmentId, learner_id: userId, status: 'todo', priority: 'medium' }));
   const { data, error } = await supabase.from('learner_assignments').insert(mapped).select();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data || [], context.request, { startTime });
@@ -154,12 +136,11 @@ export async function handleGetAssignmentLearners(params: any, context: Authenti
  const supabase = getSub(context);
   const { assignmentId } = params;
   if (!assignmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId', context.request, { startTime });
-  const { data, error } = await supabase
+  const data = await readAllRows(supabase
     .from('learner_assignments')
     .select('*, learners!inner(id, name, email, university, branch_field, college_school_name, registration_number)')
-    .eq('assignment_id', assignmentId).eq('is_deleted', false)
-    .order('assigned_date', { ascending: false });
-  if (error) return apiDbError(error, context.request, { startTime });
+    .eq('assignment_id', assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false)
+    .order('assigned_date', { ascending: false }).order('learner_assignment_id'));
   return apiSuccess(data || [], context.request, { startTime });
 }
 
@@ -171,7 +152,7 @@ export async function handleGradeAssignment(params: any, context: AuthenticatedC
     grade_received: gradingData.grade_received, instructor_feedback: gradingData.instructor_feedback,
     graded_by: gradingData.graded_by, graded_date: new Date().toISOString(),
     feedback_date: new Date().toISOString(), status: 'graded', updated_date: new Date().toISOString(),
-  }).eq('learner_assignment_id', learnerAssignmentId).select().single();
+  }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).select().single();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data, context.request, { startTime });
 }
@@ -180,11 +161,10 @@ export async function handleGetAssignmentStatistics(params: any, context: Authen
  const supabase = getSub(context);
   const { assignmentId } = params;
   if (!assignmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId', context.request, { startTime });
-  const { data, error } = await supabase
+  const data = await readAllRows(supabase
     .from('learner_assignments')
     .select('status, grade_percentage, is_late')
-    .eq('assignment_id', assignmentId).eq('is_deleted', false);
-  if (error) return apiDbError(error, context.request, { startTime });
+    .eq('assignment_id', assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).order('learner_assignment_id'));
   const items = data || [];
   const grades = items.filter((a: any) => a.grade_percentage !== null).map((a: any) => a.grade_percentage);
   return apiSuccess({
@@ -202,7 +182,7 @@ export async function handleGetAssignmentAttachments(params: any, context: Authe
  const supabase = getSub(context);
   const { assignmentId, fileNamePattern } = params;
   if (!assignmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId', context.request, { startTime });
-  let query = supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId);
+  let query = supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).in('attachment_id', params.authorizedAttachmentIds);
   if (fileNamePattern) {
     if (fileNamePattern.startsWith('LEARNER:')) {
       query = query.like('file_name', fileNamePattern);
@@ -214,8 +194,7 @@ export async function handleGetAssignmentAttachments(params: any, context: Authe
     const learnerLaId = fileNamePattern.split(':')[1];
     query = query.like('file_name', `LEARNER:${learnerLaId}:%`);
   }
-  const { data, error } = await query.order('uploaded_date', { ascending: false });
-  if (error) return apiDbError(error, context.request, { startTime });
+  const data = await readAllRows(query.order('uploaded_date', { ascending: false }).order('attachment_id'));
   return apiSuccess(data || [], context.request, { startTime });
 }
 
@@ -223,33 +202,9 @@ export async function handleGetAttachmentById(params: any, context: Authenticate
   const supabase = getSub(context);
   const { attachmentId } = params;
   if (!attachmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing attachmentId', context.request, { startTime });
-  const { data, error } = await supabase.from('assignment_attachments').select('file_url, file_name').eq('attachment_id', attachmentId).single();
+  const { data, error } = await supabase.from('assignment_attachments').select('file_url, file_name').eq('attachment_id', attachmentId).eq('assignment_id', params.assignmentId).in('attachment_id', params.authorizedAttachmentIds).single();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data, context.request, { startTime });
 }
 
-export async function handleGetAssignmentWithAttachments(params: any, context: AuthenticatedContext, startTime: number) {
-  const supabase = getSub(context);
-  const { assignmentId } = params;
-  if (!assignmentId) return apiError(400, 'VALIDATION_ERROR', 'Missing assignmentId', context.request, { startTime });
-
-  try {
-    const { data, error } = await supabase
-      .from('assignments')
-      .select('*, assignment_attachments (*)')
-      .eq('assignment_id', assignmentId)
-      .single();
-
-    if (error) return apiDbError(error, context.request, { startTime });
-    return apiSuccess(data || {}, context.request, { startTime });
-  } catch (error) {
-    return apiDbError(error, context.request, { startTime });
-  }
-}
-
-
-
-
-
-
-
+export const handleGetAssignmentWithAttachments = handleGetAssignmentById;

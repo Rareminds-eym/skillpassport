@@ -28,7 +28,10 @@ import {
     Users,
     X
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { Club as ClubRecord, Competition, CompetitionRegistration, ClubAttendanceRecord } from "@/features/college-admin";
+import { CLUB_CATEGORIES, COMPETITION_STATUSES, COMPETITION_LEVELS } from "@/features/college-admin";
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import * as clubsService from "@/features/college-admin";
@@ -40,20 +43,41 @@ import { apiPost } from '@/shared/api/apiClient';
 
 const logger = getLogger('school-admin-skill-curricular');
 
-import 'react-datepicker/dist/react-datepicker.css';
+const setNotice = (n: { type: "success" | "error" | "warning" | "info"; text: string } | null) => {
+        if (!n) return;
+        if (n.type === "success") toast.success(n.text);
+        else if (n.type === "error") toast.error(n.text);
+        else toast(n.text, { icon: "ℹ️", duration: 4000 });
+    };
 
-// Helper function to get school_id from logged-in user via API
-async function getSchoolId() {
-    try {
-        const response = await apiPost<{ schoolId: string }>('/school-admin/actions', {
-            action: 'fetchCommunicationSchoolData'
-        });
-        return response?.schoolId || null;
-    } catch (error) {
-        logger.error('Error getting school ID', error);
-        return null;
-    }
+type Club = ClubRecord & { avgAttendance?: number; upcomingCompetitions?: unknown[] };
+type CompetitionView = Competition & { date?: string };
+type AttendanceStatus = ClubAttendanceRecord['status'];
+type Learner = { id: string; email: string; name: string; grade: string; section?: string; rollNumber?: string; school_id?: string };
+type ClubForm = { name: string; category: Club['category']; description: string; capacity: string | number; meeting_day: string; meeting_time: string; location: string };
+type CompetitionForm = { name: string; level: Competition['level']; date: string; description: string; category: string; status: Competition['status']; participatingClubs: string[]; results?: Competition['results'] };
+type RegistrationForm = { learnerEmail: string; teamMembers: string; notes: string; status: Competition['status'] | undefined };
+type ReportRow = Record<string, string | number | null | undefined>;
+type DeleteConfirmation = { itemLabel: string; itemName: string; onConfirm: () => Promise<void> };
+type ClubSelection = { open: boolean; club: Club | null | undefined };
+type ModalProps = { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode };
+type ClubCardProps = { club: Club; onJoin: (club: Club) => void; onOpenDetails: (club: Club) => void; onEdit: (club: Club) => void; onDelete: (club: Club) => void };
+
+function isClubCategory(value: string): value is Club['category'] {
+    return CLUB_CATEGORIES.some(category => category === value);
 }
+function isCompetitionLevel(value: string): value is Competition['level'] {
+    return COMPETITION_LEVELS.some(level => level === value);
+}
+function isCompetitionStatus(value: string): value is Competition['status'] {
+    return COMPETITION_STATUSES.some(status => status === value);
+}
+function asError(error: unknown): Error {
+    return error instanceof Error ? error : new Error(String(error));
+}
+
+
+import 'react-datepicker/dist/react-datepicker.css';
 
 const categories = [
     { id: "all", label: "All" },
@@ -64,13 +88,13 @@ const categories = [
     { id: "literature", label: "Literature" },
 ];
 
-function formatDate(d) {
+function formatDate(d: string | null | undefined) {
     if (!d) return 'TBD';
     try {
         const dd = new Date(d);
         if (isNaN(dd.getTime())) return 'TBD';
         return dd.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-    } catch (e) {
+    } catch {
         return 'TBD';
     }
 }
@@ -84,12 +108,12 @@ function getTodayDateStr() {
     return `${yyyy}-${mm}-${dd}`;
 }
 
-function isPastDateStr(dateStr) {
+function isPastDateStr(dateStr: string | null | undefined) {
     if (!dateStr) return false;
     return String(dateStr).slice(0, 10) < getTodayDateStr();
 }
 
-function downloadCSV(filename, rows) {
+function downloadCSV(filename: string, rows: ReportRow[]) {
     if (!rows || !rows.length) return;
     const header = Object.keys(rows[0]);
     const csv = [header.join("\t")]
@@ -107,7 +131,7 @@ function downloadCSV(filename, rows) {
     link.remove();
 }
 
-function exportTableAsPrint(htmlString, title = "Report") {
+function exportTableAsPrint(htmlString: string, title = "Report") {
     const w = window.open("", "_blank", "noopener,noreferrer");
     if (!w) return toast.error("Unable to open export window. Please allow popups.");
     w.document.write(`
@@ -159,19 +183,18 @@ const CLUB_CATEGORY_BADGE_ICON = {
     literature: BookOpen,
 };
 
-function ClubCard({ club, isJoined, onJoin, onLeave, onOpenDetails, onEdit, onDelete }) {
+function ClubCard({ club, onJoin, onOpenDetails, onEdit, onDelete }: ClubCardProps) {
     const memberCount = club.members?.length ?? 0;
-    const full = memberCount >= club.capacity;
     const iconStyle = CLUB_CATEGORY_ICON_STYLE[club.category] || CLUB_CATEGORY_ICON_STYLE.all;
     const badgeStyle = CLUB_CATEGORY_BADGE_STYLE[club.category] || CLUB_CATEGORY_BADGE_STYLE.all;
 
     const [menuOpen, setMenuOpen] = useState(false);
-    const menuRef = useRef(null);
+    const menuRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         if (!menuOpen) return;
-        const handleClickOutside = (e) => {
-            if (menuRef.current && !menuRef.current.contains(e.target)) {
+        const handleClickOutside = (e: MouseEvent) => {
+            if (menuRef.current && !menuRef.current.contains(e.target instanceof Node ? e.target : null)) {
                 setMenuOpen(false);
             }
         };
@@ -284,33 +307,20 @@ function ClubCard({ club, isJoined, onJoin, onLeave, onOpenDetails, onEdit, onDe
                         View Details
                     </button>
 
-                    {!isJoined ? (
                         <button
-                            disabled={full}
                             onClick={() => onJoin(club)}
-                            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap ${
-                                full ? "bg-gray-100 text-gray-400 cursor-not-allowed" : "bg-blue-600 text-white hover:bg-blue-700"
-                            }`}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
                         >
                             <UserPlus size={14} />
-                            {full ? "Full" : "Manage"}
+                            Manage
                         </button>
-                    ) : (
-                        <button
-                            onClick={() => onLeave(club)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium rounded-lg bg-red-50 text-red-600 border border-red-100 hover:bg-red-100 transition-colors whitespace-nowrap"
-                        >
-                            <X size={14} />
-                            Leave
-                        </button>
-                    )}
                 </div>
             </div>
         </article>
     );
 }
 
-function Modal({ open, onClose, title, children }) {
+function Modal({ open, onClose, title, children }: ModalProps) {
     if (!open) return null;
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -331,7 +341,7 @@ function Modal({ open, onClose, title, children }) {
     );
 }
 
-function ConfirmDeleteModal({ open, itemLabel, itemName, onCancel, onConfirm }) {
+function ConfirmDeleteModal({ open, itemLabel, itemName, onCancel, onConfirm }: { open: boolean; itemLabel?: string; itemName?: string; onCancel: () => void; onConfirm?: () => Promise<void> }) {
     if (!open) return null;
     return (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="alertdialog" aria-modal="true">
@@ -370,16 +380,21 @@ function ConfirmDeleteModal({ open, itemLabel, itemName, onCancel, onConfirm }) 
     );
 }
 
-export default function ClubsActivitiesPage() {
-    const currentLearner = useMemo(() => ({ id: "s_new", name: "You" }), []);
+export default function CurricularPage() {
+    const user = useAuthStore(state => state.user);
+    if (!user?.id) return <div role="alert">Sign in to manage curricular activities.</div>;
+    return <ClubsActivitiesPage key={`${user.id}:${user.orgId ?? ''}`} />;
+}
 
-    const [clubs, setClubs] = useState([]);
-    const [competitions, setCompetitions] = useState([]);
-    const [loading, setLoading] = useState(true);
+function ClubsActivitiesPage() {
+
+    const [clubs, setClubs] = useState<Club[]>([]);
+    const [competitions, setCompetitions] = useState<CompetitionView[]>([]);
+    const [, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState("clubs"); // Add tab state
 
     // Enhanced tab switching with keyboard support
-    const handleTabSwitch = (tab) => {
+    const handleTabSwitch = (tab: string) => {
         setActiveTab(tab);
         // Reset pagination when switching tabs
         if (tab === "clubs") {
@@ -391,7 +406,7 @@ export default function ClubsActivitiesPage() {
 
     // Keyboard navigation for tabs
     useEffect(() => {
-        const handleKeyPress = (e) => {
+        const handleKeyPress = (e: KeyboardEvent) => {
             if (e.ctrlKey || e.metaKey) {
                 if (e.key === '1') {
                     e.preventDefault();
@@ -444,7 +459,7 @@ export default function ClubsActivitiesPage() {
                 setClubs(clubsData);
                 setCompetitions(competitionsData);
             } catch (error) {
-                logger.error('Error fetching data', error);
+                logger.error('Error fetching data', asError(error));
                 // Silently handle initial load errors - data will show as empty
             } finally {
                 setLoading(false);
@@ -457,40 +472,33 @@ export default function ClubsActivitiesPage() {
     const [q, setQ] = useState("");
     const [competitionSearchQuery, setCompetitionSearchQuery] = useState("");
     const [categoryFilter, setCategoryFilter] = useState("all");
-    const [showMine, setShowMine] = useState(false);
-    const [selectedClub, setSelectedClub] = useState(null);
+    const [selectedClub, setSelectedClub] = useState<Club | null>(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
-    const [viewComp, setViewComp] = useState(null);
-    const setNotice = (n: { type: "success" | "error" | "warning" | "info"; text: string } | null) => {
-        if (!n) return;
-        if (n.type === "success") toast.success(n.text);
-        else if (n.type === "error") toast.error(n.text);
-        else toast(n.text, { icon: "ℹ️", duration: 4000 });
-    };
+    const [viewComp, setViewComp] = useState<CompetitionView | null>(null);
     const [showExportMenu, setShowExportMenu] = useState(false);
-    const [openCompMenuId, setOpenCompMenuId] = useState(null);
-    const [deleteConfirm, setDeleteConfirm] = useState(null);
-    const [registerCompModal, setRegisterCompModal] = useState(null);
+    const [openCompMenuId, setOpenCompMenuId] = useState<string | null>(null);
+    const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmation | null>(null);
+    const [registerCompModal, setRegisterCompModal] = useState<CompetitionView | null>(null);
     const [addClubModal, setAddClubModal] = useState(false);
     const [addCompModal, setAddCompModal] = useState(false);
-    const [editClubModal, setEditClubModal] = useState(null);
-    const [editClubForm, setEditClubForm] = useState({
+    const [editClubModal, setEditClubModal] = useState<Club | null>(null);
+    const [editClubForm, setEditClubForm] = useState<ClubForm>({
         name: "",
         category: "arts",
         description: "",
         capacity: 30,
-        meeting_day: null,
-        meeting_time: null,
+        meeting_day: "",
+        meeting_time: "",
         location: ""
     });
-    const [learnerDrawer, setlearnerDrawer] = useState({ open: false, club: null });
-    const [alllearners, setAlllearners] = useState([]);
+    const [learnerDrawer, setlearnerDrawer] = useState<ClubSelection>({ open: false, club: null });
+    const [alllearners, setAlllearners] = useState<Learner[]>([]);
     const [loadinglearners, setLoadinglearners] = useState(true);
     const [learnerSearchQuery, setlearnerSearchQuery] = useState("");
-    const [attendanceModal, setAttendanceModal] = useState({ open: false, club: null });
+    const [attendanceModal, setAttendanceModal] = useState<ClubSelection>({ open: false, club: null });
     const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().split('T')[0]);
     const [attendanceTopic, setAttendanceTopic] = useState("");
-    const [attendanceRecords, setAttendanceRecords] = useState({});
+    const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceStatus>>({});
     const [currentPage, setCurrentPage] = useState(1);
     const [currentCompetitionPage, setCurrentCompetitionPage] = useState(1);
 
@@ -500,54 +508,21 @@ export default function ClubsActivitiesPage() {
             try {
                 setLoadinglearners(true);
                 
-                // Get logged-in user's email
-                const userEmail = (useAuthStore.getState().user?.email || localStorage.getItem("userEmail"));
-                logger.info('Fetching learners for user', { userEmail });
-                
-                if (!userEmail) {
-                    logger.warn('No user email found in localStorage');
-                    setAlllearners([]);
-                    setLoadinglearners(false);
-                    return;
-                }
-                
-                // Resolve school_id the same way ClassManagement.tsx does (the known-working path)
-                let schoolId = null;
-                try {
-                    const schoolResp: any = await apiPost('/school-admin/actions', { action: 'fetchSchoolId' });
-                    schoolId = schoolResp?.data?.schoolId || null;
-                    if (schoolId) {
-                        logger.info('Found school_id from fetchSchoolId', { schoolId });
-                    }
-                } catch (apiErr) {
-                    logger.error('Error fetching school_id via fetchSchoolId', apiErr);
-                }
-
-                if (!schoolId) {
-                    logger.warn('No school_id found for user', { userEmail });
-                    setAlllearners([]);
-                    setLoadinglearners(false);
-                    return;
-                }
-
-                logger.info('Fetching learners for school_id', { schoolId });
-
                 // Fetch learners from API
-                const learnersResp: any = await apiPost('/school-admin/actions', {
-                    action: 'getCurricularLearners',
-                    schoolId
+                const learnersResp = await apiPost<{ data?: { email: string; name?: string; grade?: string; section?: string; roll_number?: string; school_id?: string }[] }>('/school-admin/actions', {
+                    action: 'getCurricularLearners'
                 });
                 const data = learnersResp?.data || [];
 
                 if (!data || data.length === 0) {
-                    logger.info('No learners found for school_id', { schoolId });
+                    logger.info('No learners found for the authenticated school');
                     setAlllearners([]);
                     setLoadinglearners(false);
                     return;
                 }
 
                 // Map learners to the format we need (using email as ID)
-                const mappedlearners = data.map((learner: any) => ({
+                const mappedlearners = data.map(learner => ({
                     id: learner.email,
                     email: learner.email,
                     name: learner.name || learner.email,
@@ -557,11 +532,11 @@ export default function ClubsActivitiesPage() {
                     school_id: learner.school_id
                 }));
                 
-                logger.info('Loaded learners from school', { count: mappedlearners.length, schoolId });
+                logger.info('Loaded learners from school', { count: mappedlearners.length });
                 setAlllearners(mappedlearners);
                 
             } catch (err) {
-                logger.error('Error loading learners', err);
+                logger.error('Error loading learners', asError(err));
                 setAlllearners([]);
             } finally {
                 setLoadinglearners(false);
@@ -570,7 +545,7 @@ export default function ClubsActivitiesPage() {
 
         fetchlearners();
     }, []);
-    const [newCompForm, setNewCompForm] = useState({
+    const [newCompForm, setNewCompForm] = useState<CompetitionForm>({
         name: "",
         level: "district",
         date: "",
@@ -581,24 +556,24 @@ export default function ClubsActivitiesPage() {
         participatingClubs: []
     });
 
-    const [newClubForm, setNewClubForm] = useState({
+    const [newClubForm, setNewClubForm] = useState<ClubForm>({
         name: "",
         category: "arts",
         description: "",
         capacity: 30,
-        meeting_day: null,
-        meeting_time: null,
+        meeting_day: "",
+        meeting_time: "",
         location: ""
     });
-    const [registrationForm, setRegistrationForm] = useState({
+    const [registrationForm, setRegistrationForm] = useState<RegistrationForm>({
         learnerEmail: "",
         teamMembers: "",
         notes: "",
-        status: "upcoming"
+        status: undefined
     });
     
-    const [editCompModal, setEditCompModal] = useState(null);
-    const [editCompForm, setEditCompForm] = useState({
+    const [editCompModal, setEditCompModal] = useState<CompetitionView | null>(null);
+    const [editCompForm, setEditCompForm] = useState<CompetitionForm>({
         name: "",
         level: "district",
         date: "",
@@ -607,25 +582,24 @@ export default function ClubsActivitiesPage() {
         status: "upcoming",
         participatingClubs: []
     });
-    const [competitionRegistrations, setCompetitionRegistrations] = useState([]);
-    const [loadingRegistrations, setLoadingRegistrations] = useState(false);
-    const [editingRegistration, setEditingRegistration] = useState(null);
+    const [competitionRegistrations, setCompetitionRegistrations] = useState<CompetitionRegistration[]>([]);
+    const [, setLoadingRegistrations] = useState(false);
+    const registrationRequest = useRef({ version: 0 });
+    const registrationSelection = useRef<{ version: number; owner?: string }>({ version: 0 });
+    const activeCompetitionId = registerCompModal?.comp_id ?? viewComp?.comp_id;
+    const registrationViewOpen = registerCompModal !== null;
+    const [editingRegistration, setEditingRegistration] = useState<CompetitionRegistration | null>(null);
     const [registrationTab, setRegistrationTab] = useState("individual"); // "individual" or "bulk"
-    const [bulkUploadFile, setBulkUploadFile] = useState(null);
-    const [bulkUploadProgress, setBulkUploadProgress] = useState(null);
-
-    const joinedClubIds = useMemo(() => {
-        return new Set(clubs.filter((c) => c.members.includes(currentLearner.id)).map((c) => c.club_id));
-    }, [clubs, currentLearner]);
+    const [bulkUploadFile, setBulkUploadFile] = useState<File | null>(null);
+    const [bulkUploadProgress, setBulkUploadProgress] = useState<string | null>(null);
 
     const filteredClubs = useMemo(() => {
         return clubs.filter((c) => {
             if (categoryFilter !== "all" && c.category !== categoryFilter) return false;
-            if (showMine && !c.members.includes(currentLearner.id)) return false;
             if (q && !c.name.toLowerCase().includes(q.toLowerCase())) return false;
             return true;
         });
-    }, [clubs, q, categoryFilter, showMine, currentLearner]);
+    }, [clubs, q, categoryFilter]);
 
     const filteredCompetitions = useMemo(() => {
         return competitions.filter((comp) => {
@@ -651,53 +625,35 @@ export default function ClubsActivitiesPage() {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [q, categoryFilter, showMine]);
+    }, [q, categoryFilter]);
 
     // Reset competition pagination when competitions change or search changes
     useEffect(() => {
         setCurrentCompetitionPage(1);
     }, [competitions, competitionSearchQuery]);
 
-    const enrollLearner = (club) => {
+    const enrollLearner = (club: Club) => {
         setlearnerDrawer({ open: true, club: club });
     };
 
-    const leaveClub = async (club) => {
-        if (!club.members.includes(currentLearner.id)) {
-            setNotice({ type: "warning", text: "You are not a member of this club." });
-            return;
-        }
-
-        try {
-            await clubsService.removeLearner(club.club_id, currentLearner.id);
-            
-            const updated = clubs.map((c) => (c.club_id === club.club_id ? { ...c, members: c.members.filter((m) => m !== currentLearner.id) } : c));
-            setClubs(updated);
-            setNotice({ type: "info", text: `Left ${club.name}` });
-        } catch (error) {
-            logger.error('Error leaving club', error);
-            setNotice({ type: "error", text: "Failed to leave club. Please try again." });
-        }
-    };
-
-    const openDetails = (club) => {
+    const openDetails = (club: Club) => {
         setSelectedClub(club);
         setDetailsOpen(true);
     };
 
-    const openAttendanceModal = (club) => {
+    const openAttendanceModal = (club: Club) => {
         setAttendanceModal({ open: true, club });
         setAttendanceDate(new Date().toISOString().split('T')[0]);
         setAttendanceTopic("");
         // Initialize attendance records for all club members
-        const records = {};
+        const records: Record<string, AttendanceStatus> = {};
         club.members.forEach(memberId => {
             records[memberId] = 'present'; // Default to present
         });
         setAttendanceRecords(records);
     };
 
-    const handleAttendanceStatusChange = (learnerId, status) => {
+    const handleAttendanceStatusChange = (learnerId: string, status: AttendanceStatus) => {
         setAttendanceRecords(prev => ({
             ...prev,
             [learnerId]: status
@@ -705,6 +661,7 @@ export default function ClubsActivitiesPage() {
     };
 
     const handleSaveAttendance = async () => {
+        if (!attendanceModal.club) { setNotice({ type: "error", text: "No club selected" }); return; }
         if (!attendanceTopic.trim()) {
             setNotice({ type: "error", text: "Please enter a session topic" });
             return;
@@ -734,11 +691,11 @@ export default function ClubsActivitiesPage() {
             setAttendanceModal({ open: false, club: null });
             setAttendanceRecords({});
         } catch (error) {
-            logger.error('Error saving attendance', error);
+            logger.error('Error saving attendance', asError(error));
             setNotice({ type: "error", text: "Failed to save attendance. Please try again." });
         }
     };
-   const handlelearnerEnroll = async (learnerId, club) => {
+   const handlelearnerEnroll = async (learnerId: string, club: Club) => {
     if (club.members.includes(learnerId)) {
         setNotice({ type: "error", text: "Learner is already enrolled in this club." });
         return;
@@ -761,12 +718,12 @@ export default function ClubsActivitiesPage() {
         setlearnerDrawer({ open: true, club: updated.find(c => c.club_id === club.club_id) });
         setNotice({ type: "success", text: `Learner enrolled in ${club.name}` });
     } catch (error) {
-        logger.error('Error enrolling learner', error);
+        logger.error('Error enrolling learner', asError(error));
         setNotice({ type: "error", text: "Failed to enroll learner. Please try again." });
     }
 };
 
-const handlelearnerLeave = async (learnerId, club) => {
+const handlelearnerLeave = async (learnerId: string, club: Club) => {
     if (!club.members.includes(learnerId)) {
         setNotice({ type: "error", text: "Learner is not a member of this club." });
         return;
@@ -787,15 +744,15 @@ const handlelearnerLeave = async (learnerId, club) => {
             duration: 5000,
         });
     } catch (error) {
-        logger.error('Error removing learner', error);
+        logger.error('Error removing learner', asError(error));
         setNotice({ type: "error", text: "Failed to remove learner. Please try again." });
     }
 };
 
-    const buildClubParticipationRows = async () => {
+    const buildClubParticipationRows = async (): Promise<ReportRow[]> => {
         try {
             // Fetch club report from API
-            const data = await apiPost<any[]>('/school-admin/actions', {
+            const data = await apiPost<ReportRow[]>('/school-admin/actions', {
                 action: 'get-club-participation-report'
             });
 
@@ -811,7 +768,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 }));
             }
 
-            return data.map((row: any) => ({
+            return data.map(row => ({
                 "Club Name": row.club_name,
                 "Learner Count": row.learner_count,
                 "Average attendance": row.avg_attendance ? row.avg_attendance + '%' : '--',
@@ -819,7 +776,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 "Participation score": row.participation_score ? row.participation_score + '%' : '--'
             }));
         } catch (err) {
-            logger.error('Error building club report', err);
+            logger.error('Error building club report', asError(err));
             // Fallback to localStorage data
             return clubs.map((c) => ({
                 "Club Name": c.name,
@@ -831,10 +788,10 @@ const handlelearnerLeave = async (learnerId, club) => {
         }
     };
 
-    const buildCompetitionPerformanceRows = async () => {
+    const buildCompetitionPerformanceRows = async (): Promise<ReportRow[]> => {
         try {
             // Fetch competition report from API
-            const data = await apiPost<any[]>('/school-admin/actions', {
+            const data = await apiPost<ReportRow[]>('/school-admin/actions', {
                 action: 'get-competition-performance-report'
             });
 
@@ -849,7 +806,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 }));
             }
 
-            return data.map((row: any) => ({
+            return data.map(row => ({
                 "Competition Name": row.competition_name,
                 "Level": row.level,
                 "Date": row.competition_date,
@@ -859,7 +816,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 "Average Score": row.avg_score || '--'
             }));
         } catch (err) {
-            logger.error('Error building competition report', err);
+            logger.error('Error building competition report', asError(err));
             // Fallback to localStorage data
             return competitions.map((t) => ({
                 "Competition Name": t.name,
@@ -924,7 +881,7 @@ const handlelearnerLeave = async (learnerId, club) => {
             XLSX.utils.book_append_sheet(workbook, worksheet, "Club Participation");
             
             // Auto-size columns
-            const maxWidth = rows.reduce((w, r) => {
+            const maxWidth = rows.reduce<Record<string, number>>((w, r) => {
                 return Object.keys(r).reduce((acc, key) => {
                     const value = r[key]?.toString() || '';
                     acc[key] = Math.max(acc[key] || 10, value.length);
@@ -950,7 +907,7 @@ const handlelearnerLeave = async (learnerId, club) => {
             XLSX.utils.book_append_sheet(workbook, worksheet, "Competition Performance");
             
             // Auto-size columns
-            const maxWidth = rows.reduce((w, r) => {
+            const maxWidth = rows.reduce<Record<string, number>>((w, r) => {
                 return Object.keys(r).reduce((acc, key) => {
                     const value = r[key]?.toString() || '';
                     acc[key] = Math.max(acc[key] || 10, value.length);
@@ -979,7 +936,7 @@ const handlelearnerLeave = async (learnerId, club) => {
             return;
         }
 
-        if (newClubForm.capacity < 1) {
+        if (!Number.isSafeInteger(Number(newClubForm.capacity)) || Number(newClubForm.capacity) < 1) {
             setNotice({ type: "error", text: "Capacity must be at least 1" });
             return;
         }
@@ -989,7 +946,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 name: newClubForm.name,
                 category: newClubForm.category,
                 description: newClubForm.description,
-                capacity: parseInt(newClubForm.capacity),
+                capacity: Number(newClubForm.capacity),
                 meeting_day: newClubForm.meeting_day || null,
                 meeting_time: newClubForm.meeting_time || null,
                 location: newClubForm.location || null
@@ -1000,12 +957,12 @@ const handlelearnerLeave = async (learnerId, club) => {
             setAddClubModal(false);
             setNewClubForm({ name: "", category: "arts", description: "", capacity: 30, meeting_day: "", meeting_time: "", location: "" });
         } catch (error) {
-            logger.error('Error creating club', error);
+            logger.error('Error creating club', asError(error));
             setNotice({ type: "error", text: "Failed to create club. Please try again." });
         }
     };
 
-    const handleEditClub = (club) => {
+    const handleEditClub = (club: Club) => {
         setEditClubForm({
             name: club.name,
             category: club.category,
@@ -1019,6 +976,7 @@ const handlelearnerLeave = async (learnerId, club) => {
     };
 
     const handleUpdateClub = async () => {
+        if (!editClubModal) { setNotice({ type: "error", text: "No club selected" }); return; }
         if (!editClubForm.name.trim()) {
             setNotice({ type: "error", text: "Club name is required" });
             return;
@@ -1029,25 +987,25 @@ const handlelearnerLeave = async (learnerId, club) => {
             return;
         }
 
-        if (editClubForm.capacity < 1) {
+        if (!Number.isSafeInteger(Number(editClubForm.capacity)) || Number(editClubForm.capacity) < 1) {
             setNotice({ type: "error", text: "Capacity must be at least 1" });
             return;
         }
 
         try {
-            await clubsService.updateClub(editClubModal.club_id, {
+            const persistedClub = await clubsService.updateClub(editClubModal.club_id, {
                 name: editClubForm.name,
                 category: editClubForm.category,
                 description: editClubForm.description,
-                capacity: parseInt(editClubForm.capacity),
+                capacity: Number(editClubForm.capacity),
                 meeting_day: editClubForm.meeting_day || null,
                 meeting_time: editClubForm.meeting_time || null,
                 location: editClubForm.location || null
             });
 
-            const updatedClubs = clubs.map(c => 
+            const updatedClubs = clubs.map(c =>
                 c.club_id === editClubModal.club_id 
-                    ? { ...c, ...editClubForm, capacity: parseInt(editClubForm.capacity) }
+                    ? { ...c, ...persistedClub }
                     : c
             );
             setClubs(updatedClubs);
@@ -1056,12 +1014,12 @@ const handlelearnerLeave = async (learnerId, club) => {
             setEditClubModal(null);
             setEditClubForm({ name: "", category: "arts", description: "", capacity: 30, meeting_day: "", meeting_time: "", location: "" });
         } catch (error) {
-            logger.error('Error updating club', error);
+            logger.error('Error updating club', asError(error));
             setNotice({ type: "error", text: "Failed to update club. Please try again." });
         }
     };
 
-    const handleDeleteClub = (club) => {
+    const handleDeleteClub = (club: Club) => {
         setDeleteConfirm({
             itemLabel: "Club",
             itemName: club.name,
@@ -1069,7 +1027,7 @@ const handlelearnerLeave = async (learnerId, club) => {
         });
     };
 
-    const performDeleteClub = async (club) => {
+    const performDeleteClub = async (club: Club) => {
         setDeleteConfirm(null);
         try {
             await clubsService.deleteClub(club.club_id);
@@ -1079,30 +1037,45 @@ const handlelearnerLeave = async (learnerId, club) => {
 
             setNotice({ type: "success", text: `${club.name} has been deleted successfully!` });
         } catch (error) {
-            logger.error('Error deleting club', error);
+            logger.error('Error deleting club', asError(error));
             setNotice({ type: "error", text: "Failed to delete club. Please try again." });
         }
     };
 
-    // Load registrations when modal opens
-    useEffect(() => {
-        if (registerCompModal) {
-            loadCompetitionRegistrations(registerCompModal.comp_id);
+    const loadCompetitionRegistrations = useCallback(async (compId: string) => {
+        if (registrationSelection.current.owner !== compId) return;
+        const request = ++registrationRequest.current.version;
+        try {
+            setLoadingRegistrations(true);
+            const registrations = await competitionsService.getCompetitionRegistrations(compId);
+            if (request === registrationRequest.current.version) setCompetitionRegistrations(registrations);
+        } catch (error) {
+            if (request === registrationRequest.current.version) {
+                logger.error('Error loading registrations', asError(error));
+                setNotice({ type: "error", text: "Failed to load competition registrations" });
+            }
+        } finally {
+            if (request === registrationRequest.current.version) setLoadingRegistrations(false);
         }
-    }, [registerCompModal]);
+    }, []);
 
-    // Load registrations when viewing competition details
+    // One request owner covers both views; closing/switching invalidates older work.
     useEffect(() => {
-        if (viewComp) {
-            loadCompetitionRegistrations(viewComp.comp_id);
-        }
-    }, [viewComp]);
+        const requests = registrationRequest.current;
+        const selection = registrationSelection.current;
+        selection.version++;
+        selection.owner = activeCompetitionId;
+        setCompetitionRegistrations([]);
+        setEditingRegistration(null);
+        if (activeCompetitionId) void loadCompetitionRegistrations(activeCompetitionId);
+        return () => { requests.version++; selection.version++; selection.owner = undefined; };
+    }, [activeCompetitionId, registrationViewOpen, loadCompetitionRegistrations]);
 
     // Close the per-card competition action menu when clicking outside it
     useEffect(() => {
         if (!openCompMenuId) return;
-        const handleClickOutside = (e) => {
-            if (!(e.target).closest('[data-comp-menu]')) {
+        const handleClickOutside = (e: MouseEvent) => {
+            if (!(e.target instanceof Element) || !e.target.closest('[data-comp-menu]')) {
                 setOpenCompMenuId(null);
             }
         };
@@ -1110,9 +1083,9 @@ const handlelearnerLeave = async (learnerId, club) => {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [openCompMenuId]);
 
-    const categoryBadgeStyles = (category) => {
+    const categoryBadgeStyles = (category: string | undefined) => {
         const key = (category || '').trim().toLowerCase();
-        const map = {
+        const map: Record<string, string> = {
             arts: 'bg-purple-50 text-purple-700',
             sports: 'bg-green-50 text-green-700',
             science: 'bg-blue-50 text-blue-700',
@@ -1124,19 +1097,10 @@ const handlelearnerLeave = async (learnerId, club) => {
         return map[key] || 'bg-slate-100 text-slate-600';
     };
 
-    const loadCompetitionRegistrations = async (compId) => {
-        try {
-            setLoadingRegistrations(true);
-            const registrations = await competitionsService.getCompetitionRegistrations(compId);
-            setCompetitionRegistrations(registrations);
-        } catch (error) {
-            logger.error('Error loading registrations', error);
-        } finally {
-            setLoadingRegistrations(false);
-        }
-    };
-
     const handleRegisterCompetition = async () => {
+        if (!registerCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
+        if (registrationSelection.current.owner !== registerCompModal.comp_id) return;
+        const selection = registrationSelection.current.version;
         if (!registrationForm.learnerEmail) {
             setNotice({ type: "error", text: "Please select a learner" });
             return;
@@ -1159,6 +1123,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                         notes: registrationForm.notes
                     }
                 );
+                if (selection !== registrationSelection.current.version) return;
                 setNotice({
                     type: "success",
                     text: `Registration updated successfully!`
@@ -1176,6 +1141,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                         notes: registrationForm.notes
                     }
                 );
+                if (selection !== registrationSelection.current.version) return;
                 setNotice({
                     type: "success",
                     text: `${learner.name} registered for ${registerCompModal?.name}!`
@@ -1184,47 +1150,56 @@ const handlelearnerLeave = async (learnerId, club) => {
 
             // Update competition status if changed
             if (registrationForm.status && registrationForm.status !== registerCompModal?.status) {
+                if (!isCompetitionStatus(registrationForm.status)) throw new Error("Invalid competition status");
+                const competitionStatus = registrationForm.status;
                 try {
                     await competitionsService.updateCompetition(registerCompModal.comp_id, {
-                        status: registrationForm.status
+                        status: competitionStatus
                     });
+                    if (selection !== registrationSelection.current.version) return;
                     
                     // Update local state
                     const updatedCompetitions = competitions.map(c => 
                         c.comp_id === registerCompModal.comp_id 
-                            ? { ...c, status: registrationForm.status }
+                            ? { ...c, status: competitionStatus }
                             : c
                     );
                     setCompetitions(updatedCompetitions);
+                    setRegisterCompModal(current => current?.comp_id === registerCompModal.comp_id ? { ...current, status: competitionStatus } : current);
+                    setViewComp(current => current?.comp_id === registerCompModal.comp_id ? { ...current, status: competitionStatus } : current);
                 } catch (statusError) {
-                    logger.warn('Failed to update competition status', statusError);
+                    logger.warn('Failed to update competition status', { error: asError(statusError).message });
                     // Don't fail the whole registration if status update fails
                 }
             }
 
             // Reload registrations
+            if (selection !== registrationSelection.current.version) return;
             await loadCompetitionRegistrations(registerCompModal.comp_id);
+            if (selection !== registrationSelection.current.version) return;
             
             // Reset form
-            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: undefined });
             setEditingRegistration(null);
         } catch (error) {
-            logger.error('Error registering for competition', error);
-            setNotice({ type: "error", text: error.message || "Failed to register. Please try again." });
+            if (selection !== registrationSelection.current.version) return;
+            logger.error('Error registering for competition', asError(error));
+            setNotice({ type: "error", text: asError(error).message || "Failed to register. Please try again." });
         }
     };
 
-    const handleEditRegistration = (registration) => {
+    const handleEditRegistration = (registration: CompetitionRegistration) => {
+        if (!registerCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
         setEditingRegistration(registration);
         setRegistrationForm({
             learnerEmail: registration.learner_email,
             teamMembers: registration.team_members?.members?.join(', ') || '',
             notes: registration.notes || '',
-            status: registration.status || 'upcoming'
+            status: undefined
         });
     };
 
-    const handleDeleteRegistration = (registrationId, displayName) => {
+    const handleDeleteRegistration = (registrationId: string, displayName: string) => {
         setDeleteConfirm({
             itemLabel: "Registration",
             itemName: displayName || "this registration",
@@ -1232,21 +1207,26 @@ const handlelearnerLeave = async (learnerId, club) => {
         });
     };
 
-    const performDeleteRegistration = async (registrationId) => {
+    const performDeleteRegistration = async (registrationId: string) => {
+        if (!registerCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
+        if (registrationSelection.current.owner !== registerCompModal.comp_id) return;
+        const selection = registrationSelection.current.version;
         setDeleteConfirm(null);
         try {
             await competitionsService.deleteCompetitionRegistration(registrationId);
+            if (selection !== registrationSelection.current.version) return;
             setNotice({ type: "success", text: "Registration deleted successfully" });
             await loadCompetitionRegistrations(registerCompModal.comp_id);
         } catch (error) {
-            logger.error('Error deleting registration', error);
+            if (selection !== registrationSelection.current.version) return;
+            logger.error('Error deleting registration', asError(error));
             setNotice({ type: "error", text: "Failed to delete registration" });
         }
     };
 
     const handleCancelEdit = () => {
         setEditingRegistration(null);
-        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: undefined });
     };
 
     // Bulk upload functionality
@@ -1260,6 +1240,8 @@ const handlelearnerLeave = async (learnerId, club) => {
             setNotice({ type: "error", text: "No competition selected" });
             return;
         }
+        if (registrationSelection.current.owner !== registerCompModal.comp_id) return;
+        const selection = registrationSelection.current.version;
 
         try {
             setBulkUploadProgress("Reading file...");
@@ -1268,7 +1250,7 @@ const handlelearnerLeave = async (learnerId, club) => {
             const workbook = XLSX.read(data, { type: 'array' });
             const sheetName = workbook.SheetNames[0];
             const worksheet = workbook.Sheets[sheetName];
-            const jsonData = XLSX.utils.sheet_to_json(worksheet);
+            const jsonData = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet);
 
             if (jsonData.length === 0) {
                 setNotice({ type: "error", text: "The uploaded file is empty" });
@@ -1280,14 +1262,17 @@ const handlelearnerLeave = async (learnerId, club) => {
             
             let successCount = 0;
             let errorCount = 0;
-            const errors = [];
+            const errors: string[] = [];
 
             for (let i = 0; i < jsonData.length; i++) {
+                if (selection !== registrationSelection.current.version) return;
                 const row = jsonData[i];
+                const learnerEmail = row.learner_email;
+                const notes = row.notes;
                 
                 try {
                     // Validate required fields
-                    if (!row.learner_email) {
+                    if (typeof learnerEmail !== 'string' || !learnerEmail) {
                         errors.push(`Row ${i + 2}: Learner email is required`);
                         errorCount++;
                         continue;
@@ -1295,7 +1280,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                     // Find learner in our system
                     const learner = alllearners.find(s => 
-                        s.email.toLowerCase() === row.learner_email.toLowerCase()
+                        s.email.toLowerCase() === learnerEmail.toLowerCase()
                     );
 
                     if (!learner) {
@@ -1306,7 +1291,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                     // Check if already registered
                     const existingRegistration = competitionRegistrations.find(reg => 
-                        reg.learner_email.toLowerCase() === row.learner_email.toLowerCase()
+                        reg.learner_email.toLowerCase() === learnerEmail.toLowerCase()
                     );
 
                     if (existingRegistration) {
@@ -1316,35 +1301,39 @@ const handlelearnerLeave = async (learnerId, club) => {
                     }
 
                     // Process team members if provided
-                    let teamMembers = [];
+                    let teamMembers: string[] = [];
                     if (row.team_members && typeof row.team_members === 'string') {
                         teamMembers = row.team_members.split(',').map(name => name.trim()).filter(name => name);
                     }
 
+                    if (notes != null && typeof notes !== "string") throw new Error("Notes must be text");
+
                     // Register the learner
                     await competitionsService.registerForCompetition(
                         registerCompModal.comp_id,
-                        row.learner_email,
+                        learner.email,
                         {
                             learnerName: learner.name,
                             learnerId: learner.email,
                             grade: learner.grade,
                             teamMembers: teamMembers.join(', '),
-                            notes: row.notes || ''
+                            notes: notes || ''
                         }
                     );
+                    if (selection !== registrationSelection.current.version) return;
 
                     successCount++;
                     setBulkUploadProgress(`Processed ${i + 1}/${jsonData.length} registrations...`);
                     
                 } catch (error) {
-                    logger.error('Error processing row', error, { row: i + 2 });
-                    errors.push(`Row ${i + 2}: ${error.message || 'Registration failed'}`);
+                    logger.error('Error processing row', asError(error), { row: i + 2 });
+                    errors.push(`Row ${i + 2}: ${asError(error).message || 'Registration failed'}`);
                     errorCount++;
                 }
             }
 
             // Show results
+            if (selection !== registrationSelection.current.version) return;
             if (successCount > 0) {
                 setNotice({ 
                     type: "success", 
@@ -1353,6 +1342,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 
                 // Reload registrations
                 await loadCompetitionRegistrations(registerCompModal.comp_id);
+                if (selection !== registrationSelection.current.version) return;
             } else {
                 setNotice({ 
                     type: "error", 
@@ -1373,7 +1363,8 @@ const handlelearnerLeave = async (learnerId, club) => {
             setBulkUploadProgress(null);
             
         } catch (error) {
-            logger.error('Bulk upload error', error);
+            if (selection !== registrationSelection.current.version) return;
+            logger.error('Bulk upload error', asError(error));
             setNotice({ type: "error", text: "Failed to process bulk upload. Please check file format." });
             setBulkUploadProgress(null);
         }
@@ -1397,12 +1388,6 @@ const handlelearnerLeave = async (learnerId, club) => {
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, "Competition Registration");
         
-        // Add column headers with descriptions
-        const headerDescriptions = [
-            "Learner Email (Required) - Must match learner email in system",
-            "Team Members (Optional) - Comma-separated names for team events", 
-            "Notes (Optional) - Any special requirements or notes"
-        ];
         
         // Auto-size columns
         worksheet['!cols'] = [
@@ -1455,16 +1440,18 @@ const handlelearnerLeave = async (learnerId, club) => {
                 participatingClubs: []
             });
         } catch (error) {
-            logger.error('Error creating competition', error);
+            logger.error('Error creating competition', asError(error));
             setNotice({ type: "error", text: "Failed to create competition. Please try again." });
         }
     };
 
-    const handleEditCompetition = (comp) => {
+    const handleEditCompetition = (comp: CompetitionView) => {
+        const date = comp.competition_date || comp.date;
+        if (!date) { setNotice({ type: "error", text: "Competition date is unavailable" }); return; }
         setEditCompForm({
             name: comp.name,
             level: comp.level,
-            date: comp.competition_date || comp.date,
+            date,
             description: comp.description || "",
             category: comp.category || "",
             status: comp.status || "upcoming",
@@ -1474,6 +1461,7 @@ const handlelearnerLeave = async (learnerId, club) => {
     };
 
     const handleUpdateCompetition = async () => {
+        if (!editCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
         if (!editCompForm.name.trim()) {
             setNotice({ type: "error", text: "Competition name is required" });
             return;
@@ -1520,12 +1508,12 @@ const handlelearnerLeave = async (learnerId, club) => {
                 participatingClubs: []
             });
         } catch (error) {
-            logger.error('Error updating competition', error);
+            logger.error('Error updating competition', asError(error));
             setNotice({ type: "error", text: "Failed to update competition. Please try again." });
         }
     };
 
-    const handleDeleteCompetition = (comp) => {
+    const handleDeleteCompetition = (comp: CompetitionView) => {
         setDeleteConfirm({
             itemLabel: "Competition",
             itemName: comp.name,
@@ -1533,7 +1521,7 @@ const handlelearnerLeave = async (learnerId, club) => {
         });
     };
 
-    const performDeleteCompetition = async (comp) => {
+    const performDeleteCompetition = async (comp: CompetitionView) => {
         setDeleteConfirm(null);
         try {
             await competitionsService.deleteCompetition(comp.comp_id);
@@ -1543,7 +1531,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
             setNotice({ type: "success", text: `${comp.name} has been deleted successfully!` });
         } catch (error) {
-            logger.error('Error deleting competition', error);
+            logger.error('Error deleting competition', asError(error));
             setNotice({ type: "error", text: "Failed to delete competition. Please try again." });
         }
     };
@@ -1690,19 +1678,9 @@ const handlelearnerLeave = async (learnerId, club) => {
                                 ))}
                             </select>
 
-                            <label className="inline-flex items-center gap-2 px-1.5 py-2 text-[13.5px] text-gray-700 cursor-pointer select-none whitespace-nowrap">
-                                <input
-                                    type="checkbox"
-                                    checked={showMine}
-                                    onChange={(e) => setShowMine(e.target.checked)}
-                                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                                />
-                                <span>My Clubs Only</span>
-                            </label>
-
-                            {(q.trim() !== "" || categoryFilter !== "all" || showMine) && (
+                            {(q.trim() !== "" || categoryFilter !== "all") && (
                                 <button
-                                    onClick={() => { setQ(""); setCategoryFilter("all"); setShowMine(false); }}
+                                    onClick={() => { setQ(""); setCategoryFilter("all"); }}
                                     className="px-2 py-1.5 text-[13px] font-medium text-blue-600 hover:underline whitespace-nowrap"
                                 >
                                     Reset
@@ -1770,9 +1748,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                             <ClubCard
                                                 key={club.club_id}
                                                 club={club}
-                                                isJoined={joinedClubIds.has(club.club_id)}
                                                 onJoin={enrollLearner}
-                                                onLeave={leaveClub}
                                                 onOpenDetails={openDetails}
                                                 onEdit={handleEditClub}
                                                 onDelete={handleDeleteClub}
@@ -2144,7 +2120,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <label className="block text-sm font-medium mb-1">Category *</label>
                             <select
                                 value={newClubForm.category}
-                                onChange={(e) => setNewClubForm({ ...newClubForm, category: e.target.value })}
+                                onChange={(e) => { if (isClubCategory(e.target.value)) setNewClubForm({ ...newClubForm, category: e.target.value }); }}
                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                             >
                                 <option value="arts">Arts</option>
@@ -2256,7 +2232,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <label className="block text-sm font-medium mb-1">Category *</label>
                             <select
                                 value={editClubForm.category}
-                                onChange={(e) => setEditClubForm({ ...editClubForm, category: e.target.value })}
+                                onChange={(e) => { if (isClubCategory(e.target.value)) setEditClubForm({ ...editClubForm, category: e.target.value }); }}
                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                             >
                                 <option value="arts">Arts</option>
@@ -2354,7 +2330,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                     onClose={() => {
                         setRegisterCompModal(null);
                         setEditingRegistration(null);
-                        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+                        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: undefined });
                         setRegistrationTab("individual");
                         setBulkUploadFile(null);
                         setBulkUploadProgress(null);
@@ -2468,6 +2444,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                             <label className="block text-sm font-medium mb-1">Learner Email *</label>
                                             <select
                                                 value={registrationForm.learnerEmail}
+                                                aria-label="Learner Email"
                                                 onChange={(e) => setRegistrationForm({ ...registrationForm, learnerEmail: e.target.value })}
                                                 disabled={!!editingRegistration}
                                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
@@ -2510,8 +2487,9 @@ const handlelearnerLeave = async (learnerId, club) => {
                                         <div>
                                             <label className="block text-sm font-medium mb-1">Competition Status</label>
                                             <select
-                                                value={registrationForm.status || registerCompModal?.status || 'upcoming'}
-                                                onChange={(e) => setRegistrationForm({ ...registrationForm, status: e.target.value })}
+                                                value={registrationForm.status ?? registerCompModal?.status ?? 'upcoming'}
+                                                aria-label="Competition Status"
+                                                onChange={(e) => { if (isCompetitionStatus(e.target.value)) setRegistrationForm({ ...registrationForm, status: e.target.value }); }}
                                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                                             >
                                                 <option value="upcoming">Upcoming</option>
@@ -2554,7 +2532,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                         onClick={() => {
                                             setRegisterCompModal(null);
                                             setEditingRegistration(null);
-                                            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+                                            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: undefined });
                                         }}
                                         className="px-4 py-2 border rounded-md hover:bg-gray-50"
                                     >
@@ -2627,7 +2605,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                             <input
                                                 type="file"
                                                 accept=".xlsx,.xls,.csv"
-                                                onChange={(e) => setBulkUploadFile(e.target.files[0])}
+                                                onChange={(e) => setBulkUploadFile(e.target.files?.[0] ?? null)}
                                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                                             />
                                             <p className="text-xs text-gray-500 mt-1">Supported formats: Excel (.xlsx, .xls) or CSV</p>
@@ -2734,7 +2712,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <label className="text-sm font-medium">Level *</label>
                             <select
                                 value={editCompForm.level}
-                                onChange={(e) => setEditCompForm({ ...editCompForm, level: e.target.value })}
+                                onChange={(e) => { if (isCompetitionLevel(e.target.value)) setEditCompForm({ ...editCompForm, level: e.target.value }); }}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
                             >
                                 <option value="intraschool">Intra-School</option>
@@ -2940,7 +2918,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <label className="text-sm font-medium">Level *</label>
                             <select
                                 value={newCompForm.level}
-                                onChange={(e) => setNewCompForm({ ...newCompForm, level: e.target.value })}
+                                onChange={(e) => { if (isCompetitionLevel(e.target.value)) setNewCompForm({ ...newCompForm, level: e.target.value }); }}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
                             >
                                 <option value="intraschool">Intra-School</option>
@@ -3082,8 +3060,8 @@ const handlelearnerLeave = async (learnerId, club) => {
                                     <div className="flex gap-2">
                                         <button
                                             onClick={() => {
-                                                const records = {};
-                                                attendanceModal.club.members.forEach(m => records[m] = 'present');
+                                                const records: Record<string, AttendanceStatus> = {};
+                                                attendanceModal.club?.members.forEach(m => records[m] = 'present');
                                                 setAttendanceRecords(records);
                                             }}
                                             className="text-xs px-2 py-1 bg-green-100 text-green-700 rounded hover:bg-green-200"
@@ -3092,8 +3070,8 @@ const handlelearnerLeave = async (learnerId, club) => {
                                         </button>
                                         <button
                                             onClick={() => {
-                                                const records = {};
-                                                attendanceModal.club.members.forEach(m => records[m] = 'absent');
+                                                const records: Record<string, AttendanceStatus> = {};
+                                                attendanceModal.club?.members.forEach(m => records[m] = 'absent');
                                                 setAttendanceRecords(records);
                                             }}
                                             className="text-xs px-2 py-1 bg-red-100 text-red-700 rounded hover:bg-red-200"
@@ -3206,7 +3184,7 @@ const handlelearnerLeave = async (learnerId, club) => {
     {learnerDrawer.club && (
         <div className="space-y-3">
             <div className="text-sm text-slate-600 mb-4">
-                Current Members: {learnerDrawer.club.members.length} / {learnerDrawer.club.capacity}
+                Current Members: {learnerDrawer.club?.members.length} / {learnerDrawer.club?.capacity}
             </div>
 
             {/* Search Bar */}
@@ -3271,8 +3249,8 @@ const handlelearnerLeave = async (learnerId, club) => {
                 return (
                     <div className="max-h-96 overflow-y-auto space-y-2">
                         {filteredlearners.map((learner) => {
-                            const isEnrolled = learnerDrawer.club.members.includes(learner.id);
-                            const isFull = learnerDrawer.club.members.length >= learnerDrawer.club.capacity;
+                            const isEnrolled = learnerDrawer.club?.members.includes(learner.id);
+                            const isFull = !!learnerDrawer.club && learnerDrawer.club.members.length >= learnerDrawer.club.capacity;
 
                             return (
                                 <div
@@ -3286,7 +3264,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                                     {isEnrolled ? (
                                         <button
-                                            onClick={() => handlelearnerLeave(learner.id, learnerDrawer.club)}
+                                            onClick={() => { if (learnerDrawer.club) void handlelearnerLeave(learner.id, learnerDrawer.club); }}
                                             className="flex items-center gap-1 px-3 py-1 text-sm bg-red-50 text-red-600 rounded-md border border-red-100 hover:bg-red-100"
                                         >
                                             <X size={14} />
@@ -3295,7 +3273,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                     ) : (
                                         <button
                                             disabled={isFull}
-                                            onClick={() => handlelearnerEnroll(learner.id, learnerDrawer.club)}
+                                            onClick={() => { if (learnerDrawer.club) void handlelearnerEnroll(learner.id, learnerDrawer.club); }}
                                             className={`flex items-center gap-1 px-3 py-1 text-sm rounded-md ${
                                                 isFull
                                                     ? "bg-gray-200 text-gray-500 cursor-not-allowed"
@@ -3333,7 +3311,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                     itemLabel={deleteConfirm?.itemLabel}
                     itemName={deleteConfirm?.itemName}
                     onCancel={() => setDeleteConfirm(null)}
-                    onConfirm={() => deleteConfirm?.onConfirm()}
+                    onConfirm={async () => { await deleteConfirm?.onConfirm(); }}
                 />
             </div>
         </div>

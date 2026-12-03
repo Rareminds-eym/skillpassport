@@ -15,7 +15,7 @@
  * More sophisticated than middle school with career readiness focus.
  */
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';
 import type { RIASECScores, StrengthScore, AdaptiveAptitudeData } from '../../types';
 import { getTopCategories, getTopStrengths } from '../../lib/analysis-helpers';
 import { generateMiddleSchoolCareerClusters } from '../core/career-cluster-generator';

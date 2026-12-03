@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react';
-import path from 'path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -29,12 +29,12 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
-      'jose': path.resolve(__dirname, './node_modules/jose'),
-      '@rareminds-eym/auth-core/internal': path.resolve(__dirname, '../skill-echosystem-packages/auth-core/dist/internal.js'),
-      '@rareminds-eym/auth-core': path.resolve(__dirname, '../skill-echosystem-packages/auth-core/dist/index.js'),
-      '@rareminds-eym/sso-gateway': path.resolve(__dirname, '../skill-echosystem-packages/sso-gateway/dist/index.js'),
-      '@rareminds-eym/entitlements': path.resolve(__dirname, '../skill-echosystem-packages/entitlements/dist/index.js'),
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      'jose': fileURLToPath(new URL('./node_modules/jose', import.meta.url)),
+      '@rareminds-eym/auth-core/internal': fileURLToPath(new URL('../skill-echosystem-packages/auth-core/dist/internal.js', import.meta.url)),
+      '@rareminds-eym/auth-core': fileURLToPath(new URL('../skill-echosystem-packages/auth-core/dist/index.js', import.meta.url)),
+      '@rareminds-eym/sso-gateway': fileURLToPath(new URL('../skill-echosystem-packages/sso-gateway/dist/index.js', import.meta.url)),
+      '@rareminds-eym/entitlements': fileURLToPath(new URL('../skill-echosystem-packages/entitlements/dist/index.js', import.meta.url)),
     },
   },
 });

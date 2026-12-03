@@ -1,7 +1,7 @@
 import { HYBRID_PLAN_ID } from '../lib/subscription-config';
 import { resolveUserEntitlement, type SubscriptionScope } from '../shared/lib/org-subscription';
 /** Nav catalog and grants resolved using the same organization policy as API requests. */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';
 import { withAuth, getContextUser } from '../lib/auth';
 import { getHybridOrganizationAccess, type AdminOrganizationType } from '../lib/hybrid-features';
 import { apiError, apiSuccess } from '../lib/response';

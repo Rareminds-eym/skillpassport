@@ -252,3 +252,11 @@ export { calculateStreamRecommendations } from './lib/streamMatchingEngine';
 // Store exports
 export * from './model/assessmentStore';
 export { useAssessmentService } from './model/useAssessmentService';
+
+// Resolve shared names explicitly while retaining each distinct contract.
+export { useAssessmentResults } from './model/useAssessmentResults';
+export { useAssessmentResults as useAssessmentResultState } from './model/assessmentStore';
+export { generateCourseRecommendations } from './lib/dataTransformers';
+export { generateCourseRecommendations as generateCourseRecommendationsFromAnalysis } from './lib/courseRecommendations';
+export { validateAssessmentResults } from './lib/validationUtils';
+export { validateAssessmentResults as validateAndCorrectAssessmentResults } from './lib/assessmentValidation';

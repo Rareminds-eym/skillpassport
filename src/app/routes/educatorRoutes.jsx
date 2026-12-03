@@ -1,8 +1,8 @@
 import { lazy } from "react";
 import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
-import EducatorLayout from "../layouts/EducatorLayout";
-import ExternalEducatorGate from '@/features/external-teaching/ui/ExternalEducatorGate';
+const EducatorLayout = lazy(() => import("../layouts/EducatorLayout"));
+const ExternalEducatorGate = lazy(() => import('@/features/external-teaching/ui/ExternalEducatorGate'));
 import EducatorStatusGate from '@/features/educator/ui/EducatorStatusGate';
 
 const EDUCATOR_ROLES = ["educator", "school_educator", "college_educator"];

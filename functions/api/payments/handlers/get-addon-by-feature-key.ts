@@ -7,7 +7,7 @@
  */
 
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { apiError, apiSuccess } from '../../../lib/response';
 import { ssoGetAddonByFeatureKey } from '../../../lib/sso-client';
 import { safeParseFloat } from '../../../lib/numbers';

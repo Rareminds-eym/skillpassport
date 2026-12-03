@@ -8,7 +8,7 @@
  */
 
 import { getContextUser } from '../../../lib/auth';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { ssoGetUserTransactions } from '../../../lib/sso-client';
 

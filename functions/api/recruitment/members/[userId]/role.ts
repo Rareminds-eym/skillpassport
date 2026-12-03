@@ -1,7 +1,7 @@
 import { withAuth } from '../../../../lib/auth';
 import { getServiceClient } from '../../../../lib/supabase';
 import { verifyOrgAccess, PERMISSIONS } from '../../../../lib/permissions';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';
 
 const RECRUITMENT_TO_SSO_ROLE: Record<string, string> = {
     company_admin: 'admin',

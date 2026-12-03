@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getContextUser, withAuth, type AuthUser } from '../../../lib/auth';
 import { apiError, apiSuccess } from '../../../lib/response';
@@ -6,8 +6,11 @@ import { ADMIN_ROLES } from '../../../lib/roleCategories';
 import { resolveSchoolRole } from '../../../lib/schoolRole';
 import { getServiceClient } from '../../../lib/supabase';
 
+// Pages catch-all segments are arrays; this route owns the `path` segment.
+type DashboardContext = Omit<AuthenticatedContext, 'params'> & { params: { path?: string[] } };
+
 interface EducatorInfo {
-  user: { id: string; email: string; roles?: string[] };
+  user: AuthUser;
   educatorData: { id: string; school_id: string; role: string };
   educatorType: 'school' | 'college';
   assignedClassIds: string[];
@@ -19,6 +22,49 @@ interface ActivityApprovalRow {
 
 interface AssessmentStatusRow {
   status: string;
+}
+
+// These selected many-to-one joins follow the foreign keys in the schema.
+// Untyped Supabase relationship inference otherwise models them as arrays.
+// The existing created_at range predicates exclude null timestamps.
+interface DashboardClassRow {
+  name: string;
+  grade: string;
+  section: string | null;
+}
+
+interface DashboardTimetableRow {
+  id: string;
+  educator_id: string | null;
+  day_of_week: number;
+  period_number: number;
+  start_time: string;
+  end_time: string;
+  subject_name: string;
+  room_number: string | null;
+  created_at: string;
+  school_classes: DashboardClassRow;
+}
+
+interface DashboardAttendanceRow {
+  id: string;
+  date: string;
+  status: string;
+  remarks: string | null;
+  created_at: string;
+  learner_id: string;
+  slot_id: string;
+  timetable_slots: Pick<DashboardTimetableRow, 'period_number' | 'subject_name' | 'school_classes'> & { class_id: string };
+}
+
+interface DashboardAssignmentRow {
+  learner_assignment_id: string;
+  status: string;
+  grade_received: number | null;
+  submission_date: string | null;
+  updated_date: string;
+  learner_id: string;
+  assignments: { title: string; description: string | null; assignment_type: string | null };
 }
 
 interface DashboardKPIs {
@@ -52,7 +98,7 @@ interface SkillAnalytics {
 // (`getAuthenticatedEducator` throws otherwise), NOT by an admin guard — so the
 // role check uses the shared ADMIN_ROLES group (non-guard), replacing the prior
 // local inline literal (bug §7.1).
-function isAdmin(user: { roles?: string[] }): boolean {
+function isAdmin(user: { roles?: readonly string[] }): boolean {
   return user?.roles?.some((r: string) => ADMIN_ROLES.includes(r)) ?? false;
 }
 
@@ -66,10 +112,6 @@ function sanitizeFilterValue(val: unknown): string {
 
 function zeroKPIs(): DashboardKPIs {
   return { totallearners: 0, activelearners: 0, pendingActivities: 0, verifiedActivities: 0, totalActivities: 0, verificationRate: 0, recentActivitiesCount: 0, totalMentorNotes: 0 };
-}
-
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 async function getAuthenticatedEducator(supabase: SupabaseClient, user: AuthUser): Promise<EducatorInfo> {
@@ -106,7 +148,7 @@ async function getAuthenticatedEducator(supabase: SupabaseClient, user: AuthUser
       }
     }
     return {
-      user: user as any,
+      user: user,
       educatorData: { id: schoolEducatorData.id, school_id: schoolEducatorData.school_id, role: 'educator' },
       educatorType: 'school',
       assignedClassIds,
@@ -132,7 +174,7 @@ async function getAuthenticatedEducator(supabase: SupabaseClient, user: AuthUser
       }
     }
     return {
-      user: user as any,
+      user: user,
       educatorData: { id: collegeLecturerData.id, school_id: collegeLecturerData.collegeId, role: isCollegeAdmin ? 'admin' : 'lecturer' },
       educatorType: 'college',
       assignedClassIds: assignedCourseIds,
@@ -164,7 +206,7 @@ async function getAuthenticatedEducator(supabase: SupabaseClient, user: AuthUser
     const roleCode = await resolveSchoolRole(supabase, user);
     if (roleCode === 'college_educator' || roleCode === 'school_educator') {
       return {
-        user: user as any,
+        user: user,
         educatorData: { id: userData.id, school_id: userData.organizationId, role: 'educator' },
         educatorType: roleCode === 'college_educator' ? 'college' : 'school',
         assignedClassIds: [],
@@ -175,7 +217,7 @@ async function getAuthenticatedEducator(supabase: SupabaseClient, user: AuthUser
   throw new Error('Educator not registered with any school or college. Please contact your administrator.');
 }
 
-async function safeQuery<T>(promise: Promise<{ data: T | null; error: any }>, fallback: T): Promise<T> {
+async function safeQuery<T>(promise: PromiseLike<{ data: T | null; error: unknown }>, fallback: NoInfer<T>): Promise<T> {
   try {
     const result = await promise;
     if (result.error) {
@@ -239,10 +281,10 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
       safeQuery(supabase.from('projects').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
       safeQuery(supabase.from('trainings').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
       safeQuery(supabase.from('certificates').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
-      safeQuery(supabase.from('attendance_records').select('status').in('learner_id', learnerIds), [] as any[]),
+      safeQuery(supabase.from('attendance_records').select('status').in('learner_id', learnerIds), []),
       safeQuery(supabase.from('personal_assessment_results').select('status').in('learner_id', learnerIds).eq('status', 'completed'), [] as AssessmentStatusRow[]),
-      safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), [] as any[]),
-      safeQuery(supabase.from('mentor_notes').select('id').eq('school_educator_id', educatorData.id).in('learner_id', learnerIds), [] as any[]),
+      safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), []),
+      safeQuery(supabase.from('mentor_notes').select('id').eq('school_educator_id', educatorData.id).in('learner_id', learnerIds), []),
     ]);
 
     const verifiableActivities = [
@@ -304,10 +346,10 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
     safeQuery(supabase.from('projects').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
     safeQuery(supabase.from('trainings').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
     safeQuery(supabase.from('certificates').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
-    safeQuery(supabase.from('college_attendance_records').select('status, learner_id, date, college_id').in('learner_id', learnerIds), [] as any[]),
+    safeQuery(supabase.from('college_attendance_records').select('status, learner_id, date, college_id').in('learner_id', learnerIds), []),
     safeQuery(supabase.from('personal_assessment_results').select('status').in('learner_id', learnerIds).eq('status', 'completed'), [] as AssessmentStatusRow[]),
-    safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), [] as any[]),
-    safeQuery(supabase.from('mentor_notes').select('id').eq('college_lecturer_id', educatorData.id).in('learner_id', learnerIds), [] as any[]),
+    safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), []),
+    safeQuery(supabase.from('mentor_notes').select('id').eq('college_lecturer_id', educatorData.id).in('learner_id', learnerIds), []),
   ]);
 
   const verifiableActivities = [
@@ -387,12 +429,12 @@ async function getRecentActivities(supabase: SupabaseClient, educator: EducatorI
     safeQuery(supabase.from('certificates').select('id, title, description, approval_status, created_at, learner_id').in('learner_id', learnerUserIds).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit), []),
     safeQuery(supabase.from('personal_assessment_results').select('id, stream_id, status, employability_readiness, knowledge_score, created_at, learner_id, grade_level').in('learner_id', learnerUserIds).eq('status', 'completed').gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit), []),
     safeQuery(supabase.from('mentor_notes').select('id, note, category, created_at, learner_id').in('learner_id', learnerIds).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit), []),
-  ];
+  ] as const;
 
   if (educatorType === 'school') {
-    const attendancePromise = safeQuery(supabase.from('attendance_records').select(`id, date, status, remarks, created_at, learner_id, slot_id, timetable_slots!inner(period_number, subject_name, class_id, school_classes!inner(name, grade, section))`).in('learner_id', learnerIds).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit), []);
-    const assignmentPromise = safeQuery(supabase.from('learner_assignments').select(`learner_assignment_id, status, grade_received, submission_date, updated_date, learner_id, assignments!inner(title, description, assignment_type)`).in('learner_id', learnerIds).in('status', ['submitted', 'graded']).gte('updated_date', dateFilter).order('updated_date', { ascending: false }).limit(ceilLimit), []);
-    const timetablesPromise = safeQuery(supabase.from('timetable_slots').select(`id, educator_id, day_of_week, period_number, start_time, end_time, subject_name, room_number, created_at, school_classes!inner(name, grade, section)`).eq('educator_id', educatorData.id).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit + 1), []);
+    const attendancePromise = safeQuery(supabase.from('attendance_records').select<string, DashboardAttendanceRow>(`id, date, status, remarks, created_at, learner_id, slot_id, timetable_slots!inner(period_number, subject_name, class_id, school_classes!inner(name, grade, section))`).in('learner_id', learnerIds).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit), []);
+    const assignmentPromise = safeQuery(supabase.from('learner_assignments').select<string, DashboardAssignmentRow>(`learner_assignment_id, status, grade_received, submission_date, updated_date, learner_id, assignments!inner(title, description, assignment_type)`).in('learner_id', learnerIds).in('status', ['submitted', 'graded']).gte('updated_date', dateFilter).order('updated_date', { ascending: false }).limit(ceilLimit), []);
+    const timetablesPromise = safeQuery(supabase.from('timetable_slots').select<string, DashboardTimetableRow>(`id, educator_id, day_of_week, period_number, start_time, end_time, subject_name, room_number, created_at, school_classes!inner(name, grade, section)`).eq('educator_id', educatorData.id).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit + 1), []);
     const clubsPromise = safeQuery(supabase.from('clubs').select('club_id, name, category, description, is_active, created_at, mentor_educator_id, created_by_educator_id').eq('school_id', educatorData.school_id).or(`mentor_educator_id.eq.${sanitizeFilterValue(educatorData.id)},created_by_educator_id.eq.${sanitizeFilterValue(educatorData.id)}`).eq('is_active', true).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit + 1), []);
     const competitionsPromise = safeQuery(supabase.from('competitions').select('comp_id, name, description, level, category, competition_date, status, created_at, created_by_educator_id').eq('school_id', educatorData.school_id).in('status', ['active', 'upcoming', 'completed']).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit + 1), []);
     const coursesPromise = safeQuery(supabase.from('courses').select('course_id, title, code, description, status, enrollment_count, created_at, educator_id').eq('educator_id', educatorData.id).in('status', ['active', 'published']).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit + 1), []);
@@ -485,7 +527,7 @@ async function getRecentActivities(supabase: SupabaseClient, educator: EducatorI
   }
 
   const collegeAttendancePromise = safeQuery(supabase.from('college_attendance_records').select(`id, date, status, created_at, learner_id`).in('learner_id', learnerIds).gte('created_at', dateFilter).order('created_at', { ascending: false }).limit(ceilLimit), []);
-  const collegeAssignmentPromise = safeQuery(supabase.from('learner_assignments').select(`learner_assignment_id, status, grade_received, submission_date, updated_date, learner_id, assignments!inner(title, description, assignment_type)`).in('learner_id', learnerIds).in('status', ['submitted', 'graded']).gte('updated_date', dateFilter).order('updated_date', { ascending: false }).limit(ceilLimit), []);
+  const collegeAssignmentPromise = safeQuery(supabase.from('learner_assignments').select<string, DashboardAssignmentRow>(`learner_assignment_id, status, grade_received, submission_date, updated_date, learner_id, assignments!inner(title, description, assignment_type)`).in('learner_id', learnerIds).in('status', ['submitted', 'graded']).gte('updated_date', dateFilter).order('updated_date', { ascending: false }).limit(ceilLimit), []);
 
   const [projectsData, trainingsData, certificatesData, assessmentData, mentorNotesData, attendanceData, assignmentData] = await Promise.all([
     ...universalQueries,
@@ -551,9 +593,9 @@ async function getSkillAnalytics(supabase: SupabaseClient, educator: EducatorInf
   if (learnerUserIds.length === 0) return { skillParticipation: [], skillDistribution: [] };
 
   const [projectsData, trainingsData, certificatesData] = await Promise.all([
-    safeQuery(supabase.from('projects').select('tech_stack').in('learner_id', learnerUserIds).not('tech_stack', 'is', null), [] as any[]),
-    safeQuery(supabase.from('trainings').select('title, description').in('learner_id', learnerUserIds), [] as any[]),
-    safeQuery(supabase.from('certificates').select('title, description').in('learner_id', learnerUserIds), [] as any[]),
+    safeQuery(supabase.from('projects').select('tech_stack').in('learner_id', learnerUserIds).not('tech_stack', 'is', null), []),
+    safeQuery(supabase.from('trainings').select('title, description').in('learner_id', learnerUserIds), []),
+    safeQuery(supabase.from('certificates').select('title, description').in('learner_id', learnerUserIds), []),
   ]);
 
   const skillCounts: Record<string, number> = {};
@@ -584,19 +626,17 @@ async function getSkillAnalytics(supabase: SupabaseClient, educator: EducatorInf
     }
   }
 
-  const totalActivities = (projectsData || []).length + (trainingsData || []).length + (certificatesData || []).length;
-
   return {
     skillParticipation: Object.entries(skillCounts).map(([skill, count]) => ({ skill, count })).sort((a, b) => b.count - a.count).slice(0, 10),
     skillDistribution: Object.entries(categoryCounts).map(([category, count]) => ({ category, count })).sort((a, b) => b.count - a.count),
   };
 }
 
-export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
+export const onRequestGet = withAuth(async (context: DashboardContext) => {
   const user = getContextUser(context);
-  const env = context.env as Record<string, string>;
-  const supabase = getServiceClient(env as any);
-  const path = ((context.params as any).path as string[]) || [];
+  const env = context.env;
+  const supabase = getServiceClient(env);
+  const path = context.params.path || [];
   const url = new URL(context.request.url);
 
   if (path.length === 0) {

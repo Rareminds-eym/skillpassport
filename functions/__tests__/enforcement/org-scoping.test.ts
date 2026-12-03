@@ -40,7 +40,7 @@
  * by auth-core's own suite (task 9.2). We exercise the AUTHORIZATION/org gate.
  */
 
-import type { ContextWithUser } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 import { requireRole } from '../../lib/auth';
@@ -89,12 +89,12 @@ async function expectServerDeny403(res: Response | undefined, expectedFragment: 
 }
 
 /**
- * Build a mock `ContextWithUser` shaped exactly as auth-core's `withAuth`
- * populates it after a successful JWT verify (`context.data.user = <AuthUser>`).
+ * Build the Pages request envelope populated by the application `withAuth`
+ * bridge after JWT verification (`context.data.user = <VerifiedAuthUser>`).
  * Crucially this JWT carries ONE `org_id` and the `roles[]` for THAT org only —
  * the single-org scoping the guards rely on (design CC-3).
  */
-function makeJwtCtx(orgId: string, roles: string[]): ContextWithUser {
+function makeJwtCtx(orgId: string, roles: string[]) {
     return {
         request: new Request('https://example.test/api/protected', { method: 'POST' }),
         env: {},
@@ -108,11 +108,11 @@ function makeJwtCtx(orgId: string, roles: string[]): ContextWithUser {
                 products: [],
                 membership_status: 'active',
                 is_email_verified: true,
-            },
+            } satisfies AuthenticatedPagesContext['data']['user'],
         },
         waitUntil: () => { },
         passThroughOnException: () => { },
-    } as unknown as ContextWithUser;
+    };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

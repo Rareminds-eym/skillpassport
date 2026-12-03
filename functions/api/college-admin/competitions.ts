@@ -2,10 +2,11 @@
  * College Admin - Competitions API
  * POST: Action-based dispatch for competitions, clubs, registrations, results
  */
-import { withAuth, getContextUser } from '../../lib/auth';
+import { withAuth } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+import { authorizeCurricularAction, CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
 
 function isPastDateStr(dateStr: string | undefined | null): boolean {
   if (!dateStr) return false;
@@ -14,24 +15,7 @@ function isPastDateStr(dateStr: string | undefined | null): boolean {
   return String(dateStr).slice(0, 10) < todayStr;
 }
 
-async function getUserSchoolContext(supabase: any, userId: string): Promise<{ schoolId: string; type: 'educator' | 'admin'; id: string } | null> {
-  const { data: educator } = await supabase.from('school_educators').select('id, school_id').eq('user_id', userId).maybeSingle();
-  if (educator?.school_id) return { schoolId: educator.school_id, type: 'educator', id: educator.id };
-
-  const { data: org } = await supabase.from('organizations').select('id').eq('organization_type', 'school').or(`admin_id.eq.${userId}`).maybeSingle();
-  if (org?.id) return { schoolId: org.id, type: 'admin', id: org.id };
-
-  const { data: profile } = await supabase.from('user_profiles').select('email').eq('user_id', userId).maybeSingle();
-  if (profile?.email) {
-    const { data: orgByEmail } = await supabase.from('organizations').select('id').eq('organization_type', 'school').eq('email', profile.email).maybeSingle();
-    if (orgByEmail?.id) return { schoolId: orgByEmail.id, type: 'admin', id: orgByEmail.id };
-  }
-
-  return null;
-}
-
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
-  const user = getContextUser(context);
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
@@ -42,16 +26,17 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     return apiError(400, 'VALIDATION_ERROR', 'Invalid JSON body', context.request);
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError(400, 'VALIDATION_ERROR', 'Invalid request body', context.request);
   const { action, ...params } = body;
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
 
   const startTime = Date.now();
 
   try {
+    const ctx = await resolveCurricularScope(supabase, context);
+    const grant = await authorizeCurricularAction(supabase, ctx, 'competition', action, params);
     switch (action) {
       case 'get-all': {
-        const ctx = await getUserSchoolContext(supabase, user.id);
-        if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
         let query = supabase.from('competitions').select('*').eq('school_id', ctx.schoolId).order('competition_date', { ascending: true });
         const { data: competitions, error } = await query;
         if (error) return apiDbError(error, context.request, { startTime });
@@ -65,8 +50,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'create': {
-        const ctx = await getUserSchoolContext(supabase, user.id);
-        if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
         const { name, level, date, participatingClubs, ...rest } = params;
         if (!date) return apiError(400, 'VALIDATION_ERROR', 'Competition date is required', context.request, { startTime });
         if (isPastDateStr(date)) return apiError(400, 'VALIDATION_ERROR', 'Competition date cannot be in the past', context.request, { startTime });
@@ -122,27 +105,26 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'update-registration': {
         const { registration_id, ...updates } = params;
-        const { data, error } = await supabase.from('competition_registrations').update(updates).eq('registration_id', registration_id).select().single();
+        const { data, error } = await supabase.from('competition_registrations').update(updates).eq('registration_id', registration_id).eq('comp_id', grant.compId).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'delete-registration': {
         const { registration_id } = params;
-        const { error } = await supabase.from('competition_registrations').delete().eq('registration_id', registration_id);
+        const { error } = await supabase.from('competition_registrations').delete().eq('registration_id', registration_id).eq('comp_id', grant.compId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(null, context.request, { startTime });
       }
 
       case 'update': {
-        const ctx = await getUserSchoolContext(supabase, user.id);
-        if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
         const { comp_id, ...updates } = params;
         const updateData: any = {};
         if (updates.name) updateData.name = updates.name;
         if (updates.level) updateData.level = updates.level;
         if (updates.date) {
-          const { data: existingComp } = await supabase.from('competitions').select('competition_date').eq('comp_id', comp_id).maybeSingle();
+          const { data: existingComp, error: dateError } = await supabase.from('competitions').select('competition_date').eq('comp_id', comp_id).maybeSingle();
+          if (dateError) return apiDbError(dateError, context.request, { startTime });
           const isDateChanging = !existingComp || existingComp.competition_date !== updates.date;
           if (isDateChanging && isPastDateStr(updates.date)) {
             return apiError(400, 'VALIDATION_ERROR', 'Competition date cannot be changed to a past date', context.request, { startTime });
@@ -153,16 +135,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (updates.category !== undefined) updateData.category = updates.category;
         if (updates.status !== undefined) updateData.status = updates.status;
 
-        const { error: updateError } = await supabase.from('competitions').update(updateData).eq('comp_id', comp_id);
+        let currentIds = new Set<string>();
+        if (updates.participatingClubs !== undefined) {
+          const { data: currentClubs, error: linksError } = await supabase.from('competition_clubs').select('club_id').eq('comp_id', comp_id);
+          if (linksError) return apiDbError(linksError, context.request, { startTime });
+          currentIds = new Set((currentClubs ?? []).map((club: { club_id: string }) => club.club_id));
+        }
+        const { error: updateError } = await supabase.from('competitions').update(updateData).eq('comp_id', comp_id).eq('school_id', ctx.schoolId);
         if (updateError) return apiDbError(updateError, context.request, { startTime });
 
         if (updates.participatingClubs !== undefined) {
-          const { data: currentClubs } = await supabase.from('competition_clubs').select('club_id').eq('comp_id', comp_id);
-          const currentIds = new Set(currentClubs?.map((c: any) => c.club_id) || []);
           const newIds = new Set(updates.participatingClubs as string[]);
           const toRemove = [...currentIds].filter(id => !newIds.has(id));
           const toAdd = [...newIds].filter(id => !currentIds.has(id));
-          if (toRemove.length > 0) await supabase.from('competition_clubs').delete().eq('comp_id', comp_id).in('club_id', toRemove);
+          if (toRemove.length > 0) {
+            const { error: removalError } = await supabase.from('competition_clubs').delete().eq('comp_id', comp_id).in('club_id', toRemove);
+            if (removalError) return apiDbError(removalError, context.request, { startTime });
+          }
           if (toAdd.length > 0) {
             const clubRecords = toAdd.map((clubId: string) => ({
               comp_id,
@@ -180,10 +169,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'delete': {
         const { comp_id } = params;
-        await supabase.from('competition_clubs').delete().eq('comp_id', comp_id);
-        await supabase.from('competition_registrations').delete().eq('comp_id', comp_id);
-        await supabase.from('competition_results').delete().eq('comp_id', comp_id);
-        const { error } = await supabase.from('competitions').delete().eq('comp_id', comp_id);
+        // Existing foreign keys cascade child removal within this one statement.
+        const { error } = await supabase.from('competitions').delete().eq('comp_id', comp_id).eq('school_id', ctx.schoolId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(null, context.request, { startTime });
       }
@@ -192,6 +179,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
     }
   } catch (error: any) {
+    if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request, { startTime });
     console.error(`[competitions POST] action=${action}:`, error?.message || error);
     return apiDbError(error, context.request, { startTime });
   }

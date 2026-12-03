@@ -51,7 +51,7 @@ export type Notification = {
 async function resolveUserId(identifier: string): Promise<string | null> {
   if (!identifier) return null;
 
-  const response: any = await apiPost('/notifications', {
+  const response = await apiPost<{ data?: { resolved?: Record<string, string | null> }; resolved?: Record<string, string | null> }>('/notifications', {
     action: 'resolve-users',
     identifiers: [identifier],
   });
@@ -74,152 +74,155 @@ type UseNotificationsReturn = {
   refresh: () => Promise<void>;
 };
 
-export function useNotifications(
-  userIdentifier?: string | null
-): UseNotificationsReturn {
+type NotificationOwner = {
+  identifier: string | null;
+  active: boolean;
+  revision: number;
+  pendingMutations: number;
+  fetch: ((reset: boolean) => Promise<void>) | null;
+};
+type NotificationResponse = { data?: { notifications?: Notification[] }; notifications?: Notification[] };
+type NotificationState = {
+  owner: NotificationOwner | null;
+  items: Notification[];
+  loading: boolean;
+  error: string | null;
+  hasMore: boolean;
+  connectionStatus: string;
+};
+
+export function useNotifications(userIdentifier?: string | null): UseNotificationsReturn {
+  const identifier = userIdentifier ?? null;
   const PAGE_SIZE = 20;
-  const [items, setItems] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState("disconnected");
-
-  const lastCursorRef = useRef<string | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const ownerRef = useRef<NotificationOwner | null>(null);
+  const [state, setState] = useState<NotificationState>({ owner: null, items: [], loading: !!identifier,
+    error: null, hasMore: false, connectionStatus: 'disconnected' });
 
   useEffect(() => {
-    const resolve = async () => {
-      if (!userIdentifier) {
-        setUserId(null);
-        setItems([]);
-        setLoading(false);
-        return;
-      }
-      const id = await resolveUserId(userIdentifier);
-      setUserId(id);
+    const owner: NotificationOwner = { identifier, active: true, revision: 0, pendingMutations: 0, fetch: null };
+    ownerRef.current = owner;
+    const current = () => owner.active && ownerRef.current === owner;
+    const update = (apply: (previous: NotificationState) => NotificationState) => {
+      if (current()) setState(previous => current() ? apply(previous) : previous);
     };
-    resolve();
-  }, [userIdentifier]);
-
-  const fetchNotifications = async (reset = true) => {
-    if (!userId) return;
-    try {
-      setLoading(true);
-      setError(null);
-
-      let path = `/notifications?limit=${PAGE_SIZE}`;
-      if (!reset && lastCursorRef.current) {
-        path += `&before=${encodeURIComponent(lastCursorRef.current)}`;
-      }
-
-      const response: any = await apiGet(path);
-      const data: Notification[] = response?.data?.notifications ?? response?.notifications ?? [];
-
-      if (reset) setItems(data);
-      else setItems((prev) => [...prev, ...data]);
-
-      setHasMore(data.length === PAGE_SIZE);
-      if (data.length > 0) {
-        lastCursorRef.current = data[data.length - 1].created_at;
-      }
-    } catch (err: any) {
-      setError(err.message || "Failed to fetch notifications");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!userId) return;
-
-    const wsClient = getWSClient();
-    const unsubscribers: Array<() => void> = [];
-
-    // Subscribe to notifications changes
-    const unsub = wsClient.subscribe(
-      'notifications',
-      { event: '*', filter: `recipient_id=eq.${userId}` },
-      (event) => {
-        if (event.type === 'change') {
-          const row = event.payload as Notification;
-
-          if (event.event === 'INSERT') {
-            setItems((prev) => [row, ...prev.filter(item => item.id !== row.id)]);
-          } else if (event.event === 'UPDATE') {
-            setItems((prev) =>
-              prev.map((n) => (n.id === row.id ? row : n))
-            );
-          } else if (event.event === 'DELETE') {
-            setItems((prev) => prev.filter((n) => n.id !== row.id));
-          }
+    setState({ owner, items: [], loading: !!identifier, error: null, hasMore: false, connectionStatus: 'disconnected' });
+    let unsubscribe: (() => void) | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cursor: string | null = null;
+    let requestVersion = 0;
+    let snapshotVersion = 0;
+    let fetchPending = false;
+    type RealtimeChange = (items: Notification[]) => Notification[];
+    // Each pending snapshot replays only changes received during that request.
+    const pendingReads = new Set<RealtimeChange[]>();
+    const mergeRows = (rows: Notification[], previous: Notification[]) => [
+      ...rows, ...previous.filter(item => !rows.some(row => row.id === item.id)),
+    ];
+    const fetch = async (reset: boolean) => {
+      const version = ++requestVersion;
+      // Explicit reads invalidate older polls and own history/cursor updates.
+      ++snapshotVersion;
+      fetchPending = true;
+      const revision = owner.revision;
+      const changes: RealtimeChange[] = [];
+      pendingReads.add(changes);
+      update(previous => ({ ...previous, loading: true, error: null }));
+      try {
+        let path = `/notifications?limit=${PAGE_SIZE}`;
+        if (!reset && cursor) path += `&before=${encodeURIComponent(cursor)}`;
+        const response = await apiGet<NotificationResponse>(path);
+        if (!current() || version !== requestVersion || revision !== owner.revision || owner.pendingMutations) return;
+        const rows: Notification[] = response?.data?.notifications ?? response?.notifications ?? [];
+        if (rows.length) cursor = rows[rows.length - 1].created_at;
+        else if (reset) cursor = null;
+        update(previous => ({ ...previous, items: changes.reduce((items, change) => change(items),
+          reset ? rows : mergeRows(previous.items, rows)), hasMore: rows.length === PAGE_SIZE }));
+      } catch (error) {
+        if (version === requestVersion) update(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Failed to fetch notifications' }));
+      } finally {
+        pendingReads.delete(changes);
+        if (version === requestVersion) {
+          fetchPending = false;
+          update(previous => ({ ...previous, loading: false }));
         }
       }
-    );
-    unsubscribers.push(unsub);
-
-    setConnectionStatus('SUBSCRIBED');
-
-    return () => {
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-        reconnectTimeoutRef.current = null;
-      }
-      unsubscribers.forEach(unsub => unsub());
-      setConnectionStatus('disconnected');
     };
-  }, [userId]);
-
-  useEffect(() => {
-    if (userId) fetchNotifications(true);
-  }, [userId]);
-
-  // Persisted database-trigger notifications also arrive when realtime is unavailable.
-  useEffect(() => {
-    if (!userId) return;
-    let active = true;
-    const timer = setInterval(async () => {
-      if (document.visibilityState === 'hidden') return;
+    const start = async () => {
+      if (!identifier) return;
       try {
-        const response: any = await apiGet(`/notifications?limit=${PAGE_SIZE}`);
-        const rows: Notification[] = response?.data?.notifications ?? response?.notifications ?? [];
-        if (active) setItems(previous => [...rows, ...previous.filter(item => !rows.some(row => row.id === item.id))]);
-      } catch { /* Keep existing notifications during temporary network failures. */ }
-    }, 30000);
-    return () => { active = false; clearInterval(timer); };
-  }, [userId]);
+        const userId = await resolveUserId(identifier);
+        if (!current()) return;
+        if (!userId) { update(previous => ({ ...previous, loading: false })); return; }
+        owner.fetch = fetch;
+        void fetch(true);
+        unsubscribe = getWSClient().subscribe('notifications', { event: '*', filter: `recipient_id=eq.${userId}` }, event => {
+          if (!current() || event.type !== 'change') return;
+          const row = event.payload as Notification;
+          const apply: RealtimeChange = items => event.event === 'INSERT'
+            ? [row, ...items.filter(item => item.id !== row.id)]
+            : event.event === 'UPDATE' ? items.map(item => item.id === row.id ? row : item)
+            : event.event === 'DELETE' ? items.filter(item => item.id !== row.id) : items;
+          pendingReads.forEach(changes => changes.push(apply));
+          update(previous => ({ ...previous, items: apply(previous.items) }));
+        });
+        update(previous => ({ ...previous, connectionStatus: 'SUBSCRIBED' }));
+        // Retain the existing polling behavior; callbacks share this account lifetime.
+        timer = setInterval(async () => {
+          if (document.visibilityState === 'hidden' || fetchPending) return;
+          const version = ++snapshotVersion;
+          const revision = owner.revision;
+          const changes: RealtimeChange[] = [];
+          pendingReads.add(changes);
+          try {
+            const response = await apiGet<NotificationResponse>(`/notifications?limit=${PAGE_SIZE}`);
+            if (!current() || version !== snapshotVersion || revision !== owner.revision || owner.pendingMutations) return;
+            const rows: Notification[] = response?.data?.notifications ?? response?.notifications ?? [];
+            update(previous => ({ ...previous, items: changes.reduce((items, change) => change(items), mergeRows(rows, previous.items)) }));
+          } catch { /* Existing polling policy keeps current notifications on network failure. */ }
+          finally { pendingReads.delete(changes); }
+        }, 30000);
+      } catch (error) {
+        update(previous => ({ ...previous, loading: false, error: error instanceof Error ? error.message : 'Failed to resolve notification identity' }));
+      }
+    };
+    void start();
+    return () => {
+      owner.active = false;
+      pendingReads.clear();
+      unsubscribe?.();
+      if (timer) clearInterval(timer);
+    };
+  }, [identifier]);
 
-  const markRead = async (id: string) => {
-    await apiPost('/notifications', { action: 'mark-read', ids: [id] });
-    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  const activeOwner = () => {
+    const owner = ownerRef.current;
+    if (!owner?.active || owner.identifier !== identifier || !owner.fetch) throw new Error('Notification identity is unavailable');
+    return { owner, fetch: owner.fetch };
   };
-
-  const markAllRead = async () => {
-    await apiPost('/notifications', { action: 'mark-all-read' });
-    setItems((prev) => prev.map((n) => ({ ...n, read: true })));
+  const mutate = async (action: string, ids: string[] | undefined, apply: (items: Notification[]) => Notification[]) => {
+    const { owner } = activeOwner();
+    ++owner.revision;
+    ++owner.pendingMutations;
+    try {
+      await apiPost('/notifications', { action, ...(ids ? { ids } : {}) });
+      if (owner.active && ownerRef.current === owner) setState(previous => previous.owner === owner ? { ...previous, items: apply(previous.items) } : previous);
+    } finally {
+      --owner.pendingMutations;
+      ++owner.revision;
+    }
   };
-
-  const remove = async (id: string) => {
-    await apiPost('/notifications', { action: 'delete', ids: [id] });
-    setItems((prev) => prev.filter((n) => n.id !== id));
-  };
-
-  const loadMore = async () => fetchNotifications(false);
-  const refresh = async () => fetchNotifications(true);
-
-  const unreadCount = items.filter((n) => !n.read).length;
-
+  const visible = state.owner?.identifier === identifier && state.owner.active;
+  const items = visible ? state.items : [];
   return {
-    items,
-    unreadCount,
-    loading,
-    error,
-    hasMore,
-    connectionStatus,
-    loadMore,
-    markRead,
-    markAllRead,
-    remove,
-    refresh,
+    items, unreadCount: items.filter(item => !item.read).length,
+    loading: visible ? state.loading : !!identifier,
+    error: visible ? state.error : null,
+    hasMore: visible ? state.hasMore : false,
+    connectionStatus: visible ? state.connectionStatus : 'disconnected',
+    loadMore: async () => { await activeOwner().fetch(false); },
+    refresh: async () => { await activeOwner().fetch(true); },
+    markRead: async id => mutate('mark-read', [id], rows => rows.map(row => row.id === id ? { ...row, read: true } : row)),
+    markAllRead: async () => mutate('mark-all-read', undefined, rows => rows.map(row => ({ ...row, read: true }))),
+    remove: async id => mutate('delete', [id], rows => rows.filter(row => row.id !== id)),
   };
 }

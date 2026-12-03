@@ -18,7 +18,7 @@ import type {
 /**
  * Standard environment variables available to all Pages Functions
  */
-export interface PagesEnv {
+export type PagesEnv = {
   /** Sales enquiry recipient and published phone (owner configuration; required for sales enquiries). */
   SALES_ENQUIRY_EMAIL?: string;
   SALES_ENQUIRY_PHONE?: string;
@@ -104,7 +104,7 @@ export interface PagesEnv {
   R2_BUCKET?: R2Bucket;
 
   // KV Cache namespace removed - dependency eliminated
-}
+};
 
 /**
  * Backward compatibility alias

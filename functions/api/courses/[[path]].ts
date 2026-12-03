@@ -1,6 +1,6 @@
 import { withAuth, getContextUser, getServiceClient } from '../../lib/auth';
 import { apiSuccess, apiError, apiDbError, apiNotFound } from '../../lib/response';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
 import { z } from 'zod';
 import type { PagesEnv } from '../../lib/types';

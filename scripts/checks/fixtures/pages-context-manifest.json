@@ -1,0 +1,1303 @@
+{
+  "commerce": [
+    {
+      "path": "functions/api/organization/[[path]].ts",
+      "before": "fe7f5e9271b2a2ecd4a40d9f9cf14b1d21a95c88735afd538790904c53f74c5d",
+      "after": "e5e0ac6bfc31905a21f547988ea0209598b63b69118cd86ddf640aab2b1035f7",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/organization/handler.ts",
+      "before": "e3057fdd106995133786fe2a612bd4394939197811ed7e92ec5882d3b5ff3c61",
+      "after": "b6e6690cf5f5f41326193f93bf245e9bcbf5d33582f844287aac11e1ea339647",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/addon-analytics.ts",
+      "before": "f30eda06d056efd8a940e7cac68eacc5501064e05685d9964dabf70752d0ff10",
+      "after": "0dea1afdf03a28895744a532bc1d41e1bc6f37622341beae679a478ccdfc6e32",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/addon-catalog.ts",
+      "before": "6aa92555aa0360aa24e2e3d0015a2177e52c1804707b90418be85523b3af9362",
+      "after": "c157686870e978e78da7c13d4f646b71ceba9de2449773120a31c762e98ea45d",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/cancel-addon.ts",
+      "before": "6abaa1861406d40f6142ad7af5af9a40c57ae453c96caca47fbe6135207b3d3b",
+      "after": "73f7d9b60f08c9ea4e7fc37147cc56e60c919d9bded5142e4362c818495a435f",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/cancel-subscription.ts",
+      "before": "24b09f97cecd5bfdbe05226184a5ca6cacec11c444f29640cdf03c388d68f4dd",
+      "after": "ce54f0957e84f12fa182863a0598332d136df2536d40458aafda8d1527a3ba36",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/check-subscription-access.ts",
+      "before": "0776a28e8c113707bfaf3e742a7b97a8439b162f886ef7320eeab1343b44d31c",
+      "after": "7b681471aff3932ab403ba2d5824c0a09790ac4e561644849a94c94e34b65169",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/create-addon-order.ts",
+      "before": "f981757f58a4e98e87ea63d28b5838c6fcd28b7047a36140aada64b149bf4664",
+      "after": "0f3ea9713533a6aaa713da388d23cfc843a9787effd24dff750c2f209af47b17",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/create-bundle-order.ts",
+      "before": "97efd1184c7387850764acafb476b8842484beea194ad122ad1a7d1bf2f8de77",
+      "after": "2b180120888a9ad6e2c5167ad497024e9f032a14dae3c612723a0c5a46f139b9",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/create-event-order.ts",
+      "before": "99e4cba53a2b20937463512fe529511920674722c1a448acbebcab9bb1d2e851",
+      "after": "faf9bf17c72fe3dab177b1c950d8a0141832c5f7da60d39b3d4e3701f3eb4784",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/create-order.ts",
+      "before": "3eacaedeeded7fcd931c5b5882f9245fc8d5b3ee34ac58763727a82a735c8c4e",
+      "after": "165ba1850aaf4c869523fb9d77cb203ba69fbe0c01c2b48a743b2ac72d7237c4",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/create-org-order.ts",
+      "before": "45164092f4c566a68e03c8daf32360c50844fa8d0763ca5e11edfe2c6b0dedc4",
+      "after": "1c509ec9ea55483a9ae05be6828e6572522c4e909147a9803dc052f82bcfd739",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/deactivate-subscription.ts",
+      "before": "b6a6ed79258a314d1daa6d6c4f00eefabef6c6943bcc3e53183e9c85be4cec46",
+      "after": "484a8afd2414ec39a5bef7e13e15c28f7deeecc8e1f5e1f3cd886ca6675e16cd",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-addon-by-feature-key.ts",
+      "before": "f3f45646b99fafdff5055036f6f64ca512bd35f01f3c5e1531644f3a2871f6e6",
+      "after": "b2280db7a9c302a5ab4ab4cf66cb26d5a7e766fd30e082c318366cd8ac680d5a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-available-addons.ts",
+      "before": "005312d71a8af631e168d91e30251cfce747003a7d8de7dafbd91724f1dc1cf4",
+      "after": "8fe1ebb167cd69d01b01c83846f87c3b89df3aaefa06de4561af32669bf378a2",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-payment.ts",
+      "before": "c1532879d6b76b06a107d47a72861a0ef4afcc14b24d2a3ca96a10cf1fe54814",
+      "after": "d664e4a0edeb0a990297ec218c18abdbd445ceaea63e24124406498a41ea7db3",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-subscription-payments.ts",
+      "before": "94579bbc3eb21da799afb38fe480df6b5714a8087e4810a9a7f566bbcc6ff0d1",
+      "after": "b9256f1aa93357ad572c8be8d51e3bd3d281a21b9e5b480636e0937ce0639c26",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-subscription.ts",
+      "before": "c2749813c319b0edcf5658af89cd7a30966bb7aababe55fafc85e6be054204c9",
+      "after": "9ac4ea2ac27498370d52d683a7a3ff56d5bd867cfc929162ee931e5c9a9c7585",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-user-entitlements.ts",
+      "before": "84657224e3ec15e10a245399eff062436b579843f449bcb7f2c577ebfa251eac",
+      "after": "356ff4fa090c812d567544320fbc150aef207e272cc3db725a75bd0d26d20bdf",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-user-payments.ts",
+      "before": "2538fb8dd1dccf3cda36e26013c9e67595cb6aec35d754266e0d3a378bf94d49",
+      "after": "662cc2a8fec067237a2318bce8d1fc17820b0ca90cb408dc86034c3e5070caaa",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/get-user-subscriptions.ts",
+      "before": "abba128943845408282d249141f827617ad887ba52f703bd9ccc85ce8acd33f2",
+      "after": "444369dcc532fdf0892df4170171accaed035123d729eb508dc844228b9ab6dd",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/has-feature-access.ts",
+      "before": "098ae508c0e87b3f29b36a6d994ca260e3ef55c67a7c14c5ada4ec0638e2325d",
+      "after": "2cbba116db51d499950bc0cf282de211a16dbac25032224d28390f9ad3bea293",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/migration-operations.ts",
+      "before": "780d98ef39d24f43d3d5088db795ff7d62cbc3fafef22ab7a81ed7dff26af4c8",
+      "after": "e54ecbdb12ee9f385fd31a98bd9726e2d195bb65a3ca3ffbc6e027f201902581",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/org-subscriptions-purchase.ts",
+      "before": "c7a860d062cd815b06d29beedbfed85a67be1b73933c61396297e3de889deffe",
+      "after": "bcba0e198c58d76d868f01d6df731f457f0ba4b384a36db3a13421eb04e2a79b",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/pause-subscription.ts",
+      "before": "a0dda7bc4b393459f3f4a5299552a1a7a34bb49528e229618bed510eaf27cc65",
+      "after": "8e69ed690aa33e10ec8d02525c5032ca55435c50b943a7a5958e39f2a40d7719",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/resume-subscription.ts",
+      "before": "1cd20e17a3b0f16303071b03b0040972eade4c38c3d497c8b60bd1c719a46a99",
+      "after": "caa13e3e20c2b35dfd6b76c24b38f1e34f1d732491cf7f4d4693917c90ea7b28",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/subscription-features.ts",
+      "before": "59db20aaaa31da5f5f217530d1a4eb54629cedfcaf85a150e78942ec09c027ef",
+      "after": "de64625e072703c58fd56db242b8fa29a1c7ec9a39a05bef4337ca9460ff120c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/subscription-plan.ts",
+      "before": "b1dea79897f8ea61b1c9244e041573b23a7146376bf12e89d71cbd313bb38741",
+      "after": "d08ad23818c59b9f5412033e73de8e6843b5014b32d018df5977fa1baa711887",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/toggle-addon-autorenew.ts",
+      "before": "e1834dfaa130900436d2775c9841128c60716f08e00a25291790bcf7d151683d",
+      "after": "41dc9fdb7856f17415a98b626f90d1bcdaef4aae54a6bb2a26690c612195f22a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/update-event-payment-status.ts",
+      "before": "c6b0676e6552c6f180cb847b6e2aa04d9f2ec8c917922a22a50cae8a8f3281f0",
+      "after": "a545195751ef89cc785739511fd058e91a9bb8ed31e97ea29baecb016f1a0c07",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/usage-statistics.ts",
+      "before": "fe0d40f3ed881c6cf7aaf3efdf2842ace5d205387a1f43d381fedbf06d2b8b72",
+      "after": "f1afc9dc7cbc8f9b4558d9b002074bf887c7e6cf5d0f9a26586f0d36ead6af21",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/verify-addon-payment.ts",
+      "before": "7aeb913f9e0358c5e24b4d643b067fdaed800729aac1944580421fce3b8f8d25",
+      "after": "b139154b17a3d6e23e6a2e97d522b2de4932cb24ddafb270fa569bfe9ac23be9",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/verify-bundle-payment.ts",
+      "before": "6f7887ab02ca56db3c05d3d9a3ac894870fa8138e270d2bc5a065126cb268c40",
+      "after": "874b4d04b550a13957e79b493d9cf188698add8f1c59ada70a0f5075e2b8716b",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/verify-org-payment.ts",
+      "before": "7bdd9b2770ddcb300afbad6b02e1594f5c89c02e79c98f15bb92ae8df76572cb",
+      "after": "72678b9b1784c35e28a675b582082008f4cc21a67bfe463fb6c75b027a6c0136",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/payments/handlers/verify-payment.ts",
+      "before": "bf566cd593c34f100ab8d4831d1589488065cf1f8f5c46846cb8acc7b04103f4",
+      "after": "6dae03afd277b08d844af37afd3354cbceef7a55c365cea803d9c4b581c670eb",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/placement/actions.ts",
+      "before": "785e3871e05f8e2cfff5d89065af3a160e4de89c14ca194191ff586996a0e5a1",
+      "after": "d5ae85f44d6851a77cfde6ee49b444dc2f242602a8eed194cca124b3b8aece8c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/receipts/actions.ts",
+      "before": "1ab22b8b4b133b49d6267cc2f76b2b276efe6892df6b975878ed934e502b7538",
+      "after": "37b8ee1218495b90a912b7828274f4561ca9b13c0865b4f1bf916d9937081d9a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruiter/_middleware.ts",
+      "before": "34b29ac4d53441c442d5d75831afaaf058233bcc7b312acd8070ecf6ac0737a7",
+      "after": "6490c3822c817bea3539f49d9a8823f1a8321a7e3184e65c43f19740b56e0178",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruiter-copilot.ts",
+      "before": "7376a7e8015426b1effb168cb274cef1598f14584b4c6c2586659f906b4ae551",
+      "after": "df5bbadb8a292796d6db1ab891da9098a0d6f927757768ce67c3c59e35506d43",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';"
+    },
+    {
+      "path": "functions/api/recruiter-pipeline/[[path]].ts",
+      "before": "1276151d86aa29c98828a0195e57aa346fbbc263fc4943ec2771c8a6d4dc4df1",
+      "after": "4d2eb867b96bd9016980443382bc6f15a10de23e3afc7a69a8de53088619cdd8",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/invitations/[[path]].ts",
+      "before": "2549c999c94ba376e3f08b204cf9b7bbc41952ebf7379ee30b81c63d632a5a75",
+      "after": "14adba99c8d5e8ac47000580875e6ff134021a3de44c4259efa9ffe50eb3a8e0",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/invitations/[id]/cancel.ts",
+      "before": "92d37ca36dbabf21b439006f80569a25a41aa541dd3762c19c9bd609839dfae6",
+      "after": "35fa631ba9aabdd58b3ba440066668d54ab4ab1d1c290aad8a5dfa4a51a33478",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/invitations/[id]/resend.ts",
+      "before": "51f4a68fc6689fec3ac655b8a636be1ce8e07d5fab20fc4cdd634f5b63da9488",
+      "after": "3d603ed960f60ae9dfce8eb8c8aa98755bb57e3c2a3a46c76b69d63e66a14e9a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/invitations/index.ts",
+      "before": "e12eb3b26a29ebb5ee51aa290689f10fefa0b02bbf0aa35623b59c57f321fd3d",
+      "after": "b756154d76bbb36f861dd7c4873326b0b36c348557140dd1d1d215a9e0a13741",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/members/[userId]/role.ts",
+      "before": "639da464bfceb5098ff03bbc8c13f07efa5464ba5339f457552cfee129386690",
+      "after": "c15bf833d7eee5e96f94cde9f43af9dacd1e7e0f4b97a93f21c6b08d808eb2fe",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/members/[userId]/status.ts",
+      "before": "310f555b19916edfd35e049c662ff21c91d55cedae9a4925b3e822d205a9f88a",
+      "after": "07aaacb4145d4fe0fdafc300558907296f05500c2bf952bb9a519fc28ad5ac08",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/members/[userId].ts",
+      "before": "0caf9c5b39da9928508d80bd5b37b071158b5ae160940a424a87e506381e2f99",
+      "after": "3245fd359c13353a325446cafd5c2fddfc12535cc821a12f7af30473550e5073",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/members/index.ts",
+      "before": "8b9d57bbf90bb1c3cd59cb04f1f7a82c9647be331e55b188a5834737d7e9abd2",
+      "after": "7d2c9591ec9106cb964ffe04cd9733e015546df4829150088cf094107273e475",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/org-context.ts",
+      "before": "54c0c19ebcfc9a1f804052fa7e46b58b01f1109f3da90ce582eaf0a438f4c659",
+      "after": "a130ce4cf48ff60ca73c7107fd677e198764d7462baef1e6380e6c9564d471f7",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/billing.ts",
+      "before": "a64a10ae267ded4e4e354ad4340886043a48a9d1da4aaf234027867f56749b32",
+      "after": "b8ac7f6f984b9dd3c9f2f132726fb38a701869ee1394ccfe863f1e967cf516e6",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/config.ts",
+      "before": "6d1049046856717243426cbbe56b1b3ed1c9538424c1c017e15d6c091738bbdd",
+      "after": "754829ec3cc4e3395a13d86193fbb1d6feb85e64e91587bbc3c4ce0cb3a3e165",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/contacts.ts",
+      "before": "d16647c3dfdf1df90078a8a287ab69d58b3ca2447ae8ab6562560633c3561eaf",
+      "after": "bdc084e62632dabc424e39cb59a80c290538bf4925463451a098afd724a492be",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/offer-templates.ts",
+      "before": "289b111d4d671b6e074a9f85d60cc93d690511543d59e859b06ac38c71b6db05",
+      "after": "e0e85a9d1c63e948396f31b95a76557304ca18bead79cee6d25828ff8dd6d750",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/profile.ts",
+      "before": "3916fcf193c87967d211250b42a1928adf367aa1e5a3056d7a1e2100295b15ba",
+      "after": "c5d0df2d756ea90f36ce3b48b33c98af317f75c01b741d5e00725ef3eb5a6a45",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/upload-document.ts",
+      "before": "fedbe47aa88a1431d010f7b3abcf9de7c13fdac85cddb288e1746001c1692ed1",
+      "after": "15942b42a71671a136974326a03d986e462ffb03ef3cbff942194a7cc1c0bfb7",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/upload-logo.ts",
+      "before": "590c42285a0df5457caad9a743d5c2eeb503d6d26d700b8c0160a69b4b027ea1",
+      "after": "6a6ca05c8b692d27e9421970907556b6b178f91e78a106f7c14d7e16939eea53",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/organization/verification.ts",
+      "before": "b78c340dc9935f2fa4d95b77c10b36d7eccc6e213ae7fad8a024fbb5605868b4",
+      "after": "d234af2f0d6bdfdfc8e850d86717d7377c1ce079602be8332c30d96c47dfffc9",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/pipeline/index.ts",
+      "before": "4f1b75fee1419f70876a35ef715794ce7c0946388cbfce9220959816c48389d7",
+      "after": "d137e2448147f6ce8ab87dad638d56b563a3305693255763c514441c90705d29",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment/requisitions/index.ts",
+      "before": "a5e4219e0e6a0edb8dacab53fbef7ee66cdb0824039ea19919e88fca5f4af46c",
+      "after": "13885e3281bad9fc1f08d16d918c12292d734cef8e4f9ae7a8efc5fd085a9e50",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/recruitment-admin/organization-settings/[[path]].ts",
+      "before": "5580953980fcc0d808eec574086834050175119f7b5d5f22a570fd3acc3bf4c2",
+      "after": "d60ac088a500e4141c17352929f2e0d5a8850ceecd8a9de9b243601fe3788240",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/subscription/actions.ts",
+      "before": "26b4da268a50d927576cc118f0cc411453ae3dc2e7eaa62f6e611aa12d1a1a55",
+      "after": "ad53a3f0d683b353080180071e48a4fa0a85d60279e47aec2b418130cfa6bb50",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    }
+  ],
+  "education": [
+    {
+      "path": "functions/api/class-management/actions.ts",
+      "before": "e54e123151d022f5c42f9f79218a9b866ba539dfeb3bff4cbeb8c5997c242c11",
+      "after": "c6c6149688cf6a055f9384ab8b53bbeb28ca3c0de4b49498184ff351182e076b",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/[[path]].ts",
+      "before": "564a68f1bf6188678db3b33678f9ae795684aff6eaa3a52c285f8c3a251795a1",
+      "after": "d5202bc17dd4c9d49947fe5b1989e3c2f766ce54cff0b242cea2ee8f7b085f51",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/academic.ts",
+      "before": "2d67e1f14f868c37991f091c7ded50eadf0a0a13866ded15a24b6ae670facd3a",
+      "after": "a8a4ca34471ce3b41e989e95b975f8c0e90c1638daff99be1a03553c7a36a1c7",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/actions.ts",
+      "before": "07bb57abdf9b6ba048a53bf754e019ba417b30514bf42ecca109aaf986077b3f",
+      "after": "9b3ad6c840ec5b923afaf0bf24ae92044f14f26d7b1882a5ef68241b2d77c3f4",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/admissions.ts",
+      "before": "6f71cfc41316a4970e845e9384bb1bbe489ef0d7ba7f67d31546dc6820fe781d",
+      "after": "742b12129f8057145a4392d0261a1d5bd7e2be856ec060fa52f0d35d91fe3f3c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/assessments.ts",
+      "before": "9636bc16c72b08ced890dd500a5a15c39abef1c8c30ea849b721a253f6ba8a0c",
+      "after": "e6c5539081e52537556421be20f2da69eddb8d28e5b320adef800d90ca49ff3a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/assignments.ts",
+      "before": "539c225113dd77e01854a9c0610e52b10d7e5c5b85303b94e8fbcbe87290a1df",
+      "after": "b5d6e475a199ee656a4b764e18614ff9bec71765555a13a25118a8f9d9e7506a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/attendance.ts",
+      "before": "f251615fc7eb6850a6f82c1c13be849220115eafa0efce88790843868af5a3fb",
+      "after": "167011a9f834234e240430cbbd1e80c955a0ebce462a16f0813a68b9e7a57418",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/circulars.ts",
+      "before": "ea56eaa2d746f2d0f5c4b9d6eba8b1b1fb6caee94cf46fbcea4cb878d0a88a72",
+      "after": "91c138311ff4babf15af643514ded233a7b9dc8c3f649ece611ee48fd5366c5c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/class-swaps.ts",
+      "before": "92aad7dbd89d5b6055911dd5a1fe4836de1b368b4c3571e5e71b3ad222e01d64",
+      "after": "7ed2366579e9840571cfd30d069b50153c7bf77b76342f941973feb3c979238d",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/classes.ts",
+      "before": "74a24c47db1f22075fc7f0ff468025fb60eb90b130dafb8d90d59ab95b279519",
+      "after": "07b0f39a08a9497ef98b402a94cb166d827b17116412616ba4c405c26334124a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/clubs.ts",
+      "before": "e9353917136784c14de8181c123693f51f8e84031da2b1a27d342b932904d7ff",
+      "after": "3399265ff1f44528ffafb7db5c72eeec4ad171f51d94a26c6ee602d1a3b37a1c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/college-circulars.ts",
+      "before": "b928ce8afea7e781c0512ef92cec39f08c6bdfda22ba29e73a0aef7dd2bef49b",
+      "after": "7113a4ec77c47493c89a68220634f021b1b1291b562bbb37e1ea910f7483c969",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/competitions.ts",
+      "before": "57539ec7e8475fce36b03b4221025b1f2b6e65c0bea5ef0d54e10921d6f84886",
+      "after": "04411ea9c30a71f6ce51a6ec725ee067cc83f9d3c4bb7d7e3dca779025f50a95",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/course-analytics.ts",
+      "before": "34f8cf6eb6bdab80ecc89c3558b21c46820c4144de677c1e233fe8736cdf8989",
+      "after": "c3dfa47b97b5dd7c1e4a5f8f461cf5180222dcae85a4ac58021132eafad89d82",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/csv-import.ts",
+      "before": "1f49b7ae18d4569ad33b7ea0694f1f91d94b3af66ac3929aa2046f25153e18a0",
+      "after": "ecdb709b3949d9467f035014d787df0bc67c6446004cada35c346d2b8f683507",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/curriculum-approvals.ts",
+      "before": "6726265a0eb7fdca3313780be80adfe90647b7bc967c6db7d9699ee7590ee8c1",
+      "after": "97e621b715a8b056101aefbcb0c5a549e44640a3f165f3598e84159889fcd09d",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/curriculum-changes.ts",
+      "before": "e5f0e5d0e3c69c0678877e920313a968c1f15bc3dc9e3a6ab604b6a5426b4c85",
+      "after": "3a393043d89151ab1dcbab006d63c2166ee12be1794a7340b3bffe2dc06fb36b",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/curriculum.ts",
+      "before": "e89deaf6199e9c905bbfac61dade2701c9fae2dfdbdf1ba2eacd0216a3841f37",
+      "after": "57b1905b6ba454d31ba0cfeb633568d84e836fcf28042a350474d4a661d24b92",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/digital-portfolio.ts",
+      "before": "1b8a9233a70e7607d3950c50be7a5da3a23a929668e491e5872cc8379fa5db74",
+      "after": "3fc3a217484df3764aa01cb397d4a8dcb688c73cf44a805048f8ae2e5acef061",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/erp-notifications.ts",
+      "before": "d5daa6f8539e459574fc82386d23ea6491a96a3f21cef2752e24ac6a4c04bc2f",
+      "after": "8a75443dea61163da8f5b17c89ff81fd783c4b7e193d984e20202e561b27f43e",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/events.ts",
+      "before": "baa73b1c309e9d2dce46372482aa2a0f4d1f45b221face24a8ee64359b41bf82",
+      "after": "6ea94b28f386e28b3933364549c5c38b18242c72431c50d218043c338656d84b",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/exams.ts",
+      "before": "1fc58d42723b44d4ab868b6cb0a7783becb15262f34eced9b335f58b281b6cfd",
+      "after": "3fde5c019d430a632d5dd5d44a7002913e27d12a251ae5b6dde2290f1a7843ea",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/faculty.ts",
+      "before": "f59e41abc8b413f4dbe356e9bed54e0aef245941c439290bd264fe9db0dfd212",
+      "after": "ce4bc71d6084ec8bf20e6b09d426df05fb6e733bdeb6e87378d42209fd948bf9",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/finance.ts",
+      "before": "d7ce7c69f111325354139e140061eb04ca1fc7d7a15aa731ea6074ef3346518c",
+      "after": "1ec90cfaa714b2cc65a76478602de061793969d69bde0ce0025107b84a137aac",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/lesson-plans.ts",
+      "before": "e1459e7fd5a9f02cbb1722171319872f75adfd5d397e3ffb2b317876e489a916",
+      "after": "7a1ea7e70b1c0530d81f5ba39fef8708f3c803ae7673d7622a1b243a9a0c1164",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/library.ts",
+      "before": "c185cd38e536939aacbb0a034b7d16e06ad2dc4e88f39c3b57424e2985445f35",
+      "after": "a2156c18346f7f689a5b081817215fb14c8f949a8f743cb769ceebeb77df29a3",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/marks.ts",
+      "before": "bb33d8e643055d2614f6a77f00dde92b41543d8c8ae684624ad42ffd08458556",
+      "after": "18fcbf544e258e319e2ff08620b7508751f458993809ef478c4bd22761803d48",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/mentors.ts",
+      "before": "7c7d7e118bbab5def67a364dcb66626bf4e251a3665daabb3b0f6be7cc52b31c",
+      "after": "4af30a36a50d9668fb0088ce8bdc6d8d64b46dfd57722a08c19929ab10ebebb8",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/notifications.ts",
+      "before": "c530295e307fd11f4924203514a9d0b13045962a8afc9991bfee78e947b09b1c",
+      "after": "7b3df9f707ea932bc5c94bb4745bcde2f0b82c1156827632444e048b22bb6d58",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/placement/handlers/actions.ts",
+      "before": "c0ceb4d3ea59252ce611abb5fd4c37e5a9ca163bef75a0554b8a71fdb82d1ffb",
+      "after": "373950a216d7debcb1dac59504501ac2b68b8cb95e7439758cbe815cf55a70d1",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/recruiter-pipeline.ts",
+      "before": "f31b43c1789bfba6d9e84ebaa2c279a62168365e6b66e2921381d0c9ef272e2a",
+      "after": "225bda00276b39721c2421124ac806e389ca9626a5d7f3afb9c71df25a5e1a3c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/reports.ts",
+      "before": "c93cf7050de542c3ceea25affb34776e9273301d7351ce88da2cf4c228479674",
+      "after": "a01af847367dd2baad0f4b712c16db0dc05c4a8ada0fd8645a63ee239dc0c84d",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/school-admin.ts",
+      "before": "66896a1f1b03869db5b9bf780b6c3966bc472c47fa19a7884c7efbe20e8e0532",
+      "after": "085944e6177ac3d992fe3eff81c467f4423cfe7ac35d26bda53a054e8710a4cc",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/school-finance.ts",
+      "before": "982c29d4f7984a5f1505911f8762880c4a5fac82e5d5106751b2f8a0f82e7e88",
+      "after": "5d70d37c826920d6fd30123e874387bb6af0d4064e19538677d7b41fb9cbec32",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/school-library.ts",
+      "before": "6aed765599e51ceaf751cb4425ee9208197aa89c28a6e71661f087f2bc4b91d2",
+      "after": "b30de8a903ff51657e76679fc300c197bb66c1f0af7fca053df831e6e7661c96",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/transcripts.ts",
+      "before": "fb828aae59b065b848b795cf9e58c5b85b20fe4913ca2b87c478e859c1d7f900",
+      "after": "f6c0c81adbefeb0a7b17a827c7985f89347ee136bb391fcdc8cb4d67fe9a8477",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/college-admin/verifications.ts",
+      "before": "2dae3f067af89f813f27c8b42afb347fa0b6a4016db71dd9dd95c362bcc53c08",
+      "after": "3a7ea71468d4995b43dc18fcd8c9c448eed94e02946b06c61bf8c5f32069d7df",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/course/handlers/actions.ts",
+      "before": "692f0bfb06ffabb95daef04b1d4283eff57ad4f7bce82beac0cca91e6864fab7",
+      "after": "2bc8d0651af75b5495af48b15d5db2f6100062b508746fdd41296771f7902858",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/course/handlers/ai-video-summarizer.ts",
+      "before": "740f79915d20474c6a5a737d48d83e09a0cfb05fee0c2b98d932e4cc40b1c05d",
+      "after": "761966cd24ebb2a86dcc8f9f711f3968a974e54a01778cb4ce09ecc59e2b3e25",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/courses/[[path]].ts",
+      "before": "d53a8918cf0760bed241513b4765a3d8a919d2ce2c86e6c86c1ea8f3ef1da978",
+      "after": "9e2ce15f65f820547893a9ee9c7663e7bd7dbb520b79c695d4057bc698f2ad63",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/courses/performance.ts",
+      "before": "bf9d334e96fe5c308a4f3b511a4f2c05f046ea686f1edaf2cb85cbc82feac306",
+      "after": "98e2df1f58736c21aa7c5bfa73c1d20c3cba14a38b3cd7e5b6bceed0084b357f",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/actions.ts",
+      "before": "6b680185b0ba3fa259f857cc54aaaebdb7d99d999f261d2ad3e1fe1e098f9e5f",
+      "after": "1c65f522de553aab696170bc8262a09229e7226ba22d5418f5a98f553b277338",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/course-analytics.ts",
+      "before": "340cd1b6f3e0af776ab083caa512c9449aa06383e49807d3af9f27bea92d89c1",
+      "after": "8ca2eb640e32fc6dbc1b33daa5f3abb9d5cb1b8fca4ff139d88af7da245aabd9",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/dashboard/[[path]].ts",
+      "before": "de740f88652ed4f54a885e1f0de858bc9b598f4cee970f102931fd14e229bdce",
+      "after": "1ddfe477f8d8d0921211e9be77043bc3c0a40cdfe4e2f0c95f04b717c4d87d42",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/assessment.ts",
+      "before": "595a3511728e9a253e791fba1a1fa18249ec7f79a72043de6537f22d84f461fb",
+      "after": "b701158acfcf7cb239d8235b17b646e1c71731497affb2e471a247d881b62c52",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/assignments.ts",
+      "before": "6865219f79003ee343815835b88fc18b29016275dfaf6348cec583a779339606",
+      "after": "da15955eca1d50f8c90820bdb9ec63e348be1a3ecbc5142afeb173369ed00506",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/attendance.ts",
+      "before": "b36940ff8e51f68172efa96f47d00bb8cd1679adfb13ae3524695b967427bfdd",
+      "after": "136461ec142458a82ec111932cdad705ff29d06c3a539a5a4503c5bebe536cc7",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/courses.ts",
+      "before": "8b75e11da4c940dc7a187bcc7e34df58d23e69124313bb22aaf7da025024089f",
+      "after": "6a9c0c71fdf8b8d2f31c2d704774c6bc4e86ae6687841818a02e520ae05fc741",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/educatorInfo.ts",
+      "before": "fbbe01f9cb09bf7b9a97443fffd5528c04a48fdfc7573e0d37184b7d309bb474",
+      "after": "4657ce90c2a7934053c665166c026a77227de92c55d655de853e14a2fe55ee47",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/learners.ts",
+      "before": "3f6c43c44af1817b49a8d981dd3c37b1910448e5bbc3b8a6e1e714958b7fae89",
+      "after": "ac92544048ceb6b3566a12c99f25094a372495553fa363e5bd6572237074c2fe",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/mentor.ts",
+      "before": "491dbda031e956b839e544c49fe44d7c5c44e9d60b1f0e72648baddef2cc4250",
+      "after": "9759d99433655de925c8fe85dfc6038c3198acb705c5a9c8a1bb58821dc52a93",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/handlers/utilities.ts",
+      "before": "872619360db5082f7140e0908f11c395b8827975ef2882a05c55e55d609ccb55",
+      "after": "e7c1d4f37866bb12076a2cc71c00c1bc9e817c30914a32300b6badf7725f367a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator/index.ts",
+      "before": "87693d99393c3a7be87e56792d4f344173833d7aca6253981acfdf2550025d39",
+      "after": "2aff13e261dc8a7e1119d6a40276b3027a9b4301a5f811f58c768ec45efdba8b",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/educator-copilot/actions.ts",
+      "before": "fdeeb493cc472b523f6b0760a0a153b9a67ae554580ba5ad97efbf8e6875b47d",
+      "after": "437de7f6d7ff477d94a7f7fd3dabc63c220c4422dcb362536dadf937a16fbbf4",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/exams/actions.ts",
+      "before": "cf127bd22965b321e9b9b1e71474b97cfd394d5364f4a96a9b6c050586bd5a21",
+      "after": "bccbbc0b38a8abfd6f3d0ad91a431ac9bf4edebf94325df62e344b0f1a80c598",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/school-admin/actions.ts",
+      "before": "f4e434786ca46040c93fad096763b518f895ae5a689136ac2d31c581f584135f",
+      "after": "970bc0937c2be1df4bf300e7ef899512793e0115e716987876d6ab2dc3c7aa1e",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/school-admin/course-analytics.ts",
+      "before": "a4dae032bb8062d64ff8a20db10dcc5e1dcd8c956e13fb60149a88226ebc4046",
+      "after": "9e325f7709b94e369ec11514fcfffa612b03c457d1706a31328943217eef9ffc",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/school-admin/curriculum.ts",
+      "before": "15659b9b5b9693ba54d1c304b2f2c60dafbd725093c32f5128b2b24f8ba3b7bf",
+      "after": "d2544c6503702efd561ce42bb39998406b0d49206ac9bc8cfddbb3e12a370802",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/school-admin/settings.ts",
+      "before": "937812f34911272dae2b34f3aa60e6cc2335cd4714cbe23b93e6ec871ff3acbb",
+      "after": "3c52105e973d4084490021c361e3a36042bcfd740968703b18df909c6709a86f",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/teacher/actions.ts",
+      "before": "c339d38068648463978662d1205685a6fbb1bb9b1737a71bbe03064f9191df51",
+      "after": "cbc3123d8d381a70db57353246ac00123f3531de2e4b95f8686a222b7d527245",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/university-admin/actions.ts",
+      "before": "45d42115cb030c7724126354d892f78956aad5d7809335048cc160f8c506cbb6",
+      "after": "1dfc37bbd75f5ee1e8dc010c35383c4c82e8cfb971e1cd7a16e4715d63adb53a",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/university-admin/course-analytics.ts",
+      "before": "8dfed63927d4452e0b462594bfe0b92cefd6ebf44f32fa130dcb8240df6dd464",
+      "after": "cf087f0c1d354a8818eab534632ce813f21bf2859230a23f2fb05d2e0790dc82",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/university-ai/actions.ts",
+      "before": "91a7312bff085c214e0175c69d6a5c93f34d6081947ff6ae8b35a97f0431cbb2",
+      "after": "204fddcb6d41bd6e5f0f35dd8d32a9f814a7952cb40e6fd35313d61fe170d2c5",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    }
+  ],
+  "general": [
+    {
+      "path": "functions/api/adaptive-cache.ts",
+      "before": "cf9348546c671cd9cfb3c2208e564e7cb1e15b4702bf1215f06b8e68e0205c98",
+      "after": "e71edf8b3e78afd4f5e7fbe612c8581334afd207a8b0183a640e59cd8ef0959e",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';"
+    },
+    {
+      "path": "functions/api/admin-nav-features.ts",
+      "before": "818e224dd8ece0de8a90ea3ec226aeb130e1f2f4b93d651719c05ef1223197ce",
+      "after": "e5da96afcd56f02185b2c96670f4ff4bcb2f9b6bae0e920b54aebd9bdbe1ecba",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';"
+    },
+    {
+      "path": "functions/api/admin-notifications/index.ts",
+      "before": "e450b209965eb69008b8faf9ea4511642cb9388a5fa05a08687c177534d06a79",
+      "after": "662a30548a53a209db135851068bb299d288b2a53f773f5f362b6d35165c4168",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/ai-tutor/handlers/ai-tutor-feedback.ts",
+      "before": "bd2db74a599903fa627678e06538a49d8c81ffa2da6f52c1b4a1649b3d563a90",
+      "after": "6327e15e50e20717a083de5952842cb92a196a117d72242809456b7e33bba456",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/ai-tutor/handlers/ai-tutor-progress.ts",
+      "before": "a8faa4aaaaac8e41206fc81a881a616c1d9e3c79466d60a54811f45b088f0578",
+      "after": "a855dfc0d63705715ec7af0db1cbb8874e0e760f53be7265cca130893bdbe326",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/ai-tutor/handlers/get-generation-usage.ts",
+      "before": "5a85d625216514268c124f8c09b986d6639d85bbbeb8d31344c3cd5950157021",
+      "after": "09cd88a5ec9be4b5aa6e8e26a2a4f2447a0663305c528f844406e98c15943c74",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/ai-tutor/handlers/get-learner-type.ts",
+      "before": "8ad6070b5285270d51fff7154d583c50812bd9baa3111d88f93efec14ff847ed",
+      "after": "9715eb5df48fc92cb847f563a20f7810c7f9f44203f840294fd1bdc40a826c60",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/ai-tutor/handlers/worksheets.ts",
+      "before": "f191569da2f14eeb4e8a3b42041d26cc3c9904fd3e5c2472f02789adb68e5ad2",
+      "after": "d1af1323308dbde4786269b8fc9fb171f3d144491296d2c2b7a4f5347b6a83f5",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/alerts/index.ts",
+      "before": "27c5c0704ed85077260f1a750dd7f93987a9ab2b618d8bdc8884914b0f6676a0",
+      "after": "38fa7cd71759b7096360e82a2d9df89803513e3865f6bc3423505a0d47dc5226",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/analytics/activities.ts",
+      "before": "e5809b60720a42cc4e9146e50fa3e50239a06883b025ecdbeb813a4244e92f9b",
+      "after": "91b4a76b666f03575e3042342274e6196e981c1aaea531d7538e3330d96f0b0f",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/analytics/data.ts",
+      "before": "59f33c655f0f3fc069c1e5e350a7f37473c2c242d5a9e7a09458d281a1e7744c",
+      "after": "c3db387db9df2b7991475d344348f561ed8ad7e5f1755c22ce4905eea90ac6b5",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/analytics/educator.ts",
+      "before": "cec5259fbcc6d6ace48719c4a559ec259bad992144002a4cc211b5d4b769f956",
+      "after": "1bcf2c055be8ce09b35b87fd3f22834d704ece0a812f79e7229ecaff522854cf",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/analytics/kpis.ts",
+      "before": "b7b3c411d975bd57d59f58a71cf008507db2e07b3b0f83ec1654d153d43c718f",
+      "after": "4b626420cb94aaeda9e2a419d06ef52e35317867d93194132c6733d66b85d770",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/analytics/speed.ts",
+      "before": "d107cdd03ce290af7c95826ad618de0cb2ae42764bb8a3af0548e3933ae0741e",
+      "after": "f384eac273101046aa1a740db212bd1da5c4c1561648cbaf6e5f21186a6ed044",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/analyze-assessment/[[path]].ts",
+      "before": "8686cc70135b8fa983644cb4b84417bb65578f574376b7eb3ee07a7624c22ba6",
+      "after": "84a7905bb02054104f37193913254534e3a2e0a9947b714552f14fff29efff45",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/handlers/analyze.ts",
+      "before": "521411ba4647f9c92d98df09420e510dee0c252cc6f103a3a1f07a7fe31b9c38",
+      "after": "4ab190986746996002eb7604debeca1ddf4109838f9117bd5e3b4416b683f5a2",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/handlers/generate-strengths-growth-plan.ts",
+      "before": "15b7d21f15dfb3cfebd5d593c155099adb75cd9cc0294ed10c7e988e60d83fe4",
+      "after": "6637d14431ab4c574f0862f71937adc823d2ffb9112d7c271c8a9ac1ab20e90c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/handlers/get-result.ts",
+      "before": "80172150feff990a5480b4e458b533ba5c5f03d0645a745d2fca24bf93e228b3",
+      "after": "bbe64f58ba4373011e6ab9e954bb8fdf1efc03940c98daeb9ba9c189b884cb85",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/handlers/get-role-capabilities.ts",
+      "before": "922387d0eb937ac86b8cb1a72b7721ab6df313f3821eecc4f4b5c8a61eb83872",
+      "after": "b6bc3c95cbc0a3f98bafdc307c3c64afb2105a77d858f11bffaa59771f980aaf",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/handlers/growth-map-progress.ts",
+      "before": "2db69dda9c7d5b2021f27ce2ff37da43553ca7123bf8f7ac63d6758230828123",
+      "after": "7006359a5f3864e6487afbdd65d144abee25c574a15e9476fed5253a63533d69",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/handlers/regenerate.ts",
+      "before": "1d99ac954668db225bcd2fe8c81a310b6b9e8fc0b77b09543fdc1bb4b6655481",
+      "after": "f9e1e02d7910596c42a7bd8e0f3625b75b376bc0ec7a9fdf41adaa34a11e3f77",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/handlers/result.ts",
+      "before": "818a6dcf9051c8cf167ce824d095fe531511a673bd17e4f2ab17a341095152df",
+      "after": "203094d272c414a6b17472b1140f6f5d15266984260afe1289d0acb800d0fe24",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/services/analyzers/analysis-after10.ts",
+      "before": "ebbbbe3bdd175c4a35906b448b7f6354d81a637fb7a4c4a515f61484563c1f9a",
+      "after": "9be433390bd24afb2e11770fb82782ea769002edc252bdd22bc238ed4928a1f5",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/services/analyzers/analysis-after12.ts",
+      "before": "56007c0a186d50a7c6b6e3889fe7bfcdbf55ed36fd13e7e974276c02da2a6e5a",
+      "after": "af1a70e1b031ef83ce4c5585f8eabd355d39b2a1d627e21e938ebf0feab1fc5e",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/services/analyzers/analysis-college.ts",
+      "before": "9c3988ca77253a981c50ff1ed5bb9006b61d8830847afa35fb734a276b9cdf18",
+      "after": "edc08f508d70e6332e45eecb2019a41de4107178bd8ad98bef7fdc8c6915f515",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/services/analyzers/analysis-higher-secondary.ts",
+      "before": "2503799e6d1c9a245e945908610d778a1af001918d2e84d1a64a6941436091aa",
+      "after": "0600df18b395f7825e63ff1a8711b4eea139e129c06bca047f8fd206ccdcb179",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment/services/analyzers/analysis-highschool.ts",
+      "before": "74233235bcfd07616d492396921a7e4bdd1bc85e25832bf32749373629a06a25",
+      "after": "aec2558510d2a19d68b7cb831054f296595110eae8ce802153dac860aeaf6078",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';"
+    },
+    {
+      "path": "functions/api/assessment-questions.ts",
+      "before": "553da16f9bbcfccd2cbd1a52860249b3812ccc54d7a6b43209ea796ba0ab2405",
+      "after": "e7717f62525fbd2edd330dcda1eb08dfde52eaaeeac04c3ae19b1167027d60d8",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';"
+    },
+    {
+      "path": "functions/api/career/handlers/profile.ts",
+      "before": "a6e9b390da643a29fe441f0a6828cac06584cb75c1a8aed3d8441cdd599815d9",
+      "after": "6c001884a62ba16269eff4dcc0e072a0091eefc39f6ad8bc1b6b7b365d9377f2",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/co-curriculars/actions.ts",
+      "before": "e56742c801058eccf69785e4642e4a80bcb91554ae9aa7beeb60799b06f442e6",
+      "after": "b904ac2d9aa4f266463ffdd7939162515be51b290841ce68d8e1c8897f93faee",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/events/actions.ts",
+      "before": "9f0df71e71bb706ac9067d7d497a5e028e59f7436e03b5dcb60d931f7d8ec80c",
+      "after": "2a3bf0a670ad6ae6470ae37b9911bfc00bd9c575af7522eaeaa2d9bd23858fb8",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/explorer/actions.ts",
+      "before": "666e2a8405b95a8ae56fc96a500489ba53998ac0a0e113dd896554a3350c6400",
+      "after": "4f48ff28e78eb6e4470443bd4c9c0d278acd87f85500b31b40cb76a7dcbcd678",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/external-assessment/actions.ts",
+      "before": "15a7754c773affcf20c0b589813d0cf7e9ee770a950f26bb543cc49d6caa18bf",
+      "after": "d52819571de5291315e87a96473fb3da3972032c55cc3547e961b74a4cb9da67",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/generate-pdf.ts",
+      "before": "932ae371267371ed80ce02e997cedcbdcdca593bd4bcdada6596ec2f5f1db034",
+      "after": "a30c28886b1af9c1fb398d90829df7b0ab7ef8cca78eee7d662ffdb944c03a0c",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';"
+    },
+    {
+      "path": "functions/api/kpi-dashboard/handlers/actions.ts",
+      "before": "8b8536aa0f713e46b790bd08f8bb1eceb53c7485cb968e74d6e5aa7a84df7fca",
+      "after": "34d2cfc6679b57b7498183a067bb7e72e87fa6e153992d5316d13db236928d33",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/learner-activity/handlers/actions.ts",
+      "before": "216628d0b9e42bddb366ca2c47c9b4cf0ffc17ca118b9d9413fab125b7044f0a",
+      "after": "bb0333f86538f881a5625fbdcc1734d38a77913589da30756eaa6d906db320a3",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/learner-dashboard-widgets/handlers/actions.ts",
+      "before": "b75ffd780931923ded3d2f661e7bed1c46e8013d11e520c206068614b75f4f72",
+      "after": "33d80943419b7974c156bb62665839d3d525f581abdb6bdbbd1830c2b8a81aa2",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/learner-pages/actions.ts",
+      "before": "e161357eea344b34f09568233eb9892336b22a2664832e21a4445cbfbd84eb18",
+      "after": "c6fa433e30fc633d60f287af7b89ed02dc21617d67ec84928fea22bd1723aaa4",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/activity.ts",
+      "before": "6bd4468c686bc957941aae014eba7a45d0ae1bf33e7ef9602c48391e44855671",
+      "after": "5f2a995a661b09555b0c72a882fee9c1646eaa364451a34bf8ff832efbd988ff",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/assessments.ts",
+      "before": "20952ee6740147602addeeafa03ca759931d116d1d54c9fd5a8659909d132f84",
+      "after": "2ae6c32c36d6c6c26e9d2323ae222a1dc55e731ae8f989980c6106bc2bdcd8b0",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/dashboard.ts",
+      "before": "5e3449406a2992abab925ba18de971b7be7a3d40c179521863d3423daaf8f580",
+      "after": "45cc69d82755322070640f4cb0a3715ad2ac7f042770ac4e1e8a409b63d68cb6",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/data/[[path]].ts",
+      "before": "e623c60c371e03236609f679a1275be540563ed324a2213e0379cf0ec240e2a8",
+      "after": "54edf2a8adc586c7763b53244ff1668dbc640b2adbd4ef1e4ec6f0fa7628d7b1",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/management.ts",
+      "before": "6fc164d1a17f5834ded0e51d26d55da905846ce3fee3a8856b013a55b0523dc4",
+      "after": "aeb14f55ac6797a2e12fbae4ef7cfac51eaa80b1c1892d2554c6d6b362d9f9ec",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/notifications.ts",
+      "before": "cf050bcc24e5e6f6adfadc4948ea54bae74591c52fc0ff4e4d1e80cc91274f59",
+      "after": "beaaa726bb44ffff1ea596da8fc930e58d1d922cd3b1baadd92d6a81571a130f",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/pipeline.ts",
+      "before": "dc72ad58a0e62cda4ed77fd1d61a67a4fb244cc7a3bc6fcad40935eba5e80c2d",
+      "after": "48db42c7a4fa09889114ee27ed7faf2e02f814bd84b0ee03e46922f492da9eef",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/learners/trainings.ts",
+      "before": "ced2196f557ec1066f4deded2d6e45202c1695992f787a3bddc0d6a50463b224",
+      "after": "4c935eeffe3511901c32a26b66db51e2ecaa21d89827a576900cdb0a9fdf999d",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/library/index.ts",
+      "before": "07ed49cf5f011b717e18a851fde3e97935b3ee89fb4e9aeb055c87a1c666479e",
+      "after": "7a849c10b0c8460d7836e53c55bee97da75e19e3f955dde5f7f78dcac49fe36d",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/messaging/actions.ts",
+      "before": "511b8ef4357b486a8d42216a87e31c6c94c3bef065f1c60bd66d0e5a9df8daa7",
+      "after": "766c1efa830191d5c979c04fc5590ce7c8713e9fca9a7197fac69f33688dc509",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/notifications/index.ts",
+      "before": "8f48048b50d069a645cd4eea4491421bb20d49905b825f9fdd777db132e2995f",
+      "after": "cbce8c9e3def7bcc84b3fa54a0ed4d6b86dc1c9ef2691c41cfa326c27e536511",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/promotional/actions.ts",
+      "before": "e0d0b3c67180504a89e6d5c100f7311828406162eb394d5627f6b0055c6cc811",
+      "after": "f2f8b86ff2e076ca75362d5939f57122e783f426512b12f18ad24dcf4254c02e",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/question-generation/[[path]].ts",
+      "before": "ca268586627959a8619390cd9cabe6138286cde0a84a399a4d88e72371a65af6",
+      "after": "4fba9b2e46d095c2ebe061e1acea2a5136bdf4f230ae343c5b0c8624fd313498",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/recent-updates/index.ts",
+      "before": "b933df0ceae512c6ab6abe92db2c7ce4d64905ba22f3f17b52e6acff4c8e252b",
+      "after": "7d38ac8c1cfd01a34e9c77afd74b489780aa96d65d0b45318fcabb354ea9c025",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/resume/save.ts",
+      "before": "67adffca0a1e19c1a674f7bda23bed17747419de2f498d0145f64fdad80f6ebd",
+      "after": "c7d20bcd543f52d5fbd22f1e362acd9dfca7b56b5bf3489aadd084968cba1a7b",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/role-overview/[[path]].ts",
+      "before": "9281780998f491ce9cd671cf0c3a93f207293939987f36f9afacc0bc9e358ca8",
+      "after": "e081868d4ef16db150eb9166375ef03d4d621a37db90c0c13596849f2654f0dc",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/settings/[[path]].ts",
+      "before": "4968b2cb4ec2a79f497ca08f75586f5cf5c70d98a67d090d5c1c2b5bcfc9f038",
+      "after": "abe7801d20b2fecd1d64055b07e9c84c1bdba980a109aad77d4fe792e8ff4613",
+      "old": "import type { AuthenticatedContext, ContextWithUser } from '@rareminds-eym/auth-core';",
+      "new": "import type { ContextWithUser } from '@rareminds-eym/auth-core';\nimport type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/shared-widgets/handlers/actions.ts",
+      "before": "29f8f98266ed7b7c8f88f1c49beae92ee35c18bb533acc8fd2eae16c5c85418c",
+      "after": "1d5118800e27b7adf5c42a233b0452e6db6d3d3920f96418d2445a3849df8854",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/api/streak/[[path]].ts",
+      "before": "5cf9257afc33c8abe0f892e36a5b06ec4d78dd05086fa438edc2ffe3333ac01c",
+      "after": "a941d4362fc4ac31fdf32ce2a4442ac33d33fab475c5538225ed4e02ff123adf",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/user/[[path]].ts",
+      "before": "703147e17bee874460ebee765cccae431c0ae4797282d96f90d2ac40595c2d27",
+      "after": "863c86ded0ee92057134c75266c78700e2689e2915945f5e24c15cf97e76a33e",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+    },
+    {
+      "path": "functions/api/user/handlers/actions.ts",
+      "before": "cc861d2bc23668b8ced992c5f6d4f6d995bc23008a2886f5d94660281d475fe5",
+      "after": "145c4d9c47a4eb42108e7bafdc730a86eba876cfcef409c5ce542e8ca8077fe7",
+      "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';"
+    },
+    {
+      "path": "functions/lib/seat-access.ts",
+      "before": "b8101f70004608ef998025d32ea6295edf770d9deda08644b60220d4252ff0d5",
+      "after": "5d02db59a5fd547ed0507d894abd6fa352c51ba1f185c4cf7b70b27ed3125fa0",
+      "old": "import type { AuthenticatedContext, VerifiedAuthUser } from '@rareminds-eym/auth-core';",
+      "new": "import type { VerifiedAuthUser } from '@rareminds-eym/auth-core';\nimport type { AuthenticatedPagesContext as AuthenticatedContext } from './types';"
+    }
+  ]
+}

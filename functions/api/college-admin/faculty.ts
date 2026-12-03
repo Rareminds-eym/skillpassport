@@ -2,7 +2,7 @@
  * College Admin - Faculty Management API
  * POST: Action-based dispatch for faculty, lecturers, leaves, substitutions, users, budget, organizations
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
