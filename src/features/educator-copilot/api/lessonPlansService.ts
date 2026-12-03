@@ -47,7 +47,7 @@ export interface EvaluationCriteria {
 
 export interface LessonPlan {
   id: string;
-  educator_id: string;
+  educator_id: string | null;
   class_id: string;
   title: string;
   subject: string;
@@ -122,14 +122,9 @@ export async function createLessonPlan(
   classId: string | null
 ): Promise<{ data: LessonPlan | null; error: any }> {
   try {
-    const educatorId = await getCurrentEducatorId();
-    if (!educatorId) {
-      return { data: null, error: new Error("Educator not found") };
-    }
-
+    // The server resolves educator access; school admins do not need an educator record.
     const result: any = await apiPost('/educator-copilot/actions', {
       action: 'createLessonPlan',
-      educatorId,
       formData,
       classId,
     });
