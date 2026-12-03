@@ -3,6 +3,7 @@ import { getContextUser } from '../../../lib/auth';
 import { createLogger } from '../../../lib/logger';
 import { apiDbError, apiError, apiSuccess } from '../../../lib/response';
 import { getServiceClient } from '../../../lib/supabase';
+import { notifyAbsences } from '../../../lib/attendanceAlerts';
 
 
 
@@ -315,6 +316,11 @@ export async function handleSubmitSchoolAttendance(params: any, context: Authent
     .insert(recordsToInsert);
 
   if (insertError) return apiDbError(insertError, context.request, { startTime });
+
+  const absences = recordsToInsert.filter((record) => record.status === 'absent')
+    .map((record) => ({ learner_id: record.learner_id, school_id: schoolId, date: selectedDate, slot_id: slotId }));
+  if (absences.length) await notifyAbsences(supabase, absences);
+
   return apiSuccess({ submitted: true }, context.request, { startTime });
 }
 

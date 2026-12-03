@@ -19,8 +19,9 @@ import {
     XMarkIcon,
 } from "@heroicons/react/24/outline";
 import React, { useEffect, useMemo, useState } from "react";
+import toast from 'react-hot-toast';
 import { getLogger } from '@/shared/config/logging';
-import { apiPost } from '@/shared/api/apiClient';
+import { apiPost, ApiError } from '@/shared/api/apiClient';
 
 const logger = getLogger('MarkAttendance');
 
@@ -280,7 +281,7 @@ const MarkAttendance: React.FC = () => {
       const date = new Date(selectedDate);
       const dayOfWeek = date.getDay();
 
-      const response = await apiPost<{ slots: any[] }>('/educator/actions', {
+      const response = await apiPost<{ slots: any[] } | { data: { slots: any[] } }>('/educator/actions', {
         action: 'get-school-schedule',
         educatorId,
         schoolId,
@@ -288,7 +289,10 @@ const MarkAttendance: React.FC = () => {
         selectedDate
       });
 
-      await processSchoolSlots(response?.slots || []);
+      // apiPost returns the raw API envelope ({ success, data, error }), so the
+      // slots live under response.data.slots; response.slots falls back for safety.
+      const slots = (response as any)?.data?.slots || (response as any)?.slots || [];
+      await processSchoolSlots(slots);
     } catch (error) {
       logger.error('Error loading school schedule', error);
       setTodaySlots([]);
@@ -348,6 +352,11 @@ const MarkAttendance: React.FC = () => {
       const response = await apiPost<{
         learnersByClass: Record<string, string[]>;
         attendanceRecords: Array<{ learner_id: string; slot_id: string }>;
+      } | {
+        data: {
+          learnersByClass: Record<string, string[]>;
+          attendanceRecords: Array<{ learner_id: string; slot_id: string }>;
+        };
       }>('/educator/actions', {
         action: 'process-school-slots',
         schoolId,
@@ -356,12 +365,16 @@ const MarkAttendance: React.FC = () => {
         allLearnerIds: classIds
       });
 
+      // apiPost returns the raw API envelope ({ success, data, error }), so the
+      // real fields live under response.data; fall back to response for safety.
+      const responseData = (response as any)?.data || response;
+
       const learnersByClass = new Map<string, string[]>();
-      Object.entries(response?.learnersByClass || {}).forEach(([classId, learnerIds]) => {
-        learnersByClass.set(classId, learnerIds);
+      Object.entries(responseData?.learnersByClass || {}).forEach(([classId, learnerIds]) => {
+        learnersByClass.set(classId, learnerIds as string[]);
       });
 
-      const attendanceRecords = response?.attendanceRecords || [];
+      const attendanceRecords = responseData?.attendanceRecords || [];
 
       // Create a map of slot_id -> Set of learner IDs with attendance marked
       const attendanceBySlot = new Map();
@@ -531,7 +544,11 @@ const MarkAttendance: React.FC = () => {
         selectedDate
       });
 
-      const formattedlearners: Learner[] = (response?.learners || []).map((s: any) => ({
+      // apiPost returns the full API envelope ({success, data, error, meta}), so the
+      // real fields are under response.data, not response directly.
+      const data = (response as any)?.data || response;
+
+      const formattedlearners: Learner[] = (data?.learners || []).map((s: any) => ({
         id: s.id,
         name: s.name,
         roll_number: s.roll_number || "N/A",
@@ -541,8 +558,8 @@ const MarkAttendance: React.FC = () => {
       }));
 
       const recordsMap = new Map<string, AttendanceRecord>();
-      const existingForThisSlot = response?.existingRecords || [];
-      const isSubmitted = response?.isSubmitted || false;
+      const existingForThisSlot = data?.existingRecords || [];
+      const isSubmitted = data?.isSubmitted || false;
 
       if (isSubmitted) {
         existingForThisSlot.forEach((record: any) => {
@@ -722,6 +739,7 @@ const MarkAttendance: React.FC = () => {
 
     // if (!confirm(activeSession.isSubmitted ? "Update attendance? This will replace the existing records." : "Submit attendance? This will save the records.")) return;
 
+    const wasAlreadySubmitted = activeSession.isSubmitted;
     setSubmitting(true);
     try {
       if (assignedTeaching) {
@@ -731,9 +749,11 @@ const MarkAttendance: React.FC = () => {
       } else if (educatorType === 'college') {
         await submitCollegeAttendance();
       }
+      toast.success(wasAlreadySubmitted ? "Attendance updated successfully!" : "Attendance submitted successfully!");
     } catch (error) {
       logger.error('Attendance submission error', error);
-      alert("Failed to submit attendance. Please try again.");
+      const message = error instanceof ApiError ? error.message : "Failed to submit attendance. Please try again.";
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
@@ -811,6 +831,7 @@ const MarkAttendance: React.FC = () => {
         selectedDate,
         slotId: activeSession.slot.id,
         educatorId,
+        educatorUserId,
         records: recordsToInsert,
         isResubmit: activeSession.isSubmitted
       });

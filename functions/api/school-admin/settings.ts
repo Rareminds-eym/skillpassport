@@ -16,7 +16,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action } = body;
   try {
-    const academicActions = ['createAcademicYear','fetchSchoolClasses','fetchSubjects','createClass','updateClass','deleteClass','createSubject','updateSubject','deleteSubject'];
+    const academicActions = ['createAcademicYear','fetchSchoolClasses','fetchSubjects','createClass','updateClass','deleteClass','createSubject','updateSubject','deleteSubject','fetchNotificationSettings','saveNotificationSettings'];
     if (academicActions.includes(action)) {
       const scope = await resolveCurriculumSchool(supabase, getContextUser(context));
       if (!scope.isAdmin) return apiError(403, 'FORBIDDEN', 'School administrator access is required.', context.request);
@@ -160,29 +160,26 @@ async function handleSaveRolePermissions(supabase: any, context: AuthenticatedCo
 }
 
 async function handleFetchNotificationSettings(supabase: any, context: AuthenticatedContext, body: any) {
-  const user = getContextUser(context);
+  const { schoolId } = body;
+  if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
 
-  const { data, error } = await supabase.from('user_settings').select('notification_preferences').eq('user_id', user.id).maybeSingle();
+  const { data, error } = await supabase.from('organizations').select('metadata').eq('id', schoolId).maybeSingle();
   if (error) throw error;
-  return apiSuccess(data?.notification_preferences?.notificationSettings || null, context.request);
+  return apiSuccess(data?.metadata?.notificationSettings || null, context.request);
 }
 
 async function handleSaveNotificationSettings(supabase: any, context: AuthenticatedContext, body: any) {
-  const user = getContextUser(context);
-  const { settings } = body;
+  const { schoolId, settings } = body;
+  if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
   if (!settings) return apiError(400, 'VALIDATION_ERROR', 'settings is required', context.request);
 
-  const { data: existing } = await supabase.from('user_settings').select('id, notification_preferences').eq('user_id', user.id).maybeSingle();
+  const { data: existing, error: fetchError } = await supabase.from('organizations').select('metadata').eq('id', schoolId).maybeSingle();
+  if (fetchError) throw fetchError;
 
-  const updatedPreferences = { ...(existing?.notification_preferences || {}), notificationSettings: settings };
+  const updatedMetadata = { ...(existing?.metadata || {}), notificationSettings: settings };
 
-  if (existing) {
-    const { error } = await supabase.from('user_settings').update({ notification_preferences: updatedPreferences, updated_at: new Date().toISOString(), updated_by: user.id }).eq('user_id', user.id);
-    if (error) throw error;
-  } else {
-    const { error } = await supabase.from('user_settings').insert({ user_id: user.id, notification_preferences: updatedPreferences, privacy_settings: {}, ui_preferences: {}, communication_preferences: {}, updated_by: user.id });
-    if (error) throw error;
-  }
+  const { error } = await supabase.from('organizations').update({ metadata: updatedMetadata, updated_at: new Date().toISOString() }).eq('id', schoolId);
+  if (error) throw error;
 
   return apiSuccess({ success: true }, context.request);
 }

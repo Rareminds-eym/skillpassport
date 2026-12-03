@@ -1931,6 +1931,7 @@ const Settings = () => {
     try {
       const notifResp: any = await apiPost('/school-admin/settings', {
         action: 'fetchNotificationSettings',
+        schoolId: currentSchoolId,
       });
       const settings = notifResp.data;
 
@@ -1960,6 +1961,7 @@ const Settings = () => {
     try {
       await apiPost('/school-admin/settings', {
         action: 'saveNotificationSettings',
+        schoolId: currentSchoolId,
         settings,
       });
     } catch (error) {
