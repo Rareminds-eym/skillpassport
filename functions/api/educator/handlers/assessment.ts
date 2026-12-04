@@ -184,6 +184,7 @@ export async function handleFetchEducatorAssessmentResults(context: Authenticate
       .select(`
         id,
         learner_id,
+        grade_level,
         stream_id,
         riasec_code,
         aptitude_overall,
