@@ -151,7 +151,7 @@ export const userManagementService = {
           };
         }
 
-        if (!staffResult || (!staffResult.success && staffResult.error)) {
+        if (staffResult?.success !== true) {
           return {
             success: false,
             error: {
@@ -161,8 +161,14 @@ export const userManagementService = {
           };
         }
 
+        const identity = staffResult.data;
+        if (typeof identity?.authUserId !== 'string' || !identity.authUserId.trim()
+          || typeof identity.staffId !== 'string' || !identity.staffId.trim()) {
+          return { success: false, error: { code: 'INVALID_RESPONSE',
+            message: 'Staff creation returned no complete persisted identity. Refresh the user list before retrying.' } };
+        }
         const createdUser: User = {
-          id: staffResult.data?.userId || staffResult.data?.authUserId || staffResult.data?.lecturerId || 'temp-id',
+          id: identity.authUserId,
           name: userData.name,
           email: userData.email,
           roles: userData.roles,
@@ -171,9 +177,6 @@ export const userManagementService = {
           status: userData.status || 'active',
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
-          metadata: {
-            temporary_password: staffResult.data?.password,
-          },
         };
 
         return { success: true, data: createdUser };
@@ -259,11 +262,14 @@ export const userManagementService = {
 
       if (!result.success) throw new Error(result.error || 'Failed to update user');
 
-      const data = result.data || {};
+      const data = result.data;
+      if (typeof data?.id !== 'string' || !data.id.trim()) {
+        throw new Error('The update response did not include a persisted faculty record.');
+      }
 
       // Transform back to User format
       const updatedUser: User = {
-        id: data.id || userId,
+        id: data.id,
         name: `${data.first_name || updates.name || ''} ${data.last_name || ''}`.trim(),
         email: data.email || updates.email || '',
         roles: data.metadata?.roles || updates.roles || [],

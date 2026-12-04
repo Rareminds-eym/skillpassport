@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import { apiPost } from '@/shared/api/apiClient';
 import toast from "react-hot-toast";
-import { EventRegistration, CollegeEvent } from '@/features/learner-profile/model';
+import type { EventRegistration, CollegeEvent } from '../types';
 import { collegeEventRegistrationsService } from "@/features/college-admin";
 
 export const useRegistrations = (onCountsChange: () => void) => {

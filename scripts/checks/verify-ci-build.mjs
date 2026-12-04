@@ -10,7 +10,7 @@ export function verifyCiBuild({ run = spawnSync, environment = process.env } = {
     ['configuration types', ['node_modules/typescript/bin/tsc', '--noEmit', '-p', 'tsconfig.node.json']],
     ['configuration lint', ['node_modules/eslint/bin/eslint.js', 'vite.config.ts']],
     ['build and workflow contracts', ['--test', 'scripts/__tests__/pages-config.test.mjs', 'scripts/__tests__/vite-build.test.mjs', 'scripts/__tests__/verification-fixtures.test.mjs', 'scripts/__tests__/ci-workflow.test.mjs', 'scripts/__tests__/browser-artifact.test.mjs', 'scripts/__tests__/eslint-imports.test.mjs']],
-    ...['pages-context-imports', 'auth-guard-contracts', 'shared-utility-contracts', 'entity-model-contracts', 'course-contracts', 'educator-review', 'dashboard-contracts', 'curricular-contracts', 'curricular-security', 'career-path-server'].map(name => [name, [`scripts/checks/verify-${name}.mjs`]]),
+    ...['pages-context-imports', 'auth-guard-contracts', 'shared-utility-contracts', 'entity-model-contracts', 'admin-unused-imports', 'local-type-owners', 'course-contracts', 'course-progress-contracts', 'course-progress-access', 'course-progress-query', 'course-playback-contracts', 'course-catalog-contracts', 'course-matching-contracts', 'educator-review', 'dashboard-contracts', 'curricular-contracts', 'curricular-security', 'career-path-server'].map(name => [name, [`scripts/checks/verify-${name}.mjs`]]),
     ['application contracts', ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.ci.config.js',
       'functions/__tests__/property/shared-utilities.property.test.ts',
       'src/entities/__tests__/model-contracts.test.ts',

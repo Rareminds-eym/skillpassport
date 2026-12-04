@@ -1,13 +1,5 @@
 import React from 'react';
-import {
-  XMarkIcon,
-  ExclamationTriangleIcon,
-  UserCircleIcon,
-  ClockIcon,
-  FlagIcon,
-  DocumentTextIcon,
-  CheckCircleIcon
-} from '@heroicons/react/24/outline';
+import { XMarkIcon, ExclamationTriangleIcon, UserCircleIcon } from '@heroicons/react/24/outline';
 
 interface Learner {
   id: number;

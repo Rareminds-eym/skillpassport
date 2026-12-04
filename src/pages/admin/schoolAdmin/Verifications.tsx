@@ -4,28 +4,7 @@ import { Button } from '@/shared/ui/ButtonNew';
 import { Badge } from '@/shared/ui/Badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { toast } from 'react-hot-toast';
-import { 
-  Clock, 
-  User, 
-  BookOpen, 
-  Briefcase,
-  GraduationCap,
-  Building2,
-  Calendar,
-  Timer,
-  Eye,
-  AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  Search,
-  Grid3X3,
-  List,
-  Mail,
-  Award,
-  FileText,
-  Zap,
-  Menu
-} from 'lucide-react';
+import { Clock, User, BookOpen, Briefcase, Building2, Calendar, Timer, Eye, AlertCircle, ChevronLeft, ChevronRight, Search, Grid3X3, List, Mail, Award, FileText, Zap, Menu } from 'lucide-react';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('school-admin-verifications');

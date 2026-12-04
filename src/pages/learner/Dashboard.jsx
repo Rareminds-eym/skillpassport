@@ -3061,21 +3061,6 @@ const LearnerDashboard = () => {
           )
         ) : (
           <>
-            <header className="dashboard-welcome">
-              <p className="dashboard-welcome__eyebrow">Your career workspace</p>
-              <h1>
-                Welcome back, {(() => {
-                  const firstName = learnerData?.profile?.firstName ||
-                    learnerData?.profile?.first_name ||
-                    learnerData?.rawData?.firstName ||
-                    learnerData?.name?.split(' ')[0] ||
-                    learnerData?.email?.split('@')[0] ||
-                    "Learner";
-                  return firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase();
-                })()}!
-              </h1>
-              <p className="dashboard-welcome__description">Build your profile, develop your skills, and explore your next opportunity.</p>
-            </header>
 
             {/* Institution Card - Show organization info if learner belongs to one */}
             {/* {institutionInfo && (

@@ -20,6 +20,7 @@ for (const name of names) {
     // proving the original type-only migration against its immutable snapshot;
     // continue checking the live import rather than freezing its runtime body.
     const followups = {
+      'functions/api/courses/[[path]].ts': 'course-progress-context.ts.txt',
       'functions/api/college-admin/clubs.ts': 'curricular-clubs-context.ts.txt',
       'functions/api/college-admin/competitions.ts': 'curricular-competitions-context.ts.txt',
       'functions/api/school-admin/actions.ts': 'curricular-school-actions-context.ts.txt',

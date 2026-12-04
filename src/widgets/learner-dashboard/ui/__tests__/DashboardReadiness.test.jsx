@@ -5,6 +5,7 @@ import { parse } from '@babel/parser';
 import traverseModule from '@babel/traverse';
 import { transformSync } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { StaticRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import * as profileUI from '../RecommendationProfilePrompt';
 
@@ -38,8 +39,8 @@ const evaluate = new Function('React', 'CardContent', 'Button', 'RecommendationP
 
 function renderCard(readiness, { loading = false, error = null, aiError = null, errorDetails = null, processing = null, jobs = [] } = {}) {
   const fragment = ({ children }) => <>{children}</>;
-  return renderToStaticMarkup(evaluate(React, fragment, fragment, profileUI.default, profileUI.RecommendationReadinessGate,
-    loading, error, jobs, readiness, {}, () => {}, [], () => {}, aiError, () => {}, processing, errorDetails));
+  return renderToStaticMarkup(<StaticRouter>{evaluate(React, fragment, fragment, profileUI.default, profileUI.RecommendationReadinessGate,
+    loading, error, jobs, readiness, {}, () => {}, [], () => {}, aiError, () => {}, processing, errorDetails)}</StaticRouter>);
 }
 
 describe('Dashboard readiness before catalogue state', () => {

@@ -111,6 +111,14 @@ test('CI runner invokes local verified owners and passes isolated compile inputs
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-dashboard-contracts.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-shared-utility-contracts.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-entity-model-contracts.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-course-progress-contracts.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-course-progress-access.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-course-progress-query.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-course-playback-contracts.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-course-catalog-contracts.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-course-matching-contracts.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-admin-unused-imports.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-local-type-owners.mjs')));
   assert.ok(calls.some(call => call.args.includes('src/entities/__tests__/model-contracts.test.ts')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-curricular-contracts.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-curricular-security.mjs')));

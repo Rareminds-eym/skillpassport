@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import toast from 'react-hot-toast';
-import { LearnerFeeSummary, FeePayment, PaymentMode } from '@/features/learner-profile/model';
+import type { LearnerFeeSummary, FeePayment, PaymentMode } from '../types';
 import { PAYMENT_MODES } from '../types';
 
 interface Props {

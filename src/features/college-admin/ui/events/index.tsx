@@ -14,7 +14,7 @@ import { useCalendar } from "./hooks/useCalendar";
 import { useEventAnalytics } from "./hooks/useEventAnalytics";
 import { useEvents } from "./hooks/useEvents";
 import { useRegistrations } from "./hooks/useRegistrations";
-import { CollegeEvent } from '@/features/learner-profile/model';
+import type { CollegeEvent } from './types';
 
 
 const tabs = [

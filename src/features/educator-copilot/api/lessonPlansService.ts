@@ -1,6 +1,6 @@
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
-import { useAuthStore } from '@/shared/model/authStore';
+
 
 
 const logger = getLogger('lesson-plans');

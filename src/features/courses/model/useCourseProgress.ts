@@ -1,6 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { courseProgressService } from '@/features/courses';
-import { queryKeys } from '@/shared/lib/queryKeys';
+import { queryKeys } from '@/shared/lib';
+
+function requireProgressSuccess<T extends { success: boolean; error?: string }>(result: T): T {
+  if (!result.success) throw new Error(result.error);
+  return result;
+}
 
 /**
  * Hook for managing video progress tracking
@@ -35,17 +40,18 @@ export const useVideoProgress = (
       if (!learnerId || !courseId || !lessonId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.saveVideoPosition(
+      return requireProgressSuccess(await courseProgressService.saveVideoPosition(
         learnerId,
         courseId,
         lessonId,
         position,
         duration
-      );
+      ));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.videoPosition(learnerId, courseId, lessonId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.byLesson(learnerId, courseId, lessonId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.summary(learnerId, courseId) });
     },
   });
 
@@ -55,7 +61,7 @@ export const useVideoProgress = (
       if (!learnerId || !courseId || !lessonId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.markVideoCompleted(learnerId, courseId, lessonId);
+      return requireProgressSuccess(await courseProgressService.markVideoCompleted(learnerId, courseId, lessonId));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.videoPosition(learnerId, courseId, lessonId) });
@@ -109,14 +115,14 @@ export const useRestorePoint = (learnerId: string | null, courseId: string | nul
       if (!learnerId || !courseId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.saveRestorePoint(
+      return requireProgressSuccess(await courseProgressService.saveRestorePoint(
         learnerId,
         courseId,
         moduleIndex,
         lessonIndex,
         lessonId,
         videoPosition
-      );
+      ));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.restorePoint(learnerId, courseId) });
@@ -129,7 +135,7 @@ export const useRestorePoint = (learnerId: string | null, courseId: string | nul
       if (!learnerId || !courseId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.clearRestorePoint(learnerId, courseId);
+      return requireProgressSuccess(await courseProgressService.clearRestorePoint(learnerId, courseId));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.restorePoint(learnerId, courseId) });
@@ -176,7 +182,7 @@ export const useLessonProgress = (
       if (!learnerId || !courseId || !lessonId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.updateLessonStatus(learnerId, courseId, lessonId, status);
+      return requireProgressSuccess(await courseProgressService.updateLessonStatus(learnerId, courseId, lessonId, status));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.byLesson(learnerId, courseId, lessonId) });
@@ -190,10 +196,11 @@ export const useLessonProgress = (
       if (!learnerId || !courseId || !lessonId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.saveTimeSpent(learnerId, courseId, lessonId, additionalSeconds);
+      return requireProgressSuccess(await courseProgressService.saveTimeSpent(learnerId, courseId, lessonId, additionalSeconds));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.byLesson(learnerId, courseId, lessonId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.summary(learnerId, courseId) });
     },
   });
 
@@ -240,13 +247,13 @@ export const useQuizProgress = (learnerId: string | null, quizId: string | null)
       if (!learnerId || !quizId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.startQuizAttempt(
+      return requireProgressSuccess(await courseProgressService.startQuizAttempt(
         learnerId,
         courseId,
         lessonId,
         quizId,
         totalQuestions
-      );
+      ));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.quiz(learnerId, quizId) });
@@ -262,18 +269,18 @@ export const useQuizProgress = (learnerId: string | null, quizId: string | null)
     }: {
       attemptNumber: number;
       questionId: string;
-      answer: any
+      answer: unknown
     }) => {
       if (!learnerId || !quizId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.saveQuizAnswer(
+      return requireProgressSuccess(await courseProgressService.saveQuizAnswer(
         learnerId,
         quizId,
         attemptNumber,
         questionId,
         answer
-      );
+      ));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.quiz(learnerId, quizId) });
@@ -294,17 +301,19 @@ export const useQuizProgress = (learnerId: string | null, quizId: string | null)
       if (!learnerId || !quizId) {
         throw new Error('Missing required parameters');
       }
-      return await courseProgressService.submitQuiz(
+      return requireProgressSuccess(await courseProgressService.submitQuiz(
         learnerId,
         quizId,
         attemptNumber,
         correctAnswers,
         totalQuestions
-      );
+      ));
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.quiz(learnerId, quizId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.summary(learnerId, courseId) });
+      if (result.data) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.courses.progress.summary(learnerId, result.data.course_id) });
+      }
     },
   });
 

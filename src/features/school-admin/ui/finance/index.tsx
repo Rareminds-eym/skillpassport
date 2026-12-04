@@ -8,7 +8,7 @@ import { PaymentFormModal } from "./components/PaymentFormModal";
 import { LearnerLedgerModal } from "./components/LearnerLedgerModal";
 import { useFeeStructures } from "./hooks/useFeeStructures";
 import { useFeeTracking } from "./hooks/useFeeTracking";
-import { FeeStructure, LearnerFeeSummary } from '@/features/learner-profile/model';
+import type { FeeStructure, LearnerFeeSummary } from './types';
 
 import { getLogger } from '@/shared/config/logging';
 import { useAuthStore } from '@/shared/model/authStore';

@@ -3,15 +3,8 @@
  * CRUD for offer letter templates
  */
 
-import { useState, useEffect } from 'react';
-import {
-    DocumentTextIcon,
-    PlusIcon,
-    PencilIcon,
-    TrashIcon,
-    CheckCircleIcon,
-    StarIcon,
-} from '@heroicons/react/24/outline';
+import { useState } from 'react';
+import { DocumentTextIcon, PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
 import { StarIcon as StarIconSolid } from '@heroicons/react/24/solid';
 import {
     useOfferTemplates,

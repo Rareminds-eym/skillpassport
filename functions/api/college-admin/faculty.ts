@@ -631,7 +631,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
 
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || { id: targetId, ...updates }, context.request, { startTime });
+        if (!data) return apiError(404, 'NOT_FOUND', 'Faculty member not found.', context.request, { startTime });
+        return apiSuccess(data, context.request, { startTime });
       }
 
       // NOTE: the `get-user-roles` and `assign-role` actions were REMOVED here

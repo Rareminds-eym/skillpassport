@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
-import { Learner } from '@/features/learner-profile/model';
+import type { Learner } from '../types';
 
 const logger = getLogger('college-admin:useLearnerSearch');
 

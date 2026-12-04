@@ -1,19 +1,5 @@
 import { City, Country, State } from 'country-state-city';
-import {
-  AlertCircle,
-  ArrowRight,
-  Award,
-  CheckCircle,
-  ChevronDown,
-  Clock,
-  Eye, EyeOff,
-  Globe,
-  Loader2,
-  Mail,
-  Share2,
-  Shield,
-  TrendingUp
-} from 'lucide-react';
+import { AlertCircle, ArrowRight, Award, CheckCircle, ChevronDown, Clock, Eye, EyeOff, Globe, Loader2, Share2, TrendingUp } from 'lucide-react';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 // @ts-ignore - JS module without types

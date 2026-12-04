@@ -23,32 +23,7 @@ import { formatProgramLabel } from '@/shared/lib';
 import { getLogger } from "@/shared/config/logging";
 
 const logger = getLogger('college-admin-attendance-tracking');
-import {
-  ArrowDownTrayIcon,
-  ArrowUpTrayIcon,
-  BellAlertIcon,
-  BookOpenIcon,
-  CalendarIcon,
-  ChartBarIcon,
-  ChartPieIcon,
-  CheckCircleIcon,
-  ChevronDownIcon,
-  ClipboardDocumentCheckIcon,
-  ClipboardDocumentListIcon,
-  ClockIcon,
-  EllipsisVerticalIcon,
-  ExclamationCircleIcon,
-  FunnelIcon,
-  PlusCircleIcon,
-  ShieldCheckIcon,
-  SparklesIcon,
-  Squares2X2Icon,
-  TableCellsIcon,
-  TrashIcon,
-  UserGroupIcon,
-  XCircleIcon,
-  XMarkIcon,
-} from "@heroicons/react/24/outline";
+import { ArrowDownTrayIcon, ArrowUpTrayIcon, BellAlertIcon, BookOpenIcon, CalendarIcon, ChartBarIcon, ChartPieIcon, CheckCircleIcon, ChevronDownIcon, ClipboardDocumentCheckIcon, ClipboardDocumentListIcon, ClockIcon, ExclamationCircleIcon, FunnelIcon, PlusCircleIcon, ShieldCheckIcon, SparklesIcon, Squares2X2Icon, TableCellsIcon, UserGroupIcon, XCircleIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import RawReactApexChart from "react-apexcharts";
 const ReactApexChart = (typeof RawReactApexChart === 'function'

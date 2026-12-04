@@ -7,7 +7,8 @@ import { transformSync } from '@babel/core';
 import transformJSX from '@babel/plugin-transform-react-jsx';
 import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import RecommendationProfilePrompt from '../RecommendationProfilePrompt';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import RecommendationProfilePrompt, { RecommendationReadinessGate } from '../RecommendationProfilePrompt';
 
 // Exercise the actual dashboard actions without its unrelated providers.
 const source = readFileSync(resolve('src/pages/learner/Dashboard.jsx'), 'utf8');
@@ -40,13 +41,41 @@ it('starts the existing assessment flow from the Training CTA', () => {
   expect(navigate).toHaveBeenCalledWith('/learner/assessment/test');
 });
 it('opens the Education editor through the profile guidance link', () => {
-  render(<RecommendationProfilePrompt readiness={{ state: 'needs_profile' }} />);
-  const href = screen.getByRole('link', { name: 'Review education' }).getAttribute('href');
-  const target = new URL(href, 'https://fixture.invalid');
-  expect(target.pathname).toBe('/learner/dashboard');
   const setActiveModal = vi.fn();
-  renderHook(() => openEditor(React, { search: target.search }, false, setActiveModal));
+  function Editor() {
+    const location = useLocation();
+    openEditor(React, location, false, setActiveModal);
+    return <output>{location.pathname + location.search}</output>;
+  }
+  render(<MemoryRouter initialEntries={['/learner/dashboard']}><RecommendationProfilePrompt readiness={{ state: 'needs_profile' }} /><Editor /></MemoryRouter>);
+  expect(setActiveModal).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('link', { name: 'Review education' }));
+  expect(screen.getByText('/learner/dashboard?edit=education')).toBeTruthy();
   expect(setActiveModal).toHaveBeenCalledWith('education');
+});
+
+function CurrentRoute() {
+  const location = useLocation();
+  return <output>{location.pathname + location.search}</output>;
+}
+it.each([
+  ['FEATURE_ACCESS_DENIED', 403, 'View eligible plans', '/subscription/plans'],
+  ['FEATURE_ACCESS_DENIED', 403, 'Browse all opportunities', '/learner/opportunities'],
+  ['SUBSCRIPTION_REQUIRED', 403, 'View eligible plans', '/subscription/plans'],
+  ['SUBSCRIPTION_SETUP_REQUIRED', 409, 'Contact support', '/contact'],
+  ['SUBSCRIPTION_REVIEW_REQUIRED', 409, 'Contact support', '/contact'],
+  ['EMAIL_NOT_VERIFIED', 403, 'Verify email', '/verify-email'],
+  ['PASSWORD_CHANGE_REQUIRED', 403, 'Change password', '/reset-password?setup=educator'],
+  ['UNAUTHORIZED', 401, 'Sign in', '/login'],
+])('uses internal routing for %s: %s %s', (code, status, label, target) => {
+  render(<MemoryRouter initialEntries={['/learner/dashboard']}><RecommendationReadinessGate error="Action required" errorDetails={{code, status, message:'Action required'}} /><CurrentRoute /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('link', { name: label }));
+  expect(screen.getByText(target)).toBeTruthy();
+});
+it('routes to skills inside the application', () => {
+  render(<MemoryRouter><RecommendationProfilePrompt readiness={{state:'needs_profile'}} /><CurrentRoute /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('link', {name:'Add a skill'}));
+  expect(screen.getByText('/learner/my-skills')).toBeTruthy();
 });
 it('does not open a private editor when viewing another profile', () => {
   const setActiveModal = vi.fn();

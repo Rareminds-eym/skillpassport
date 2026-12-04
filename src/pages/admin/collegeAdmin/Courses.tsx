@@ -1,13 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  PlusIcon,
-  BookOpenIcon,
-  UsersIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  AcademicCapIcon
-} from '@heroicons/react/24/outline';
+import { BookOpenIcon, UsersIcon, CheckCircleIcon, ClockIcon, AcademicCapIcon } from '@heroicons/react/24/outline';
 
 import { Course } from '@/shared/types/educator/course';
 import { SKILL_CATEGORIES, CLASSES } from '@/features/educator';
@@ -17,12 +10,7 @@ import { CourseFilters } from '@/features/courses';
 import { CreateCourseModal } from '@/features/courses';
 import { CourseDetailDrawer } from '@/features/courses';
 
-import {
-  getCoursesByEducator,
-  getAllCourses,
-  createCourse,
-  updateCourse
-} from '@/features/educator';
+import { getAllCourses, createCourse, updateCourse } from '@/features/educator';
 import toast from 'react-hot-toast';
 
 import { getLogger } from '@/shared/config/logging';

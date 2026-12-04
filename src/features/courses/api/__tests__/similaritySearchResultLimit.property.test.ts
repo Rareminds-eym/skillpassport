@@ -8,7 +8,7 @@
  * SHALL return at most 10 courses.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import * as fc from 'fast-check';
 import { cosineSimilarity } from '@/shared/lib/vectorUtils';
 

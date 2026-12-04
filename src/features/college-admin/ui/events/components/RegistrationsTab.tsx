@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { ArrowDownTrayIcon, UserPlusIcon, TrashIcon, CheckCircleIcon, XMarkIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
-import { CollegeEvent, EventRegistration } from '@/features/learner-profile/model';
+import type { CollegeEvent, EventRegistration } from '../types';
 import { formatDate, formatDateTime, getEventTypeColor, getEventTypeIcon } from "../helpers";
 import { useLearnerSearch } from '../hooks/useLearnerSearch';
 

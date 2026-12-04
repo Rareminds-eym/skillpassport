@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback } from "react";
-import { CalendarDay, CalendarView, CollegeEvent, WeekEvent } from '@/features/learner-profile/model';
+import type { CalendarDay, CalendarView, CollegeEvent, WeekEvent } from '../types';
 import { toDateStr } from "../helpers";
 
 export const useCalendar = (events: CollegeEvent[]) => {

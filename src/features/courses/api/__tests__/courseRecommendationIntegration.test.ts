@@ -30,13 +30,7 @@ vi.mock('@/shared/lib/vectorUtils', () => ({
 import { supabase } from '@/shared/api/supabaseClient';
 import { generateEmbedding } from '../embeddingService';
 import { cosineSimilarity } from '@/shared/lib/vectorUtils';
-import {
-  getRecommendedCourses,
-  buildProfileText,
-  fetchCoursesWithEmbeddings,
-  getCoursesForSkillGap,
-  getCoursesForMultipleSkillGaps
-} from '../courseRecommendationService';
+import { getRecommendedCourses, buildProfileText, getCoursesForSkillGap, getCoursesForMultipleSkillGaps } from '../courseRecommendationService';
 
 // Sample test data
 const sampleAssessmentResults = {

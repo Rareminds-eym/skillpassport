@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/shared/api/apiClient';
+import { apiGet } from '@/shared/api/apiClient';
 import { ssoClient } from '@/shared/api/ssoClient';
 import { getLogger } from '@/shared/config/logging';
 

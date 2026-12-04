@@ -1,4 +1,5 @@
 import { AlertCircle, BookOpen, Clock, Lock } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import './RecommendationProfilePrompt.css';
 
 function RecommendationState({ title, message, tone = 'neutral', role = 'status', children }) {
@@ -18,21 +19,21 @@ export function RecommendationReadinessGate({ readiness, error, errorDetails, pr
   const matchingDenied = errorDetails?.code === 'FEATURE_ACCESS_DENIED';
   const needsSupport = ['SUBSCRIPTION_SETUP_REQUIRED', 'SUBSCRIPTION_REVIEW_REQUIRED'].includes(errorDetails?.code);
   const action = matchingDenied || subscriptionRequired
-    ? { href: '/subscription/plans', label: 'View eligible plans' }
-    : needsSupport ? { href: '/contact', label: 'Contact support' }
+    ? { to: '/subscription/plans', label: 'View eligible plans' }
+    : needsSupport ? { to: '/contact', label: 'Contact support' }
     : errorDetails?.code === 'EMAIL_NOT_VERIFIED'
-      ? { href: '/verify-email', label: 'Verify email' }
+      ? { to: '/verify-email', label: 'Verify email' }
       : errorDetails?.code === 'PASSWORD_CHANGE_REQUIRED'
-        ? { href: '/reset-password?setup=educator', label: 'Change password' }
-        : errorDetails?.status === 401 ? { href: '/login', label: 'Sign in' } : null;
+        ? { to: '/reset-password?setup=educator', label: 'Change password' }
+        : errorDetails?.status === 401 ? { to: '/login', label: 'Sign in' } : null;
   const denied = errorDetails?.status === 401 || errorDetails?.status === 403;
   if (error) return <RecommendationState
     tone={matchingDenied || subscriptionRequired ? 'plan' : 'error'}
     role={matchingDenied || subscriptionRequired ? 'status' : 'alert'}
     title={matchingDenied ? 'Personalized matching is not included in your plan.' : subscriptionRequired ? 'Choose a plan for personalized matching.' : 'Job recommendations could not be loaded.'}
     message={errorDetails?.message}>
-    {action && <a className="recommendation-state__action recommendation-state__action--primary" href={action.href}>{action.label}</a>}
-    {(matchingDenied || subscriptionRequired) && <a className="recommendation-state__action" href="/learner/opportunities">Browse all opportunities</a>}
+    {action && <Link className="recommendation-state__action recommendation-state__action--primary" to={action.to}>{action.label}</Link>}
+    {(matchingDenied || subscriptionRequired) && <Link className="recommendation-state__action" to="/learner/opportunities">Browse all opportunities</Link>}
     {!denied && !needsSupport && onRetry && <button type="button" className="recommendation-state__action recommendation-state__action--primary" onClick={onRetry}>Retry recommendations</button>}
   </RecommendationState>;
   if (processing) return <RecommendationState tone="processing" title="Preparing job recommendations…" message="Your matches will appear here when they are ready." />;
@@ -46,7 +47,7 @@ export default function RecommendationProfilePrompt({ readiness }) {
   return <RecommendationState
     title={limited ? 'Add more career details for personalized matches.' : 'Add career context to get personalized job recommendations.'}
     message="A skill, a specific study field or a described project can help. Work experience is optional.">
-    <a href="/learner/my-skills" className="recommendation-state__action recommendation-state__action--primary">Add a skill</a>
-    <a href="/learner/dashboard?edit=education" className="recommendation-state__action">Review education</a>
+    <Link to="/learner/my-skills" className="recommendation-state__action recommendation-state__action--primary">Add a skill</Link>
+    <Link to="/learner/dashboard?edit=education" className="recommendation-state__action">Review education</Link>
   </RecommendationState>;
 }

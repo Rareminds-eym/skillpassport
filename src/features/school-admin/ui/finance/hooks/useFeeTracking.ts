@@ -2,7 +2,7 @@ import { useAuthStore } from '@/shared/model/authStore';
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { apiPost } from '@/shared/api/apiClient';
 import toast from "react-hot-toast";
-import { LearnerLedger, FeePayment, LearnerFeeSummary, PaymentStatus } from '@/features/learner-profile/model';
+import type { LearnerLedger, FeePayment, LearnerFeeSummary, PaymentStatus } from '../types';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('school-admin-fee-tracking');

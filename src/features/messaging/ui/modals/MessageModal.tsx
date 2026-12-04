@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { X, Send, Loader2, User, Briefcase } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useConversation, useMessages } from '@/features/messaging';

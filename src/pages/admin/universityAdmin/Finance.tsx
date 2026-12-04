@@ -1,27 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import {
-  CreditCard,
-  DollarSign,
-  TrendingUp,
-  AlertTriangle,
-  Users,
-  Building2,
-  FileText,
-  Calendar,
-  CheckCircle,
-  XCircle,
-  Clock,
-  Search,
-  Filter,
-  Download,
-  Plus,
-  Eye,
-  Edit,
-  Trash2,
-  IndianRupee,
-  Receipt,
-  PieChart
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { CreditCard, DollarSign, AlertTriangle, FileText, CheckCircle, Clock, Search, Download, Plus, Eye, Edit, Trash2, PieChart } from 'lucide-react';
 import { FeeStructureModal } from '@/features/university-admin';
 import { getLogger } from '@/shared/config';
 

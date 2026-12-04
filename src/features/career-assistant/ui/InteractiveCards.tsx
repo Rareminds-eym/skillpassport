@@ -1,22 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import {
-  Briefcase,
-  MapPin,
-  DollarSign,
-  Clock,
-  Target,
-  TrendingUp,
-  BookOpen,
-  Award,
-  ExternalLink,
-  Send,
-  Bookmark,
-  CheckCircle,
-  AlertCircle,
-  Info,
-  Star
-} from 'lucide-react';
+import { Briefcase, MapPin, Clock, Target, BookOpen, Award, ExternalLink, Send, Bookmark, CheckCircle, AlertCircle, Info, Star } from 'lucide-react';
 import {
   JobCard as JobCardType,
   SkillCard as SkillCardType,

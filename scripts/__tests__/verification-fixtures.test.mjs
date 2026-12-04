@@ -61,6 +61,7 @@ test('migration evidence runs from a standalone application copy and rejects liv
       writeFileSync(settings, settingsSource);
     }
     for (const [owner, fixture] of [
+      ['../../courses/[[path]].ts', 'course-progress-context.ts.txt'],
       ['courses.ts', 'educator-courses-context.ts.txt'],
       ['educatorInfo.ts', 'educator-info-context.ts.txt'],
       ['../actions.ts', 'educator-actions-context.ts.txt'],
