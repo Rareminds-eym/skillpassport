@@ -1,0 +1,317 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Filter = [string, string, unknown];
+type Call = { table: string; columns?: string; filters: Filter[]; range?: [number, number]; count?: string };
+type Result = { data: unknown; error: unknown; count?: number | null };
+
+const COLLEGE = '11111111-1111-4111-8111-111111111111';
+const EVENT = '22222222-2222-4222-8222-222222222222';
+const DEPT = '33333333-3333-4333-8333-333333333333';
+const PROG = '44444444-4444-4444-8444-444444444444';
+const L1 = '55555555-5555-4555-8555-555555555551';
+const L2 = '55555555-5555-4555-8555-555555555552';
+
+const m = vi.hoisted(() => ({
+  user: { id: 'admin-1', roles: ['college_admin'] as string[], org_id: undefined as string | undefined },
+  scope: null as string | null,
+  scopeError: false,
+  calls: [] as Call[],
+  handlers: {} as Record<string, (call: Call) => Result>,
+  rpc: vi.fn(),
+}));
+
+vi.mock('../../../lib/auth', () => ({ withAuth: (h: unknown) => h, getContextUser: () => m.user }));
+vi.mock('../../../lib/hybrid-features', () => ({
+  resolveAdminOrganizationId: vi.fn(async () => {
+    if (m.scopeError) throw new Error('ambiguous');
+    return m.scope;
+  }),
+}));
+vi.mock('../../../lib/supabase', () => ({
+  getServiceClient: () => ({
+    rpc: m.rpc,
+    from: (table: string) => {
+      const call: Call = { table, filters: [] };
+      m.calls.push(call);
+      const result = () => (m.handlers[table] ?? (() => ({ data: [], error: null })))(call);
+      const chain: Record<string, unknown> = {};
+      const add = (op: string) => (col: string, val?: unknown) => { call.filters.push([op, col, val]); return chain; };
+      Object.assign(chain, {
+        select: (columns: string, opts?: { count?: string }) => { call.columns = columns; call.count = opts?.count; return chain; },
+        eq: add('eq'), not: (col: string, op: string, val: unknown) => { call.filters.push(['not', col, `${op}.${val}`]); return chain; },
+        in: add('in'), or: (expr: string) => { call.filters.push(['or', expr, undefined]); return chain; },
+        order: () => chain,
+        range: (from: number, to: number) => { call.range = [from, to]; return chain; },
+        maybeSingle: async () => result(),
+        then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) => Promise.resolve(result()).then(resolve, reject),
+      });
+      return chain;
+    },
+  }),
+}));
+
+import { onRequestPost } from '../events';
+import { resolveAdminOrganizationId } from '../../../lib/hybrid-features';
+import { resolveAdminFeaturePolicy } from '../../../lib/admin-feature-request';
+
+async function post(body: Record<string, unknown>) {
+  const response = await onRequestPost({
+    request: new Request('https://test/api/college-admin/events', { method: 'POST', body: JSON.stringify(body) }),
+    env: {},
+  } as never) as Response;
+  return { status: response.status, body: await response.json() as { data?: unknown; error?: { code: string; message: string } } };
+}
+
+const ok = (data: unknown, count?: number): Result => ({ data, error: null, count });
+const callsTo = (table: string) => m.calls.filter((c) => c.table === table);
+const has = (call: Call, op: string, col: string, val?: unknown) =>
+  call.filters.some(([o, c, v]) => o === op && c === col && (val === undefined || JSON.stringify(v) === JSON.stringify(val)));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.user = { id: 'admin-1', roles: ['college_admin'], org_id: undefined };
+  m.scope = COLLEGE;
+  m.scopeError = false;
+  m.calls = [];
+  m.handlers = {
+    college_events: (c) => ok(has(c, 'eq', 'college_id', COLLEGE) && has(c, 'eq', 'id', EVENT) ? { id: EVENT } : null),
+    departments: (c) => (c.columns === 'id'
+      ? ok(has(c, 'eq', 'id', DEPT) && has(c, 'eq', 'college_id', COLLEGE) ? { id: DEPT } : null)
+      : ok([{ id: DEPT, name: 'Computer Science' }])),
+    programs: (c) => (has(c, 'eq', 'id') ? ok(has(c, 'eq', 'id', PROG) ? { id: PROG, department_id: DEPT } : null)
+      : c.columns === 'id' ? ok([{ id: PROG }]) : ok([{ id: PROG, name: 'B.Tech CSE', department_id: DEPT }])),
+    learners: () => ok([
+      { id: L1, name: 'Aditya', email: 'a@x.test', program: { name: 'B.Tech CSE', department: { name: 'Computer Science' } } },
+      { id: L2, name: 'Bhavna', email: 'b@x.test', program: null },
+    ], 2),
+    college_event_registrations: () => ok([{ learner_id: L2 }]),
+  };
+});
+
+describe('college admin scope (all 4 actions)', () => {
+  const actions = ['get-event-learner-filters', 'list-event-candidates', 'list-event-candidate-ids', 'bulk-register-for-event'];
+
+  it.each(actions)('%s returns 403 FORBIDDEN for a non college admin', async (action) => {
+    m.user = { id: 'learner-1', roles: ['learner'], org_id: undefined };
+    const res = await post({ action, event_id: EVENT, learner_ids: [L1] });
+    expect(res.status).toBe(403);
+    expect(res.body.error?.code).toBe('FORBIDDEN');
+    expect(resolveAdminOrganizationId).not.toHaveBeenCalled();
+  });
+
+  it.each(actions)('%s returns 403 FORBIDDEN when the college cannot be resolved', async (action) => {
+    m.scopeError = true;
+    const res = await post({ action, event_id: EVENT, learner_ids: [L1] });
+    expect(res.status).toBe(403);
+    expect(res.body.error?.code).toBe('FORBIDDEN');
+  });
+
+  it('resolves the college from the login, never from the body', async () => {
+    m.user.org_id = COLLEGE;
+    await post({ action: 'get-event-learner-filters', college_id: 'someone-else' });
+    expect(resolveAdminOrganizationId).toHaveBeenCalledWith(expect.anything(), 'admin-1', 'college', COLLEGE);
+  });
+
+  it.each(actions)('%s is mapped to the events feature', (action) => {
+    expect(resolveAdminFeaturePolicy('/api/college-admin/events', action, {}, 'college')).toEqual([['events']]);
+  });
+});
+
+describe('get-event-learner-filters', () => {
+  it('returns active departments and programs of the admin college', async () => {
+    const res = await post({ action: 'get-event-learner-filters' });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      departments: [{ id: DEPT, name: 'Computer Science' }],
+      programs: [{ id: PROG, name: 'B.Tech CSE', department_id: DEPT }],
+    });
+    const dept = callsTo('departments')[0];
+    expect(has(dept, 'eq', 'college_id', COLLEGE) && has(dept, 'eq', 'status', 'active')).toBe(true);
+    expect(has(callsTo('programs')[0], 'in', 'department_id', [DEPT])).toBe(true);
+  });
+
+  it('returns empty lists when the college has no departments', async () => {
+    m.handlers.departments = () => ok([]);
+    const res = await post({ action: 'get-event-learner-filters' });
+    expect(res.body.data).toEqual({ departments: [], programs: [] });
+    expect(callsTo('programs')).toHaveLength(0);
+  });
+
+  it('returns a server error (not 200) when the database fails', async () => {
+    m.handlers.departments = () => ({ data: null, error: { code: 'XX000', message: 'boom' } });
+    const res = await post({ action: 'get-event-learner-filters' });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe('list-event-candidates', () => {
+  it('lists approved, non-deleted learners of the college without any filter and marks registered ones', async () => {
+    const res = await post({ action: 'list-event-candidates', event_id: EVENT });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      learners: [
+        { id: L1, name: 'Aditya', email: 'a@x.test', program_name: 'B.Tech CSE', department_name: 'Computer Science', is_registered: false },
+        { id: L2, name: 'Bhavna', email: 'b@x.test', program_name: null, department_name: null, is_registered: true },
+      ],
+      total: 2, page: 1, page_size: 20,
+    });
+    const q = callsTo('learners')[0];
+    expect(has(q, 'eq', 'college_id', COLLEGE)).toBe(true);
+    expect(has(q, 'not', 'is_deleted', 'is.true')).toBe(true);
+    expect(has(q, 'eq', 'approval_status', 'approved')).toBe(true);
+    expect(q.filters.some(([op]) => op === 'in')).toBe(false); // learners without a program are included
+    expect(q.range).toEqual([0, 19]);
+    expect(q.count).toBe('exact');
+  });
+
+  it('filters by the programs of the chosen department and pages', async () => {
+    await post({ action: 'list-event-candidates', event_id: EVENT, department_id: DEPT, page: 3, page_size: 10 });
+    const q = callsTo('learners')[0];
+    expect(has(q, 'in', 'program_id', [PROG])).toBe(true);
+    expect(q.range).toEqual([20, 29]);
+  });
+
+  it('filters by program and applies the sanitised search', async () => {
+    await post({ action: 'list-event-candidates', event_id: EVENT, program_id: PROG, search: ' riya),or(id ' });
+    const q = callsTo('learners')[0];
+    expect(has(q, 'in', 'program_id', [PROG])).toBe(true);
+    expect(has(q, 'or', 'name.ilike.%riyaorid%,email.ilike.%riyaorid%')).toBe(true);
+  });
+
+  it('returns no learners when the department has no active programs', async () => {
+    m.handlers.programs = () => ok([]);
+    const res = await post({ action: 'list-event-candidates', event_id: EVENT, department_id: DEPT });
+    expect(res.body.data).toEqual({ learners: [], total: 0, page: 1, page_size: 20 });
+    expect(callsTo('learners')).toHaveLength(0);
+  });
+
+  it('returns 404 EVENT_NOT_FOUND for an event of another college', async () => {
+    m.handlers.college_events = () => ok(null);
+    const res = await post({ action: 'list-event-candidates', event_id: EVENT });
+    expect(res.status).toBe(404);
+    expect(res.body.error?.code).toBe('EVENT_NOT_FOUND');
+  });
+
+  it('returns 404 FILTER_NOT_FOUND for a department of another college', async () => {
+    m.handlers.departments = () => ok(null);
+    const res = await post({ action: 'list-event-candidates', event_id: EVENT, department_id: DEPT });
+    expect(res.status).toBe(404);
+    expect(res.body.error?.code).toBe('FILTER_NOT_FOUND');
+  });
+
+  it('returns 404 FILTER_NOT_FOUND when the program is not in the chosen department', async () => {
+    m.handlers.programs = () => ok({ id: PROG, department_id: '66666666-6666-4666-8666-666666666666' });
+    const res = await post({ action: 'list-event-candidates', event_id: EVENT, department_id: DEPT, program_id: PROG });
+    expect(res.status).toBe(404);
+    expect(res.body.error?.code).toBe('FILTER_NOT_FOUND');
+  });
+
+  it.each([
+    { event_id: 'not-a-uuid' },
+    { event_id: EVENT, page: 0 },
+    { event_id: EVENT, page_size: 500 },
+    { event_id: EVENT, department_id: 'x' },
+    { event_id: EVENT, search: 42 },
+  ])('returns 400 VALIDATION_ERROR for %o', async (body) => {
+    const res = await post({ action: 'list-event-candidates', ...body });
+    expect(res.status).toBe(400);
+    expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns a server error (not 200) when the learner query fails', async () => {
+    m.handlers.learners = () => ({ data: null, error: { code: 'XX000', message: 'boom' } });
+    const res = await post({ action: 'list-event-candidates', event_id: EVENT });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe('list-event-candidate-ids', () => {
+  it('returns matching ids without the already registered ones', async () => {
+    m.handlers.learners = () => ok([{ id: L1 }, { id: L2 }]);
+    const res = await post({ action: 'list-event-candidate-ids', event_id: EVENT, department_id: DEPT });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ learner_ids: [L1], total: 1 });
+  });
+
+  it('reads ids in chunks of 1000 and returns 400 SELECTION_TOO_LARGE above 2000', async () => {
+    m.handlers.college_event_registrations = () => ok([]);
+    m.handlers.learners = (c) => ok(Array.from({ length: 1000 }, (_, i) => ({ id: `id-${c.range?.[0]}-${i}` })));
+    const res = await post({ action: 'list-event-candidate-ids', event_id: EVENT });
+    expect(res.status).toBe(400);
+    expect(res.body.error?.code).toBe('SELECTION_TOO_LARGE');
+    expect(callsTo('learners').map((c) => c.range)).toEqual([[0, 999], [1000, 1999], [2000, 2999]]);
+  });
+
+  it('returns 404 EVENT_NOT_FOUND and 404 FILTER_NOT_FOUND like the list action', async () => {
+    m.handlers.programs = () => ok(null);
+    const filter = await post({ action: 'list-event-candidate-ids', event_id: EVENT, program_id: PROG });
+    expect(filter.body.error?.code).toBe('FILTER_NOT_FOUND');
+    m.handlers.college_events = () => ok(null);
+    const event = await post({ action: 'list-event-candidate-ids', event_id: EVENT });
+    expect(event.status).toBe(404);
+    expect(event.body.error?.code).toBe('EVENT_NOT_FOUND');
+  });
+});
+
+describe('bulk-register-for-event', () => {
+  it('calls the database function with the college from the login and de-duplicated ids', async () => {
+    m.rpc.mockResolvedValue({ data: { added: 2, already_registered: 0, remaining_capacity: 8 }, error: null });
+    const res = await post({ action: 'bulk-register-for-event', event_id: EVENT, learner_ids: [L1, L2, L1], college_id: 'evil' });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ added: 2, already_registered: 0, remaining_capacity: 8 });
+    expect(m.rpc).toHaveBeenCalledWith('register_learners_for_event', { p_event_id: EVENT, p_college_id: COLLEGE, p_learner_ids: [L1, L2] });
+  });
+
+  it.each([
+    { event_id: EVENT, learner_ids: [] },
+    { event_id: EVENT, learner_ids: ['nope'] },
+    { event_id: 'nope', learner_ids: [L1] },
+    { event_id: EVENT },
+  ])('returns 400 VALIDATION_ERROR for %o', async (body) => {
+    const res = await post({ action: 'bulk-register-for-event', ...body });
+    expect(res.status).toBe(400);
+    expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 VALIDATION_ERROR for more than 2000 learners', async () => {
+    const ids = Array.from({ length: 2001 }, (_, i) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`);
+    const res = await post({ action: 'bulk-register-for-event', event_id: EVENT, learner_ids: ids });
+    expect(res.status).toBe(400);
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['EVENT_NOT_FOUND', 404, 'EVENT_NOT_FOUND'],
+    ['EVENT_NOT_OPEN', 409, 'EVENT_NOT_OPEN'],
+    ['LEARNER_OUT_OF_SCOPE', 403, 'LEARNER_OUT_OF_SCOPE'],
+    ['INVALID_SELECTION', 400, 'VALIDATION_ERROR'],
+  ])('maps %s to %i %s', async (raised, status, code) => {
+    m.rpc.mockResolvedValue({ data: null, error: { message: raised, code: 'P0001' } });
+    const res = await post({ action: 'bulk-register-for-event', event_id: EVENT, learner_ids: [L1] });
+    expect(res.status).toBe(status);
+    expect(res.body.error?.code).toBe(code);
+  });
+
+  it('maps CAPACITY_EXCEEDED to 409 with the seats left in the message', async () => {
+    m.rpc.mockResolvedValue({ data: null, error: { message: 'CAPACITY_EXCEEDED', details: '{"remaining" : 5, "requested" : 8}' } });
+    const res = await post({ action: 'bulk-register-for-event', event_id: EVENT, learner_ids: [L1] });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toEqual({ code: 'CAPACITY_EXCEEDED', message: 'Only 5 seats left for this event. You selected 8 learners.' });
+  });
+
+  it('returns a server error (not 200) for an unexpected database failure', async () => {
+    m.rpc.mockResolvedValue({ data: null, error: { message: 'connection lost', code: '08006' } });
+    const res = await post({ action: 'bulk-register-for-event', event_id: EVENT, learner_ids: [L1] });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe('existing actions', () => {
+  it('still reach the original switch', async () => {
+    m.handlers.college_event_registrations = () => ok([{ id: 'r1' }]);
+    const res = await post({ action: 'get-event-registrations', event_id: EVENT });
+    expect(res.status).toBe(200);
+    expect(resolveAdminOrganizationId).not.toHaveBeenCalled();
+  });
+});

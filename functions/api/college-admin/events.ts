@@ -2,6 +2,7 @@ import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { EVENT_LEARNER_PICKER_ACTIONS, handleEventLearnerPickerAction } from '../../lib/college-event-learner-picker';
 import { isValidUUID } from '../../lib/validation';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
@@ -22,6 +23,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const startTime = Date.now();
 
   try {
+    // "Add Learners" modal: college-scoped actions with their own ownership checks.
+    if (EVENT_LEARNER_PICKER_ACTIONS.has(action)) {
+      return await handleEventLearnerPickerAction(action, params, {
+        supabase, request: context.request, startTime,
+        user: { id: user.id, roles: user.roles, org_id: user.org_id },
+      });
+    }
+
     switch (action) {
       // ── College Breaks ──
       case 'get-breaks': {

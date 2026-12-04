@@ -211,7 +211,10 @@ const EventManagement: React.FC = () => {
           selectedEvent={selectedEventForReg}
           eventRegCounts={eventsHook.eventRegCounts}
           onSelectEvent={handleSelectEventForReg}
-          onAddRegistration={registrationsHook.addRegistration}
+          onLearnersAdded={(eventId) => {
+            void registrationsHook.loadRegistrations(eventId);
+            void eventsHook.loadRegistrationCounts();
+          }}
           onRemoveRegistration={handleRemoveRegistration}
           onMarkAttendance={registrationsHook.markAttendance}
           onExportCSV={registrationsHook.exportAttendeesCSV}
