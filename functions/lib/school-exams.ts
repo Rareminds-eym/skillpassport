@@ -31,7 +31,8 @@ async function teacherExamAction(db: SupabaseClient,user: DbRow,schoolId: string
   if(body.action==='school-teacher-list') {
     const duties=checked(await db.from('invigilator_assignments').select('*,exam_timetable!inner(*,assessments!inner(id,assessment_code,status,is_published,is_locked,school_id))')
       .eq('invigilator_id',user.id).eq('exam_timetable.assessments.school_id',schoolId));
-    return {teacher,duties};
+    const allDuties=duties.length?checked(await db.from('invigilator_assignments').select('id,exam_timetable_id,invigilator_id,invigilator_type,created_at').in('exam_timetable_id',duties.map(duty=>duty.exam_timetable_id)).order('created_at').order('id')):[];
+    return {teacher,duties:duties.map(duty=>{const sessionDuties=allDuties.filter(item=>item.exam_timetable_id===duty.exam_timetable_id);const owner=sessionDuties.find(item=>item.invigilator_type==='chief')||sessionDuties[0];return {...duty,can_mark_attendance:owner?.invigilator_id===user.id};})};
   }
   if(['school-teacher-attendance','school-teacher-save-attendance'].includes(body.action)) {
     const session=checked(await db.from('exam_timetable').select('*').eq('id',body.sessionId).eq('school_id',schoolId).maybeSingle());
@@ -50,11 +51,13 @@ async function teacherExamAction(db: SupabaseClient,user: DbRow,schoolId: string
     const learners=await loadExamRoster(db,exam,schoolId);
     const rows=await examAttendanceRows(db,exam.id);
     const marks=checked(await db.from('mark_entries').select('id').eq('assessment_id',exam.id).eq('subject_id',subject?.id||'').limit(1));
+    const attendanceOwnerId=checked(await db.rpc('school_exam_attendance_owner',{p_session_id:session.id}));
+    const canMarkAttendance=attendanceOwnerId===user.id;
     const published=exam.published_timetable?.some((entry:DbRow)=>entry.id===session.id&&entry.exam_date===session.exam_date&&entry.start_time===session.start_time&&entry.end_time===session.end_time&&entry.room===session.room);
-    const reason=exam.is_locked||exam.is_published||exam.status==='published'?'Results are published. Attendance is read-only.':marks.length?'Attendance is locked because marks entry has started.':!published?'Publish the latest timetable before recording attendance.':Date.parse(`${session.exam_date}T${session.start_time}+05:30`)>Date.now()?'Attendance opens when the exam session starts (IST).':'';
+    const reason=exam.is_locked||exam.is_published||exam.status==='published'?'Results are published. Attendance is read-only.':marks.length?'Attendance is locked because marks entry has started.':!canMarkAttendance?'Only the attendance owner can record attendance. You can view the saved attendance here.':!published?'Publish the latest timetable before recording attendance.':Date.parse(`${session.exam_date}T${session.start_time}+05:30`)>Date.now()?'Attendance opens when the exam session starts (IST).':'';
     const classes=checked(await db.from('school_classes').select('id,grade,section').eq('school_id',schoolId).in('id',exam.target_classes.class_ids));
     const attendanceLearners=learners.map(learner=>{const schoolClass=classes.find(item=>item.id===learner.school_class_id);return {...learner,grade:schoolClass?.grade||'',section:schoolClass?.section||''};});
-    return {exam,session,learners:attendanceLearners,attendance:rows.filter(row=>row.session_id===session.id),readOnly:!!reason,reason};
+    return {exam,session,canMarkAttendance,attendanceOwnerId,learners:attendanceLearners,attendance:rows.filter(row=>row.session_id===session.id),readOnly:!!reason,reason};
   }
   throw new SchoolCurriculumError(403,'Only school administrators can enter or upload exam marks.');
 }
@@ -222,16 +225,29 @@ export async function schoolExamAction(db: SupabaseClient, user: DbRow, body: Db
     case 'assignments': {
       requireValue(body.examTimetableId, 'Exam session is required.');
       await session(body.examTimetableId);
-      return checked(await db.from('invigilator_assignments').select('*').eq('exam_timetable_id', body.examTimetableId).order('duty_date'));
+      return checked(await db.from('invigilator_assignments').select('*').eq('exam_timetable_id', body.examTimetableId).order('created_at').order('id'));
+    }
+    case 'save-invigilation': {
+      const exam = await assessment(body.assessmentId, true);
+      requireValue(Array.isArray(body.entries) && body.entries.length <= 1000, 'Provide the invigilation assignments.');
+      checked(await db.rpc('save_school_exam_invigilation', {p_assessment_id: exam.id, p_school_id: schoolId, p_actor_id: user.id, p_entries: body.entries}));
+      return {saved: true};
     }
     case 'assign': {
       const value = body.assignment || {};
       const entry = await session(value.exam_timetable_id, true);
       const educator = checked(await db.from('school_educators').select('id,user_id,first_name,last_name').eq('school_id', schoolId).eq('user_id', value.invigilator_id).eq('account_status', 'active').maybeSingle());
       requireValue(educator, 'Select an active educator from your school.');
-      const conflicts = checked(await db.from('invigilator_assignments').select('id').eq('invigilator_id', educator.user_id).eq('duty_date', entry.exam_date).lt('duty_start_time', entry.end_time).gt('duty_end_time', entry.start_time));
+      const duplicate=checked(await db.from('invigilator_assignments').select('id').eq('exam_timetable_id',entry.id).eq('invigilator_id',educator.user_id).limit(1));
+      requireValue(!duplicate.length,'This teacher is already assigned to this exam session.');
+      const conflicts = checked(await db.from('invigilator_assignments').select('id').eq('invigilator_id', educator.user_id).neq('exam_timetable_id',entry.id).eq('duty_date', entry.exam_date).lt('duty_start_time', entry.end_time).gt('duty_end_time', entry.start_time));
       requireValue(!conflicts.length, 'This educator already has an overlapping exam duty.');
       return checked(await db.from('invigilator_assignments').insert({ exam_timetable_id: entry.id, invigilator_id: educator.user_id, invigilator_name: `${educator.first_name} ${educator.last_name}`.trim(), duty_date: entry.exam_date, duty_start_time: entry.start_time, duty_end_time: entry.end_time, assigned_by: user.id }).select().single());
+    }
+    case 'set-attendance-owner': {
+      const entry=await session(body.sessionId,true);
+      checked(await db.rpc('set_school_exam_attendance_owner',{p_session_id:entry.id,p_school_id:schoolId,p_actor_id:user.id,p_assignment_id:body.assignmentId}));
+      return {saved:true};
     }
     case 'unassign': {
       const duty = checked(await db.from('invigilator_assignments').select('*').eq('id', body.id).maybeSingle());

@@ -82,6 +82,7 @@ const ExamsAssessments: React.FC = () => {
     deleteTimetableEntry,
     createInvigilationAssignment,
     deleteInvigilationAssignment,
+    saveInvigilation,
     saveMarks,
     moderateMarks,
     approveSubjectModeration,
@@ -584,6 +585,7 @@ const ExamsAssessments: React.FC = () => {
           deleteTimetableEntry={deleteTimetableEntry}
           createInvigilationAssignment={handleCreateInvigilationAssignment}
           deleteInvigilationAssignment={deleteInvigilationAssignment}
+          saveInvigilation={saveInvigilation}
           saveMarks={handleSaveMarks}
           moderateMarks={moderateMarks}
           approveSubjectModeration={approveSubjectModeration}

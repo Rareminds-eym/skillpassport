@@ -4,6 +4,7 @@ import { apiPost } from '@/shared/api/apiClient';
 
 export interface InvigilatorAssignment {
   id: string; exam_timetable_id: string; invigilator_id: string; invigilator_name: string;
+  invigilator_type?: string;
   duty_date: string; duty_start_time: string; duty_end_time: string;
   educator_id?: string; exam_timetable?: { room?: string };
 }
@@ -219,6 +220,10 @@ class ExamsService {
   getInvigilatorAssignments(examTimetableId?: string) { return examAction<InvigilatorAssignment[]>('assignments', { examTimetableId }); }
   createInvigilatorAssignment(assignment: Record<string, unknown>) { return examAction<InvigilatorAssignment>('assign', { assignment }); }
   async deleteInvigilatorAssignment(id: string) { await examAction('unassign', { id }); }
+  saveInvigilation(assessmentId: string, entries: {session_id: string; invigilator_id: string; attendance_owner: boolean}[]) {
+    return examAction('save-invigilation', {assessmentId, entries});
+  }
+  setAttendanceOwner(sessionId:string,assignmentId:string) {return examAction('set-attendance-owner',{sessionId,assignmentId});}
   getSubjectAttendance(assessmentId:string,subjectId:string) {return examAction<{learners:{id:string;email?:string}[];attendance:{learner_id:string;status:'present'|'absent'|'exempt'|null}[]}>('subject-attendance',{assessmentId,subjectId});}
   getMarkEntries(assessmentId: string, subjectId?: string) { return examAction<SavedMarkEntry[]>('marks', { assessmentId, subjectId }); }
   saveMarkEntries(markEntries: Partial<MarkEntry>[]) { return examAction<MarkEntry[]>('save-marks', { markEntries }); }

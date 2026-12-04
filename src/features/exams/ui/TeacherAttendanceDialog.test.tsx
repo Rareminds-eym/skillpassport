@@ -1,7 +1,8 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-const mock=vi.hoisted(()=>({attendance:vi.fn(),saveAttendance:vi.fn()}));
+const mock=vi.hoisted(()=>({attendance:vi.fn(),saveAttendance:vi.fn(),success:vi.fn()}));
+vi.mock('react-hot-toast',()=>({default:{success:mock.success}}));
 vi.mock('../api/teacherExamService',()=>({teacherExamService:mock}));
 import TeacherAttendanceDialog from './TeacherAttendanceDialog';
 afterEach(()=>{cleanup();vi.clearAllMocks();});
@@ -20,7 +21,7 @@ it('saves attendance explicitly and preserves selections after a failed save',as
  fireEvent.click(screen.getByRole('button',{name:'Mark all present'}));fireEvent.change(select,{target:{value:'absent'}});
  fireEvent.click(screen.getByRole('button',{name:'Save attendance'}));
  await waitFor(()=>expect(mock.saveAttendance).toHaveBeenCalledWith('session',[{learner_id:'a',status:'present'},{learner_id:'b',status:'absent'}]));
- expect(await screen.findByRole('alert')).toHaveTextContent('Save unavailable');expect(select).toHaveValue('absent');
+ expect(await screen.findByRole('alert')).toHaveTextContent('Save unavailable');expect(select).toHaveValue('absent');expect(mock.success).not.toHaveBeenCalled();
 });
 it('shows server attendance restrictions without exposing an editable sheet',async()=>{
  show(true);await screen.findByText('Learner A');expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
@@ -63,4 +64,21 @@ it('renders published results as view-only even when a stale readOnly flag is fa
  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();expect(screen.getByText('Present')).toBeInTheDocument();
  for(const name of ['Upload CSV','Save attendance','Mark all present'])expect(screen.queryByRole('button',{name})).not.toBeInTheDocument();
  expect(mock.saveAttendance).not.toHaveBeenCalled();
+});
+
+it('shows the success toast only after attendance is saved successfully',async()=>{
+ mock.saveAttendance.mockResolvedValueOnce({saved:true});show();
+ await screen.findByRole('combobox',{name:'Attendance for Learner A'});
+ fireEvent.click(screen.getByRole('button',{name:'Mark all present'}));
+ expect(mock.success).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Save attendance'}));
+ await waitFor(()=>expect(mock.success).toHaveBeenCalledWith('Attendance saved successfully.',{id:'exam-attendance-session'}));
+ expect(mock.success).toHaveBeenCalledTimes(1);
+});
+
+it('shows view-only attendance to a non-owner even if the generic readOnly flag is false',async()=>{
+ mock.attendance.mockResolvedValue({exam:{assessment_code:'Mid-term',status:'scheduled'},session:{course_name:'Mathematics'},learners:[{id:'a',name:'Learner A'}],attendance:[{learner_id:'a',status:'present'}],canMarkAttendance:false,readOnly:false,reason:'Only the attendance owner can record attendance. You can view the saved attendance here.'});
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><TeacherAttendanceDialog sessionId="session" onClose={vi.fn()}/></QueryClientProvider>);
+ await screen.findByText('Learner A');expect(screen.getByText('Present')).toBeInTheDocument();expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+ for(const name of ['Upload CSV','Save attendance','Mark all present'])expect(screen.queryByRole('button',{name})).not.toBeInTheDocument();
 });

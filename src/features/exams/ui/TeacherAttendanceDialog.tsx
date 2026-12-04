@@ -1,3 +1,4 @@
+import toast from 'react-hot-toast';
 import {useEffect,useRef,useState} from 'react';
 import {ArrowDownTrayIcon,ArrowUpTrayIcon} from '@heroicons/react/24/outline';
 import {downloadAttendanceCsv,parseAttendanceCsv} from '../lib/attendanceCsv';
@@ -12,7 +13,7 @@ export default function TeacherAttendanceDialog({sessionId,onClose}:{sessionId:s
  const [saving,setSaving]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  useEffect(()=>{if(query.data)setValues(Object.fromEntries(query.data.learners.map(learner=>[learner.id,(['present','absent'].includes(query.data.attendance.find(row=>row.learner_id===learner.id)?.status||'')?query.data.attendance.find(row=>row.learner_id===learner.id)?.status:'')||''])));},[query.data]);
  const resultsPublished=query.data?.exam.status==='published'||query.data?.exam.is_published||query.data?.exam.is_locked;
- const readOnly=query.data?.readOnly||resultsPublished;
+ const readOnly=query.data?.readOnly||resultsPublished||query.data?.canMarkAttendance===false;
  const learners=[...(query.data?.learners||[])].sort((a,b)=>(a.grade||'').localeCompare(b.grade||'',undefined,{numeric:true})||(a.section||'').localeCompare(b.section||'',undefined,{numeric:true})||(a.roll_number||a.admission_number||'').localeCompare(b.roll_number||b.admission_number||'',undefined,{numeric:true})||a.name.localeCompare(b.name));
  const marked=learners.filter(learner=>!!values[learner.id]).length;
  const csvInput=useRef<HTMLInputElement>(null);
@@ -41,6 +42,7 @@ export default function TeacherAttendanceDialog({sessionId,onClose}:{sessionId:s
   if(!query.data.learners.length||query.data.learners.some(learner=>!values[learner.id])){setError('Mark attendance for every learner before saving.');return;}
   setSaving(true);
   try{await teacherExamService.saveAttendance(sessionId,query.data.learners.map(learner=>({learner_id:learner.id,status:values[learner.id]})));
+   toast.success('Attendance saved successfully.',{id:`exam-attendance-${sessionId}`});
    await query.refetch();await queryClient.invalidateQueries({queryKey:['teacher-exam-attendance']});setMessage('Attendance saved. It will appear automatically in marks entry.');
   }catch(error){setError(error instanceof Error?error.message:'Could not save attendance. Please retry.');}finally{setSaving(false);}
  };

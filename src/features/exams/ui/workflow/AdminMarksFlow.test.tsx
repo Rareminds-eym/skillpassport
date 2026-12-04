@@ -54,3 +54,31 @@ it('ignores uploaded attendance text and keeps the invigilator attendance unchan
  expect(screen.getByRole('row',{name:/Learner One/})).toHaveTextContent('Absent');
  expect(screen.getByRole('spinbutton')).toBeDisabled();
 });
+
+it('lets the administrator select one assigned invigilator as attendance owner',async()=>{
+ const choose=vi.fn(async()=>{});const second={...exam.invigilation[0],id:'second',teacherId:'other',teacherName:'Second Teacher'};
+ render(<InvigilationStep exam={{...exam,invigilation:[{...exam.invigilation[0],isAttendanceOwner:true},second]}} updateExam={vi.fn()} setActiveStep={vi.fn()} createInvigilationAssignment={vi.fn()} deleteInvigilationAssignment={vi.fn()} teachers={[]} saveInvigilation={choose}/>);
+ const owner = screen.getByRole('combobox', {name: 'Second Teacher: attendance access'});
+ fireEvent.change(owner, {target: {value: 'assign'}});
+ expect(screen.getByRole('dialog', {name: 'Assign attendance responsibility?'})).toBeInTheDocument();
+ expect(choose).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button', {name: 'Confirm assignment'}));
+ expect(owner).toHaveValue('owner');
+ expect(choose).not.toHaveBeenCalled();
+ expect(screen.getByRole('button', {name: 'Next: Enter Marks'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button', {name: 'Save changes'}));
+ await waitFor(() => expect(choose).toHaveBeenCalledWith('exam', expect.arrayContaining([expect.objectContaining({id: 'second', isAttendanceOwner: true})])));
+});
+it('keeps failed invigilation saves as an editable draft', async () => {
+ const save = vi.fn().mockRejectedValue(new Error('Teacher has an overlapping duty.'));
+ const second = {...exam.invigilation[0], id: 'second', teacherId: 'other', teacherName: 'Second Teacher'};
+ render(<InvigilationStep exam={{...exam, invigilation: [{...exam.invigilation[0], isAttendanceOwner: true}, second]}} updateExam={vi.fn()} setActiveStep={vi.fn()} createInvigilationAssignment={vi.fn()} deleteInvigilationAssignment={vi.fn()} teachers={[]} saveInvigilation={save}/>);
+ fireEvent.change(screen.getByRole('combobox', {name: 'Second Teacher: attendance access'}), {target: {value: 'assign'}});
+ fireEvent.click(screen.getByRole('button', {name: 'Confirm assignment'}));
+ fireEvent.click(screen.getByRole('button', {name: 'Save changes'}));
+ await screen.findByText('Teacher has an overlapping duty.');
+ expect(screen.getByRole('combobox', {name: 'Second Teacher: attendance access'})).toHaveValue('owner');
+ fireEvent.click(screen.getByRole('button', {name: 'Discard changes'}));
+ expect(screen.getByRole('combobox', {name: 'Second Teacher: attendance access'})).not.toHaveValue('owner');
+ expect(screen.getByRole('button', {name: 'Save changes'})).toBeDisabled();
+});

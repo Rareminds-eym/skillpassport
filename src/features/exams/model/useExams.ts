@@ -54,6 +54,7 @@ export interface UITimetableEntry {
 }
 
 export interface UIInvigilationDuty {
+  isAttendanceOwner?:boolean;
   id: string;
   timetableEntryId: string;
   teacherId: string;
@@ -164,6 +165,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         timetableEntryId: inv.exam_timetable_id,
         teacherId: inv.educator_id || inv.invigilator_id, // Use educator_id if available, fallback to user_id
         teacherName: inv.invigilator_name,
+        isAttendanceOwner:inv.invigilator_type==='chief',
         room: correspondingTimetable?.room || inv.exam_timetable?.room || '',
         date: inv.duty_date,
         startTime: inv.duty_start_time,
@@ -656,6 +658,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       // Create the new duty for UI
       const newDuty: UIInvigilationDuty = {
         id: newAssignment.id,
+        isAttendanceOwner:newAssignment.invigilator_type==='chief',
         timetableEntryId: assignment.timetableEntryId,
         teacherId: assignment.teacherId, // Keep using school_educators.id for UI consistency
         teacherName: assignment.teacherName,
@@ -703,6 +706,18 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       throw err;
     }
   }, [loadData]);
+
+  const saveInvigilation = useCallback(async (examId: string, duties: UIInvigilationDuty[]) => {
+    const entries = duties.map(duty => {
+      const teacher = teachers.find(item => item.id === duty.teacherId);
+      if (!teacher?.user_id) throw new Error('A selected teacher has no linked account.');
+      const sessionDuties = duties.filter(item => item.timetableEntryId === duty.timetableEntryId);
+      const owner = sessionDuties.find(item => item.isAttendanceOwner) || sessionDuties[0];
+      return {session_id: duty.timetableEntryId, invigilator_id: teacher.user_id, attendance_owner: owner.id === duty.id};
+    });
+    await examsService.saveInvigilation(examId, entries);
+    await loadData();
+  }, [teachers, loadData]);
 
   // Save marks
   const saveMarks = useCallback(async (examId: string, subjectId: string, learnerMarks: UIlearnerMark[], userId?: string) => {
@@ -984,6 +999,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
     deleteTimetableEntry,
     createInvigilationAssignment,
     deleteInvigilationAssignment,
+    saveInvigilation,
     saveMarks,
     publishExam,
     moderateMarks,

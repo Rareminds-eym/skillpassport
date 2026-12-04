@@ -15,7 +15,7 @@ import { examReadiness, timetableHasUnpublishedChanges } from '../model/workflow
 
 type ExamWorkflowManagerProps = Pick<ReturnType<typeof useExams>,
   'teachers' | 'rooms' | 'allSchoolRooms' | 'loadlearners' | 'createTimetableEntry' |
-  'deleteTimetableEntry' | 'createInvigilationAssignment' | 'deleteInvigilationAssignment' |
+  'deleteTimetableEntry' | 'createInvigilationAssignment' | 'deleteInvigilationAssignment' | 'saveInvigilation' |
   'saveMarks' | 'moderateMarks' | 'approveSubjectModeration' | 'getClassRoom' | 'loadData'> & {
   exam: UIExam;
   onUpdate: (exam: UIExam) => Promise<void>;
