@@ -995,19 +995,21 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
                         ) : (
                             <>
                                 {isMiddleSchoolGrowthMap ? (
-                                    <MiddleSchoolGrowthMap
-                                        key={activeResult?.id || 'growth-map'}
-                                        learnerInfo={{
-                                            name: learnerInfo?.name || 'Learner',
-                                            grade: learnerInfo?.grade || 'Grade 6',
-                                            school: learnerInfo?.school || 'School',
-                                            enrollmentNumber: learnerInfo?.rollNumber || 'N/A',
-                                            assessmentDate:
-                                                learnerInfo?.assessmentDate || new Date().toLocaleDateString('en-GB'),
-                                        }}
-                                        reports={growthMapReports}
-                                        viewMode={growthMapViewMode}
-                                    />
+                                    <div className="drawer-growth-map">
+                                        <MiddleSchoolGrowthMap
+                                            key={activeResult?.id || 'growth-map'}
+                                            learnerInfo={{
+                                                name: learnerInfo?.name || 'Learner',
+                                                grade: learnerInfo?.grade || 'Grade 6',
+                                                school: learnerInfo?.school || 'School',
+                                                enrollmentNumber: learnerInfo?.rollNumber || 'N/A',
+                                                assessmentDate:
+                                                    learnerInfo?.assessmentDate || new Date().toLocaleDateString('en-GB'),
+                                            }}
+                                            reports={growthMapReports}
+                                            viewMode={growthMapViewMode}
+                                        />
+                                    </div>
                                 ) : (
                                 <>
                                 {/* Learner Information Grid - Dynamic Data from Props */}
@@ -1350,6 +1352,15 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
 
             {/* Custom Scrollbar Styles */}
             <style dangerouslySetInnerHTML={{ __html: `
+                .drawer-growth-map section.sticky {
+                    top: 0 !important;
+                    padding-top: 1.25rem !important;
+                    padding-bottom: 0.75rem !important;
+                }
+                .drawer-growth-map main {
+                    padding-top: 1.25rem !important;
+                }
+
                 /* Custom scrollbar for AssessmentReportDrawer */
                 .assessment-drawer-scrollbar {
                     scrollbar-width: thin;

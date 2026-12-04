@@ -1,4 +1,5 @@
 import {
+  AcademicCapIcon,
   ChevronDownIcon,
   ClipboardDocumentListIcon,
   EyeIcon,
@@ -10,7 +11,18 @@ import {
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SearchBar } from '@/shared/ui';
-import { AssessmentReportDrawer } from '@/features/assessment';
+import {
+  AssessmentReportDrawer,
+  buildAssessmentFilterOptions,
+  computeAssessmentStats,
+  countActiveAssessmentFilters,
+  EMPTY_ASSESSMENT_FILTERS,
+  filterAndSortAssessmentResults,
+  getAssessmentCardSummary,
+  type AssessmentResultsFilterState,
+  type ScoreRange,
+  type BadgeTone,
+} from '@/features/assessment';
 
 import { formatStreamId } from '@/shared/lib/utils/formatters';
 import { getLogger } from '@/shared/config/logging';
@@ -24,6 +36,7 @@ const logger = getLogger('EducatorAssessmentResults');
 interface AssessmentResult {
   id: string;
   learner_id: string;
+  grade_level?: string | null;
   stream_id: string | null;
   riasec_code: string | null;
   aptitude_overall: number | null;
@@ -99,6 +112,53 @@ const CheckboxGroup = ({ options, selectedValues, onChange }: any) => {
   );
 };
 
+// Score Range Group Component (matches LearnerAdmissions / LearnerDataAdmission)
+const ScoreRangeGroup = ({
+  value,
+  onChange,
+}: {
+  value: ScoreRange;
+  onChange: (next: ScoreRange) => void;
+}) => {
+  const [minScore, maxScore] = value;
+  return (
+    <div className="space-y-3">
+      <div>
+        <label className="block text-sm text-gray-700 mb-1">
+          Min Score: {minScore}%
+        </label>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          value={minScore}
+          onChange={(e) => {
+            const nextMin = parseInt(e.target.value, 10);
+            onChange([nextMin, Math.max(nextMin, maxScore)]);
+          }}
+          className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+        />
+      </div>
+      <div>
+        <label className="block text-sm text-gray-700 mb-1">
+          Max Score: {maxScore}%
+        </label>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          value={maxScore}
+          onChange={(e) => {
+            const nextMax = parseInt(e.target.value, 10);
+            onChange([Math.min(minScore, nextMax), nextMax]);
+          }}
+          className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+        />
+      </div>
+    </div>
+  );
+};
+
 // Score Badge Component
 const ScoreBadge = ({ score, label }: { score: number | null; label: string }) => {
   const getScoreColor = (s: number | null) => {
@@ -122,23 +182,33 @@ const ScoreBadge = ({ score, label }: { score: number | null; label: string }) =
 };
 
 // Readiness Badge Component
-const ReadinessBadge = ({ readiness }: { readiness: string | null }) => {
+const BADGE_TONE_CLASSES: Record<BadgeTone, string> = {
+  green: 'bg-green-100 text-green-700 border-green-200',
+  blue: 'bg-blue-100 text-blue-700 border-blue-200',
+  yellow: 'bg-yellow-100 text-yellow-700 border-yellow-200',
+  red: 'bg-red-100 text-red-700 border-red-200',
+  gray: 'bg-gray-100 text-gray-600 border-gray-200',
+};
+
+const ReadinessBadge = ({ readiness, tone }: { readiness: string | null; tone?: BadgeTone }) => {
   const getReadinessStyle = (r: string | null) => {
+    if (tone) return BADGE_TONE_CLASSES[tone];
     switch (r?.toLowerCase()) {
       case 'high':
-        return 'bg-green-100 text-green-700 border-green-200';
+        return BADGE_TONE_CLASSES.green;
       case 'medium':
-        return 'bg-yellow-100 text-yellow-700 border-yellow-200';
+        return BADGE_TONE_CLASSES.yellow;
       case 'low':
-        return 'bg-red-100 text-red-700 border-red-200';
+        return BADGE_TONE_CLASSES.red;
       default:
-        return 'bg-gray-100 text-gray-600 border-gray-200';
+        return BADGE_TONE_CLASSES.gray;
     }
   };
 
   return (
     <span
-      className={`px-2 py-1 rounded-full text-xs font-medium border ${getReadinessStyle(readiness)}`}
+      title={readiness || 'N/A'}
+      className={`px-2 py-1 rounded-full text-xs font-medium border max-w-[140px] truncate inline-block ${getReadinessStyle(readiness)}`}
     >
       {readiness || 'N/A'}
     </span>
@@ -153,9 +223,10 @@ const AssessmentCard = ({
   result: AssessmentResult;
   onView: () => void;
 }) => {
+  const summary = getAssessmentCardSummary(result);
   return (
     <div
-      className="bg-white border border-gray-200 rounded-lg p-5 hover:shadow-md transition-all duration-200 cursor-pointer group"
+      className="bg-white border border-gray-200 rounded-lg p-5 hover:shadow-md transition-all duration-200 cursor-pointer group flex flex-col"
       onClick={onView}
     >
       <div className="flex items-start justify-between mb-4">
@@ -187,8 +258,8 @@ const AssessmentCard = ({
         </div>
       </div>
 
-      {/* RIASEC Code */}
-      {result.riasec_code && (
+      {/* RIASEC Code (or Grade Level for Middle School) */}
+      {result.riasec_code ? (
         <div className="mb-4 pb-3 border-b border-gray-100">
           <div className="flex items-center gap-2 mb-2">
             <SparklesIcon className="h-4 w-4 text-indigo-500" />
@@ -208,15 +279,28 @@ const AssessmentCard = ({
               ))}
           </div>
         </div>
-      )}
+      ) : summary.band === 'middle' ? (
+        <div className="mb-4 pb-3 border-b border-gray-100">
+          <div className="flex items-center gap-2 mb-2">
+            <AcademicCapIcon className="h-4 w-4 text-indigo-500" />
+            <span className="text-xs font-medium text-gray-700">Grade</span>
+          </div>
+          <div className="flex gap-1">
+            <span className="h-7 inline-flex items-center px-2.5 bg-indigo-50 text-indigo-700 font-semibold text-sm rounded">
+              {result.learner_grade || 'Middle School'}
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       {/* Scores */}
+      <div className="mt-auto">
       <div className="flex justify-between items-center mb-4">
         <ScoreBadge score={result.aptitude_overall} label="Aptitude" />
-        <ScoreBadge score={result.knowledge_score} label="Knowledge" />
+        <ScoreBadge score={summary.secondaryScore.score} label={summary.secondaryScore.label} />
         <div className="flex flex-col items-center">
-          <ReadinessBadge readiness={result.employability_readiness} />
-          <span className="text-xs text-gray-500 mt-1">Employability</span>
+          <ReadinessBadge readiness={summary.statusBadge.value} tone={summary.statusBadge.tone} />
+          <span className="text-xs text-gray-500 mt-1">{summary.statusBadge.label}</span>
         </div>
       </div>
 
@@ -238,6 +322,7 @@ const AssessmentCard = ({
           <EyeIcon className="h-3.5 w-3.5 mr-1.5" />
           View Details
         </button>
+      </div>
       </div>
     </div>
   );
@@ -296,132 +381,18 @@ const EducatorAssessmentResults: React.FC = () => {
   const [selectedResult, setSelectedResult] = useState<AssessmentResult | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
 
-  const [filters, setFilters] = useState({
-    streams: [] as string[],
-    statuses: [] as string[],
-    readiness: [] as string[],
-  });
+  const [filters, setFilters] = useState<AssessmentResultsFilterState>(EMPTY_ASSESSMENT_FILTERS);
 
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery, filters, sortBy]);
 
-  // Generate filter options from data
-  const streamOptions = useMemo(() => {
-    const streamCounts: Record<string, number> = {};
-    results.forEach((r) => {
-      if (r.stream_id) {
-        const normalized = r.stream_id.toLowerCase();
-        streamCounts[normalized] = (streamCounts[normalized] || 0) + 1;
-      }
-    });
-    return Object.entries(streamCounts)
-      .map(([stream, count]) => ({
-        value: stream,
-        label: stream.toUpperCase(),
-        count,
-      }))
-      .sort((a, b) => b.count - a.count);
-  }, [results]);
+  const filterOptions = useMemo(() => buildAssessmentFilterOptions(results), [results]);
 
-  const statusOptions = useMemo(() => {
-    const statusCounts: Record<string, number> = {};
-    results.forEach((r) => {
-      if (r.status) {
-        statusCounts[r.status] = (statusCounts[r.status] || 0) + 1;
-      }
-    });
-    return Object.entries(statusCounts).map(([status, count]) => ({
-      value: status,
-      label: status.charAt(0).toUpperCase() + status.slice(1),
-      count,
-    }));
-  }, [results]);
-
-  const readinessOptions = useMemo(() => {
-    const readinessCounts: Record<string, number> = {};
-    results.forEach((r) => {
-      if (r.employability_readiness) {
-        readinessCounts[r.employability_readiness] =
-          (readinessCounts[r.employability_readiness] || 0) + 1;
-      }
-    });
-    return Object.entries(readinessCounts).map(([readiness, count]) => ({
-      value: readiness,
-      label: readiness,
-      count,
-    }));
-  }, [results]);
-
-  // Apply filters and sorting
-  const filteredResults = useMemo(() => {
-    let filtered = results;
-
-    // Search filter
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (r) =>
-          r.learner_name?.toLowerCase().includes(query) ||
-          r.learner_email?.toLowerCase().includes(query) ||
-          r.stream_id?.toLowerCase().includes(query) ||
-          r.riasec_code?.toLowerCase().includes(query)
-      );
-    }
-
-    // Stream filter
-    if (filters.streams.length > 0) {
-      filtered = filtered.filter(
-        (r) => r.stream_id && filters.streams.includes(r.stream_id.toLowerCase())
-      );
-    }
-
-    // Status filter
-    if (filters.statuses.length > 0) {
-      filtered = filtered.filter(
-        (r) => r.status && filters.statuses.includes(r.status)
-      );
-    }
-
-    // Readiness filter
-    if (filters.readiness.length > 0) {
-      filtered = filtered.filter(
-        (r) =>
-          r.employability_readiness &&
-          filters.readiness.includes(r.employability_readiness)
-      );
-    }
-
-    // Sorting
-    const sorted = [...filtered];
-    switch (sortBy) {
-      case 'date':
-        sorted.sort(
-          (a, b) =>
-            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        );
-        break;
-      case 'name':
-        sorted.sort((a, b) =>
-          (a.learner_name || '').localeCompare(b.learner_name || '')
-        );
-        break;
-      case 'aptitude':
-        sorted.sort(
-          (a, b) => (b.aptitude_overall || 0) - (a.aptitude_overall || 0)
-        );
-        break;
-      case 'knowledge':
-        sorted.sort(
-          (a, b) => (b.knowledge_score || 0) - (a.knowledge_score || 0)
-        );
-        break;
-      default:
-        break;
-    }
-
-    return sorted;
-  }, [results, searchQuery, filters, sortBy]);
+  const filteredResults = useMemo(
+    () => filterAndSortAssessmentResults(results, { searchQuery, filters, sortBy }),
+    [results, searchQuery, filters, sortBy],
+  );
 
   // Pagination
   const totalPages = Math.ceil(filteredResults.length / itemsPerPage);
@@ -435,35 +406,13 @@ const EducatorAssessmentResults: React.FC = () => {
   };
 
   const handleClearFilters = () => {
-    setFilters({
-      streams: [],
-      statuses: [],
-      readiness: [],
-    });
+    setFilters(EMPTY_ASSESSMENT_FILTERS);
   };
 
-  const activeFilterCount =
-    filters.streams.length + filters.statuses.length + filters.readiness.length;
+  const activeFilterCount = countActiveAssessmentFilters(filters);
 
   // Stats
-  const stats = useMemo(() => {
-    const completed = results.filter((r) => r.status === 'completed').length;
-    const avgAptitude =
-      results.length > 0
-        ? Math.round(
-          results.reduce((sum, r) => sum + (r.aptitude_overall || 0), 0) /
-          results.length
-        )
-        : 0;
-    const avgKnowledge =
-      results.length > 0
-        ? Math.round(
-          results.reduce((sum, r) => sum + (r.knowledge_score || 0), 0) /
-          results.length
-        )
-        : 0;
-    return { total: results.length, completed, avgAptitude, avgKnowledge };
-  }, [results]);
+  const stats = useMemo(() => computeAssessmentStats(filteredResults), [filteredResults]);
 
   if (loading) {
     return (
@@ -506,8 +455,8 @@ const EducatorAssessmentResults: React.FC = () => {
             <p className="text-2xl font-bold text-blue-700">{stats.avgAptitude}%</p>
           </div>
           <div className="bg-purple-50 rounded-lg p-4">
-            <p className="text-sm text-purple-600 font-medium">Avg Knowledge</p>
-            <p className="text-2xl font-bold text-purple-700">{stats.avgKnowledge}%</p>
+            <p className="text-sm text-purple-600 font-medium">{stats.fourthKpi.label}</p>
+            <p className="text-2xl font-bold text-purple-700">{stats.fourthKpi.value}</p>
           </div>
         </div>
 
@@ -564,7 +513,7 @@ const EducatorAssessmentResults: React.FC = () => {
             <option value="date">Sort: Latest</option>
             <option value="name">Sort: Name</option>
             <option value="aptitude">Sort: Aptitude Score</option>
-            <option value="knowledge">Sort: Knowledge Score</option>
+            <option value="knowledge">{stats.secondarySortLabel}</option>
           </select>
         </div>
       </div>
@@ -586,7 +535,7 @@ const EducatorAssessmentResults: React.FC = () => {
 
               <FilterSection title="Stream" defaultOpen>
                 <CheckboxGroup
-                  options={streamOptions}
+                  options={filterOptions.streams}
                   selectedValues={filters.streams}
                   onChange={(values: string[]) =>
                     setFilters({ ...filters, streams: values })
@@ -594,9 +543,33 @@ const EducatorAssessmentResults: React.FC = () => {
                 />
               </FilterSection>
 
+              {filterOptions.programs.length > 0 && (
+                <FilterSection title="Program" defaultOpen>
+                  <CheckboxGroup
+                    options={filterOptions.programs}
+                    selectedValues={filters.programs}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, programs: values })
+                    }
+                  />
+                </FilterSection>
+              )}
+
+              {filterOptions.grades.length > 0 && (
+                <FilterSection title="Grade" defaultOpen>
+                  <CheckboxGroup
+                    options={filterOptions.grades}
+                    selectedValues={filters.grades}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, grades: values })
+                    }
+                  />
+                </FilterSection>
+              )}
+
               <FilterSection title="Status">
                 <CheckboxGroup
-                  options={statusOptions}
+                  options={filterOptions.statuses}
                   selectedValues={filters.statuses}
                   onChange={(values: string[]) =>
                     setFilters({ ...filters, statuses: values })
@@ -604,15 +577,70 @@ const EducatorAssessmentResults: React.FC = () => {
                 />
               </FilterSection>
 
-              <FilterSection title="Employability Readiness">
-                <CheckboxGroup
-                  options={readinessOptions}
-                  selectedValues={filters.readiness}
-                  onChange={(values: string[]) =>
-                    setFilters({ ...filters, readiness: values })
-                  }
-                />
-              </FilterSection>
+              {(
+                [
+                  { title: 'Aptitude Score', key: 'aptitudeRange', enabled: filterOptions.hasAptitudeScores },
+                  { title: 'Knowledge Score', key: 'knowledgeRange', enabled: filterOptions.hasKnowledgeScores },
+                  { title: 'Capability Score', key: 'capabilityRange', enabled: filterOptions.hasCapabilityScores },
+                ] as const
+              )
+                .filter((item) => item.enabled)
+                .map((item) => (
+                  <FilterSection key={item.key} title={item.title}>
+                    <ScoreRangeGroup
+                      value={filters[item.key]}
+                      onChange={(next) => setFilters({ ...filters, [item.key]: next })}
+                    />
+                  </FilterSection>
+                ))}
+
+              {filterOptions.growthStatuses.length > 0 && (
+                <FilterSection title="Growth Status" defaultOpen>
+                  <CheckboxGroup
+                    options={filterOptions.growthStatuses}
+                    selectedValues={filters.growthStatuses}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, growthStatuses: values })
+                    }
+                  />
+                </FilterSection>
+              )}
+
+              {filterOptions.topCapabilities.length > 0 && (
+                <FilterSection title="Top Capability">
+                  <CheckboxGroup
+                    options={filterOptions.topCapabilities}
+                    selectedValues={filters.topCapabilities}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, topCapabilities: values })
+                    }
+                  />
+                </FilterSection>
+              )}
+
+              {filterOptions.highSchoolFocus.length > 0 && (
+                <FilterSection title="Stream / Career Focus" defaultOpen>
+                  <CheckboxGroup
+                    options={filterOptions.highSchoolFocus}
+                    selectedValues={filters.highSchoolFocus}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, highSchoolFocus: values })
+                    }
+                  />
+                </FilterSection>
+              )}
+
+              {filterOptions.readiness.length > 0 && (
+                <FilterSection title="Employability Readiness">
+                  <CheckboxGroup
+                    options={filterOptions.readiness}
+                    selectedValues={filters.readiness}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, readiness: values })
+                    }
+                  />
+                </FilterSection>
+              )}
             </div>
           </div>
         )}
@@ -695,7 +723,9 @@ const EducatorAssessmentResults: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {paginatedResults.map((result) => (
+                      {paginatedResults.map((result) => {
+                        const summary = getAssessmentCardSummary(result);
+                        return (
                         <tr key={result.id} className="hover:bg-gray-50">
                           <td className="px-6 py-4 whitespace-nowrap">
                             <div className="flex items-center">
@@ -729,13 +759,21 @@ const EducatorAssessmentResults: React.FC = () => {
                               : '-'}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm">
-                            {result.knowledge_score !== null
-                              ? `${result.knowledge_score}%`
-                              : '-'}
+                            {summary.secondaryScore.score !== null ? (
+                              <span>
+                                {summary.secondaryScore.score}%
+                                {summary.band !== 'comprehensive' && (
+                                  <span className="ml-1 text-xs text-gray-500">
+                                    ({summary.secondaryScore.label})
+                                  </span>
+                                )}
+                              </span>
+                            ) : '-'}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap">
                             <ReadinessBadge
-                              readiness={result.employability_readiness}
+                              readiness={summary.statusBadge.value}
+                              tone={summary.statusBadge.tone}
                             />
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
@@ -750,7 +788,8 @@ const EducatorAssessmentResults: React.FC = () => {
                             </button>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

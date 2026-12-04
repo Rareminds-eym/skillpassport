@@ -62,6 +62,7 @@ export * from './lib/answerUtils';
 export * from './lib/dataTransformers';
 export * from './lib/sectionUtils';
 export * from './lib/validationUtils';
+export * from './lib/resultSummaryMetrics';
 export { normalizeAssessmentResults } from './lib/assessmentDataNormalizer';
 
 // =============================================================================
