@@ -39,6 +39,12 @@ function query(table: string) {
     lte: (key: string, value: string) => { predicates.push(row => String(row[key]) <= value); return builder; },
     is: (key: string, value: unknown) => { predicates.push(row => (row[key] ?? null) === value); return builder; },
     or: (expression: string) => {
+      if (table === 'organizations') {
+        const ownership = /^admin_id\.eq\.([^,]+),email\.eq\.(.+)$/.exec(expression);
+        if (!ownership) throw new Error('Unsupported synthetic organization ownership filter');
+        predicates.push(row => row.admin_id === ownership[1] || row.email === ownership[2]);
+        return builder;
+      }
       const match = /^name\.ilike\.%(.+)%,email\.ilike\.%(.+)%$/.exec(expression);
       if (!match) throw new Error('Unsupported synthetic search expression');
       predicates.push(row => String(row.name ?? '').toLowerCase().includes(match[1].toLowerCase()) || String(row.email ?? '').toLowerCase().includes(match[2].toLowerCase()));
@@ -116,6 +122,27 @@ beforeEach(() => {
     certificates: [{ id: 'certificate', learner_id: 'learner-record' }],
   };
   mocks.client.mockReset().mockReturnValue({ from: query });
+});
+
+describe('merged lesson-plan access', () => {
+  it.each(['getLessonPlan', 'deleteLessonPlan', 'submitLessonPlan'])('preserves nullable authors and school/owner boundaries for %s', async action => {
+    tables.school_educators[0].account_status = 'active';
+    tables.organizations[0].admin_id = 'actor';
+    tables.lesson_plans = [
+      { id: 'admin-plan', educator_id: null, class_id: 'assigned' },
+      { id: 'foreign-plan', educator_id: null, class_id: 'foreign-class' },
+      { id: 'unscoped-plan', educator_id: null, class_id: null },
+      { id: 'own-plan', educator_id: 'profile', class_id: 'assigned' },
+      { id: 'legacy-plan', educator_id: 'profile', class_id: null },
+    ];
+    expect((await request(action, { id: 'foreign-plan' }, ['school_admin'], 'school-a', true)).status).toBe(404);
+    expect((await request(action, { id: 'unscoped-plan' }, ['school_admin'], 'school-a', true)).status).toBe(404);
+    expect((await request(action, { id: 'admin-plan' }, ['school_educator'], 'school-a', true)).status).toBe(403);
+    expect(writes).toEqual([]);
+    expect((await request(action, { id: 'admin-plan' }, ['school_admin'], 'school-a', true)).status).toBe(200);
+    expect((await request(action, { id: 'own-plan' }, ['school_educator'], 'school-a', true)).status).toBe(200);
+    expect((await request(action, { id: 'legacy-plan' }, ['school_educator'], 'school-a', true)).status).toBe(200);
+  });
 });
 
 describe('educator learner action family', () => {
