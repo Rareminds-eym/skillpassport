@@ -2,13 +2,12 @@
  * College Admin - Mentor Management API
  * POST: Action-based dispatch for mentor periods, allocations, notes
  */
-import { withAuth, getContextUser } from '../../lib/auth';
+import { withAuth } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
-  const user = getContextUser(context);
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
@@ -115,7 +114,15 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'create-period': {
         const { period, college_id, created_by } = params;
-        const insertData = { ...period, college_id, created_by: created_by || user.id };
+        const resolvedCollegeId = college_id || period?.college_id;
+        if (!period || !resolvedCollegeId) {
+          return apiError(400, 'VALIDATION_ERROR', 'Missing period or college_id', context.request, { startTime });
+        }
+        const insertData = {
+          ...period,
+          college_id: resolvedCollegeId,
+          created_by: created_by || period?.created_by || null,
+        };
         const { data, error } = await supabase
           .from('college_mentor_periods')
           .insert([insertData])
