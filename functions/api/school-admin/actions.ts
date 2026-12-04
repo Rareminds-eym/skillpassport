@@ -392,7 +392,7 @@ async function handleFetchAssessmentResults(supabase: any, context: Authenticate
   const learnerIds = (learnersData as AssessmentLearnerRow[]).map((s) => s.id);
   const learnerMap = new Map((learnersData as AssessmentLearnerRow[]).map((s) => [s.id, s]));
 
-  const { data: results, error: fetchError } = await supabase.from('personal_assessment_results').select('id, learner_id, stream_id, riasec_code, riasec_scores, aptitude_overall, aptitude_scores, employability_readiness, knowledge_score, status, created_at, career_fit, skill_gap, gemini_results, overall_summary, platform_courses, roadmap, profile_snapshot, personal_assessment_streams(name)').in('learner_id', learnerIds).order('created_at', { ascending: false });
+  const { data: results, error: fetchError } = await supabase.from('personal_assessment_results').select('id, learner_id, grade_level, stream_id, riasec_code, riasec_scores, aptitude_overall, aptitude_scores, employability_readiness, knowledge_score, status, created_at, career_fit, skill_gap, gemini_results, overall_summary, platform_courses, roadmap, profile_snapshot, personal_assessment_streams(name)').in('learner_id', learnerIds).order('created_at', { ascending: false });
   if (fetchError) throw fetchError;
 
   const enriched = (results || []).map((r: any) => {
