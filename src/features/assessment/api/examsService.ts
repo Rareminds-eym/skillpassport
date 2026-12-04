@@ -1,13 +1,24 @@
 import {fetchAssessmentRoster} from './assessmentRoster';
-import { useAuthStore } from '@/shared/model/authStore';
+import { apiPost } from '@/shared/api/apiClient';
 
-// Helper function to get current user ID
-const getCurrentUserId = async (): Promise<string> => {
-  const user = useAuthStore.getState().user;
-  return user?.id || 'system';
-};
+
+export interface InvigilatorAssignment {
+  id: string; exam_timetable_id: string; invigilator_id: string; invigilator_name: string;
+  duty_date: string; duty_start_time: string; duty_end_time: string;
+  educator_id?: string; exam_timetable?: { room?: string };
+}
+export interface ModerationLog {
+  id: string; subject_id: string; moderation_type: string; approval_status: string | null;
+  reason?: string; moderated_at?: string;
+}
+export interface SavedMarkEntry extends MarkEntry {
+  learners?: { name: string; roll_number?: string; admission_number?: string };
+  mark_moderation_log?: ModerationLog[];
+}
 
 export interface Assessment {
+  timetable_published_at?: string | null;
+  published_timetable?: ExamTimetable[] | null;
   id: string;
   assessment_code: string;
   type: string;
@@ -23,8 +34,8 @@ export interface Assessment {
   pass_marks: number;
   weightage?: number;
   instructions?: string;
-  syllabus_coverage?: any;
-  question_paper_pattern?: any;
+  syllabus_coverage?: { subjects?: { id: string; name: string; totalMarks: number; passingMarks: number; duration: number }[]; totalSubjects?: number; examType?: string; grade?: string; section?: string };
+  question_paper_pattern?: unknown;
   status?: string;
   is_published?: boolean;
   is_locked?: boolean;
@@ -92,7 +103,7 @@ export interface MarkEntry {
   assessment_id: string;
   learner_id: string;
   subject_id?: string; // Add subject_id field
-  marks_obtained?: number;
+  marks_obtained?: number | null;
   total_marks: number;
   percentage?: number;
   grade?: string;
@@ -122,7 +133,9 @@ export interface Learner {
 }
 
 export interface SchoolEducator {
+  school_educator_class_assignments?: { subject: string; is_primary: boolean; school_classes: { grade: string; section: string; academic_year: string; school_id: string } }[];
   id: string;
+  user_id?: string;
   first_name: string;
   last_name: string;
   email: string;
@@ -163,662 +176,55 @@ export interface SchoolClass {
   room_no?: string;
 }
 
+async function examAction<T>(operation: string, params: Record<string, unknown> = {}): Promise<T> {
+  const response = await apiPost<{ data: T }>('/exams/actions', { action: `school-${operation}`, ...params });
+  return response.data;
+}
+
 class ExamsService {
-  // Build target classes object for new targeting system
-  async buildTargetClasses(schoolId: string, grade: string, section?: string): Promise<{
-    type: 'single_section' | 'whole_grade';
-    grade: string;
-    sections: string[] | null;
-    class_ids: string[];
-  }> {
-    if (section) {
-      // Single section targeting
-      const { data: classData, error } = await supabase
-        .from('school_classes')
-        .select('id')
-        .eq('school_id', schoolId)
-        .eq('grade', grade)
-        .eq('section', section)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Error getting class for single section:', error);
-        return {
-          type: 'single_section' as const,
-          grade: grade,
-          sections: [section],
-          class_ids: []
-        };
-      }
-
-      return {
-        type: 'single_section' as const,
-        grade: grade,
-        sections: [section],
-        class_ids: classData ? [classData.id] : []
-      };
-    } else {
-      // Whole grade targeting - get all sections for this grade
-      const { data: classesData, error } = await supabase
-        .from('school_classes')
-        .select('id, section')
-        .eq('school_id', schoolId)
-        .eq('grade', grade);
-
-      if (error) {
-        console.error('Error getting classes for whole grade:', error);
-        return {
-          type: 'whole_grade' as const,
-          grade: grade,
-          sections: null,
-          class_ids: []
-        };
-      }
-
-      return {
-        type: 'whole_grade' as const,
-        grade: grade,
-        sections: null,
-        class_ids: classesData?.map(c => c.id) || []
-      };
-    }
+  async buildTargetClasses(schoolId: string, grade: string, section?: string, academicYear?: string) {
+    const classes = (await this.getSchoolClasses(schoolId, academicYear)).filter(c => c.grade === grade && (!section || c.section === section));
+    if (!classes.length) throw new Error('No classes match the selected grade, section and academic year.');
+    return { type: section ? 'single_section' as const : 'whole_grade' as const, grade, sections: section ? [section] : null, class_ids: classes.map(c => c.id) };
   }
-
-  // Get learners by target classes (replaces old methods)
-  async getlearnersByTargetClasses(targetClasses: any): Promise<Learner[]> {
-    if (!targetClasses?.class_ids || targetClasses.class_ids.length === 0) {
-      return [];
-    }
-
-    return fetchAssessmentRoster({classIds:targetClasses.class_ids});
+  getlearnersByTargetClasses(targetClasses: Assessment['target_classes']): Promise<Learner[]> {
+    return targetClasses?.class_ids?.length ? fetchAssessmentRoster({ classIds: targetClasses.class_ids }) : Promise.resolve([]);
   }
-
-  // Helper function to get class room from grade/section
   async getClassRoom(schoolId: string, grade: string, section?: string): Promise<string | null> {
-    let query = supabase
-      .from('school_classes')
-      .select('room_no')
-      .eq('school_id', schoolId)
-      .eq('grade', grade);
-    
-    if (section) {
-      // For specific section, get that section's room
-      query = query.eq('section', section);
-      const { data, error } = await query.maybeSingle();
-      
-      if (error) {
-        console.error('Error getting class room for section:', error);
-        return null;
-      }
-      
-      return data?.room_no || null;
-    } else {
-      // For whole grade, get all rooms and return the first available one
-      const { data, error } = await query.limit(1);
-      
-      if (error) {
-        console.error('Error getting class room for grade:', error);
-        return null;
-      }
-      
-      // Return first room or a generic name for whole grade
-      return data?.[0]?.room_no || `Grade ${grade} Hall`;
-    }
+    return (await this.getSchoolClasses(schoolId)).find(c => c.grade === grade && (!section || c.section === section))?.room_no || null;
   }
-  // Assessment Types
-  async getAssessmentTypes(schoolId?: string) {
-    let query = supabase
-      .from('assessment_types')
-      .select('*')
-      .eq('is_active', true);
-    
-    if (schoolId) {
-      query = query.eq('institution_id', schoolId).eq('institution_type', 'school');
-    }
-    
-    const { data, error } = await query.order('name');
-    
-    if (error) throw error;
-    return data as AssessmentType[];
-  }
-
-  // Subjects
-  async getSubjects(schoolId?: string) {
-    let query = supabase
-      .from('curriculum_subjects')
-      .select('*')
-      .eq('is_active', true);
-    
-    if (schoolId) {
-      query = query.eq('school_id', schoolId);
-    }
-    
-    const { data, error } = await query.order('display_order', { ascending: true });
-    
-    if (error) throw error;
-    return data as CurriculumSubject[];
-  }
-
-  // School Classes (Grades/Sections)
-  async getSchoolClasses(schoolId: string, academicYear?: string) {
-    let query = supabase
-      .from('school_classes')
-      .select('id, name, grade, section, academic_year, max_learners, current_learners, school_id, room_no')
-      .eq('school_id', schoolId);
-    
-    if (academicYear) {
-      query = query.eq('academic_year', academicYear);
-    }
-    
-    const { data, error } = await query.order('grade', { ascending: true });
-    
-    if (error) throw error;
-    return data as SchoolClass[];
-  }
-
-  // Teachers/Educators
-  async getEducators(schoolId?: string) {
-    let query = supabase
-      .from('school_educators')
-      .select('*')
-      .eq('account_status', 'active');
-    
-    if (schoolId) {
-      query = query.eq('school_id', schoolId);
-    }
-    
-    const { data, error } = await query.order('first_name');
-    
-    if (error) throw error;
-    return data as SchoolEducator[];
-  }
-
-  // Exam Rooms
-  async getExamRooms(schoolId?: string, collegeId?: string) {
-    let query = supabase
-      .from('exam_rooms')
-      .select('*')
-      .eq('status', 'active');
-    
-    if (schoolId) {
-      query = query.eq('school_id', schoolId);
-    } else if (collegeId) {
-      query = query.eq('college_id', collegeId);
-    }
-    
-    const { data, error } = await query.order('room_name');
-    
-    if (error) throw error;
-    return data as ExamRoom[];
-  }
-
-  // Learners
-  async getLearners(schoolId?: string, collegeId?: string, grade?: string, section?: string) {
-    return fetchAssessmentRoster({...(schoolId?{schoolId}:{}),...(collegeId?{collegeId}:{}),
-      ...(grade?{grade}:{}),...(section?.trim()?{section:section.trim()}:{} )});
-  }
-
-  // The API verifies class ownership against the active SSO organization.
-  async getlearnersByClassId(classId: string) {
-    return fetchAssessmentRoster({classIds:[classId]});
-  }
-
-  // Get all available rooms for a school (from multiple sources)
+  publishTimetable(assessmentId: string) {return examAction<Assessment>('publish-timetable',{assessmentId});}
+  getAssessmentTypes(schoolId?: string) { return examAction<AssessmentType[]>('types', { schoolId }); }
+  createAssessmentType(name: string) { return examAction<AssessmentType>('create-type', { name }); }
+  getSubjects(schoolId?: string) { return examAction<CurriculumSubject[]>('subjects', { schoolId }); }
+  getSchoolClasses(schoolId: string, academicYear?: string) { return examAction<SchoolClass[]>('classes', { schoolId, academicYear }); }
+  getEducators(schoolId?: string) { return examAction<SchoolEducator[]>('educators', { schoolId }); }
+  getExamRooms(schoolId?: string, collegeId?: string) { return examAction<ExamRoom[]>('rooms', { schoolId, collegeId }); }
+  getLearners(schoolId?: string, collegeId?: string, grade?: string, section?: string) { return fetchAssessmentRoster({ schoolId, collegeId, grade, section }); }
+  getlearnersByClassId(classId: string) { return fetchAssessmentRoster({ classIds: [classId] }); }
   async getAllSchoolRooms(schoolId: string) {
-    try {
-      // Get rooms from school_classes
-      const { data: classRooms, error: classError } = await supabase
-        .from('school_classes')
-        .select('room_no, grade, section')
-        .eq('school_id', schoolId)
-        .not('room_no', 'is', null);
-
-      // Get rooms from exam_rooms
-      const { data: examRooms, error: examError } = await supabase
-        .from('exam_rooms')
-        .select('room_name, room_code')
-        .eq('school_id', schoolId)
-        .eq('status', 'active');
-
-      if (classError && examError) {
-        throw new Error('Failed to fetch rooms from both sources');
-      }
-
-      // Combine and deduplicate rooms
-      const allRooms = new Map();
-
-      // Add class rooms
-      if (classRooms) {
-        classRooms.forEach(room => {
-          if (room.room_no) {
-            allRooms.set(room.room_no, {
-              id: `class_${room.room_no}`,
-              name: room.room_no,
-              type: 'class_room',
-              description: `Class ${room.grade}${room.section ? `-${room.section}` : ''} Room`
-            });
-          }
-        });
-      }
-
-      // Add exam rooms
-      if (examRooms) {
-        examRooms.forEach(room => {
-          if (room.room_name) {
-            allRooms.set(room.room_name, {
-              id: `exam_${room.room_name}`,
-              name: room.room_name,
-              type: 'exam_room',
-              description: room.room_code ? `${room.room_name} (${room.room_code})` : room.room_name
-            });
-          }
-        });
-      }
-
-      // Convert to array and sort
-      return Array.from(allRooms.values()).sort((a, b) => a.name.localeCompare(b.name));
-    } catch (error) {
-      console.error('Error fetching school rooms:', error);
-      return [];
-    }
+    const [classes, rooms] = await Promise.all([this.getSchoolClasses(schoolId), this.getExamRooms(schoolId)]);
+    const result = new Map<string, { id: string; name: string; type: string; description: string }>();
+    classes.forEach(c => { if(c.room_no) result.set(c.room_no, { id: `class_${c.room_no}`, name: c.room_no, type: 'class_room', description: c.name }); });
+    rooms.forEach(r => result.set(r.room_name, { id: r.id, name: r.room_name, type: 'exam_room', description: r.room_code }));
+    return [...result.values()].sort((a,b) => a.name.localeCompare(b.name));
   }
-
-  // Assessments CRUD
-  async getAssessments(schoolId?: string, collegeId?: string) {
-    let query = supabase
-      .from('assessments')
-      .select('*');
-    
-    // Use proper fields for school vs college
-    if (schoolId) {
-      query = query.eq('school_id', schoolId);
-    } else if (collegeId) {
-      query = query.eq('college_id', collegeId);
-    }
-    
-    const { data, error } = await query.order('created_at', { ascending: false });
-    
-    if (error) throw error;
-    return data as Assessment[];
-  }
-
-  async createAssessment(assessment: Partial<Assessment>) {
-    // Ensure required fields are present
-    const assessmentData = {
-      ...assessment,
-      semester: assessment.semester || 1,
-      course_id: assessment.course_id, // Don't generate - let it be null for school assessments
-      status: assessment.status || 'draft',
-      is_published: assessment.is_published || false,
-      is_locked: assessment.is_locked || false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
-    };
-
-    const { data, error } = await supabase
-      .from('assessments')
-      .insert(assessmentData)
-      .select()
-      .single();
-    
-    if (error) throw error;
-    return data as Assessment;
-  }
-
-  async updateAssessment(id: string, updates: Partial<Assessment>) {
-    const { data, error } = await supabase
-      .from('assessments')
-      .update(updates)
-      .eq('id', id)
-      .select()
-      .single();
-    
-    if (error) throw error;
-    return data as Assessment;
-  }
-
-  async deleteAssessment(id: string) {
-    const { error } = await supabase
-      .from('assessments')
-      .delete()
-      .eq('id', id);
-    
-    if (error) throw error;
-  }
-
-  // Exam Timetable
-  async getExamTimetable(assessmentId: string) {
-    const { data, error } = await supabase
-      .from('exam_timetable')
-      .select('*')
-      .eq('assessment_id', assessmentId)
-      .order('exam_date', { ascending: true });
-    
-    if (error) throw error;
-    return data as ExamTimetable[];
-  }
-
-  async createTimetableEntry(entry: Partial<ExamTimetable>) {
-    const { data, error } = await supabase
-      .from('exam_timetable')
-      .insert(entry)
-      .select()
-      .single();
-    
-    if (error) throw error;
-    return data as ExamTimetable;
-  }
-
-  async updateTimetableEntry(id: string, updates: Partial<ExamTimetable>) {
-    const { data, error } = await supabase
-      .from('exam_timetable')
-      .update(updates)
-      .eq('id', id)
-      .select()
-      .single();
-    
-    if (error) throw error;
-    return data as ExamTimetable;
-  }
-
-  async deleteTimetableEntry(id: string) {
-    const { error } = await supabase
-      .from('exam_timetable')
-      .delete()
-      .eq('id', id);
-    
-    if (error) throw error;
-  }
-
-  // Invigilation Assignments
-  async getInvigilatorAssignments(examTimetableId?: string) {
-    let query = supabase
-      .from('invigilator_assignments')
-      .select(`
-        *,
-        exam_timetable!inner(
-          id,
-          course_name,
-          exam_date,
-          start_time,
-          end_time,
-          room
-        )
-      `);
-    
-    if (examTimetableId) {
-      query = query.eq('exam_timetable_id', examTimetableId);
-    }
-    
-    const { data, error } = await query.order('duty_date', { ascending: true });
-    
-    if (error) throw error;
-    return data;
-  }
-
-  async createInvigilatorAssignment(assignment: {
-    exam_timetable_id: string;
-    invigilator_id: string;
-    invigilator_name: string;
-    duty_date: string;
-    duty_start_time: string;
-    duty_end_time: string;
-    exam_room_id?: string | null;
-    assigned_by?: string;
-  }) {
-    const { data, error } = await supabase
-      .from('invigilator_assignments')
-      .insert(assignment)
-      .select()
-      .single();
-    
-    if (error) throw error;
-    return data;
-  }
-
-  async deleteInvigilatorAssignment(id: string) {
-    const { error } = await supabase
-      .from('invigilator_assignments')
-      .delete()
-      .eq('id', id);
-    
-    if (error) throw error;
-  }
-
-  // Mark Entries
-  async getMarkEntries(assessmentId: string, subjectId?: string) {
-    let query = supabase
-      .from('mark_entries')
-      .select(`
-        *,
-        learners!inner(id, name, roll_number, admission_number),
-        mark_moderation_log(
-          id,
-          moderation_type, 
-          moderated_at, 
-          approval_status, 
-          approved_by, 
-          approved_at,
-          subject_id,
-          requires_approval
-        )
-      `)
-      .eq('assessment_id', assessmentId);
-    
-    // Filter by subject_id if provided
-    if (subjectId) {
-      query = query.eq('subject_id', subjectId);
-    }
-    
-    const { data, error } = await query.order('created_at', { ascending: true });
-    
-    if (error) {
-      throw error;
-    }
-    
-    // Sort by roll_number in JavaScript since we can't order by joined table fields directly
-    if (data) {
-      data.sort((a, b) => {
-        const rollA = a.learners?.roll_number || a.learners?.admission_number || '';
-        const rollB = b.learners?.roll_number || b.learners?.admission_number || '';
-        return rollA.localeCompare(rollB, undefined, { numeric: true });
-      });
-    }
-    
-    return data;
-  }
-
-  async saveMarkEntries(markEntries: Partial<MarkEntry>[]) {
-    const { data, error } = await supabase
-      .from('mark_entries')
-      .upsert(markEntries, {
-        onConflict: 'assessment_id,learner_id,subject_id',
-        ignoreDuplicates: false
-      })
-      .select();
-    
-    if (error) throw error;
-    return data as MarkEntry[];
-  }
-
-  async moderateMarks(markEntryId: string, moderationData: {
-    assessment_id: string;
-    learner_id: string;
-    subject_id: string; // Add subject_id parameter
-    original_marks: number;
-    marks_obtained: number;
-    moderation_reason: string;
-    moderation_type: string;
-    moderated_by: string;
-  }) {
-    // First, delete any existing moderation logs for this mark entry to prevent duplicates
-    const { error: deleteError } = await supabase
-      .from('mark_moderation_log')
-      .delete()
-      .eq('mark_entry_id', markEntryId)
-      .eq('assessment_id', moderationData.assessment_id)
-      .eq('learner_id', moderationData.learner_id)
-      .eq('subject_id', moderationData.subject_id);
-
-    if (deleteError) {
-      // Don't throw here, just continue with the operation
-    }
-
-    // Then, insert the new moderation log
-    const { error: logError } = await supabase
-      .from('mark_moderation_log')
-      .insert({
-        mark_entry_id: markEntryId,
-        assessment_id: moderationData.assessment_id,
-        learner_id: moderationData.learner_id,
-        subject_id: moderationData.subject_id, // Include subject_id in the log
-        original_marks: moderationData.original_marks,
-        moderated_marks: moderationData.marks_obtained,
-        difference: moderationData.marks_obtained - moderationData.original_marks,
-        moderation_type: moderationData.moderation_type,
-        reason: moderationData.moderation_reason,
-        moderated_by: moderationData.moderated_by,
-        moderator_name: 'Current User', // You might want to get this from auth
-        requires_approval: Math.abs(moderationData.marks_obtained - moderationData.original_marks) > (moderationData.original_marks * 0.1),
-        moderated_at: new Date().toISOString()
-      });
-
-    if (logError) throw logError;
-
-    // Then update the mark entry
-    const { data, error } = await supabase
-      .from('mark_entries')
-      .update({
-        original_marks: moderationData.original_marks,
-        marks_obtained: moderationData.marks_obtained,
-        moderation_reason: moderationData.moderation_reason, // Keep this for backward compatibility
-        moderated_by: moderationData.moderated_by,
-        moderation_date: new Date().toISOString()
-      })
-      .eq('id', markEntryId)
-      .select()
-      .single();
-    
-    if (error) throw error;
-    return data as MarkEntry;
-  }
-
-  // Publish Results
-  async publishAssessment(assessmentId: string) {
-    const currentUserId = await getCurrentUserId();
-    
-    // Lock all mark entries
-    const { error: lockError } = await supabase
-      .from('mark_entries')
-      .update({ 
-        is_locked: true,
-        locked_by: currentUserId,
-        locked_at: new Date().toISOString()
-      })
-      .eq('assessment_id', assessmentId);
-
-    if (lockError) throw lockError;
-
-    // Update assessment status
-    const { data, error } = await supabase
-      .from('assessments')
-      .update({ 
-        status: 'published',
-        is_published: true,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', assessmentId)
-      .select()
-      .single();
-    
-    if (error) throw error;
-    return data as Assessment;
-  }
-
-  // Statistics
-  async getAssessmentStats(schoolId?: string, collegeId?: string) {
-    let query = supabase
-      .from('assessments')
-      .select('status');
-    
-    // Use proper fields for school vs college
-    if (schoolId) {
-      query = query.eq('school_id', schoolId);
-    } else if (collegeId) {
-      query = query.eq('college_id', collegeId);
-    }
-    
-    const { data, error } = await query;
-    
-    if (error) throw error;
-    
-    const stats = {
-      total: data.length,
-      draft: data.filter(a => a.status === 'draft').length,
-      scheduled: data.filter(a => a.status === 'scheduled').length,
-      ongoing: data.filter(a => a.status === 'ongoing').length,
-      marks_pending: data.filter(a => a.status === 'marks_pending').length,
-      published: data.filter(a => a.status === 'published').length,
-    };
-    
-    return stats;
-  }
-
-  async approveSubjectModeration(assessmentId: string, subjectId: string, approvedBy: string) {
-    // First, check what records exist
-    const { data: existingRecords, error: checkError } = await supabase
-      .from('mark_moderation_log')
-      .select('id, approval_status, moderation_type')
-      .eq('assessment_id', assessmentId)
-      .eq('subject_id', subjectId);
-    
-    if (checkError) {
-      throw checkError;
-    }
-    
-    // Update all moderation log entries for this assessment and subject to approved
-    const { data, error } = await supabase
-      .from('mark_moderation_log')
-      .update({
-        approval_status: 'approved',
-        approved_by: approvedBy,
-        approved_at: new Date().toISOString()
-      })
-      .eq('assessment_id', assessmentId)
-      .eq('subject_id', subjectId)
-      .or('approval_status.is.null,approval_status.neq.approved') // Update entries that are null or not already approved
-      .select();
-
-    if (error) {
-      throw error;
-    }
-
-    return data;
-  }
-
-  // Clear all moderation data for an assessment and subject (for testing/debugging)
-  async clearModerationData(assessmentId: string, subjectId: string) {
-    // Clear moderation logs
-    const { error: logError } = await supabase
-      .from('mark_moderation_log')
-      .delete()
-      .eq('assessment_id', assessmentId)
-      .eq('subject_id', subjectId);
-
-    // Clear moderation fields from mark entries
-    const { error: entryError } = await supabase
-      .from('mark_entries')
-      .update({
-        moderation_reason: null,
-        moderated_by: null,
-        moderation_date: null,
-        original_marks: null
-      })
-      .eq('assessment_id', assessmentId)
-      .eq('subject_id', subjectId);
-
-    return { logError, entryError };
-  }
+  getAssessments(schoolId?: string, collegeId?: string) { return examAction<Assessment[]>('list', { schoolId, collegeId }); }
+  createAssessment(assessment: Partial<Assessment>) { return examAction<Assessment>('create', { assessment }); }
+  updateAssessment(id: string, updates: Partial<Assessment>) { return examAction<Assessment>('update', { id, updates }); }
+  async deleteAssessment(id: string) { await examAction('delete', { id }); }
+  getExamTimetable(assessmentId: string) { return examAction<ExamTimetable[]>('timetable', { assessmentId }); }
+  createTimetableEntry(entry: Partial<ExamTimetable>) { return examAction<ExamTimetable>('create-session', { entry }); }
+  async deleteTimetableEntry(id: string) { await examAction('delete-session', { id }); }
+  getInvigilatorAssignments(examTimetableId?: string) { return examAction<InvigilatorAssignment[]>('assignments', { examTimetableId }); }
+  createInvigilatorAssignment(assignment: Record<string, unknown>) { return examAction<InvigilatorAssignment>('assign', { assignment }); }
+  async deleteInvigilatorAssignment(id: string) { await examAction('unassign', { id }); }
+  getSubjectAttendance(assessmentId:string,subjectId:string) {return examAction<{learners:{id:string;email?:string}[];attendance:{learner_id:string;status:'present'|'absent'|'exempt'|null}[]}>('subject-attendance',{assessmentId,subjectId});}
+  getMarkEntries(assessmentId: string, subjectId?: string) { return examAction<SavedMarkEntry[]>('marks', { assessmentId, subjectId }); }
+  saveMarkEntries(markEntries: Partial<MarkEntry>[]) { return examAction<MarkEntry[]>('save-marks', { markEntries }); }
+  moderateMarks(markEntryId: string, moderationData: Record<string, unknown>) { return examAction<MarkEntry>('moderate', { markEntryId, moderationData }); }
+  publishAssessment(assessmentId: string) { return examAction<Assessment>('publish', { assessmentId }); }
+  approveSubjectModeration(assessmentId: string, subjectId: string) { return examAction<ModerationLog[]>('approve', { assessmentId, subjectId }); }
 }
 
 export const examsService = new ExamsService();

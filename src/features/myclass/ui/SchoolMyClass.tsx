@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/shared/model/authStore';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Loader2, AlertCircle } from 'lucide-react';
@@ -41,8 +42,6 @@ import {
   TimetableSkeletonLoader,
   ClassmatesSkeletonLoader,
   CoCurricularsSkeletonLoader,
-  ExamsSkeletonLoader,
-  ResultsSkeletonLoader,
   LibrarySkeletonLoader
 } from './modals/SkeletonLoaders';
 import {
@@ -92,7 +91,12 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
   const learnerId = learnerData?.id;
 
   // UI State
-  const [activeTab, setActiveTab] = useState<TabType>('overview');
+  const { search, key: locationKey } = useLocation();
+  const [activeTab, setActiveTab] = useState<TabType>(() => { const tab = new URLSearchParams(search).get('tab'); return tab === 'exams' || tab === 'results' ? tab : 'overview'; });
+  useEffect(() => {
+    const tab = new URLSearchParams(search).get('tab');
+    if (tab === 'exams' || tab === 'results') setActiveTab(tab);
+  }, [search, locationKey]);
   const [timetableView, setTimetableView] = useState<TimetableViewType>('week');
   const [selectedDay, setSelectedDay] = useState<number>(new Date().getDay() || 1);
   const [currentPage, setCurrentPage] = useState(1);
@@ -173,7 +177,7 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
     } else if (activeTab === 'curriculars' && !loadedTabs.has('curriculars')) {
       coCurricularsHook.fetchData();
       setLoadedTabs(prev => new Set(prev).add('curriculars'));
-    } else if ((activeTab === 'exams' || activeTab === 'results') && !loadedTabs.has('exams')) {
+    } else if ((activeTab === 'exams' || activeTab === 'results') && learnerId && !loadedTabs.has('exams')) {
       examsHook.fetchData();
       setLoadedTabs(prev => new Set(prev).add('exams'));
     }
@@ -288,11 +292,11 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
 
         <TabNavigation
           activeTab={activeTab}
-          onTabChange={setActiveTab}
+          onTabChange={tab=>{setActiveTab(tab);if((tab==='exams'||tab==='results')&&loadedTabs.has('exams'))void examsHook.fetchData();}}
           disabledTabs={hasClassAssigned ? [] : classDependentTabs}
         />
 
-        <div className={`bg-white rounded-xl shadow-sm border border-gray-200 ${activeTab === 'courses' ? '' : 'p-4 sm:p-6'}`}>
+        <div className={activeTab === 'exams' || activeTab === 'results' ? 'min-w-0' : `bg-white rounded-xl shadow-sm border border-gray-200 ${activeTab === 'courses' ? '' : 'p-4 sm:p-6'}`}>
           {activeTab === 'courses' && (
             <React.Suspense fallback={<SchoolCoursesSkeleton />}><SchoolCoursesTab /></React.Suspense>
           )}
@@ -454,24 +458,19 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
             )
           )}
 
-          {hasClassAssigned && activeTab === 'exams' && (
-            !loadedTabs.has('exams') || examsHook.loading ? <ExamsSkeletonLoader /> : (
-              <SchoolExamsTab
-                groupedExams={examsHook.groupedExams}
-                loading={examsHook.loading}
-              />
-            )
-          )}
+          {hasClassAssigned && activeTab === 'exams' && <SchoolExamsTab
+            groupedExams={examsHook.groupedExams}
+            loading={!loadedTabs.has('exams') || examsHook.loading}
+            onRefresh={()=>void examsHook.fetchData()}
+            error={examsHook.error?.message}
+          />}
 
-          {hasClassAssigned && activeTab === 'results' && (
-            !loadedTabs.has('exams') || examsHook.loading ? <ResultsSkeletonLoader /> : (
-              <SchoolResultsTab
-                results={examsHook.results}
-                resultStats={examsHook.resultStats}
-                loading={examsHook.loading}
-              />
-            )
-          )}
+          {hasClassAssigned && activeTab === 'results' && <SchoolResultsTab
+            results={examsHook.results}
+            loading={!loadedTabs.has('exams') || examsHook.loading}
+            onRefresh={()=>void examsHook.fetchData()}
+            error={examsHook.error?.message}
+          />}
         </div>
       </div>
 

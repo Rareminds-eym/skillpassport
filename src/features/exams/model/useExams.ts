@@ -1,10 +1,11 @@
 import { useAuthStore } from '@/shared/model/authStore';
 import { useCallback, useEffect, useState } from 'react';
-import { apiPost } from '@/shared/api/apiClient';
-import { Assessment, AssessmentType, CurriculumSubject, ExamRoom, examsService, ExamTimetable, MarkEntry, SchoolClass, SchoolEducator, Learner } from '@/features/assessment';
+import { Assessment, AssessmentType, CurriculumSubject, ExamRoom, examsService, ExamTimetable, MarkEntry, SchoolClass, SchoolEducator, Learner } from '@/features/assessment/api/examsService';
 
 // Transform database types to UI types
 export interface UIExam {
+  timetablePublishedAt?: string | null;
+  publishedTimetable?: ExamTimetable[] | null;
   id: string;
   name: string;
   type: string;
@@ -94,6 +95,8 @@ export interface UISubjectMarks {
 export interface UITeacher {
   id: string;
   name: string;
+  email?: string;
+  teachingAssignments?: SchoolEducator["school_educator_class_assignments"];
 }
 
 export interface UIRoom {
@@ -112,6 +115,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [, setlearners] = useState<Learner[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedScope,setLoadedScope]=useState<string|null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Transform database assessment to UI exam
@@ -142,7 +146,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
     // Transform timetable
     const uiTimetable: UITimetableEntry[] = timetable.map(tt => ({
       id: tt.id,
-      subjectId: assessment.id,
+      subjectId: tt.subject_id || subjects.find(s => s.name === tt.course_name)?.id || assessment.id,
       subjectName: tt.course_name,
       date: tt.exam_date,
       startTime: tt.start_time,
@@ -188,14 +192,14 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       if (subject) {
         const learnerMarks: UIlearnerMark[] = entries.map(entry => {
           // Determine if this entry has been moderated
-          const hasModeration = entry.original_marks !== null || entry.moderated_by !== null || 
+          const hasModeration = entry.original_marks != null || entry.moderated_by != null ||
                                (entry.mark_moderation_log && entry.mark_moderation_log.length > 0);
           
           return {
             learnerId: entry.learner_id,
             learnerName: entry.learners?.name || 'Unknown',
             rollNumber: entry.learners?.roll_number || entry.learners?.admission_number || 'N/A',
-            marks: entry.marks_obtained ? Number(entry.marks_obtained) : null,
+            marks: entry.marks_obtained != null ? Number(entry.marks_obtained) : null,
             isAbsent: entry.is_absent,
             isExempt: entry.is_exempt,
             remarks: entry.remarks,
@@ -212,8 +216,8 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         // Check if this subject has any moderation (either in logs or in mark entries)
         const hasModeration = entries.some(entry => 
           (entry.mark_moderation_log && entry.mark_moderation_log.length > 0) ||
-          entry.original_marks !== null || 
-          entry.moderated_by !== null
+          entry.original_marks != null ||
+          entry.moderated_by != null
         );
         
         // Get all moderation logs for this specific subject
@@ -252,6 +256,8 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
 
     return {
       id: assessment.id,
+      timetablePublishedAt: assessment.timetable_published_at,
+      publishedTimetable: assessment.published_timetable,
       name: assessment.assessment_code,
       type: assessment.type,
       // Extract grade and section from target_classes or fallback to old logic
@@ -281,7 +287,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
   }, []);
 
   // Load initial data
-  const loadData = useCallback(async (forceRefresh = false) => {
+  const loadData = useCallback(async () => {
     // Don't load data if we don't have schoolId or collegeId yet
     if (!schoolId && !collegeId) {
       setLoading(false);
@@ -305,7 +311,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       ] = await Promise.all([
         examsService.getAssessments(schoolId, collegeId),
         examsService.getAssessmentTypes(schoolId),
-        examsService.getSubjects(),
+        examsService.getSubjects(schoolId),
         examsService.getEducators(schoolId),
         examsService.getExamRooms(schoolId, collegeId),
         schoolId ? examsService.getAllSchoolRooms(schoolId) : Promise.resolve([]),
@@ -328,18 +334,11 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         const allInvigilations = invigilationResults.flat();
         
         // Map user_ids back to school_educators.id for UI consistency
-        const invigilationsWithEducatorIds = await Promise.all(
-          allInvigilations.map(async (inv) => {
-            const educatorRes = await apiPost('/exams/actions', { action: 'get-educator-by-user-id', userId: inv.invigilator_id });
-            const educatorData = educatorRes?.data;
-            return {
-              ...inv,
-              educator_id: educatorData?.id || inv.invigilator_id
-            };
-          })
-        );
+        const invigilationsWithEducatorIds = allInvigilations.map(inv => ({
+          ...inv, educator_id: teachersData.find(teacher => teacher.user_id === inv.invigilator_id)?.id || inv.invigilator_id
+        }));
         
-        transformedExams.push(transformAssessmentToExam(assessment, timetable, allMarkEntries, invigilationsWithEducatorIds));
+        transformedExams.push({...transformAssessmentToExam(assessment, timetable, allMarkEntries, invigilationsWithEducatorIds)});
       }
 
       setExams(transformedExams);
@@ -349,6 +348,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       setRooms(roomsData);
       setAllSchoolRooms(allSchoolRoomsData);
       setClasses(classesData);
+      setLoadedScope(schoolId||collegeId||null);
       
 
     } catch (err) {
@@ -397,14 +397,9 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       const targetClasses = await examsService.buildTargetClasses(
         schoolId!, 
         examData.grade || '1', 
-        examData.section
+        examData.section,
+        examData.academicYear
       );
-
-      const educatorRes = await apiPost('/exams/actions', { action: 'get-educator-by-user-id', userId: currentUserId });
-      const educatorData = educatorRes?.data;
-      if (!educatorData) {
-        throw new Error('Teacher record not found in school_educators table');
-      }
 
       // Transform UI exam to database assessment
       const assessment: Partial<Assessment> = {
@@ -418,7 +413,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         
         // Use new school-specific fields
         school_id: schoolId,
-        teacher_id: educatorData.id, // School educator ID (not user.id)
+        teacher_id: undefined, // Administrators do not need a school educator record.
         
         // New targeting system
         target_classes: targetClasses,
@@ -430,7 +425,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         program_id: undefined,
         
         // Use grade as semester for compatibility
-        semester: parseInt(examData.grade || '1'),
+        semester: Math.min(12, Math.max(1, parseInt(examData.grade || '1') || 1)),
         
         // For school assessments, course_id should be null (college concept)
         course_id: undefined,
@@ -491,11 +486,14 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         end_date: updates.endDate,
         instructions: updates.instructions,
         status: updates.status,
-        is_published: updates.status === 'published',
         updated_at: new Date().toISOString()
       };
 
-      await examsService.updateAssessment(examId, assessmentUpdates);
+      if (updates.status === 'published') {
+        await examsService.publishAssessment(examId);
+      } else {
+        await examsService.updateAssessment(examId, assessmentUpdates);
+      }
       
       setExams(prev => prev.map(exam => 
         exam.id === examId ? { ...exam, ...updates } : exam
@@ -540,15 +538,6 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       // Get class_id for the exam using target_classes
       const firstClassId = exam.targetClasses?.class_ids?.[0] || null;
 
-      let actualSubjectId = null;
-      if (schoolId) {
-        const subjectRes = await apiPost('/exams/actions', { action: 'get-subject-by-name', name: entry.subjectName, schoolId });
-        const subjectData = subjectRes?.data;
-        if (subjectData) {
-          actualSubjectId = subjectData.id;
-        }
-      }
-
       // Create professional course code: GRADE-SECTION-SUBJECT
       const courseCode = `${exam.grade}-${exam.section || 'ALL'}-${entry.subjectName.substring(0, 3).toUpperCase()}`;
 
@@ -564,7 +553,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         status: 'scheduled',
         batch_section: `${exam.grade}-${exam.section || 'ALL'}`,
         // Professional schema fields
-        subject_id: actualSubjectId || undefined,
+        subject_id: entry.subjectId,
         school_id: schoolId,
         class_id: firstClassId || undefined
       };
@@ -646,11 +635,8 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         throw new Error('Timetable entry not found');
       }
 
-      const educatorRes = await apiPost('/exams/actions', { action: 'get-educator-user-id', educatorId: assignment.teacherId });
-      const educatorData = educatorRes?.data;
-      if (!educatorData?.user_id) {
-        throw new Error('Could not find user ID for the selected teacher');
-      }
+      const educatorData = teachers.find(teacher => teacher.id === assignment.teacherId);
+      if (!educatorData?.user_id) throw new Error('The selected teacher has no linked account.');
 
       const invAssignment = {
         exam_timetable_id: assignment.timetableEntryId,
@@ -694,7 +680,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
     } catch (err) {
       throw err;
     }
-  }, [exams, loadData]);
+  }, [exams, teachers, loadData]);
 
   // Delete invigilation assignment
   const deleteInvigilationAssignment = useCallback(async (examId: string, assignmentId: string) => {
@@ -734,8 +720,8 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         assessment_id: examId,
         learner_id: mark.learnerId, // This should be the learner's UUID from the learners table
         subject_id: subjectId, // Include the subject_id
-        marks_obtained: mark.marks || undefined, // Convert null to undefined
-        total_marks: 100, // You might want to get this from the subject
+        marks_obtained: mark.isAbsent || mark.isExempt ? null : mark.marks,
+        total_marks: exams.find(exam => exam.id === examId)?.subjects.find(subject => subject.id === subjectId)?.totalMarks || 100,
         is_absent: mark.isAbsent,
         is_exempt: mark.isExempt,
         remarks: mark.remarks,
@@ -765,6 +751,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
             totalMarks: exam.subjects.find(s => s.id === subjectId)?.totalMarks || 100,
             learnerMarks: updatedlearnerMarks,
             submittedBy: 'Current User',
+            isModerated: true,
             submittedAt: new Date().toISOString()
           };
 
@@ -781,9 +768,8 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
     } catch (err) {
       throw err;
     }
-  }, []);
+  }, [exams]);
 
-  // Publish exam
   const publishExam = useCallback(async (examId: string) => {
     try {
       await examsService.publishAssessment(examId);
@@ -834,7 +820,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
         currentUserId = user.id;
       }
       
-      const result = await examsService.approveSubjectModeration(examId, subjectId, currentUserId);
+      await examsService.approveSubjectModeration(examId, subjectId);
       
       // Update local state immediately for better UX
       setExams(prev => {
@@ -860,7 +846,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
       
       // Refresh the exam data in background to ensure consistency
       setTimeout(() => {
-        loadData(true).catch(() => {}); // Force refresh
+        loadData().catch(() => {}); // Force refresh
       }, 100);
     } catch (err) {
       throw err;
@@ -871,7 +857,9 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
   const getUITeachers = useCallback((): UITeacher[] => {
     return teachers.map(teacher => ({
       id: teacher.id,
-      name: `${teacher.first_name} ${teacher.last_name}`.trim()
+      name: `${teacher.first_name} ${teacher.last_name}`.trim(),
+      email: teacher.email,
+      teachingAssignments: teacher.school_educator_class_assignments
     }));
   }, [teachers]);
 
@@ -893,20 +881,6 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
   }, [allSchoolRooms]);
 
   const getUISubjects = useCallback(() => {
-    if (subjects.length === 0) {
-      // Fallback subjects if none in database
-      return [
-        { id: "math", name: "Mathematics" },
-        { id: "physics", name: "Physics" },
-        { id: "chemistry", name: "Chemistry" },
-        { id: "biology", name: "Biology" },
-        { id: "english", name: "English" },
-        { id: "hindi", name: "Hindi" },
-        { id: "social", name: "Social Studies" },
-        { id: "computer", name: "Computer Science" },
-      ];
-    }
-    
     return subjects.map(subject => ({
       id: subject.id,
       name: subject.name
@@ -919,10 +893,17 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
 
     try {
       return await examsService.getClassRoom(schoolId, grade, section);
-    } catch (error) {
+    } catch {
       return null;
     }
   }, [schoolId]);
+
+  const createAssessmentType = useCallback(async (name: string) => {
+    const type = await examsService.createAssessmentType(name);
+    setAssessmentTypes(previous => [...previous.filter(existing => existing.id !== type.id), type]
+      .sort((left, right) => left.name.localeCompare(right.name)));
+    return { value: type.name.toLowerCase().replace(/\s+/g, '_'), label: type.name };
+  }, []);
 
   const getUIAssessmentTypes = useCallback(() => {
     if (assessmentTypes.length === 0) {
@@ -943,11 +924,6 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
   }, [assessmentTypes]);
 
   const getGrades = useCallback(() => {
-    if (classes.length === 0) {
-      // Fallback grades if none in database
-      return ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
-    }
-    
     const uniqueGrades = [...new Set(classes.map(c => c.grade))];
     return uniqueGrades.sort();
   }, [classes]);
@@ -979,9 +955,7 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
 
   useEffect(() => {
     // Only load data if we have schoolId or collegeId
-    if (schoolId || collegeId) {
-      loadData();
-    }
+    loadData();
   }, [loadData, schoolId, collegeId]);
 
   return {
@@ -993,16 +967,18 @@ export const useExams = (schoolId?: string, collegeId?: string) => {
     rooms: getUIRooms(),
     allSchoolRooms: getAllUIRooms(),
     classes,
+    academicYears: [...new Set(classes.map(c => c.academic_year))].sort().reverse(),
     grades: getGrades(),
     
     // State
-    loading,
+    loading: loading || (!!(schoolId||collegeId)&&loadedScope!==(schoolId||collegeId)&&!error),
     error,
     
     // Actions
     loadData,
     loadlearners,
     createExam,
+    createAssessmentType,
     updateExam,
     createTimetableEntry,
     deleteTimetableEntry,

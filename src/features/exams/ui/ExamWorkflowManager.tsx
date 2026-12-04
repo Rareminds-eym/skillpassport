@@ -1,5 +1,6 @@
-import React, { useState, useCallback, useMemo } from 'react';
-import { UIExam, UIlearnerMark } from '@/features/exams';
+import * as React from 'react';
+import { useState, useCallback, useMemo } from 'react';
+import { UIExam, UIlearnerMark, useExams } from '@/features/exams';
 import { WorkflowStage } from './types';
 import ModalWrapper from './ModalWrapper';
 import WorkflowStepper from './WorkflowStepper';
@@ -10,75 +11,54 @@ import MarksEntryStep from './workflow/MarksEntryStep';
 import ModerationStep from './workflow/ModerationStep';
 import PublishingStep from './workflow/PublishingStep';
 import ResultsStep from './workflow/ResultsStep';
+import { examReadiness, timetableHasUnpublishedChanges } from '../model/workflow';
 
-interface ExamWorkflowManagerProps {
+type ExamWorkflowManagerProps = Pick<ReturnType<typeof useExams>,
+  'teachers' | 'rooms' | 'allSchoolRooms' | 'loadlearners' | 'createTimetableEntry' |
+  'deleteTimetableEntry' | 'createInvigilationAssignment' | 'deleteInvigilationAssignment' |
+  'saveMarks' | 'moderateMarks' | 'approveSubjectModeration' | 'getClassRoom' | 'loadData'> & {
   exam: UIExam;
-  onUpdate: (exam: UIExam) => void;
+  onUpdate: (exam: UIExam) => Promise<void>;
   onClose: () => void;
-  teachers: unknown[];
-  rooms: unknown[];
-  allSchoolRooms: unknown[];
   learners: UIlearnerMark[];
-  loadlearners: (targetClasses?: unknown, grade?: string, section?: string) => Promise<unknown[]>;
-  createTimetableEntry: (examId: string, entry: unknown) => Promise<unknown>;
-  deleteTimetableEntry: (examId: string, entryId: string) => Promise<void>;
-  createInvigilationAssignment: (examId: string, assignment: unknown) => Promise<unknown>;
-  deleteInvigilationAssignment: (examId: string, assignmentId: string) => Promise<void>;
-  saveMarks: (examId: string, subjectId: string, marks: UIlearnerMark[]) => Promise<void>;
-  moderateMarks: (markEntryId: string, moderationData: unknown) => Promise<void>;
-  approveSubjectModeration: (examId: string, subjectId: string, userId?: string) => Promise<void>;
-  getClassRoom: (grade: string, section?: string) => Promise<string | null>;
-  loadData: () => Promise<void>;
   currentUserId?: string;
-}
+};
 
 const ExamWorkflowManager: React.FC<ExamWorkflowManagerProps> = (props) => {
   const { exam, onUpdate, onClose } = props;
 
   // Determine the appropriate initial step based on exam state
   const getInitialStep = useCallback((): WorkflowStage => {
-    // Helper function to check if all sessions have invigilators
-    const allSessionsCovered = exam.timetable.length > 0 && exam.timetable.every(timetableEntry => 
-      exam.invigilation.some(duty => duty.timetableEntryId === timetableEntry.id)
-    );
-
-    if (exam.status === "published") return "results";
-    if (exam.marks.length === exam.subjects.length) return "publishing";
-    
-    // Check if timetable exists and all sessions have invigilators before allowing marks entry
-    if (exam.timetable.length > 0 && allSessionsCovered && exam.marks.length < exam.subjects.length) {
-      return "marks";
-    }
-    
-    // If timetable exists but not all sessions have invigilators
-    if (exam.timetable.length > 0 && !allSessionsCovered) {
-      return "invigilation";
-    }
-    
-    if (exam.timetable.length === 0) return "timetable";
-    return "timetable"; // fallback
-  }, [exam.status, exam.timetable.length, exam.invigilation.length, exam.marks.length, exam.subjects.length]);
+    const ready = examReadiness(exam);
+    if (exam.status === 'published') return 'results';
+    if (!ready.timetableComplete || !exam.timetablePublishedAt) return 'timetable';
+    if (!ready.assignmentsComplete) return 'invigilation';
+    if (!ready.marksEntryOpen) return 'marks';
+    if (!ready.marksComplete) return 'marks';
+    return ready.moderationComplete ? 'publishing' : 'moderation';
+  }, [exam]);
 
   const [activeStep, setActiveStep] = useState<WorkflowStage>(() => getInitialStep());
   const [localExam, setLocalExam] = useState(exam);
+
+  React.useEffect(() => {const timer=window.setInterval(()=>setLocalExam(current=>({...current})),30000);return ()=>window.clearInterval(timer);},[]);
 
   // Keep localExam in sync with the exam prop (which comes from global state)
   React.useEffect(() => {
     setLocalExam(exam);
   }, [exam]);
 
-  const updateExam = useCallback((updates: Partial<UIExam>) => {
+  const updateExam = useCallback(async (updates: Partial<UIExam>) => {
     const updated = { ...localExam, ...updates };
+    await onUpdate(updated);
     setLocalExam(updated);
-    onUpdate(updated);
   }, [localExam, onUpdate]);
 
-  // Memoized common props to prevent unnecessary re-renders
   const commonProps = useMemo(() => ({
+    ...props,
     exam: localExam,
     updateExam,
     setActiveStep,
-    ...props
   }), [localExam, updateExam, props]);
 
   const renderStepContent = useCallback(() => {
@@ -90,7 +70,23 @@ const ExamWorkflowManager: React.FC<ExamWorkflowManagerProps> = (props) => {
       case "invigilation":
         return <InvigilationStep {...commonProps} />;
       case "marks":
-        return <MarksEntryStep {...commonProps} />;
+        return examReadiness(localExam).marksEntryOpen ? <MarksEntryStep {...commonProps} /> : (
+          <section className="space-y-5 rounded-xl border border-gray-200 bg-white p-4 sm:p-6">
+            <div>
+              <h3 className="text-lg font-semibold text-gray-900">Enter Learner Marks</h3>
+              <p className="mt-1 text-sm text-gray-500">Enter and submit marks for each subject.</p>
+            </div>
+            <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-900">
+              <p className="font-medium">Marks entry is not available yet</p>
+              <p>{!localExam.timetablePublishedAt || timetableHasUnpublishedChanges(localExam)
+                ? 'Publish the latest timetable first. Marks entry will be enabled after all scheduled exams have ended (IST).'
+                : !examReadiness(localExam).assignmentsComplete
+                  ? 'Assign invigilators first. Marks entry will be enabled after all scheduled exams have ended (IST).'
+                  : 'You can enter learner marks after all scheduled exams have ended (IST). Marks entry will become available automatically.'}</p>
+            </div>
+            <button type="button" onClick={() => setActiveStep('invigilation')} className="min-h-11 rounded-lg bg-gray-100 px-4 text-sm font-medium text-gray-700 hover:bg-gray-200">Back to invigilation</button>
+          </section>
+        );
       case "moderation":
         return (
           <ModerationStep 
@@ -133,12 +129,12 @@ const ExamWorkflowManager: React.FC<ExamWorkflowManagerProps> = (props) => {
       <div className="flex flex-col h-full space-y-6">
         {/* Workflow Stepper */}
         <div className="flex-shrink-0">
-          <WorkflowStepper exam={localExam} onStepClick={setActiveStep} />
+          <WorkflowStepper exam={localExam} activeStep={activeStep} onStepClick={setActiveStep} />
         </div>
 
         {/* Content Area */}
         <div className="flex-1 bg-white border border-gray-200 rounded-xl overflow-hidden">
-          <div className="h-full overflow-y-auto p-6">
+          <div className="h-full overflow-y-auto p-4 sm:p-6">
             {renderStepContent()}
           </div>
         </div>

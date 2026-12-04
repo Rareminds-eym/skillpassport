@@ -1,5 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useState } from 'react';
+import * as React from 'react';
+import { useState } from 'react';
+import toast from 'react-hot-toast';
+import WorkflowNotice from '../WorkflowNotice';
 import { getLogger } from '@/shared/config/logging';
 import {
   PlusCircleIcon,
@@ -12,15 +15,19 @@ import {
   CalendarIcon,
   ExclamationTriangleIcon,
   EyeIcon,
+  MapPinIcon,
+  InformationCircleIcon,
+  LightBulbIcon,
 } from '@heroicons/react/24/outline';
 import { UIExam } from '@/features/exams';
 
 const logger = getLogger('InvigilationStep');
 import { WorkflowStage } from '../types';
+import { examReadiness } from '../../model/workflow';
 
 interface InvigilationStepProps {
   exam: UIExam;
-  updateExam: (updates: Partial<UIExam>) => void;
+  updateExam: (updates: Partial<UIExam>) => Promise<void>;
   setActiveStep: (step: WorkflowStage) => void;
   createInvigilationAssignment: (examId: string, assignment: any) => Promise<any>;
   deleteInvigilationAssignment: (examId: string, assignmentId: string) => Promise<void>;
@@ -35,6 +42,8 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
   deleteInvigilationAssignment,
   teachers,
 }) => {
+  const [assignmentError, setAssignmentError] = useState('');
+  const [assigning, setAssigning] = useState(false);
   const [invEntry, setInvEntry] = useState({ timetableEntryId: "", teacherId: "", room: "" });
 
   // Handler for exam session selection with auto room population
@@ -81,8 +90,10 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
   };
 
   const addInvigilation = async () => {
+    if (assigning) return;
+    setAssignmentError('');
     if (!invEntry.timetableEntryId || !invEntry.teacherId) {
-      alert('Please select both an exam session and a teacher.');
+      setAssignmentError('Please select both an exam session and a teacher.');
       return;
     }
     
@@ -90,7 +101,7 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
     const teacher = teachers.find(t => t.id === invEntry.teacherId);
     
     if (!ttEntry || !teacher) {
-      alert('Invalid selection. Please try again.');
+      setAssignmentError('Invalid selection. Please try again.');
       return;
     }
     
@@ -102,32 +113,26 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
     );
     
     if (teacherConflict) {
-      alert(`⚠️ ${teacher.name} is already assigned to another exam session on this date. Please choose a different teacher or time.`);
+      setAssignmentError(`${teacher.name} is already assigned to another exam session on this date. Please choose a different teacher or time.`);
       return;
     }
     
     try {
-      const createdDuty = await createInvigilationAssignment(exam.id, {
+      setAssigning(true);
+      await createInvigilationAssignment(exam.id, {
         timetableEntryId: invEntry.timetableEntryId,
         teacherId: invEntry.teacherId,
         teacherName: teacher.name,
         room: invEntry.room || ttEntry.room
       });
       
-      // Update local exam state immediately to show the new invigilation duty
-      if (createdDuty) {
-        const updatedExam = {
-          ...exam,
-          invigilation: [...exam.invigilation, createdDuty]
-        };
-        updateExam(updatedExam);
-      }
-      
       // Reset form
       setInvEntry({ timetableEntryId: "", teacherId: "", room: "" });
     } catch (error: any) {
       logger.error('Failed to add invigilation assignment', error as Error);
-      alert(`❌ Failed to assign invigilation duty: ${error?.message || 'Unknown error'}. Please try again.`);
+      setAssignmentError(`Failed to assign invigilation duty: ${error?.message || 'Unknown error'}. Please try again.`);
+    } finally {
+      setAssigning(false);
     }
   };
 
@@ -144,19 +149,19 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
           </span>
           <div className="text-xs text-gray-500 mt-1">
             {exam.timetable.length === 0 && (
-              <span className="text-amber-600">⚠️ No timetable entries</span>
+              <span className="text-amber-600 inline-flex items-center gap-1"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> No timetable entries</span>
             )}
             {exam.timetable.length > 0 && getCoveredSessionsCount() === 0 && (
-              <span className="text-amber-600">⚠️ No sessions covered</span>
+              <span className="text-amber-600 inline-flex items-center gap-1"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> No sessions covered</span>
             )}
             {exam.timetable.length > 0 && getCoveredSessionsCount() > 0 && getCoveredSessionsCount() < exam.timetable.length && (
-              <span className="text-amber-600">⚠️ {getUncoveredSessions().length} sessions need coverage</span>
+              <span className="text-amber-600 inline-flex items-center gap-1"><ExclamationTriangleIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> {getUncoveredSessions().length} sessions need coverage</span>
             )}
             {exam.timetable.length > 0 && getCoveredSessionsCount() === exam.timetable.length && (
-              <span className="text-green-600">✅ All sessions covered</span>
+              <span className="text-green-600 inline-flex items-center gap-1"><CheckCircleIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> All sessions covered</span>
             )}
             {exam.invigilation.length > getCoveredSessionsCount() && (
-              <span className="text-blue-600">ℹ️ {exam.invigilation.length - getCoveredSessionsCount()} additional duties assigned</span>
+              <span className="text-blue-600 inline-flex items-center gap-1"><InformationCircleIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> {exam.invigilation.length - getCoveredSessionsCount()} additional duties assigned</span>
             )}
           </div>
         </div>
@@ -233,17 +238,17 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
             <ExclamationTriangleIcon className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
             <div className="flex-1">
               <h4 className="text-sm font-medium text-amber-900 mb-2">
-                ⚠️ {getUncoveredSessions().length} exam session(s) need invigilators
+                {getUncoveredSessions().length} exam session(s) need invigilators
               </h4>
               <div className="space-y-1">
                 {getUncoveredSessions().map(session => (
                   <div key={session.id} className="text-sm text-amber-800 bg-amber-100 rounded px-2 py-1">
-                    📅 {session.subjectName} - {new Date(session.date).toLocaleDateString()} ({session.startTime}-{session.endTime}) - {session.room || 'No room'}
+                    <CalendarIcon className="inline-block h-4 w-4 mr-1 align-text-bottom" aria-hidden="true" /> {session.subjectName} - {new Date(session.date).toLocaleDateString()} ({session.startTime}-{session.endTime}) - {session.room || 'No room'}
                   </div>
                 ))}
               </div>
               <p className="text-xs text-amber-700 mt-2">
-                💡 Assign at least one teacher to each session to proceed to marks entry
+                <LightBulbIcon className="inline-block h-4 w-4 mr-1 align-text-bottom" aria-hidden="true" /> Assign at least one teacher to each session to proceed to marks entry
               </p>
             </div>
           </div>
@@ -253,6 +258,7 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
       {exam.status !== "published" && (
         <div className="bg-purple-50 rounded-lg p-4 border border-purple-100">
           <h4 className="text-sm font-medium text-purple-900 mb-3">Assign Invigilator</h4>
+          {assignmentError && <div className="mb-3"><WorkflowNotice message={assignmentError}/></div>}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">
@@ -265,14 +271,14 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
                 value={invEntry.timetableEntryId} 
                 onChange={(e) => handleExamSessionChange(e.target.value)} 
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                disabled={exam.timetable.length === 0}
+                disabled={!examReadiness(exam).timetableComplete}
               >
                 <option value="">
                   {exam.timetable.length === 0 ? 'No timetable sessions available' : 'Select Session'}
                 </option>
                 {exam.timetable.map(entry => (
                   <option key={entry.id} value={entry.id}>
-                    📅 {entry.subjectName} - {new Date(entry.date).toLocaleDateString()} ({entry.startTime}-{entry.endTime}) - {entry.room || 'No room'}
+                    {entry.subjectName} - {new Date(entry.date).toLocaleDateString()} ({entry.startTime}-{entry.endTime}) - {entry.room || 'No room'}
                   </option>
                 ))}
               </select>
@@ -295,14 +301,15 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
                 </option>
                 {teachers.map(teacher => (
                   <option key={teacher.id} value={teacher.id}>
-                    👨‍🏫 {teacher.name}
+                    {teacher.name}
                   </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Room</label>
+              <label htmlFor="exam-invigilation-room" className="flex items-center gap-1 text-xs font-medium text-gray-600 mb-1"><MapPinIcon className="h-4 w-4" aria-hidden="true" />Room</label>
               <select 
+                id="exam-invigilation-room"
                 value={invEntry.room} 
                 onChange={(e) => setInvEntry({ ...invEntry, room: e.target.value })} 
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
@@ -315,7 +322,7 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
                       <>
                         {timetableRooms.map(roomName => (
                           <option key={roomName} value={roomName}>
-                            🏛️ {roomName}
+                            {roomName}
                           </option>
                         ))}
                       </>
@@ -329,11 +336,11 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
           </div>
           <button 
             onClick={addInvigilation} 
-            disabled={!invEntry.timetableEntryId || !invEntry.teacherId || exam.timetable.length === 0 || teachers.length === 0}
+            disabled={assigning || !invEntry.timetableEntryId || !invEntry.teacherId || exam.timetable.length === 0 || teachers.length === 0}
             className="mt-3 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-sm font-medium inline-flex items-center gap-2"
           >
             <PlusCircleIcon className="h-4 w-4" />
-            {exam.timetable.length === 0 ? 'No Sessions Available' : 
+            {assigning ? 'Assigning...' : exam.timetable.length === 0 ? 'No Sessions Available' :
              teachers.length === 0 ? 'No Teachers Available' : 
              'Assign Duty'}
           </button>
@@ -367,18 +374,18 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
                 return (
                   <tr key={duty.id} className="hover:bg-gray-50">
                     <td className="px-4 py-3 text-sm font-medium text-gray-900">
-                      👨‍🏫 {duty.teacherName}
+                      {duty.teacherName}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-600">
-                      📚 {timetableEntry?.subjectName || 'Unknown Subject'}
+                      {timetableEntry?.subjectName || 'Unknown Subject'}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-600">
-                      📅 {new Date(duty.date).toLocaleDateString()}
+                      {new Date(duty.date).toLocaleDateString()}
                       <br />
-                      🕐 {duty.startTime} - {duty.endTime}
+                      {duty.startTime} - {duty.endTime}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-600">
-                      🏠 {duty.room || timetableEntry?.room || 'No room assigned'}
+                      {duty.room || timetableEntry?.room || 'No room assigned'}
                     </td>
                     <td className="px-4 py-3">
                       {exam.status !== "published" ? (
@@ -386,14 +393,11 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
                           onClick={async () => {
                             try {
                               await deleteInvigilationAssignment(exam.id, duty.id);
-                              const updatedExam = {
-                                ...exam,
-                                invigilation: exam.invigilation.filter(i => i.id !== duty.id)
-                              };
-                              updateExam(updatedExam);
+
+
                             } catch (error: any) {
                               logger.error('Failed to delete invigilation assignment', error as Error);
-                              alert(`Failed to remove invigilation duty: ${error?.message || 'Unknown error'}`);
+                              toast.error(`Failed to remove invigilation duty: ${error?.message || 'Unknown error'}`);
                             }
                           }} 
                           className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
@@ -429,21 +433,24 @@ const InvigilationStep: React.FC<InvigilationStepProps> = ({
           Back
         </button>
         <button 
-          onClick={() => {
-            if (areAllSessionsCovered()) {
-              setActiveStep("marks");
+          onClick={async () => {
+            if (examReadiness(exam).assignmentsComplete) {
+              try {
+                if (exam.status !== 'published' && examReadiness(exam).marksEntryOpen) await updateExam({ status: 'marks_pending' });
+                setActiveStep('marks');
+              } catch (error) { toast.error(error instanceof Error && error.message.trim() ? error.message : 'Could not save the exam status.'); }
             } else {
               const uncoveredSessions = getUncoveredSessions();
               const sessionsList = uncoveredSessions.map(session => 
                 `• ${session.subjectName} - ${new Date(session.date).toLocaleDateString()} (${session.startTime}-${session.endTime})`
               ).join('\n');
               
-              alert(`⚠️ Cannot proceed to marks entry!\n\nThe following exam sessions need at least one invigilator:\n\n${sessionsList}\n\nPlease assign invigilators to all sessions before proceeding.`);
+              toast.error(`Cannot proceed to marks entry!\n\nThe following exam sessions need at least one invigilator:\n\n${sessionsList}\n\nPlease assign invigilators to all sessions before proceeding.`);
             }
           }}
-          disabled={!areAllSessionsCovered()}
+          disabled={!examReadiness(exam).assignmentsComplete}
           className={`px-5 py-2.5 rounded-lg inline-flex items-center gap-2 ${
-            areAllSessionsCovered() 
+            examReadiness(exam).assignmentsComplete
               ? 'bg-indigo-600 text-white hover:bg-indigo-700' 
               : 'bg-gray-300 text-gray-500 cursor-not-allowed'
           }`}

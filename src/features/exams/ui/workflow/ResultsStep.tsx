@@ -12,9 +12,17 @@ import {
 } from '@heroicons/react/24/outline';
 import { UIExam } from '@/features/exams';
 import { WorkflowStage } from '../types';
+import { downloadExamResults } from '../../model/resultsExport';
 
 const logger = getLogger('ResultsStep');
 import TypeBadge from '../TypeBadge';
+
+interface ClasswiseMark {
+  learner_id: string; subject_id: string; marks_obtained: number | null; is_absent: boolean; is_exempt: boolean;
+}
+interface ClasswiseRow {
+  class_id: string; class_name: string; section: string; learner_ids: string[]; mark_entries: ClasswiseMark[];
+}
 
 interface ResultsStepProps {
   exam: UIExam;
@@ -43,8 +51,8 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
 
     setLoadingClasswise(true);
     try {
-      const classwise = await apiPost('/exams/actions', {
-        action: 'classwise-stats', examId: exam.id, targetClassIds,
+      const classwise = await apiPost<{ data: ClasswiseRow[] }>('/exams/actions', {
+        action: 'school-classwise', assessmentId: exam.id,
       });
 
       if (!classwise?.data) throw new Error('No data returned');
@@ -67,13 +75,13 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
 
         const allMarks = markEntries
           .filter((me) => me.marks_obtained !== null && !me.is_absent)
-          .map((me) => me.marks_obtained);
+          .map((me) => me.marks_obtained!);
 
         const passedLearnerIds = new Set();
-        const learnerMarksMap = new Map();
+        const learnerMarksMap = new Map<string, ClasswiseMark[]>();
         markEntries.forEach((me) => {
           if (!learnerMarksMap.has(me.learner_id)) learnerMarksMap.set(me.learner_id, []);
-          learnerMarksMap.get(me.learner_id).push(me);
+          learnerMarksMap.get(me.learner_id)!.push(me);
         });
 
         learnerMarksMap.forEach((learnerMarks, learnerId) => {
@@ -111,7 +119,7 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
 
       setClasswiseData(classwiseStats);
     } catch (error) {
-      logger.error('Failed to fetch class-wise data', error);
+      logger.error('Failed to fetch class-wise data', error instanceof Error ? error : new Error(String(error)));
       setClasswiseData([]);
     } finally {
       setLoadingClasswise(false);
@@ -136,13 +144,13 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
       const learnerMarks = exam.marks.map(subjectMark => {
         const mark = subjectMark.learnerMarks.find(sm => sm.learnerId === learnerId);
         const subject = exam.subjects.find(s => s.id === subjectMark.subjectId);
-        const isModerated = mark?.originalMarks !== null && mark?.originalMarks !== mark?.marks;
+        const isModerated = mark?.originalMarks != null && mark?.originalMarks !== mark?.marks;
         
         return {
           subjectId: subjectMark.subjectId,
           subjectName: subjectMark.subjectName,
           marks: mark?.marks || null,
-          originalMarks: mark?.originalMarks || null,
+          originalMarks: mark?.originalMarks ?? null,
           isAbsent: mark?.isAbsent || false,
           isModerated,
           passed: mark && !mark.isAbsent && mark.marks !== null && mark.marks >= (subject?.passingMarks || 0),
@@ -229,7 +237,7 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
       const absentlearners = subjectMark.learnerMarks.filter(s => s.isAbsent);
       const passedlearners = presentlearners.filter(s => s.marks !== null && s.marks >= (subject?.passingMarks || 0));
       const failedlearners = presentlearners.filter(s => s.marks !== null && s.marks < (subject?.passingMarks || 0));
-      const moderatedlearners = subjectMark.learnerMarks.filter(s => s.originalMarks !== null && s.originalMarks !== s.marks);
+      const moderatedlearners = subjectMark.learnerMarks.filter(s => s.originalMarks != null && s.originalMarks !== s.marks);
       
       const passRate = presentlearners.length > 0 ? Math.round((passedlearners.length / presentlearners.length) * 100) : 0;
       
@@ -255,19 +263,7 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
     });
   }, [exam.marks, exam.subjects]);
 
-  const exportResults = () => {
-    const csvData = exam.marks.map(sm => 
-      sm.learnerMarks.map(learner => 
-        `${learner.rollNumber},${learner.learnerName},${sm.subjectName},${learner.marks || "Absent"}`
-      ).join('\n')
-    ).join('\n');
-    
-    const blob = new Blob([`Roll No,Learner Name,Subject,Marks\n${csvData}`], { type: 'text/csv' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${exam.name.replace(/\s+/g, '_')}_results.csv`;
-    link.click();
-  };
+  const exportResults = () => downloadExamResults(exam);
 
   return (
     <div className="space-y-6">
@@ -286,7 +282,7 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
 
       {/* View Selector */}
       <div className="bg-white rounded-xl border border-gray-200 p-2 shadow-sm">
-        <div className="inline-flex rounded-lg border border-gray-300 p-1 bg-gray-50">
+        <div className="grid grid-cols-2 gap-1 rounded-lg border border-gray-300 p-1 bg-gray-50 sm:flex sm:flex-wrap">
           <button
             onClick={() => setSelectedView('overview')}
             className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
@@ -644,7 +640,7 @@ const ResultsStep: React.FC<ResultsStepProps> = ({ exam, setActiveStep }) => {
                         const subjectMark = exam.marks.find(m => m.subjectId === subject.id);
                         const learnerMark = subjectMark?.learnerMarks.find(sm => sm.learnerId === result.learnerId);
                         const passed = learnerMark && !learnerMark.isAbsent && learnerMark.marks !== null && learnerMark.marks >= subject.passingMarks;
-                        const isModerated = learnerMark?.originalMarks !== null && learnerMark?.originalMarks !== learnerMark?.marks;
+                        const isModerated = learnerMark?.originalMarks != null && learnerMark?.originalMarks !== learnerMark?.marks;
                         
                         return (
                           <td key={subject.id} className="py-2 px-3">
