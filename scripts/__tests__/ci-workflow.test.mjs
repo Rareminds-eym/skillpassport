@@ -18,6 +18,9 @@ function validateWorkflow(value) {
   assert.deepEqual(value.permissions, { contents: 'read' });
   assert.deepEqual(new Set(Object.keys(value.on)), new Set(['push', 'pull_request', 'workflow_dispatch']));
   assert.ok(value.on.push && value.on.pull_request);
+  for (const event of ['push', 'pull_request']) {
+    assert.deepEqual(new Set(value.on[event].branches), new Set(['main', 'production', 'dev', 'qa-environment']));
+  }
   const input = value.on.workflow_dispatch.inputs.deploy_production;
   assert.equal(input.type, 'boolean'); assert.equal(input.default, false);
   const release = value.jobs['deploy-production'];
@@ -49,6 +52,8 @@ function validateWorkflow(value) {
 test('workflow requires build and full-quality success plus explicit revision-specific production opt-in', () => validateWorkflow(workflow()));
 test('workflow oracle rejects bypassed dependencies, automatic releases, skipped quality and error suppression', () => {
   for (const mutate of [
+    value => { value.on.push.branches = value.on.push.branches.filter(branch => branch !== 'qa-environment'); },
+    value => { value.on.pull_request.branches = value.on.pull_request.branches.filter(branch => branch !== 'qa-environment'); },
     value => { value.jobs['deploy-production'].needs = ['lint-and-validate']; },
     value => { value.jobs['deploy-production'].if = "github.ref == 'refs/heads/production'"; },
     value => { value.on.workflow_dispatch.inputs.deploy_production.default = true; },
