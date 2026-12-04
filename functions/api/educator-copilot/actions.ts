@@ -51,12 +51,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const plan = await supabase.from('lesson_plans').select('id,educator_id,class_id').eq('id', params.id).maybeSingle();
         if (plan.error) throw plan.error;
         if (!plan.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+        const planEducatorId = plan.data.educator_id;
         // Class ownership is authoritative for both admin-created and teacher-created plans.
         if (plan.data.class_id) {
           const schoolClass = await supabase.from('school_classes').select('id').eq('id', plan.data.class_id).eq('school_id', scope.schoolId).maybeSingle();
           if (schoolClass.error) throw schoolClass.error;
           if (!schoolClass.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
-        } else if (!staff.data?.some(item => item.id === plan.data.educator_id)) {
+        } else if (!staff.data?.some(item => item.id === planEducatorId)) {
           // Compatibility for older teacher-authored plans without a class link.
           return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
         }
