@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiPost } from '@/shared/api/apiClient'
 import { useAuthStore } from '@/shared/model/authStore'
+import { calculateEmployabilityScore } from '@/shared/lib/employabilityCalculator'
 
 // Raw DB row type (minimal)
 interface LearnerRow {
@@ -258,8 +259,21 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
 
   const assessments = rawAssessments
 
-  // Use actual database fields instead of mock data
-  const score = 0 // No score for school learners
+  // Same Employability Score shown on the learner's own dashboard (calculateEmployabilityScore
+  // in ProfileHeroEdit.jsx) — reused here rather than a separate score formula, so School Admin
+  // sees the identical number. Resolves to 0 when the learner has no usable data, which the
+  // Digital Portfolio / Admissions UI renders as "N/A".
+  const score = calculateEmployabilityScore({
+    education,
+    technicalSkills: rawSkills.filter(s => s?.type === 'technical'),
+    softSkills: rawSkills.filter(s => s?.type === 'soft'),
+    training: trainings,
+    projects,
+    experience,
+    certificates,
+    name,
+    email,
+  }).employabilityScore
   const admission_status = (row as any).approval_status || 'approved' // Use actual approval_status from DB
 
   return {
@@ -276,7 +290,7 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     location,
     subjects,
     badges: ['institution_verified'],
-    ai_score_overall: 0,
+    ai_score_overall: score,
     score,
     admission_status,
     applied_date: row.imported_at || row.createdAt,

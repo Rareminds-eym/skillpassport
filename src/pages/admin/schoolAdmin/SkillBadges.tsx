@@ -73,7 +73,13 @@ const CompetitionResults = () => {
     if (activeRef) {
       setTabIndicatorStyle({ left: activeRef.offsetLeft, width: activeRef.offsetWidth });
     }
-  }, [activeTab, certificates.length]);
+  // `loading` is included so this re-measures the moment the tab buttons first mount
+  // (the refs go from null to real DOM nodes exactly when `loading` flips to false).
+  // Without it, an admin whose certificates.length is unchanged across the initial
+  // load (e.g. a brand-new admin with 0 both before and after) never gets a dependency
+  // change to re-run this effect, so the active tab's indicator never positions itself
+  // and the active tab's white-on-white text renders invisibly until a manual tab click.
+  }, [activeTab, certificates.length, loading]);
 
   // Load current user and initial data
   useEffect(() => {

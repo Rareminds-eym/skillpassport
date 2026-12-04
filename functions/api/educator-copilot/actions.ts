@@ -50,16 +50,18 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (['getLessonPlan','updateLessonPlan','deleteLessonPlan','submitLessonPlan'].includes(action)) {
         const plan = await supabase.from('lesson_plans').select('id,educator_id,class_id').eq('id', params.id).maybeSingle();
         if (plan.error) throw plan.error;
-        const planEducatorId = plan.data?.educator_id;
-        if (!plan.data || !staff.data?.some(item => item.id === planEducatorId))
-          return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
-        if (!scope.isAdmin && plan.data.educator_id !== ownStaff?.id)
-          return apiError(403, 'FORBIDDEN', 'You can only manage your own lesson plans.', context.request);
+        if (!plan.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+        // Class ownership is authoritative for both admin-created and teacher-created plans.
         if (plan.data.class_id) {
           const schoolClass = await supabase.from('school_classes').select('id').eq('id', plan.data.class_id).eq('school_id', scope.schoolId).maybeSingle();
           if (schoolClass.error) throw schoolClass.error;
-          if (!schoolClass.data) return apiError(404, 'NOT_FOUND', 'Lesson class not found in your school.', context.request);
+          if (!schoolClass.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+        } else if (!staff.data?.some(item => item.id === plan.data.educator_id)) {
+          // Compatibility for older teacher-authored plans without a class link.
+          return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
         }
+        if (!scope.isAdmin && (!ownStaff || plan.data.educator_id !== ownStaff.id))
+          return apiError(403, 'FORBIDDEN', 'You can only manage your own lesson plans.', context.request);
       }
       if (['createLessonPlan','updateLessonPlan'].includes(action)) {
         const schoolClass = await supabase.from('school_classes').select('id,grade,academic_year').eq('id', params.classId).eq('school_id', scope.schoolId).eq('account_status','active').maybeSingle();
@@ -72,8 +74,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (chapter.error) throw chapter.error;
         if (!chapter.data) return apiError(400, 'VALIDATION_ERROR', 'Select an approved chapter for this school, class and subject.', context.request);
         if (action === 'createLessonPlan') {
-          if (!ownStaff) return apiError(400, 'VALIDATION_ERROR', 'Your account needs a school staff record before creating a lesson plan.', context.request);
-          params.educatorId = ownStaff.id;
+          if (!scope.isAdmin && !ownStaff) return apiError(403, 'FORBIDDEN', 'An active educator account is required.', context.request);
+          // An admin authors as a user; never manufacture a staff/teacher identity.
+          params.educatorId = scope.isAdmin ? null : (ownStaff?.id ?? null);
         }
       }
       if (action === 'getLessonPlans') {
@@ -209,20 +212,25 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getLessonPlans': {
         const { educatorId, schoolId } = params;
-        let lpQuery = supabase.from('lesson_plans').select(`*, school_classes(academic_year)`).order('date', { ascending: false });
         if (!schoolId) return apiError(403, 'FORBIDDEN', 'School access required.', context.request);
-        if (educatorId) {
-          lpQuery = lpQuery.eq('educator_id', educatorId);
-        } else if (schoolId) {
-          const { data: educators } = await supabase.from('school_educators').select('id').eq('school_id', schoolId);
-          const educatorIds = educators?.map(e => e.id) || [];
-          if (educatorIds.length > 0) lpQuery = lpQuery.in('educator_id', educatorIds);
-          else return apiSuccess([], context.request, { startTime });
-        }
+        let lpQuery = supabase.from('lesson_plans').select(`*, school_classes(academic_year)`).order('date', { ascending: false });
         const classScope = await supabase.from('school_classes').select('id').eq('school_id', schoolId);
         if (classScope.error) throw classScope.error;
         const classIds = (classScope.data || []).map(item => item.id);
-        lpQuery = classIds.length ? lpQuery.or(`class_id.is.null,class_id.in.(${classIds.join(',')})`) : lpQuery.is('class_id', null);
+        const legacyStaff = await supabase.from('school_educators').select('id').eq('school_id', schoolId);
+        if (legacyStaff.error) throw legacyStaff.error;
+        const staffIds = (legacyStaff.data || []).map(item => item.id);
+        if (educatorId) {
+          lpQuery = lpQuery.eq('educator_id', educatorId);
+          lpQuery = classIds.length ? lpQuery.or(`class_id.is.null,class_id.in.(${classIds.join(',')})`) : lpQuery.is('class_id', null);
+        } else {
+          // School plans are scoped by class, including plans without an educator.
+          const conditions = [];
+          if (classIds.length) conditions.push(`class_id.in.(${classIds.join(',')})`);
+          if (staffIds.length) conditions.push(`and(class_id.is.null,educator_id.in.(${staffIds.join(',')}))`);
+          if (!conditions.length) return apiSuccess([], context.request, { startTime });
+          lpQuery = lpQuery.or(conditions.join(','));
+        }
         const { data, error } = await lpQuery;
         if (error) return apiDbError(error, context.request, { startTime });
         const flattenedData = data?.map(plan => ({ ...plan, academic_year: (plan as any).school_classes?.academic_year || null, school_classes: undefined }));
@@ -238,7 +246,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'createLessonPlan': {
         const { educatorId, formData, classId } = params;
-        if (!educatorId) return apiError(400, 'VALIDATION_ERROR', 'Educator not found', context.request, { startTime });
         const { data: chapter } = await supabase.from('curriculum_chapters').select('estimated_duration, duration_unit').eq('id', formData.chapterId).maybeSingle();
         const duration = chapter?.estimated_duration || 60;
         const { data, error } = await supabase.from('lesson_plans').insert({
