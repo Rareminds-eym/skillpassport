@@ -1,0 +1,70 @@
+.dashboard-welcome {
+  margin-bottom: 1.75rem;
+  padding: .5rem 0 1.5rem;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.dashboard-welcome__eyebrow {
+  margin: 0 0 .5rem;
+  color: hsl(var(--primary));
+  font-size: .6875rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.dashboard-welcome h1 {
+  margin: 0;
+  color: hsl(var(--foreground));
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -.035em;
+}
+.dashboard-welcome__description {
+  margin: .625rem 0 0;
+  max-width: 42rem;
+  color: hsl(var(--muted-foreground));
+  font-size: .875rem;
+  line-height: 1.6;
+}
+.dashboard-overview-grid > .dashboard-overview-item {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dashboard-overview-item > [data-tour] {
+  flex: 1;
+  width: 100%;
+  overflow: hidden;
+  border-color: hsl(var(--border));
+  border-radius: calc(var(--radius) + 6px);
+  box-shadow: 0 2px 6px hsl(var(--foreground) / .025);
+}
+.dashboard-overview-item > [data-tour]:hover {
+  border-color: hsl(var(--primary) / .25);
+  box-shadow: 0 4px 12px hsl(var(--foreground) / .04);
+}
+.dashboard-overview-item > [data-tour] > :first-child {
+  padding: 1.125rem 1.25rem;
+  background: hsl(var(--card));
+  border-bottom: 1px solid hsl(var(--border));
+}
+.dashboard-overview-item > [data-tour] > :last-child { padding: 1.25rem; }
+.dashboard-overview-item > [data-tour] > :first-child .bg-blue-600 {
+  background: hsl(var(--primary) / .08);
+  color: hsl(var(--primary));
+  border-radius: var(--radius);
+}
+.dashboard-overview-item > [data-tour] > :first-child .bg-blue-600 svg { color: hsl(var(--primary)); width: 1.125rem; height: 1.125rem; }
+.dashboard-overview-item > [data-tour] > :first-child .text-lg { font-size: .9375rem; font-weight: 600; letter-spacing: -.015em; }
+.dashboard-overview-item [data-tour="training-card"] .border-dashed {
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--muted) / .45);
+  box-shadow: none;
+}
+.dashboard-overview-item [data-tour="training-card"] .border-dashed .text-xs { font-size: .8125rem; line-height: 1.65; }
+@media (max-width: 480px) {
+  .dashboard-welcome { margin-bottom: 1.25rem; padding-bottom: 1.25rem; }
+  .dashboard-overview-item > [data-tour] > :first-child,
+  .dashboard-overview-item > [data-tour] > :last-child { padding: 1rem; }
+}

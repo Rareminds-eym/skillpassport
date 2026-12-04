@@ -5,6 +5,10 @@ vi.mock('@/shared/config/logging',()=>({getLogger:()=>({error:vi.fn()})}));
 import { getLearnerRecommendationEnvelope } from '../learnerAIRecommendationsService';
 const envelope={schemaVersion:2,state:'no_matches',readiness:{state:'ready',policyVersion:'career-readiness-4',coverage:['skills'],suggestedActions:[]},recommendations:[],provenance:'rules',cached:false,input_revision:'42'};
 beforeEach(()=>vi.resetAllMocks());
+it('retains a top-level authentication code when the error object omits it', async () => {
+  f.fetch.mockResolvedValueOnce(Response.json({ success: false, error: { message: 'Verify your email' }, code: 'EMAIL_NOT_VERIFIED' }, { status: 403 }));
+  await expect(getLearnerRecommendationEnvelope()).rejects.toMatchObject({ status: 403, code: 'EMAIL_NOT_VERIFIED', message: 'Verify your email' });
+});
 it('passes cancellation to SSO and preserves no-match revisions',async()=>{
   f.fetch.mockImplementation(async()=>new Response(JSON.stringify({success:true,data:envelope})));
   const controller=new AbortController();expect(await getLearnerRecommendationEnvelope(controller.signal)).toEqual(envelope);

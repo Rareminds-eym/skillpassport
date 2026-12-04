@@ -12,6 +12,11 @@ import { readApplicationPlanProjection } from '../../lib/subscriptions/publicati
 import { authorizeSubscriptionAction, SubscriptionActionDenied, type ActionScope } from '../../lib/subscriptions/action';
 
 const uuid = z.string().uuid().transform(value => value.toLowerCase());
+/** Published opportunity tiers that include personalized matching. */
+export const MATCHED_OPPORTUNITY_ACCESS = {
+  key: 'opportunity_access',
+  acceptedValues: ['matched_opportunities', 'priority_matching_and_advanced_alerts'],
+} as const;
 const forbidden = z.object({ kind: z.literal('forbidden') }).strict();
 const subject = z.object({ kind: z.enum(['user', 'organization']), id: uuid }).strict();
 const pageSchema = z.object({ schemaVersion: z.literal(1), actorId: uuid, productId: uuid,

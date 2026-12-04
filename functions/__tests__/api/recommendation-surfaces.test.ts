@@ -1,6 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const f=vi.hoisted(()=>({user:{id:'11111111-1111-4111-8111-111111111111',roles:['learner']},tables:{} as Record<string,any[]>,writes:[] as any[],skillError:false,entitled:true}));
 vi.mock('../../lib/entitlements',()=>({hasFeatureEntitlement:async()=>f.entitled}));
+vi.mock('../../shared/lib/subscription-access',async()=>{
+  const actual=await vi.importActual<typeof import('../../shared/lib/subscription-access')>('../../shared/lib/subscription-access');
+  return {...actual,requireSubscriptionAccess:async(input:Parameters<typeof actual.requireSubscriptionAccess>[0])=>
+    input.feature?.key==='opportunity_access'
+      ? f.entitled ? null : new Response(JSON.stringify({error:{code:'FEATURE_ACCESS_DENIED'}}),{status:403})
+      : actual.requireSubscriptionAccess(input)};
+});
 vi.mock('../../lib/auth',()=>({withAuth:(handler:any)=>handler,getContextUser:()=>f.user}));
 vi.mock('../../lib/supabase',()=>({getServiceClient:()=>({from:query,rpc:async(name:string)=>{if(name==='get_recommendation_freshness_v1')return {data:{inputRevision:'1',catalogRevision:'1'},error:null};if(name==='get_recommendation_candidates_v1')return {data:(f.tables.opportunities||[]).filter(r=>r.status==='open'&&r.is_active&&r.employment_type!=='factory_visit'&&(!r.deadline||Date.parse(r.deadline)>Date.now())),error:null};if(name!=='get_recommendation_context_revision_v1')throw new Error(name);return {data:'1',error:null};}})}));
 vi.mock('../../lib/logger',()=>({createLogger:()=>({info:vi.fn(),warn:vi.fn(),error:vi.fn()})}));

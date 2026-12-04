@@ -10,7 +10,7 @@ import type {
   MemberType,
   OrganizationSubscription,
   OrgSubscriptionPurchaseRequest
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Subscription Status Validation

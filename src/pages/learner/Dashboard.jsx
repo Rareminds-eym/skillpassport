@@ -1,4 +1,5 @@
 import RecommendationProfilePrompt, { RecommendationReadinessGate } from '@/widgets/learner-dashboard/ui/RecommendationProfilePrompt';
+import '@/widgets/learner-dashboard/ui/DashboardOverview.css';
 import {
   ChartBarIcon,
   LockClosedIcon,
@@ -63,7 +64,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/shared/ui';
-import { LampContainer } from '@/shared/ui';
 import {
   educationData,
   experienceData,
@@ -895,6 +895,7 @@ const LearnerDashboard = () => {
     fallback: aiFallback,
     readiness: aiReadiness,
     error: aiError,
+    errorDetails: aiErrorDetails,
     processing: aiProcessing,
     refreshRecommendations: refreshAIRecommendations,
   } = useLearnerAIRecommendations({
@@ -914,6 +915,11 @@ const LearnerDashboard = () => {
   }, [userPlan, userEmail]);
 
   const [activeModal, setActiveModal] = useState(null);
+  React.useEffect(() => {
+    if (!isViewingOthersProfile && new URLSearchParams(location.search).get('edit') === 'education') {
+      setActiveModal('education');
+    }
+  }, [location.search, isViewingOthersProfile]);
   const [userData, setUserData] = useState({
     education: educationData,
     training: [],
@@ -2151,7 +2157,7 @@ const LearnerDashboard = () => {
           </div>
         </CardHeader>
         <CardContent className="pt-4 p-6 space-y-4">
-          <RecommendationReadinessGate readiness={aiReadiness} error={aiError} processing={aiProcessing} onRetry={refreshAIRecommendations}>
+          <RecommendationReadinessGate readiness={aiReadiness} error={aiError} errorDetails={aiErrorDetails} processing={aiProcessing} onRetry={refreshAIRecommendations}>
             {opportunitiesLoading ? (
               <div className="flex justify-center items-center py-8">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -2500,6 +2506,9 @@ const LearnerDashboard = () => {
                   <p className="text-xs text-gray-500 font-medium">
                     Take our assessment to receive AI-powered course recommendations tailored to your career goals and skills.
                   </p>
+                  <Button type="button" size="sm" className="mt-3" onClick={() => navigate('/learner/assessment/test')}>
+                    Start assessment
+                  </Button>
                 </div>
               </div>
             </div>
@@ -2933,7 +2942,7 @@ const LearnerDashboard = () => {
 
   const render3x3Grid = () => {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-12">
+      <div className="dashboard-overview-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 items-start gap-5 mb-12">
         {threeByThreeCards.map((cardName, index) => {
           const cardKey = cardNameMapping[cardName];
 
@@ -2941,7 +2950,7 @@ const LearnerDashboard = () => {
           if (!card) return null;
 
           return (
-            <div key={cardName} className="h-full relative">
+            <div key={cardName} className="dashboard-overview-item self-start relative">
               {/* Disabled overlay for freemium users - just blur, no text */}
               {isFreemium && !isViewingOthersProfile && (
                 <div className="absolute inset-0 rounded-xl z-10 cursor-not-allowed pointer-events-auto" />
@@ -2962,7 +2971,7 @@ const LearnerDashboard = () => {
       <div className="w-full mx-auto">
         {/* View Switcher Tabs */}
         {!isViewingOthersProfile && (
-          <div className="mb-16 flex justify-center">
+          <div className="mb-8 flex justify-center">
             {/* Tab Navigation with Subheadings */}
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-2 w-full max-w-4xl">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -3052,18 +3061,10 @@ const LearnerDashboard = () => {
           )
         ) : (
           <>
-            <LampContainer>
-              <motion.h1
-                initial={{ opacity: 0.5, y: 100 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                transition={{
-                  delay: 0.3,
-                  duration: 0.8,
-                  ease: "easeInOut",
-                }}
-                className="bg-gradient-to-br from-slate-900 to-slate-900  bg-clip-text text-center text-xl font-bold tracking-tight text-transparent md:text-xl"
-              >
-                Welcome to your profile dashboard, {(() => {
+            <header className="dashboard-welcome">
+              <p className="dashboard-welcome__eyebrow">Your career workspace</p>
+              <h1>
+                Welcome back, {(() => {
                   const firstName = learnerData?.profile?.firstName ||
                     learnerData?.profile?.first_name ||
                     learnerData?.rawData?.firstName ||
@@ -3072,8 +3073,9 @@ const LearnerDashboard = () => {
                     "Learner";
                   return firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase();
                 })()}!
-              </motion.h1>
-            </LampContainer>
+              </h1>
+              <p className="dashboard-welcome__description">Build your profile, develop your skills, and explore your next opportunity.</p>
+            </header>
 
             {/* Institution Card - Show organization info if learner belongs to one */}
             {/* {institutionInfo && (
@@ -3120,14 +3122,14 @@ const LearnerDashboard = () => {
 
             {/* 3x3 Grid Section */}
             <motion.div
-              initial={{ opacity: 0.5, y: 100 }}
+              initial={{ opacity: 0.5, y: 12 }}
               whileInView={{ opacity: 1, y: 0 }}
               transition={{
                 delay: 0.3,
                 duration: 0.8,
                 ease: "easeInOut",
               }}
-              className="-mt-48 relative z-10"
+              className="relative z-10"
             >
               {render3x3Grid()}
             </motion.div>

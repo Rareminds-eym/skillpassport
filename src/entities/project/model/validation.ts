@@ -9,7 +9,7 @@ import type {
   ProjectMilestone,
   Proposal,
   ProjectContract
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Project Status Validation

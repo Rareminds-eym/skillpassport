@@ -7,7 +7,7 @@ import type {
   CertificateStatus,
   CertificateType,
   CertificateIssuanceRequest
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Certificate Status Validation

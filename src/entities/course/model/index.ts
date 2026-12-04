@@ -22,7 +22,7 @@ export type {
   AvailableCourse,
   FileUpload,
   CourseFilters,
-} from '@/shared/types';
+} from './types';
 
 // Validation
 export {

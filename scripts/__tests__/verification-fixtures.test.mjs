@@ -92,6 +92,7 @@ test('baseline consumers use application-owned fixtures', () => {
     ['verify-auth-guard-contracts.mjs', 'auth-guard-baseline.json'],
     ['verify-role-loading.mjs', 'role-loading-baseline.json'],
     ['verify-pages-context-imports.mjs', 'pages-context-manifest.json'],
+    ['verify-entity-model-contracts.mjs', 'entity-model-runtime.json'],
   ]) {
     const source = readFileSync(join(root, 'scripts/checks', script), 'utf8');
     assert.doesNotMatch(source, /\.unlazy\//);

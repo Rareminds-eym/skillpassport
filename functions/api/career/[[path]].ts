@@ -21,13 +21,14 @@
  * - /api/career/feedback - Get/upsert AI feedback
  */
 
-import type { PagesFunction } from '../../lib/types';
+import type { PagesFunction, PagesEnv } from '../../lib/types';
 import { apiSuccess, apiError } from '../../lib/response';
 import { handleCorsPreflightRequest } from '../../lib/cors';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import { hasFeatureEntitlement } from '../../lib/entitlements';
 import { privateRecommendations } from '../../lib/job-recommendations';
+import { requireSubscriptionAccess, MATCHED_OPPORTUNITY_ACCESS } from '../../shared/lib/subscription-access';
 import { getAPIKeys } from '../shared/ai-config';
 import { handleCareerChat } from './handlers/chat';
 import { handleRecommendOpportunities } from './handlers/recommend';
@@ -102,10 +103,9 @@ export const onRequest: PagesFunction = async (context) => {
     }
 
     if (path === '/recommend-opportunities' || path === '/recommend') {
-      const supabase = getServiceClient(env as any);
-      if (!await hasFeatureEntitlement(supabase, userId, 'ai_job_matching')) {
-        return privateRecommendations(apiError(403, 'FEATURE_ACCESS_DENIED', 'Job matching requires an active plan or matching add-on.', request));
-      }
+      const access = await requireSubscriptionAccess({ env: authContext.env as PagesEnv, request,
+        actorId: userId, subject: { kind: 'user', id: userId }, mode: 'read', feature: MATCHED_OPPORTUNITY_ACCESS });
+      if (access instanceof Response) return privateRecommendations(access);
       return privateRecommendations(await handleRecommendOpportunities(request, env as any, userId));
     }
 

@@ -16,7 +16,7 @@ export type {
   CertificateVerification,
   CertificateStats,
   CertificateFilters
-} from '@/shared/types';
+} from './types';
 
 // Validation exports
 export {

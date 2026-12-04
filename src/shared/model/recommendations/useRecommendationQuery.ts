@@ -11,6 +11,9 @@ const bridges = new WeakMap<QueryClient, { users: number; listener: EventListene
 type Observer = { current: { keyHash: string; allowed: boolean } };
 const observers = new WeakMap<QueryClient, Map<string, Set<Observer>>>();
 type Cooldown = { retryAt: number; error: Error };
+export type RecommendationFailure = { message: string; status?: number; code?: string };
+const accessDenied = (error: unknown) => error instanceof Error &&
+  'status' in error && (error.status === 401 || error.status === 403);
 function hasLiveObserver(client: QueryClient, keyHash: string) {
   return [...(observers.get(client)?.get(keyHash) || [])].some(observer =>
     observer.current.allowed && observer.current.keyHash === keyHash);
@@ -142,8 +145,16 @@ export function useRecommendationQuery<T>({ actorId, orgId, learnerId, surface, 
   // tabs without forcing embeddings when the source revision is unchanged.
   const revision = useQuery({
     queryKey: ['job-recommendation-revision', actorId, orgId, learnerId],
-    enabled: allowed && (autoFetch || Boolean(query.data)), staleTime: 30_000, gcTime: 300_000,
-    refetchInterval: 30_000, refetchOnWindowFocus: true, refetchOnReconnect: true, retry: false,
+    enabled: allowed && (autoFetch || Boolean(query.data)) && !accessDenied(query.error),
+    staleTime: 30_000, gcTime: 300_000,
+    // An unavailable dependency needs explicit recovery, not an endless stream
+    // of failed metadata checks. Access denial also stops this side request.
+    refetchInterval: observed => observed.state.error ? false : 30_000,
+    refetchOnMount: observed => !observed.state.error,
+    refetchOnWindowFocus: observed => !observed.state.error,
+    refetchOnReconnect: observed => !observed.state.error,
+    retryOnMount: false,
+    retry: false,
     queryFn: async ({ signal }) => {
       const latest = await loadRecommendationRevision(learnerId, signal);
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -185,7 +196,7 @@ export function useRecommendationQuery<T>({ actorId, orgId, learnerId, surface, 
   const refresh = () => {
     if (!allowed) return Promise.resolve();
     const progress = client.getQueryData<PollBudget>(pollKey);
-    if (pending?.(client.getQueryData<T>(key)) && progress && !pollExhausted(progress) && !client.getQueryState(key)?.error) return Promise.resolve();
+    if (pending?.(client.getQueryData<T>(key)) && progress && !pollExhausted(progress) && !client.getQueryState(key)?.error && !revision.error) return Promise.resolve();
     const retryAt = client.getQueryData<Cooldown>(policyKey)?.retryAt;
     if (retryAt && Date.now() < retryAt) return Promise.resolve();
     let flights = refreshes.get(client);
@@ -199,15 +210,21 @@ export function useRecommendationQuery<T>({ actorId, orgId, learnerId, surface, 
     return promise;
   };
 
-  const error = query.error || revision.error || (coolingDown ? policy.data?.error : null) || (exhausted ? processingTimeout() : null);
+  const denial = accessDenied(query.error) ? query.error : accessDenied(revision.error) ? revision.error : null;
+  const error = denial || query.error || revision.error || (coolingDown ? policy.data?.error : null) || (exhausted ? processingTimeout() : null);
   const waiting = !error ? pending?.(query.data) : null;
-  const denied = [401, 403].includes((error as { status?: number } | null)?.status || 0);
+  const denied = Boolean(denial);
   return {
     pollingExhausted: allowed && exhausted && !query.error && !revision.error && !coolingDown,
     data: allowed && !denied ? query.data : undefined,
     loading: allowed && (query.isFetching || Boolean(waiting)),
     processing: allowed ? waiting?.state || null : null,
     error: allowed && error ? error.message : null,
+    errorDetails: allowed && error ? {
+      message: error.message,
+      ...('status' in error && typeof error.status === 'number' ? { status: error.status } : {}),
+      ...('code' in error && typeof error.code === 'string' ? { code: error.code } : {}),
+    } satisfies RecommendationFailure : null,
     refresh,
   };
 }

@@ -5,11 +5,10 @@
 import type {
   GradeLevel,
   AssessmentResults,
-  RIASECScores,
   AptitudeScores,
   CareerCluster,
   AssessmentAttempt
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Grade Level Utilities
@@ -85,8 +84,8 @@ export function getAptitudeDisplayName(aptitudeKey: string): string {
 
 export function getTopAptitudes(scores: AptitudeScores, count: number = 3): string[] {
   const entries = Object.entries(scores)
-    .filter(([_, score]) => score !== undefined)
-    .sort(([_, a], [__, b]) => (b?.percentage || 0) - (a?.percentage || 0));
+    .filter(([, score]) => score !== undefined)
+    .sort(([, a], [, b]) => (b?.percentage || 0) - (a?.percentage || 0));
   
   return entries.slice(0, count).map(([key]) => key);
 }

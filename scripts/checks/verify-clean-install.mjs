@@ -35,12 +35,14 @@ try {
     'scripts/checks/verify-build-exports.mjs', 'scripts/checks/verify-pages-context-imports.mjs',
     'scripts/checks/verify-auth-guard-contracts.mjs', 'scripts/checks/verify-course-contracts.mjs',
     'scripts/checks/verify-shared-utility-contracts.mjs',
+    'scripts/checks/verify-entity-model-contracts.mjs',
     'scripts/checks/verify-curricular-contracts.mjs',
     'scripts/checks/verify-curricular-security.mjs',
     'scripts/checks/verify-career-path-server.mjs',
     'scripts/checks/verify-role-loading.mjs', 'scripts/checks/verify-educator-review.mjs', 'scripts/checks/verify-dashboard-contracts.mjs',
     'scripts/__tests__/verification-fixtures.test.mjs', 'scripts/__tests__/ci-workflow.test.mjs',
-    'scripts/checks/verify-ci-build.mjs', '.github/workflows/ci.yml', 'eslint.config.js', '.kiro/eslint/fsd-rules.js']) copy(name);
+    'scripts/checks/verify-ci-build.mjs', '.github/workflows/ci.yml', 'eslint.config.js', '.kiro/eslint/fsd-rules.js',
+    '.kiro/eslint/import-plugin.js', 'scripts/__tests__/eslint-imports.test.mjs']) copy(name);
   for (const name of ['src', 'public', 'functions', 'shared', 'workspace-support', 'scripts/checks/fixtures']) {
     cpSync(join(root, name), join(directory, name), {
       recursive: true,

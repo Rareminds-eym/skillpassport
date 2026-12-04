@@ -107,8 +107,11 @@ test('CI runner invokes local verified owners and passes isolated compile inputs
   assert.equal(calls.at(-1).args[0], 'scripts/checks/verify-build-exports.mjs');
   assert.ok(calls.some(call => call.args.includes('scripts/__tests__/ci-workflow.test.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/__tests__/browser-artifact.test.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/__tests__/eslint-imports.test.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-dashboard-contracts.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-shared-utility-contracts.mjs')));
+  assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-entity-model-contracts.mjs')));
+  assert.ok(calls.some(call => call.args.includes('src/entities/__tests__/model-contracts.test.ts')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-curricular-contracts.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-curricular-security.mjs')));
   assert.ok(calls.some(call => call.args.includes('scripts/checks/verify-career-path-server.mjs')));
