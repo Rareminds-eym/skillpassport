@@ -99,19 +99,19 @@ const MySkills = () => {
         result = await updateSoftSkills(updatedData.softSkills);
       }
 
-      if (result?.success) {
-        // Show success toast notification
-        showProfileUpdateToast(PROFILE_UPDATE_MESSAGES.skills, theme);
-      } else {
+      if (!result?.success) {
         // Show error toast notification
         showProfileErrorToast('Failed to update skills. Please try again.', theme);
+        return { success: false };
       }
 
       setActiveModal(null);
+      return { success: true };
     } catch (error) {
       console.error('❌ Error saving skills:', error);
       // Show error toast notification
       showProfileErrorToast('Failed to update skills. Please try again.', theme);
+      return { success: false, error: error.message };
     }
   };
 
@@ -133,7 +133,7 @@ const MySkills = () => {
       description: 'Communication, leadership, and interpersonal skills',
       color: 'bg-green-50 text-green-700 border-green-200',
       buttonColor: 'bg-green-600 hover:bg-green-700',
-      count: softSkills.filter(s => s.enabled !== false && s.approval_status === 'approved'  || s.approval_status === 'verified').length
+      count: softSkills.filter(s => s.enabled !== false && s.approval_status === 'approved' || s.approval_status === 'verified').length
     }
   ];
 
@@ -222,7 +222,7 @@ const MySkills = () => {
                       </div>
                       <span className="text-lg font-semibold text-gray-900">Technical Skills</span>
                       <Badge className="bg-blue-50 text-blue-700 px-2.5 py-0.5 rounded-md text-xs font-medium">
-                        {technicalSkills.filter(s => s.enabled !== false && s.approval_status === 'approved'  || s.approval_status === 'verified').length}
+                        {technicalSkills.filter(s => s.enabled !== false && s.approval_status === 'approved' || s.approval_status === 'verified').length}
                       </Badge>
                     </div>
                     <Button
@@ -236,8 +236,8 @@ const MySkills = () => {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="p-6 space-y-3">
-                  {technicalSkills.filter(skill => skill.enabled !== false && skill.approval_status === 'approved'  || skill.approval_status === 'verified').length > 0 ? (
-                    technicalSkills.filter(skill => skill.enabled !== false && skill.approval_status === 'approved'  || skill.approval_status === 'verified').map((skill, index) => (
+                  {technicalSkills.filter(skill => skill.enabled !== false && skill.approval_status === 'approved' || skill.approval_status === 'verified').length > 0 ? (
+                    technicalSkills.filter(skill => skill.enabled !== false && skill.approval_status === 'approved' || skill.approval_status === 'verified').map((skill, index) => (
                       <div key={index} className="p-4 rounded-lg bg-gray-50 border border-gray-200 hover:bg-white hover:border-blue-300 transition-all flex items-center justify-between">
                         <div className="flex items-center gap-3">
                           <span className="text-2xl">{skill.icon}</span>

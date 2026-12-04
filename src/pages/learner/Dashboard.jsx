@@ -1436,7 +1436,7 @@ const LearnerDashboard = () => {
           await refreshProjects();
         }
 
-        toast.success("Projects updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update projects');
@@ -1463,7 +1463,7 @@ const LearnerDashboard = () => {
           await refreshCertificates();
         }
 
-        toast.success("Certificates updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update certificates');
@@ -1490,7 +1490,7 @@ const LearnerDashboard = () => {
           await refreshEducation();
         }
 
-        toast.success("Education updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update education');
@@ -1517,7 +1517,7 @@ const LearnerDashboard = () => {
           await refreshTraining();
         }
 
-        toast.success("Training updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update training');
@@ -1544,7 +1544,7 @@ const LearnerDashboard = () => {
           await refreshExperience();
         }
 
-        toast.success("Experience updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update experience');
@@ -1577,7 +1577,7 @@ const LearnerDashboard = () => {
           await refreshTechnicalSkills();
         }
 
-        toast.success("Technical skills updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update technical skills');
@@ -1604,7 +1604,7 @@ const LearnerDashboard = () => {
           await refreshSoftSkills();
         }
 
-        toast.success("Soft skills updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update soft skills');
@@ -2152,38 +2152,38 @@ const LearnerDashboard = () => {
         </CardHeader>
         <CardContent className="pt-4 p-6 space-y-4">
           <RecommendationReadinessGate readiness={aiReadiness} error={aiError} processing={aiProcessing} onRetry={refreshAIRecommendations}>
-          {opportunitiesLoading ? (
-            <div className="flex justify-center items-center py-8">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-            </div>
-          ) : opportunitiesError ? (
-            <div className="text-center py-8">
-              <p className="text-red-600 mb-3 font-medium">
-                Failed to load opportunities
-              </p>
-              <Button
-                onClick={refreshOpportunities}
-                size="sm"
-                className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all"
-              >
-                Retry
-              </Button>
-            </div>
-          ) : opportunities.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-slate-500 font-medium">
-                No opportunities available at the moment
-              </p>
-            </div>
-          ) : (
-            <OpportunitiesCardContent
-              opportunities={opportunities}
-              learnerData={learnerData}
-              navigate={navigate}
-              matchedJobs={matchedJobs}
-              readiness={aiReadiness}
-            />
-          )}
+            {opportunitiesLoading ? (
+              <div className="flex justify-center items-center py-8">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+              </div>
+            ) : opportunitiesError ? (
+              <div className="text-center py-8">
+                <p className="text-red-600 mb-3 font-medium">
+                  Failed to load opportunities
+                </p>
+                <Button
+                  onClick={refreshOpportunities}
+                  size="sm"
+                  className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : opportunities.length === 0 ? (
+              <div className="text-center py-8">
+                <p className="text-slate-500 font-medium">
+                  No opportunities available at the moment
+                </p>
+              </div>
+            ) : (
+              <OpportunitiesCardContent
+                opportunities={opportunities}
+                learnerData={learnerData}
+                navigate={navigate}
+                matchedJobs={matchedJobs}
+                readiness={aiReadiness}
+              />
+            )}
           </RecommendationReadinessGate>
         </CardContent>
       </Card>

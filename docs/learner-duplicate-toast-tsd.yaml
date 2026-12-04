@@ -1,0 +1,232 @@
+task_information:
+  task_id: "TBD"
+  title: "Learner profile & dashboard - fix duplicate success popup notifications on save"
+  task_type: "Technical Solution Design"
+  priority: "TBD"
+  estimated_effort: "Completed (frontend modal/handler toast consolidation + unit tests)"
+  status: "Implemented and verified with targeted Vitest suites; typecheck/build not executed"
+
+sections:
+  - id: A
+    title: "Single-owner success toast notifications for learner profile item saves"
+
+    problem_statement:
+      business_requirement: >
+        When a learner adds or updates profile details (Technical Skills, Soft Skills,
+        Education, Training, Experience, Projects, or Certificates) from Dashboard,
+        Profile, My Skills, or Settings, the UI should display a single accurate
+        confirmation toast on success and avoid showing success when saving fails.
+      current_behaviour: >
+        Submitting a single item inside the nested modal flow triggers multiple stacked
+        success toasts simultaneously: 2 identical "Skills added successfully." toasts
+        on /learner/profile, and 3 toasts ("Skills added successfully." x2 plus
+        "Technical skills updated successfully") on /learner/dashboard. Additionally,
+        UnifiedProfileEditModal did not check `{ success: false }` returned by parent
+        handlers that catch errors instead of throwing.
+      expected_behaviour: >
+        Only one component layer (UnifiedProfileEditModal) owns the item-level
+        success toast notification across all learner surfaces. No success toast is
+        shown when the parent save handler returns `{ success: false }`.
+
+    scope:
+      in_scope:
+        - "Consolidate success toast ownership into UnifiedProfileEditModal.jsx"
+        - "Guard UnifiedProfileEditModal auto-save and submit paths against `{ success: false }` parent return values"
+        - "Remove duplicate success toasts from ProfileItemModal.jsx, Dashboard.jsx, MainSettings.jsx, and MySkills.jsx"
+        - "Add opt-out `showSuccessToast` flag (default true) in safeSave (settingsErrorHandler.js) for MainSettings certificate saves"
+        - "Add unit tests in __tests__/UnifiedProfileEditModal.test.tsx per workspace AGENTS.md rules"
+      out_of_scope:
+        - "Backend APIs, Supabase RPCs, or database schema changes"
+        - "Global react-hot-toast deduplication/HotToaster configuration changes in App.tsx"
+        - "Inline skills_manager chip add/remove toasts inside Training forms (addSkill/removeSkill)"
+        - "Separate PersonalInfoEditModal toast behavior"
+
+    current_analysis:
+      files_modules_reviewed:
+        - "skillpassport/src/features/learner-profile/ui/modals/ProfileItemModal.jsx"
+        - "skillpassport/src/features/learner-profile/ui/modals/UnifiedProfileEditModal.jsx"
+        - "skillpassport/src/features/learner-profile/ui/modals/index.jsx"
+        - "skillpassport/src/features/learner-profile/ui/modals/fieldConfigs.js"
+        - "skillpassport/src/pages/learner/Dashboard.jsx"
+        - "skillpassport/src/pages/learner/MySkills.jsx"
+        - "skillpassport/src/pages/learner/MyLearning.jsx"
+        - "skillpassport/src/widgets/learner-dashboard/ui/ProfileEditSection.jsx"
+        - "skillpassport/src/widgets/learner-dashboard/ui/settings/MainSettings.jsx"
+        - "skillpassport/src/shared/lib/settingsErrorHandler.js"
+        - "skillpassport/src/app/layouts/LearnerLayout.jsx"
+        - "skillpassport/src/shared/ui/DialogNew.tsx"
+        - "skills/AGENTS.md"
+      confirmed_facts:
+        - "ProfileItemModal is rendered inside UnifiedProfileEditModal for education, experience, training, projects, certificates, skills, technicalSkills, and softSkills."
+        - "ProfileItemModal.handleSave called `await onSave(savedItem)` and immediately fired `toast.success(...)`."
+        - "UnifiedProfileEditModal.handleSaveItem (passed as `onSave` to ProfileItemModal) called `await onSave(updatedItems)` and fired a second identical `toast.success(...)`."
+        - "Dashboard.jsx (`handleProjectsSave`, `handleCertificatesSave`, `handleEducationSave`, `handleTrainingSave`, `handleExperienceSave`, `handleTechnicalSkillsSave`, `handleSoftSkillsSave`), MainSettings.jsx (`handleEducationSave`, `handleSoftSkillsSave`, `handleTechnicalSkillsSave`, `handleExperienceSave`, `handleProjectsSave`, plus `handleCertificatesSave` via `safeSave`), and MySkills.jsx (`handleSaveSkills`) each fired a third `toast.success(...)`."
+        - "ProfileEditSection.jsx (`/learner/profile`) and MyLearning.jsx did not fire their own `toast.success`, explaining 2 popups on Profile vs 3 popups on Dashboard."
+        - "Parent handlers in Dashboard.jsx and MainSettings.jsx catch errors, call `toast.error(...)`, and return `{ success: false }` instead of rethrowing."
+      verification_boundary: >
+        Analysis and fix were verified against repository source files and targeted
+        Vitest unit suites; live browser E2E, full repo test run, typecheck, and build
+        were not executed in this session.
+
+    proposed_solution:
+      solution_overview: >
+        Establish UnifiedProfileEditModal as the single owner of item save success
+        toasts so every caller (Profile, Dashboard, Settings, My Skills, My Learning,
+        LearnerLayout) behaves consistently. Remove duplicate success toasts from
+        ProfileItemModal and parent page save handlers, and skip success toasts in
+        UnifiedProfileEditModal whenever a parent handler returns `{ success: false }`.
+      identity_and_scope:
+        - "Not applicable (UI notification ownership change; authentication, user identity, and tenant scoping untouched)."
+      alternatives_considered:
+        - "Keep toasts only in parent pages rejected: ProfileEditSection.jsx and MyLearning.jsx do not show success toasts and would silently lose feedback."
+        - "Deduplicate via react-hot-toast IDs rejected: masks redundant calls and cannot unify differing strings ('Skills added successfully.' vs 'Technical skills updated successfully')."
+        - "Remove toast from UnifiedProfileEditModal and keep in ProfileItemModal rejected: inline-form, singleEditMode, and delete flows in UnifiedProfileEditModal still require unified toast ownership."
+
+    technical_design:
+      architecture_diagram: |
+        flowchart LR
+          PIM[ProfileItemModal.handleSave - no success toast] --> UPEM[UnifiedProfileEditModal.runAutoSave]
+          UPEM --> PARENT[Parent onSave: Dashboard / MainSettings / ProfileEditSection / MySkills]
+          PARENT -->|success or undefined| UPEM
+          UPEM -->|single toast.success| TOAST[HotToaster UI]
+          PARENT -->|returns success: false + toast.error| TOAST
+      sequence_diagram: |
+        sequenceDiagram
+          participant L as Learner
+          participant PIM as ProfileItemModal
+          participant UPEM as UnifiedProfileEditModal
+          participant P as Parent Handler (Dashboard/Settings/Profile/MySkills)
+          participant T as react-hot-toast
+          L->>PIM: Fill item details and click Add/Update
+          PIM->>UPEM: onSave(savedItem) -> handleSaveItem
+          UPEM->>P: onSave(updatedItems)
+          alt Save succeeds
+            P-->>UPEM: { success: true } (or void)
+            UPEM->>T: toast.success("${config.title} added/updated successfully.") (once)
+          else Save returns { success: false }
+            P->>T: toast.error(...)
+            P-->>UPEM: { success: false }
+            UPEM-->>UPEM: Skip toast.success
+          end
+          PIM-->>L: Close inner modal
+      database_changes:
+        strategy: "None required. Frontend-only notification ownership fix; no tables, columns, constraints, or migrations modified."
+      er_diagram: "N/A - no database entity or relationship changes."
+      api_contract:
+        convention: "No HTTP or RPC API changes. Existing client save functions and responses are preserved."
+
+    ui_implementation:
+      portal_decision: >
+        Preserve existing learner routes (/learner/dashboard, /learner/profile,
+        /learner/settings, /learner/skills, /learner/learning) and existing modal UI
+        components without layout or route changes.
+      role_and_institution_definition:
+        rule: "Applies uniformly to all learner types (college and school learners) using UnifiedProfileEditModal."
+      context_selector:
+        placement: "N/A"
+      existing_pages_and_reuse:
+        - route: "/learner/dashboard"
+          reuse: "src/pages/learner/Dashboard.jsx and SkillsEditModal/EducationEditModal/etc. wrappers"
+          change: "Removed duplicate toast.success calls from the 7 modal save handlers; retained toast.error and { success: false } return."
+        - route: "/learner/profile"
+          reuse: "src/widgets/learner-dashboard/ui/ProfileEditSection.jsx"
+          change: "Unchanged; now receives 1 toast from UnifiedProfileEditModal instead of 2."
+        - route: "/learner/settings"
+          reuse: "src/widgets/learner-dashboard/ui/settings/MainSettings.jsx"
+          change: "Removed duplicate toast.success from 5 modal save handlers; passed showSuccessToast: false to safeSave in handleCertificatesSave."
+        - route: "/learner/skills"
+          reuse: "src/pages/learner/MySkills.jsx"
+          change: "Removed showProfileUpdateToast from handleSaveSkills and returned { success: true / false }."
+      proposed_new_components:
+        - "runAutoSave helper inside UnifiedProfileEditModal.jsx (replaces duplicated try/catch/toast blocks in saveItem and handleSaveItem)."
+        - "skillpassport/src/features/learner-profile/ui/modals/__tests__/UnifiedProfileEditModal.test.tsx (new unit test suite per AGENTS.md)."
+      ui_acceptance:
+        - "Adding or editing a skill on /learner/profile shows exactly 1 success toast."
+        - "Adding or editing skills, education, training, experience, projects, or certificates on /learner/dashboard or /learner/settings shows exactly 1 success toast."
+        - "Failed parent saves returning `{ success: false }` show only the error toast, with 0 success toasts."
+
+    impact_analysis:
+      existing_files_to_modify:
+        - "skillpassport/src/features/learner-profile/ui/modals/ProfileItemModal.jsx - remove toast.success in handleSave"
+        - "skillpassport/src/features/learner-profile/ui/modals/UnifiedProfileEditModal.jsx - centralize auto-save + toast via runAutoSave and guard `{ success: false }`"
+        - "skillpassport/src/pages/learner/Dashboard.jsx - remove duplicate toast.success in 7 profile modal save handlers"
+        - "skillpassport/src/shared/lib/settingsErrorHandler.js - add optional `showSuccessToast = true` parameter to safeSave"
+        - "skillpassport/src/widgets/learner-dashboard/ui/settings/MainSettings.jsx - remove duplicate toast.success in 5 handlers and pass `showSuccessToast: false` for certificates"
+        - "skillpassport/src/pages/learner/MySkills.jsx - remove duplicate showProfileUpdateToast in handleSaveSkills and return result status"
+      proposed_new_modules:
+        - "skillpassport/src/features/learner-profile/ui/modals/__tests__/UnifiedProfileEditModal.test.tsx - unit tests for single toast on add/edit and no success toast on failure"
+
+    business_logic:
+      skillpassport_flow:
+        - "User opens any profile section modal (UnifiedProfileEditModal) and clicks Add or Edit to open ProfileItemModal."
+        - "User submits the form; ProfileItemModal validates, normalizes fields, awaits onSave(savedItem), and closes without emitting a success toast."
+        - "UnifiedProfileEditModal.handleSaveItem updates local items and invokes runAutoSave(updatedItems, successMessage, fallbackErrorMessage)."
+        - "Parent handler persists to backend/Supabase; on failure, parent shows error toast and returns { success: false } (or throws)."
+        - "UnifiedProfileEditModal emits exactly one toast.success(...) only when onSave resolves without `{ success: false }`."
+      ui_states: "Saving spinner/disabled buttons while in progress; single success toast on completion; single error toast on failure with no success toast."
+
+    example_cases:
+      - case: "Add technical skill on /learner/dashboard"
+        data: "User opens Technical Skills -> Add Skill -> enters name -> clicks Add Skills."
+        result: "1 toast shown: 'Skills added successfully.' (previously 3 toasts)."
+      - case: "Add skill on /learner/profile"
+        data: "User opens Technical Skills or Soft Skills -> Add Skill -> clicks Add Skills."
+        result: "1 toast shown: 'Skills added successfully.' (previously 2 toasts)."
+      - case: "Update existing skill"
+        data: "User clicks Edit on existing skill -> modifies name -> clicks Update Skills."
+        result: "1 toast shown: 'Skills updated successfully.'."
+      - case: "Parent save fails returning { success: false }"
+        data: "Parent handler catches DB/API error, shows toast.error, returns { success: false }."
+        result: "0 success toasts shown; only error toast appears."
+
+    security:
+      authentication: "Unchanged; relies on existing authenticated learner session."
+      authorization: "Unchanged."
+      database_enforcement: "Unchanged."
+      data_protection: "Unchanged."
+
+    initial_setup:
+      steps:
+        - "Deploy frontend changes in the modified files above."
+        - "No database migration, environment variable, or feature flag configuration required."
+      rollback: >
+        Revert the 6 modified source files and test file; no database state or schema
+        cleanup is needed.
+
+    testing_plan:
+      database:
+        - "N/A - no database changes."
+      api:
+        - "N/A - no API changes."
+      end_to_end:
+        - "Manual UI check on /learner/dashboard, /learner/profile, /learner/settings, and /learner/skills confirming 1 toast per add/update/delete."
+      project_checks:
+        - "Vitest targeted run: `UnifiedProfileEditModal.test.tsx` (3/3 passed), `MySkills.skills-modal.test.tsx` (1/1 passed), `settings-loading.test.jsx` (11/11 passed), `settings-regressions.test.jsx` (6/6 passed) — 4 files, 21 tests passed."
+        - "Recommended before merge: `npm run typecheck`, `npm run lint`, and `npm run build` inside `skillpassport/`."
+      performed_now: >
+        Modified source files, added UnifiedProfileEditModal.test.tsx, and executed
+        Vitest across all 4 targeted test files (21/21 tests passed). Manual browser check
+        confirmed by user; typecheck/lint/build were not run.
+
+    risks_and_pending_configuration:
+      - "Dashboard.jsx, MainSettings.jsx, and MySkills.jsx success toasts were only removed from handlers bound to UnifiedProfileEditModal; other MainSettings forms using safeSave (personal info, guardian, social, notification, privacy) intentionally retain `showSuccessToast: true`."
+      - "MainSettings.jsx handlers still close the outer modal immediately on save (`setShow*Modal(false)`), while Dashboard.jsx keeps the outer modal open until Cancel; existing modal-closing behavior was preserved."
+
+    future_scope:
+      - "Add dedicated unit tests covering Dashboard.jsx and MySkills.jsx save handlers directly if modal toast ownership is ever refactored further."
+      - "Review PersonalInfoEditModal and inline `skills_manager` chip toasts for consistent copy/UX."
+
+    developer_self_review:
+      - checked: true
+        item: "Single toast ownership enforced in UnifiedProfileEditModal across Profile, Dashboard, Settings, and My Skills"
+      - checked: true
+        item: "Failure guard (`result?.success === false`) added so failed parent saves do not trigger toast.success"
+      - checked: true
+        item: "Unit tests created in __tests__/UnifiedProfileEditModal.test.tsx per skills/AGENTS.md and verified passing (21/21 across 4 suites)"
+      - checked: false
+        item: "Full repository `npm run typecheck`, `npm run lint`, and `npm run build` executed"
+
+versioning:
+  - version: "v1.0"
+    scope: "Duplicate success toast bug fix across learner profile modals and parent handlers"
+    status: "Implemented and verified with targeted Vitest unit tests"
