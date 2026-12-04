@@ -300,6 +300,8 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({ isOpen, onClose, 
                                                 onClose()
                                             }}>Open assignment</button>}
 
+                                            {notification.type==='exam_duty_assigned'&&<button type="button" className="mt-1 min-h-11 text-sm font-medium text-indigo-700 hover:underline" onClick={()=>{if(!notification.read)void markRead(notification.id);navigate('/educator/mark-attendance?tab=exams');onClose();}}>View exam duty</button>}
+
                                             <CurriculumNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
                                         {/* Footer */}
                                             <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-200/50">

@@ -254,10 +254,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const table = educator_type === 'school' ? 'school_educator_class_assignments' : 'college_faculty_class_assignments';
         const idField = educator_type === 'school' ? 'educator_id' : 'faculty_id';
 
-        const { data, error } = await supabase
-          .from(table)
-          .select('class_id')
-          .eq(idField, educator_id);
+        let assignmentQuery = supabase.from(table).select('class_id').eq(idField, educator_id);
+        const { data, error } = await assignmentQuery;
 
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess((data || []).map((r: any) => r.class_id), context.request, { startTime });

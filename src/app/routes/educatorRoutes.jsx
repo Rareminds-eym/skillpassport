@@ -89,6 +89,7 @@ export const educatorRoutes = (
     <Route path="browse-courses" element={<EducatorBrowseCourses />} />
     <Route path="courses/:courseId/analytics" element={<CourseAnalytics />} />
     <Route path="course-analytics" element={<CourseAnalyticsDashboard />} />
+    <Route path="exams" element={<Navigate to="/educator/mark-attendance?tab=exams" replace />} />
     <Route path="assessment-results" element={<EducatorAssessmentResults />} />
     <Route path="assignments" element={<EducatorAssessments />} />
     <Route path="college-assignments" element={<CollegeAssignments />} />

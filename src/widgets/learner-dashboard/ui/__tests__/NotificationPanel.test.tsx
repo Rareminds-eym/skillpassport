@@ -29,3 +29,17 @@ it('opens an evaluated assignment result from its notification',()=>{
  expect(f.navigate).toHaveBeenCalledWith(`/learner/courses/${id}/learn?panel=assignments&result_id=${id}`);
  expect(f.read).toHaveBeenCalledWith('alert');
 });
+
+it('opens the Exams tab and marks a published timetable notification as read',()=>{
+ f.items=[{...f.items[0],type:'exam_timetable_published',title:'Exam timetable published'}];
+ render(<NotificationPanel isOpen onClose={f.close}/>);fireEvent.click(screen.getByText('Exam timetable published'));
+ expect(f.navigate).toHaveBeenCalledWith('/learner/my-class?tab=exams');
+ expect(f.read).toHaveBeenCalledWith('alert');expect(f.close).toHaveBeenCalledOnce();
+});
+
+it('opens Results from the exam result notification',()=>{
+ f.items=[{...f.items[0],type:'exam_results_published',title:'Your exam results are ready'}];
+ render(<NotificationPanel isOpen onClose={f.close}/>);fireEvent.click(screen.getByText('Your exam results are ready'));
+ expect(f.navigate).toHaveBeenCalledWith('/learner/my-class?tab=results');
+ expect(f.read).toHaveBeenCalledWith('alert');expect(f.close).toHaveBeenCalledOnce();
+});

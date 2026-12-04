@@ -233,13 +233,24 @@ async function handleToggleUserStatus(supabase: any, context: AuthenticatedConte
   return apiSuccess({ success: true }, context.request);
 }
 
+function academicYearError(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^[1-9][0-9]{3}-[1-9][0-9]{3}$/.test(value.trim())) {
+    return 'Use two four-digit years in YYYY-YYYY format, for example 2026-2027.';
+  }
+  const year = value.trim();
+  return Number(year.slice(5)) === Number(year.slice(0, 4)) + 1
+    ? null : 'Academic years must be consecutive, for example 2026-2027.';
+}
+
 async function handleCreateAcademicYear(supabase: any, context: AuthenticatedContext, body: any) {
   const { schoolId, year, startDate, endDate } = body;
   if (!schoolId || !year || !startDate || !endDate) {
     return apiError(400, 'VALIDATION_ERROR', 'schoolId, year, startDate, endDate are required', context.request);
   }
+  const validationError = academicYearError(year);
+  if (validationError) return apiError(400, 'VALIDATION_ERROR', validationError, context.request);
 
-  const { data, error } = await supabase.from('curriculum_academic_years').insert({ school_id: schoolId, year, start_date: startDate, end_date: endDate, is_active: true, is_current: false }).select().single();
+  const { data, error } = await supabase.from('curriculum_academic_years').insert({ school_id: schoolId, year: year.trim(), start_date: startDate, end_date: endDate, is_active: true, is_current: false }).select().single();
   if (error) throw error;
   return apiSuccess(data, context.request);
 }
@@ -247,8 +258,10 @@ async function handleCreateAcademicYear(supabase: any, context: AuthenticatedCon
 async function handleUpdateAcademicYear(supabase: any, context: AuthenticatedContext, body: any) {
   const { id, year, startDate, endDate } = body;
   if (!id) return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
+  const validationError = academicYearError(year);
+  if (validationError) return apiError(400, 'VALIDATION_ERROR', validationError, context.request);
 
-  const { error } = await supabase.from('curriculum_academic_years').update({ year, start_date: startDate, end_date: endDate, updated_at: new Date().toISOString() }).eq('id', id);
+  const { error } = await supabase.from('curriculum_academic_years').update({ year: year.trim(), start_date: startDate, end_date: endDate, updated_at: new Date().toISOString() }).eq('id', id);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }

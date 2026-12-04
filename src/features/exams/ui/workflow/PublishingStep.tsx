@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { apiPost } from '@/shared/api/apiClient';
+import WorkflowNotice from '../WorkflowNotice';
 import { getLogger } from '@/shared/config/logging';
 import {
   ArrowLeftIcon,
@@ -15,23 +17,44 @@ import {
   ShieldCheckIcon,
   CalendarIcon
 } from '@heroicons/react/24/outline';
-import { UIExam } from '@/entities/exam';
+import { UIExam } from '@/features/exams';
 import { WorkflowStage } from '../types';
+import { examReadiness } from '../../model/workflow';
+import ModalWrapper from '../ModalWrapper';
 
 const logger = getLogger('PublishingStep');
 
 interface PublishingStepProps {
   exam: UIExam;
   setActiveStep: (step: WorkflowStage) => void;
-  updateExam: (updates: Partial<UIExam>) => void;
+  updateExam: (updates: Partial<UIExam>) => Promise<void>;
   // Add other props as needed
 }
 
 const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, updateExam }) => {
+  const [publishError, setPublishError] = useState('');
   const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
+  const [notificationStatus,setNotificationStatus]=useState<'loading'|'enabled'|'disabled'|'error'>('loading');
+  const [notificationRetry,setNotificationRetry]=useState(0);
+  useEffect(()=>{
+    if(!showPublishConfirm)return;
+    let cancelled=false;setNotificationStatus('loading');
+    apiPost<{data:{id:string;enabled:boolean}[]|null}>('/school-admin/settings',{action:'fetchNotificationSettings'})
+      .then(response=>{if(!cancelled)setNotificationStatus(response.data?.some(setting=>setting.id==='4'&&setting.enabled===false)?'disabled':'enabled');})
+      .catch(()=>{if(!cancelled)setNotificationStatus('error');});
+    return ()=>{cancelled=true;};
+  },[showPublishConfirm,notificationRetry]);
+
   const publishResults = async () => {
+    if (!confirmed || publishing || notificationStatus==='loading' || notificationStatus==='error') return;
+    setPublishError('');
+    if (!examReadiness(exam).moderationComplete) {
+      setPublishError('Complete scheduling, invigilation, every learner mark and moderation approval before publishing.');
+      return;
+    }
     // Smart validation logic: Check if all subjects are ready for publishing
     const subjectsReadyForPublishing = exam.marks.filter(subjectMark => {
       // A subject is ready if:
@@ -40,7 +63,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
       
       // Count learners with moderation (original_marks different from current marks)
       const moderationCount = subjectMark.learnerMarks.filter(s => 
-        s.originalMarks !== null && s.originalMarks !== s.marks && !s.isAbsent
+        (s.moderatedBy || (s.originalMarks != null && s.originalMarks !== s.marks)) && !s.isAbsent
       ).length;
       
       const hasModeration = moderationCount > 0;
@@ -53,20 +76,20 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
     }).length;
 
     if (exam.marks.length < exam.subjects.length) {
-      alert('Cannot publish: All subjects must have marks entered.');
+      setPublishError('Cannot publish: All subjects must have marks entered.');
       return;
     }
 
     if (subjectsReadyForPublishing < exam.marks.length) {
       const pendingSubjects = exam.marks.filter(subjectMark => {
         const moderationCount = subjectMark.learnerMarks.filter(s => 
-          s.originalMarks !== null && s.originalMarks !== s.marks && !s.isAbsent
+          (s.moderatedBy || (s.originalMarks != null && s.originalMarks !== s.marks)) && !s.isAbsent
         ).length;
         const hasModeration = moderationCount > 0;
         return hasModeration && !subjectMark.isModerated;
       });
       
-      alert(`Cannot publish: The following subjects need moderation approval:\n${pendingSubjects.map(s => `• ${s.subjectName}`).join('\n')}`);
+      setPublishError(`Cannot publish: The following subjects need moderation approval:\n${pendingSubjects.map(s => `• ${s.subjectName}`).join('\n')}`);
       return;
     }
 
@@ -80,17 +103,15 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
         publishedAt: new Date().toISOString()
       };
       
-      updateExam(updatedExam);
+      await updateExam(updatedExam);
       setShowPublishConfirm(false);
       
       // Move to results view
-      setTimeout(() => {
-        setActiveStep("results");
-      }, 1000);
+      setActiveStep("results");
       
     } catch (error) {
       logger.error('Failed to publish results', error as Error);
-      alert('Failed to publish results. Please try again.');
+      setPublishError(error instanceof Error && error.message.trim() ? error.message : 'Failed to publish results. Please try again.');
     } finally {
       setPublishing(false);
     }
@@ -99,7 +120,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
   // Calculate subjects ready for publishing using the same logic as publishResults
   const subjectsReadyForPublishing = exam.marks.filter(subjectMark => {
     const moderationCount = subjectMark.learnerMarks.filter(s => 
-      s.originalMarks !== null && s.originalMarks !== s.marks && !s.isAbsent
+      (s.moderatedBy || (s.originalMarks != null && s.originalMarks !== s.marks)) && !s.isAbsent
     ).length;
     const hasModeration = moderationCount > 0;
     
@@ -107,126 +128,58 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
     return !hasModeration || subjectMark.isModerated;
   }).length;
   
-  const canPublish = exam.marks.length === exam.subjects.length && subjectsReadyForPublishing === exam.marks.length;
+  const canPublish = examReadiness(exam).moderationComplete;
 
   return (
     <>
-      {/* Enhanced Publish Confirmation Modal */}
       {showPublishConfirm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl max-h-[90vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="p-6 border-b border-gray-100">
-              <div className="text-center">
-                <div className="p-3 bg-green-100 rounded-full w-fit mx-auto mb-4">
-                  <BellAlertIcon className="h-8 w-8 text-green-600" />
-                </div>
-                <h3 className="text-xl font-bold text-gray-900 mb-2">Publish Exam Results</h3>
-                <p className="text-sm text-gray-600">
-                  You're about to publish results for <span className="font-semibold">{exam.name}</span>
-                </p>
-              </div>
+        <ModalWrapper isOpen onClose={() => { if (!publishing) setShowPublishConfirm(false); }}
+          title="Publish Exam Results" subtitle={`Review results for ${exam.name}`} size="lg"
+          footer={<div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <button type="button" disabled={publishing} onClick={() => setShowPublishConfirm(false)} className="min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">Cancel</button>
+            <button type="button" onClick={publishResults} disabled={publishing || !confirmed || notificationStatus==='loading' || notificationStatus==='error'} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-green-600 px-4 text-sm font-medium text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-300">
+              {publishing?<span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"/>:<BellAlertIcon aria-hidden="true" className="h-4 w-4"/>}
+              {publishing?'Publishing...':'Publish Results'}
+            </button>
+          </div>}
+        >
+          <div className="space-y-5">
+            <WorkflowNotice message={publishError}/>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm leading-5">
+              {[['Learners',String(exam.marks[0]?.learnerMarks.length||0)],['Subjects',String(exam.marks.length)],['Class',`${exam.grade}${exam.section?` ${exam.section}`:''}`],['Academic year',exam.academicYear]].map(([label,value])=><div key={label} className="min-w-0"><dt className="text-xs font-normal text-gray-500">{label}</dt><dd className="mt-1 break-words text-sm font-semibold text-gray-900">{value}</dd></div>)}
+            </dl>
+            <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+              <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-amber-600"/>
+              <div className="space-y-1 text-sm leading-5 text-amber-900"><span className="block font-medium">Publishing locks these marks</span><span className="block">Learners will be able to view their results. Published marks cannot be edited, and this action cannot be undone.</span></div>
             </div>
-
-            {/* Modal Content */}
-            <div className="p-6 space-y-4">
-              {/* Summary Stats */}
-              <div className="bg-gray-50 rounded-lg p-4">
-                <h4 className="font-medium text-gray-900 mb-3">Publication Summary</h4>
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">Learners:</span>
-                    <span className="font-medium">{exam.marks[0]?.learnerMarks.length || 0}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">Subjects:</span>
-                    <span className="font-medium">{exam.marks.length}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">Grade:</span>
-                    <span className="font-medium">{exam.grade}{exam.section ? `-${exam.section}` : ''}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">Academic Year:</span>
-                    <span className="font-medium">{exam.academicYear}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Warning Notice */}
-              <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-                <div className="flex items-start gap-3">
-                  <ExclamationTriangleIcon className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
-                  <div className="text-sm">
-                    <p className="font-medium text-amber-900 mb-1">Important Notice</p>
-                    <ul className="text-amber-700 space-y-1">
-                      <li>• Results will be immediately visible to learners and parents</li>
-                      <li>• Notifications will be sent automatically</li>
-                      <li>• This action cannot be undone</li>
-                      <li>• Report cards will be generated in the background</li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
-
-              {/* Confirmation Checkbox */}
-              <label className="flex items-start gap-3 p-3 bg-blue-50 rounded-lg cursor-pointer">
-                <input 
-                  type="checkbox" 
-                  className="mt-1 rounded border-gray-300 text-blue-600 focus:ring-blue-500" 
-                  required 
-                />
-                <div className="text-sm">
-                  <p className="font-medium text-blue-900">I confirm that:</p>
-                  <p className="text-blue-700">All results have been reviewed and are ready for publication</p>
-                </div>
-              </label>
+            <div role="status" className={`rounded-lg border p-3 text-sm leading-5 ${notificationStatus==='disabled'||notificationStatus==='error'?'border-amber-200 bg-amber-50 text-amber-900':'border-gray-200 bg-gray-50 text-gray-700'}`}>
+              {notificationStatus==='loading'&&'Checking result notification settings...'}
+              {notificationStatus==='enabled'&&'Result Publishing is enabled. Learners in the selected classes will receive a notification when you publish.'}
+              {notificationStatus==='disabled'&&'Result Publishing is turned off. Learners can view their results, but no notifications will be sent. To send notifications, enable and save Result Publishing in Settings > System Config before publishing.'}
+              {notificationStatus==='error'&&<>Could not check result notification settings. <button type="button" onClick={()=>setNotificationRetry(value=>value+1)} className="underline underline-offset-2">Try again</button></>}
             </div>
-
-            {/* Modal Footer */}
-            <div className="p-6 border-t border-gray-100 flex gap-3 justify-end">
-              <button
-                onClick={() => setShowPublishConfirm(false)}
-                className="px-6 py-2.5 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={publishResults}
-                disabled={publishing}
-                className="px-6 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed font-medium inline-flex items-center gap-2"
-              >
-                {publishing ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
-                    Publishing...
-                  </>
-                ) : (
-                  <>
-                    <BellAlertIcon className="h-4 w-4" />
-                    Publish Results
-                  </>
-                )}
-              </button>
-            </div>
+            <label className="flex cursor-pointer items-start gap-3 text-sm leading-6 text-gray-700">
+              <input type="checkbox" checked={confirmed} disabled={publishing} onChange={event=>setConfirmed(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 rounded border-gray-300 text-green-600 focus:ring-green-600" required/>
+              <span>I have reviewed all results and confirm they are ready to publish.</span>
+            </label>
           </div>
-        </div>
+        </ModalWrapper>
       )}
 
       <div className="space-y-8">
       {/* Enhanced Header */}
       <div className="bg-gradient-to-r from-green-50 to-blue-50 border border-green-200 rounded-xl p-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="p-3 bg-green-100 rounded-xl">
               <BellAlertIcon className="h-8 w-8 text-green-600" />
             </div>
             <div>
-              <h3 className="text-2xl font-bold text-gray-900">Publish Results</h3>
+              <h3 className="text-xl sm:text-2xl font-bold text-gray-900">Publish Results</h3>
               <p className="text-sm text-gray-600 mt-1">
-                Final step: Review and publish exam results to learners and parents
+                Final step: Review and publish exam results to assigned learners
               </p>
-              <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
+              <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-gray-500">
                 <span className="flex items-center gap-1">
                   <CalendarIcon className="h-3 w-3" />
                   {exam.name}
@@ -280,7 +233,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
         
         <div className="p-6 space-y-4">
           {/* Marks Entry Check */}
-          <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-gray-50 rounded-lg">
             <div className="flex items-center gap-3">
               {exam.marks.length === exam.subjects.length ? (
                 <div className="p-2 bg-green-100 rounded-full">
@@ -303,7 +256,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
           </div>
 
           {/* Moderation Check */}
-          <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-gray-50 rounded-lg">
             <div className="flex items-center gap-3">
               {subjectsReadyForPublishing === exam.marks.length ? (
                 <div className="p-2 bg-green-100 rounded-full">
@@ -326,7 +279,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
           </div>
 
           {/* Timetable Check */}
-          <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-gray-50 rounded-lg">
             <div className="flex items-center gap-3">
               {exam.timetable.length > 0 ? (
                 <div className="p-2 bg-green-100 rounded-full">
@@ -437,12 +390,12 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
                     
                     // Check if subject has moderation
                     const moderationCount = subjectMark.learnerMarks.filter(s => 
-                      s.originalMarks !== null && s.originalMarks !== s.marks && !s.isAbsent
+                      (s.moderatedBy || (s.originalMarks != null && s.originalMarks !== s.marks)) && !s.isAbsent
                     ).length;
                     
                     return (
                       <div key={subjectMark.subjectId} className="bg-gradient-to-br from-gray-50 to-gray-100 rounded-lg p-4 border border-gray-200">
-                        <div className="flex items-center justify-between mb-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                           <h6 className="font-semibold text-gray-900 text-sm">{subjectMark.subjectName}</h6>
                           {moderationCount > 0 && (
                             <span className="px-2 py-1 bg-purple-100 text-purple-700 text-xs rounded-full">
@@ -501,84 +454,6 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
         </div>
       </div>
 
-      {/* Enhanced Publication Options */}
-      {exam.status !== "published" && canPublish && (
-        <div className="bg-white border border-gray-200 rounded-xl shadow-sm">
-          <div className="p-6 border-b border-gray-100">
-            <div className="flex items-center gap-3">
-              <BellAlertIcon className="h-6 w-6 text-green-600" />
-              <div>
-                <h4 className="text-lg font-semibold text-gray-900">Publication Settings</h4>
-                <p className="text-sm text-gray-500">Configure how results will be shared</p>
-              </div>
-            </div>
-          </div>
-          
-          <div className="p-6 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Notification Options */}
-              <div className="space-y-4">
-                <h5 className="font-medium text-gray-900 flex items-center gap-2">
-                  <BellAlertIcon className="h-4 w-4" />
-                  Notifications
-                </h5>
-                <div className="space-y-3">
-                  <label className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded border-gray-300 text-green-600 focus:ring-green-500" />
-                    <div>
-                      <p className="font-medium text-gray-900">Learners</p>
-                      <p className="text-xs text-gray-500">Send SMS/Email to learners</p>
-                    </div>
-                  </label>
-                  <label className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded border-gray-300 text-green-600 focus:ring-green-500" />
-                    <div>
-                      <p className="font-medium text-gray-900">Parents</p>
-                      <p className="text-xs text-gray-500">Send SMS/Email to parents</p>
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              {/* Report Generation */}
-              <div className="space-y-4">
-                <h5 className="font-medium text-gray-900 flex items-center gap-2">
-                  <DocumentTextIcon className="h-4 w-4" />
-                  Reports
-                </h5>
-                <div className="space-y-3">
-                  <label className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded border-gray-300 text-green-600 focus:ring-green-500" />
-                    <div>
-                      <p className="font-medium text-gray-900">Report Cards</p>
-                      <p className="text-xs text-gray-500">Individual learner reports</p>
-                    </div>
-                  </label>
-                  <label className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded border-gray-300 text-green-600 focus:ring-green-500" />
-                    <div>
-                      <p className="font-medium text-gray-900">Class Summary</p>
-                      <p className="text-xs text-gray-500">Performance analytics</p>
-                    </div>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            {/* Publication Timeline */}
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <h5 className="font-medium text-blue-900 mb-2">Publication Timeline</h5>
-              <div className="text-sm text-blue-700 space-y-1">
-                <p>• Results will be immediately visible to learners and parents</p>
-                <p>• Notifications will be sent within 5 minutes</p>
-                <p>• Report cards will be generated in the background</p>
-                <p>• This action cannot be undone once completed</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Enhanced Published Status */}
       {exam.status === "published" && (
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm">
@@ -589,7 +464,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
               </div>
               <div>
                 <h4 className="text-lg font-semibold text-green-900">Results Successfully Published</h4>
-                <p className="text-sm text-gray-500">Results are now live and accessible to learners and parents</p>
+                <p className="text-sm text-gray-500">Results are now available to assigned learners</p>
               </div>
             </div>
           </div>
@@ -643,16 +518,16 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
                   </button>
                   <button 
                     onClick={() => {
-                      alert("📄 Report Generation\n\nThis will generate:\n• Individual learner report cards\n• Class performance summary\n• Subject-wise analysis\n• Grade distribution charts\n• Export to PDF format\n\nEstimated time: 2-3 minutes");
+                      setActiveStep("results");
                     }}
                     className="w-full px-4 py-3 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 inline-flex items-center justify-center gap-2"
                   >
                     <DocumentTextIcon className="h-4 w-4" />
-                    Generate Report Cards
+                    View Report Cards
                   </button>
                   <button 
                     onClick={() => {
-                      alert("📊 Analytics Dashboard\n\nView comprehensive analytics:\n• Performance trends\n• Subject-wise comparisons\n• Learner progress tracking\n• Historical data analysis");
+                      setActiveStep("results");
                     }}
                     className="w-full px-4 py-3 text-sm font-medium text-purple-700 bg-purple-50 border border-purple-200 rounded-lg hover:bg-purple-100 inline-flex items-center justify-center gap-2"
                   >
@@ -670,7 +545,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
 
       {/* Enhanced Navigation */}
       <div className="bg-white border-t border-gray-200 p-6 mt-8">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <button 
             onClick={() => setActiveStep("moderation")} 
             className="px-6 py-3 bg-gray-100 text-gray-700 rounded-xl hover:bg-gray-200 font-medium inline-flex items-center gap-2 transition-colors"
@@ -690,7 +565,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3">
               {!canPublish && (
                 <div className="text-right">
                   <p className="text-sm text-amber-600 font-medium">⏳ Pending Requirements</p>
@@ -698,7 +573,7 @@ const PublishingStep: React.FC<PublishingStepProps> = ({ exam, setActiveStep, up
                 </div>
               )}
               <button
-                onClick={() => setShowPublishConfirm(true)}
+                onClick={() => { setConfirmed(false); setPublishError(''); setNotificationStatus('loading'); setShowPublishConfirm(true); }}
                 disabled={!canPublish}
                 className={`px-8 py-3 rounded-xl font-semibold inline-flex items-center gap-2 transition-all ${
                   canPublish 
