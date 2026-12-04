@@ -17,6 +17,8 @@ const TrainingDetailsModal: React.FC<TrainingDetailsModalProps> = ({
 
   if (!isOpen || !training) return null;
 
+  const isPending = (training.approval_status || 'pending').toLowerCase() === 'pending';
+
   // Handle approve training
   const handleApprove = async () => {
     setActionLoading('approving');
@@ -116,6 +118,13 @@ const TrainingDetailsModal: React.FC<TrainingDetailsModalProps> = ({
       month: 'long',
       day: 'numeric'
     });
+  };
+
+  const getStatusBadge = (status?: string): { label: string; className: string } => {
+    const normalized = (status || 'pending').toLowerCase();
+    if (normalized === 'approved') return { label: 'Approved', className: 'bg-green-100 text-green-800' };
+    if (normalized === 'rejected') return { label: 'Rejected', className: 'bg-red-100 text-red-800' };
+    return { label: 'Pending Approval', className: 'bg-yellow-100 text-yellow-800' };
   };
 
   const formatDuration = (startDate: string, endDate: string): string => {
@@ -236,8 +245,8 @@ const TrainingDetailsModal: React.FC<TrainingDetailsModalProps> = ({
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <p className="text-sm text-gray-600">Status</p>
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
-                  Pending Approval
+                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(training.approval_status).className}`}>
+                  {getStatusBadge(training.approval_status).label}
                 </span>
               </div>
               <div>
@@ -263,28 +272,34 @@ const TrainingDetailsModal: React.FC<TrainingDetailsModalProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-200 bg-gray-50 rounded-b-2xl">
+        <div className="border-t border-gray-200 bg-gray-50 rounded-b-2xl">
+          {!isPending && (
+            <p className="px-6 pt-4 text-sm text-gray-500">
+              This training has already been {training.approval_status}. No further action is available.
+            </p>
+          )}
+          <div className="flex items-center justify-end gap-3 p-6">
           <button
             onClick={onClose}
             className="px-4 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-200 rounded-lg transition-colors"
           >
             Close
           </button>
-          
+
           {!showRejectForm ? (
             <>
               <button
                 onClick={() => setShowRejectForm(true)}
-                disabled={!!actionLoading}
+                disabled={!!actionLoading || !isPending}
                 className="flex items-center gap-2 px-4 py-2 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
               >
                 <XCircle className="h-4 w-4" />
                 Reject
               </button>
-              
+
               <button
                 onClick={handleApprove}
-                disabled={!!actionLoading}
+                disabled={!!actionLoading || !isPending}
                 className="flex items-center gap-2 px-4 py-2 text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors disabled:opacity-50"
               >
                 {actionLoading === 'approving' ? (
@@ -321,6 +336,7 @@ const TrainingDetailsModal: React.FC<TrainingDetailsModalProps> = ({
               </button>
             </>
           )}
+          </div>
         </div>
       </div>
     </div>
