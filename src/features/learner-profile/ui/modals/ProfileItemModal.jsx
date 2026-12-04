@@ -397,7 +397,6 @@ const ProfileItemModal = ({
       }
 
       await onSave(savedItem);
-      toast.success(`${config.title} ${item ? 'updated' : 'added'} successfully.`);
       onClose();
     } catch (error) {
       logger.error('Error saving profile item', error);
@@ -494,8 +493,8 @@ const ProfileItemModal = ({
                         <div className="flex items-center gap-2 mb-1">
                           <span className="text-sm font-semibold text-blue-900">{skill.name}</span>
                           <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${skill.type === 'technical'
-                              ? 'bg-purple-100 text-purple-700'
-                              : 'bg-green-100 text-green-700'
+                            ? 'bg-purple-100 text-purple-700'
+                            : 'bg-green-100 text-green-700'
                             }`}>
                             {skill.type === 'technical' ? 'Technical' : 'Soft Skill'}
                           </span>
@@ -508,8 +507,8 @@ const ProfileItemModal = ({
                                 <div
                                   key={level}
                                   className={`w-2 h-2 rounded-full ${level <= (skill.level || 3)
-                                      ? 'bg-blue-500'
-                                      : 'bg-gray-200'
+                                    ? 'bg-blue-500'
+                                    : 'bg-gray-200'
                                     }`}
                                 />
                               ))}
@@ -603,8 +602,8 @@ const ProfileItemModal = ({
                   onClick={addSkill}
                   disabled={!formData.newSkillName?.trim()}
                   className={`w-full py-2.5 px-4 rounded-lg text-sm font-semibold transition-all ${formData.newSkillName?.trim()
-                      ? 'bg-blue-600 text-white hover:bg-blue-700 hover:shadow-md'
-                      : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                    ? 'bg-blue-600 text-white hover:bg-blue-700 hover:shadow-md'
+                    : 'bg-gray-200 text-gray-400 cursor-not-allowed'
                     }`}
                 >
                   <Plus className="w-4 h-4 inline mr-2" />
