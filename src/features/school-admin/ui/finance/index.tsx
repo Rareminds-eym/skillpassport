@@ -54,7 +54,10 @@ const SchoolFinanceModule: React.FC = () => {
         // If not found in localStorage, try API
         const user = useAuthStore.getState().user;
         if (user) {
-          const schoolResult = await apiPost('/college-admin/school-admin', { action: 'get-school-id', email: user.email, user_id: user.id }) as any;
+          const response = await apiPost('/college-admin/school-admin', { action: 'get-school-id', email: user.email, user_id: user.id }) as any;
+          // apiPost returns the full API envelope ({success, data, error, meta}), so the
+          // real field is under response.data, not response directly.
+          const schoolResult = response?.data || response;
           if (schoolResult?.school_id) {
             setSchoolId(schoolResult.school_id);
             return;
