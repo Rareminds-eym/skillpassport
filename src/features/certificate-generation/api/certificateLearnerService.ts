@@ -14,6 +14,14 @@ import { generateCourseCertificate } from './certificateService';
 
 const logger = getLogger('certificate-learner-service');
 
+/**
+ * Check if a learner type is educator or teacher
+ */
+const isEducatorLearnerType = (learnerType: string): boolean => {
+  const normalizedType = learnerType.trim().toLowerCase();
+  return normalizedType === 'educator' || normalizedType === 'teacher';
+};
+
 export interface User {
   id?: string;
   email?: string;
@@ -41,7 +49,7 @@ export interface CertificateGenerationParams {
  */
 export async function fetchLearnerName(user: User | undefined, signal?: AbortSignal): Promise<string> {
   if (!user?.id && !user?.email) return '';
-  
+
   try {
     // Check if aborted before starting
     if (signal?.aborted) {
@@ -54,21 +62,21 @@ export async function fetchLearnerName(user: User | undefined, signal?: AbortSig
       id: user.id,
       email: user.email
     });
-    
+
     // Check if aborted after fetch
     if (signal?.aborted) {
       return '';
     }
-    
+
     if (response.success && response.data?.name) {
       return response.data.name;
     }
-    
+
     // Fallback to email username
     return user?.email?.split('@')[0] || '';
   } catch (error) {
-    logger.warn('Error fetching learner name', { 
-      error: error instanceof Error ? error.message : String(error) 
+    logger.warn('Error fetching learner name', {
+      error: error instanceof Error ? error.message : String(error)
     });
     return user?.email?.split('@')[0] || '';
   }
@@ -85,7 +93,7 @@ export async function fetchLearnerName(user: User | undefined, signal?: AbortSig
  */
 export async function updateLearnerName(user: User, fullName: string, signal?: AbortSignal): Promise<boolean> {
   if (!user?.id && !user?.email) return false;
-  
+
   try {
     // Check if aborted before starting
     if (signal?.aborted) {
@@ -99,17 +107,17 @@ export async function updateLearnerName(user: User, fullName: string, signal?: A
       email: user.email,
       fullName
     });
-    
+
     // Check if aborted after API call
     if (signal?.aborted) {
       return false;
     }
-    
+
     if (!response.success) {
       logger.error('Failed to update learner name', new Error(response.error || 'API Error'));
       return false;
     }
-    
+
     return true;
   } catch (error) {
     logger.error('Error updating name', error instanceof Error ? error : new Error(String(error)));
@@ -129,7 +137,9 @@ export async function updateLearnerName(user: User, fullName: string, signal?: A
 async function updateLearnerCollegeName(
   learnerId: string,
   collegeName: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  educatorType?: string,
+  learnerType?: string
 ): Promise<boolean> {
   if (!learnerId) {
     logger.warn('Cannot update college name: no learner id provided');
@@ -151,19 +161,21 @@ async function updateLearnerCollegeName(
     const response = await apiPost<{ success: boolean; error?: string }>('/user/actions', {
       action: 'update-learner-college',
       learnerId,
-      collegeName: collegeName.trim()
+      collegeName: collegeName.trim(),
+      ...(educatorType ? { educatorType } : {}),
+      ...(learnerType ? { learnerType } : {})
     });
-    
+
     // Check if aborted after API call
     if (signal?.aborted) {
       return false;
     }
-    
+
     if (!response.success) {
       logger.error('Failed to update college name', new Error(response.error || 'API Error'));
       return false;
     }
-    
+
     logger.info('College name updated successfully', { learnerId, collegeName });
     return true;
   } catch (error) {
@@ -206,7 +218,7 @@ export async function generateCertificateWithNameUpdate(
     issuedOnDate,
     collegeName: passedCollegeName // College name passed from the modal
   } = params;
-  
+
   // Check if aborted before starting
   if (signal?.aborted) {
     return {
@@ -217,7 +229,7 @@ export async function generateCertificateWithNameUpdate(
 
   let nameUpdateFailed = false;
   let collegeNameUpdateFailed = false;
-  
+
   // Step 1: Update user name in database if user object is provided
   if (user?.id || user?.email) {
     const nameUpdated = await updateLearnerName(user, learnerName, signal);
@@ -229,7 +241,7 @@ export async function generateCertificateWithNameUpdate(
       });
     }
   }
-  
+
   // Check if aborted after name update
   if (signal?.aborted) {
     return {
@@ -249,7 +261,7 @@ export async function generateCertificateWithNameUpdate(
       });
     }
   }
-  
+
   // Check if aborted after college name update
   if (signal?.aborted) {
     return {
@@ -259,56 +271,87 @@ export async function generateCertificateWithNameUpdate(
   }
 
   // Step 3: Generate certificate (this will fetch fresh data from database)
-  logger.info('Generating certificate after database updates', { 
-    learnerId, 
+  logger.info('Generating certificate after database updates', {
+    learnerId,
     learnerName,
-    courseName, 
-    courseType, 
+    courseName,
+    courseType,
     issuedOnDate,
     hadCollegeName: !!passedCollegeName
   });
-  
+
   // Fetch learner_type from backend API to determine certificate template
-  logger.info('Fetching learner type from API', { learnerId });
-  
+  // IMPORTANT: Pass courseId to check if THIS specific course is part of an initiative
+  logger.info('Fetching learner type and course initiative from API', { learnerId, courseId });
+
   let learnerType = 'learner'; // Default fallback
+  let educatorType: string | undefined = undefined;
+  let profileTitle: string | undefined = undefined;
+  let profileDescription: string | undefined = undefined;
   let collegeName: string | undefined = undefined;
-  
+  let eventCode: string | undefined = undefined; // Event code based on course initiative
+
   try {
-    const response = await apiPost<{ 
-      success: boolean; 
-      data?: { learner_type: string | null; college_school_name: string | null };
+    const response = await apiPost<{
+      success: boolean;
+      data?: {
+        learner_type: string | null;
+        educator_type?: string | null;
+        profile_title?: string | null;
+        profile_description?: string | null;
+        college_school_name: string | null;
+        event_code: string | null; // Event code from course initiative or event_registrations
+        event_id?: string | null;
+      };
       error?: string;
     }>('/user/actions', {
       action: 'get-learner-data',
-      learnerId: learnerId
+      learnerId: learnerId,
+      courseId: courseId // NEW: Pass courseId to determine if this course is part of 100k initiative
     });
-    
+
     if (response.success && response.data) {
-      // Normalize imported values so variants such as "Teacher" or values with
-      // surrounding whitespace still select the educator certificate.
-      learnerType = response.data.learner_type?.trim().toLowerCase() || 'learner';
+      // Preserve original casing for discovery personas, while trimming
+      learnerType = response.data.learner_type?.trim() || 'learner';
+      educatorType = response.data.educator_type || undefined;
+      profileTitle = response.data.profile_title || undefined;
+      profileDescription = response.data.profile_description || undefined;
       collegeName = response.data.college_school_name || undefined;
-      
-      logger.info('Fetched learner data for certificate generation', { 
+      eventCode = response.data.event_code || undefined;
+
+      logger.info('Fetched learner and course data for certificate generation', {
         rawLearnerType: response.data.learner_type,
-        learnerType, 
+        learnerType,
+        educatorType,
+        profileTitle,
+        profileDescription,
         collegeName,
-        collegeNameSource: 'database (post-update)'
+        eventCode,
+        courseId,
+        certificateType: eventCode === '100k_learners'
+          ? '100k Learner (purple with initiative branding)'
+          : eventCode === '100k_educators'
+            ? 'Educator (gold)'
+            : 'Standard (original blue)',
+        message: eventCode
+          ? `Course is part of ${eventCode} initiative`
+          : 'Using standard certificate for this course'
       });
     } else {
-      logger.warn('Could not fetch learner type from API, using default', { 
+      logger.warn('Could not fetch learner type from API, using default', {
         error: response.error,
-        learnerId 
+        learnerId,
+        courseId
       });
     }
   } catch (error) {
-    logger.warn('Error fetching learner data from API, using default', { 
+    logger.warn('Error fetching learner data from API, using default', {
       error: error instanceof Error ? error.message : String(error),
-      learnerId 
+      learnerId,
+      courseId
     });
   }
-  
+
   const result = await generateCourseCertificate(
     learnerId,
     learnerName,
@@ -319,9 +362,13 @@ export async function generateCertificateWithNameUpdate(
     courseType,
     issuedOnDate,
     learnerType, // Pass learner type for template selection
-    collegeName // Pass college/school name for educator certificates
+    collegeName, // Pass college/school name for educator certificates
+    eventCode, // NEW: Pass event_code for event-specific templates (100k learners/educators)
+    educatorType, // NEW: Pass educator_type from event_registrations metadata
+    profileTitle, // NEW: Pass profileTitle from event metadata
+    profileDescription // NEW: Pass profileDescription from event metadata
   );
-  
+
   // Check if aborted after certificate generation
   if (signal?.aborted) {
     return {

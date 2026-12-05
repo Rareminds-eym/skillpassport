@@ -3,6 +3,9 @@
  * Dynamically loads assessment questions based on certificate/course name
  */
 
+import { createLogger } from '../../../../functions/lib/logger';
+
+const logger = createLogger('certificate-assessment');
 
 /**
  * Fetch assessment questions for a specific certificate/course
@@ -12,8 +15,6 @@
  */
 export async function fetchQuestionsByCertificate(certificateName, courseId = null) {
   try {
-    console.log('Fetching questions for certificate:', certificateName, 'courseId:', courseId);
-
     // Try to fetch from database first
     let query = supabase
       .from('assessment_questions')
@@ -32,19 +33,23 @@ export async function fetchQuestionsByCertificate(certificateName, courseId = nu
     const { data, error } = await query;
 
     if (error) {
-      console.error('Error fetching questions:', error);
+      logger.error('Failed to fetch assessment questions', error, {
+        certificateName,
+        courseId
+      });
       return getFallbackQuestions(certificateName);
     }
 
     if (!data || data.length === 0) {
-      console.log('No questions found in database, using fallback');
       return getFallbackQuestions(certificateName);
     }
 
-    console.log(`Found ${data.length} questions for ${certificateName}`);
     return data.map(transformQuestion);
   } catch (err) {
-    console.error('Error in fetchQuestionsByCertificate:', err);
+    logger.error('Exception in fetchQuestionsByCertificate', err, {
+      certificateName,
+      courseId
+    });
     return getFallbackQuestions(certificateName);
   }
 }
@@ -221,7 +226,12 @@ export async function saveAssessmentAttempt(userId, certificateName, courseId, a
     if (error) throw error;
     return data;
   } catch (err) {
-    console.error('Error saving assessment attempt:', err);
+    logger.error('Failed to save assessment attempt', err, {
+      userId,
+      certificateName,
+      courseId,
+      score
+    });
     throw err;
   }
 }
