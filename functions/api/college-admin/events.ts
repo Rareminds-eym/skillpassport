@@ -200,12 +200,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-event-registrations': {
         const { event_id } = params;
         if (!event_id) return apiError(400, 'VALIDATION_ERROR', 'Missing event_id', context.request, { startTime });
-        const { data, error } = await supabase
+        // Paginated so events without a capacity limit stay fast. page_size up to 1000 (Supabase max_rows) is
+        // allowed so Export CSV can read all registrations in a few requests.
+        const page = params.page === undefined ? 1 : Number(params.page);
+        const pageSize = params.page_size === undefined ? 20 : Number(params.page_size);
+        if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) {
+          return apiError(400, 'VALIDATION_ERROR', 'page must be >= 1 and page_size 1-1000', context.request, { startTime });
+        }
+        const from = (page - 1) * pageSize;
+        const { data, count, error } = await supabase
           .from('college_event_registrations')
-          .select('*, learner:learner_id(id, name, email, contactNumber)')
-          .eq('event_id', event_id);
+          .select('*, learner:learner_id(id, name, email, contactNumber)', { count: 'exact' })
+          .eq('event_id', event_id)
+          .order('registered_at', { ascending: true })
+          .order('id')
+          .range(from, from + pageSize - 1);
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+        return apiSuccess({ registrations: data || [], total: count ?? 0, page, page_size: pageSize }, context.request, { startTime });
       }
 
       case 'check-registration': {

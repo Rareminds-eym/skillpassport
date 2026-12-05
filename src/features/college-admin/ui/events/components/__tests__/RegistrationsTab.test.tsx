@@ -33,13 +33,18 @@ const registrations = [
   { id: 'R1', event_id: 'E1', learner_id: 'L1', registered_at: '2026-12-01T10:00:00Z', attended: false, learner: { name: 'Aditya', email: 'a@x.test' } },
 ] as unknown as TabProps['registrations'];
 
-function setup() {
+function setup(paging: { total?: number; page?: number; totalPages?: number } = {}) {
   const onLearnersAdded = vi.fn();
+  const onPageChange = vi.fn();
   render(
     <RegistrationsTab
       events={[event]}
       registrations={registrations}
       loading={false}
+      total={paging.total ?? 1}
+      page={paging.page ?? 1}
+      totalPages={paging.totalPages ?? 1}
+      onPageChange={onPageChange}
       collegeId="C1"
       selectedEvent={event}
       eventRegCounts={{ E1: 1 }}
@@ -50,7 +55,7 @@ function setup() {
       onExportCSV={vi.fn()}
     />,
   );
-  return { onLearnersAdded };
+  return { onLearnersAdded, onPageChange };
 }
 
 beforeEach(() => { modal.props = null; });
@@ -63,6 +68,27 @@ describe('RegistrationsTab', () => {
     expect(screen.getByRole('dialog', { name: 'Add Learners to Event' })).toBeInTheDocument();
     expect(modal.props?.event).toBe(event);
     expect(modal.props?.registeredCount).toBe(1);
+  });
+
+  it('uses the total across all pages for the count and the seats left', () => {
+    setup({ total: 45, page: 1, totalPages: 3 });
+    expect(screen.getByText(/45 registrations/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Add Learner/ }));
+    expect(modal.props?.registeredCount).toBe(45);
+  });
+
+  it('pages through registrations', () => {
+    const { onPageChange } = setup({ total: 45, page: 2, totalPages: 3 });
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(onPageChange).toHaveBeenLastCalledWith(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    expect(onPageChange).toHaveBeenLastCalledWith(1);
+  });
+
+  it('hides pagination when everything fits on one page', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: 'Next page' })).not.toBeInTheDocument();
   });
 
   it('reports added learners and closes the modal', () => {

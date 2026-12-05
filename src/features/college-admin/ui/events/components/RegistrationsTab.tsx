@@ -3,11 +3,18 @@ import { ArrowDownTrayIcon, UserPlusIcon, TrashIcon, CheckCircleIcon } from "@he
 import { CollegeEvent, EventRegistration } from '@/features/learner-profile/model';
 import { formatDate, formatDateTime, getEventTypeColor, getEventTypeIcon } from "../helpers";
 import { AddLearnersModal } from './AddLearnersModal';
+import { Button } from '@/shared/ui/ButtonNew';
+import { Pagination, PaginationContent, PaginationItem } from '@/shared/ui/Pagination';
 
 interface Props {
   events: CollegeEvent[];
   registrations: EventRegistration[];
   loading: boolean;
+  /** Registrations of the selected event across all pages. */
+  total: number;
+  page: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
   collegeId: string | null;
   selectedEvent: CollegeEvent | null;
   eventRegCounts: Record<string, number>;
@@ -20,7 +27,7 @@ interface Props {
 }
 
 export const RegistrationsTab: React.FC<Props> = ({
-  events, registrations, loading, selectedEvent, eventRegCounts,
+  events, registrations, loading, total, page, totalPages, onPageChange, selectedEvent, eventRegCounts,
   onSelectEvent, onLearnersAdded, onRemoveRegistration, onMarkAttendance, onExportCSV,
 }) => {
   const [showAddModal, setShowAddModal] = useState(false);
@@ -65,10 +72,10 @@ export const RegistrationsTab: React.FC<Props> = ({
             <div className="p-4 border-b border-gray-200 flex items-center justify-between">
               <div>
                 <h3 className="font-semibold text-gray-900">{selectedEvent.title}</h3>
-                <p className="text-sm text-gray-500">{registrations.length} registrations {selectedEvent.capacity && `/ ${selectedEvent.capacity} capacity`}</p>
+                <p className="text-sm text-gray-500">{total} registrations {selectedEvent.capacity && `/ ${selectedEvent.capacity} capacity`}</p>
               </div>
               <div className="flex items-center gap-2">
-                <button onClick={() => onExportCSV(selectedEvent)} disabled={registrations.length === 0} className="flex items-center gap-2 px-3 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 disabled:opacity-50 text-sm">
+                <button onClick={() => onExportCSV(selectedEvent)} disabled={total === 0} className="flex items-center gap-2 px-3 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 disabled:opacity-50 text-sm">
                   <ArrowDownTrayIcon className="h-4 w-4" />Export CSV
                 </button>
                 <button onClick={() => setShowAddModal(true)} className="flex items-center gap-2 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm">
@@ -110,6 +117,37 @@ export const RegistrationsTab: React.FC<Props> = ({
                 ))
               )}
             </div>
+            {totalPages > 1 && (
+              <Pagination className="border-t border-gray-200 py-2">
+                <PaginationContent>
+                  <PaginationItem>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label="Previous page"
+                      onClick={() => onPageChange(page - 1)}
+                      disabled={page <= 1 || loading}
+                    >
+                      Previous
+                    </Button>
+                  </PaginationItem>
+                  <PaginationItem>
+                    <span className="px-2 text-sm text-gray-600" aria-live="polite">Page {page} of {totalPages}</span>
+                  </PaginationItem>
+                  <PaginationItem>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label="Next page"
+                      onClick={() => onPageChange(page + 1)}
+                      disabled={page >= totalPages || loading}
+                    >
+                      Next
+                    </Button>
+                  </PaginationItem>
+                </PaginationContent>
+              </Pagination>
+            )}
           </>
         )}
       </div>
@@ -118,7 +156,7 @@ export const RegistrationsTab: React.FC<Props> = ({
       {showAddModal && selectedEvent && (
         <AddLearnersModal
           event={selectedEvent}
-          registeredCount={registrations.length}
+          registeredCount={total}
           onClose={() => setShowAddModal(false)}
           onAdded={onLearnersAdded}
         />

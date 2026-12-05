@@ -418,3 +418,37 @@ describe('existing actions', () => {
     expect(resolveAdminOrganizationId).not.toHaveBeenCalled();
   });
 });
+
+describe('get-event-registrations pagination', () => {
+  it('returns the first page of 20 with the total by default', async () => {
+    m.handlers.college_event_registrations = () => ok([{ id: 'r1' }], 45);
+    const res = await post({ action: 'get-event-registrations', event_id: EVENT });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ registrations: [{ id: 'r1' }], total: 45, page: 1, page_size: 20 });
+    const q = callsTo('college_event_registrations')[0];
+    expect(has(q, 'eq', 'event_id', EVENT)).toBe(true);
+    expect(q.range).toEqual([0, 19]);
+    expect(q.count).toBe('exact');
+  });
+
+  it('reads the requested page (and large pages for export)', async () => {
+    await post({ action: 'get-event-registrations', event_id: EVENT, page: 3, page_size: 20 });
+    expect(callsTo('college_event_registrations')[0].range).toEqual([40, 59]);
+    await post({ action: 'get-event-registrations', event_id: EVENT, page: 2, page_size: 1000 });
+    expect(callsTo('college_event_registrations')[1].range).toEqual([1000, 1999]);
+  });
+
+  it.each([{ page: 0 }, { page: 'x' }, { page_size: 0 }, { page_size: 1001 }])(
+    'returns 400 VALIDATION_ERROR for %o', async (body) => {
+      const res = await post({ action: 'get-event-registrations', event_id: EVENT, ...body });
+      expect(res.status).toBe(400);
+      expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+    },
+  );
+
+  it('returns a server error (not 200) when the database fails', async () => {
+    m.handlers.college_event_registrations = () => ({ data: null, error: { code: 'XX000', message: 'boom' } });
+    const res = await post({ action: 'get-event-registrations', event_id: EVENT });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+  });
+});

@@ -207,6 +207,12 @@ const EventManagement: React.FC = () => {
           events={eventsHook.events}
           registrations={registrationsHook.registrations}
           loading={registrationsHook.loading}
+          total={registrationsHook.total}
+          page={registrationsHook.page}
+          totalPages={registrationsHook.totalPages}
+          onPageChange={(nextPage) => {
+            if (selectedEventForReg) void registrationsHook.loadRegistrations(selectedEventForReg.id, nextPage);
+          }}
           collegeId={collegeId}
           selectedEvent={selectedEventForReg}
           eventRegCounts={eventsHook.eventRegCounts}
