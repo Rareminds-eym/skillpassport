@@ -37,7 +37,7 @@ export const RegistrationsTab: React.FC<Props> = ({
       {/* Events List */}
       <div className="w-80 bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-gray-200">
-          <h3 className="font-semibold text-gray-900">Select Event</h3>
+          <h3 className="text-base font-semibold text-gray-900">Select Event</h3>
         </div>
         <div className="divide-y divide-gray-100 max-h-[500px] overflow-y-auto">
           {events.filter((e) => e.status === "published").length === 0 ? (
@@ -52,7 +52,7 @@ export const RegistrationsTab: React.FC<Props> = ({
                 <div className="flex items-center gap-2">
                   <div className={`p-1.5 rounded ${getEventTypeColor(event.event_type)}`}>{getEventTypeIcon(event.event_type)}</div>
                   <div className="flex-1 min-w-0">
-                    <h4 className="font-medium text-gray-900 truncate">{event.title}</h4>
+                    <h4 className="text-sm font-medium text-gray-900 truncate" title={event.title}>{event.title}</h4>
                     <p className="text-xs text-gray-500">{formatDate(event.start_date)}</p>
                   </div>
                   <span className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-xs">{eventRegCounts[event.id] || 0}</span>
@@ -69,12 +69,12 @@ export const RegistrationsTab: React.FC<Props> = ({
           <div className="p-8 text-center text-gray-500">Select an event to view registrations</div>
         ) : (
           <>
-            <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-              <div>
-                <h3 className="font-semibold text-gray-900">{selectedEvent.title}</h3>
+            <div className="p-4 border-b border-gray-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-lg font-semibold text-gray-900 truncate" title={selectedEvent.title}>{selectedEvent.title}</h3>
                 <p className="text-sm text-gray-500">{total} registrations {selectedEvent.capacity && `/ ${selectedEvent.capacity} capacity`}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <button onClick={() => onExportCSV(selectedEvent)} disabled={total === 0} className="flex items-center gap-2 px-3 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 disabled:opacity-50 text-sm">
                   <ArrowDownTrayIcon className="h-4 w-4" />Export CSV
                 </button>

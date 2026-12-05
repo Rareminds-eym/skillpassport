@@ -86,6 +86,13 @@ describe('RegistrationsTab', () => {
     expect(onPageChange).toHaveBeenLastCalledWith(1);
   });
 
+  it('shows the full event name on hover (title) for long names', () => {
+    setup();
+    for (const heading of screen.getAllByRole('heading', { name: 'Tech Fest' })) {
+      expect(heading).toHaveAttribute('title', 'Tech Fest');
+    }
+  });
+
   it('hides pagination when everything fits on one page', () => {
     setup();
     expect(screen.queryByRole('button', { name: 'Next page' })).not.toBeInTheDocument();
