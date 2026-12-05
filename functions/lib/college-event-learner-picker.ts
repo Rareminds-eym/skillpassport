@@ -1,7 +1,7 @@
 /**
  * College Admin -> Events -> "Add Learners" modal.
  *
- * Four actions served through /api/college-admin/events. Every action derives the
+ * Five actions served through /api/college-admin/events. Every action derives the
  * admin's college from the verified login (never from the request body) and checks
  * that the event, department, program and learners belong to that college.
  */
@@ -9,10 +9,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { apiDbError, apiError, apiSuccess } from './response';
 import { resolveAdminOrganizationId } from './hybrid-features';
 import { isValidUUID } from './validation';
-import { sanitizeLearnerSearch } from './learner-search';
+import { sanitizeFilterValue, sanitizeLearnerSearch, toSpecializationPattern } from './learner-search';
 
 export const EVENT_LEARNER_PICKER_ACTIONS = new Set([
   'get-event-learner-filters',
+  'get-event-learner-facets',
   'list-event-candidates',
   'list-event-candidate-ids',
   'bulk-register-for-event',
@@ -31,8 +32,18 @@ type Params = Record<string, unknown>;
 type Fail = { fail: Response };
 
 const isUuid = (value: unknown): value is string => typeof value === 'string' && isValidUUID(value);
+const isBlank = (value: unknown) => value === undefined || value === null || value === '';
 const optionalUuid = (value: unknown): string | null | false =>
-  value === undefined || value === null || value === '' ? null : isUuid(value) ? value : false;
+  isBlank(value) ? null : isUuid(value) ? value : false;
+/** Optional semester filter: null when not given, false when invalid. */
+const optionalSemester = (value: unknown): number | null | false => {
+  if (isBlank(value)) return null;
+  const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 12 ? n : false;
+};
+/** Optional specialization/section filter: null when not given, false when invalid. */
+const optionalText = (value: unknown): string | null | false =>
+  isBlank(value) ? null : sanitizeFilterValue(value) ?? false;
 
 /** The admin's college from the login, or null when the caller is not a college admin of exactly one college. */
 async function resolveCollegeScope(supabase: SupabaseClient, user: PickerActor): Promise<string | null> {
@@ -82,9 +93,16 @@ async function resolveProgramFilter(
   return { programIds: null };
 }
 
-interface CandidateFilters { collegeId: string; programIds: string[] | null; search: string | null }
+interface CandidateFilters {
+  collegeId: string;
+  programIds: string[] | null;
+  search: string | null;
+  specialization: string | null;
+  semester: number | null;
+  section: string | null;
+}
 
-/** Approved, non-deleted learners of the college, narrowed by program set and search. */
+/** Approved, non-deleted learners of the college, narrowed by program set, search and the learner filters. */
 function candidateQuery(supabase: SupabaseClient, columns: string, f: CandidateFilters, count?: 'exact') {
   let q = supabase.from('learners').select(columns, count ? { count } : undefined)
     .eq('college_id', f.collegeId)
@@ -92,6 +110,9 @@ function candidateQuery(supabase: SupabaseClient, columns: string, f: CandidateF
     .eq('approval_status', 'approved');
   if (f.programIds) q = q.in('program_id', f.programIds);
   if (f.search) q = q.or(`name.ilike.%${f.search}%,email.ilike.%${f.search}%`);
+  if (f.semester !== null) q = q.eq('semester', f.semester);
+  if (f.section) q = q.eq('section', f.section);
+  if (f.specialization) q = q.filter('specialization', 'imatch', toSpecializationPattern(f.specialization));
   return q;
 }
 
@@ -106,6 +127,12 @@ async function prepareCandidates(ctx: PickerContext, collegeId: string, params: 
   if (params.search !== undefined && params.search !== null && typeof params.search !== 'string') {
     return { fail: apiError(400, 'VALIDATION_ERROR', 'Invalid search', request, { startTime }) };
   }
+  const specialization = optionalText(params.specialization);
+  const semester = optionalSemester(params.semester);
+  const section = optionalText(params.section);
+  if (specialization === false || semester === false || section === false) {
+    return { fail: apiError(400, 'VALIDATION_ERROR', 'Invalid specialization, semester or section', request, { startTime }) };
+  }
 
   const { data: event, error } = await supabase.from('college_events').select('id')
     .eq('id', params.event_id).eq('college_id', collegeId).maybeSingle();
@@ -117,7 +144,9 @@ async function prepareCandidates(ctx: PickerContext, collegeId: string, params: 
 
   return {
     eventId: params.event_id,
-    filters: { collegeId, programIds: program.programIds, search: sanitizeLearnerSearch(params.search) },
+    filters: {
+      collegeId, programIds: program.programIds, search: sanitizeLearnerSearch(params.search), specialization, semester, section,
+    },
   };
 }
 
@@ -147,8 +176,57 @@ async function getFilters(ctx: PickerContext, collegeId: string): Promise<Respon
   return apiSuccess({ departments: departments ?? [], programs: programs ?? [] }, request, { startTime });
 }
 
+/** Case-insensitive alphabetical order for dropdown options. */
+const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+
+/**
+ * Specialization / semester / section values that exist among the college's approved
+ * learners in the chosen department/program. Section options are narrowed by semester.
+ */
+async function getFacets(ctx: PickerContext, collegeId: string, params: Params): Promise<Response> {
+  const { supabase, request, startTime } = ctx;
+  const departmentId = optionalUuid(params.department_id);
+  const programId = optionalUuid(params.program_id);
+  const semester = optionalSemester(params.semester);
+  if (departmentId === false || programId === false || semester === false) {
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid department, program or semester', request, { startTime });
+  }
+  const program = await resolveProgramFilter(ctx, collegeId, departmentId, programId);
+  if ('fail' in program) return program.fail;
+  const empty = { specializations: [], semesters: [], sections: [] };
+  if (program.programIds?.length === 0) return apiSuccess(empty, request, { startTime });
+
+  const filters: CandidateFilters = {
+    collegeId, programIds: program.programIds, search: null, specialization: null, semester: null, section: null,
+  };
+  const specializations = new Map<string, string>(); // lower-case key -> first spelling seen
+  const semesters = new Set<number>();
+  const sections = new Set<string>();
+  for (let from = 0; ; from += ID_CHUNK) {
+    const { data, error } = await candidateQuery(supabase, 'specialization, semester, section', filters)
+      .order('id').range(from, from + ID_CHUNK - 1);
+    if (error) return apiDbError(error, request, { startTime });
+    const rows = (data ?? []) as unknown as Array<{ specialization: string | null; semester: number | null; section: string | null }>;
+    for (const row of rows) {
+      for (const part of (row.specialization ?? '').split(',')) {
+        const value = part.trim();
+        const key = value.toLowerCase();
+        if (value && !specializations.has(key)) specializations.set(key, value);
+      }
+      if (Number.isInteger(row.semester)) semesters.add(row.semester as number);
+      if (row.section?.trim() && (semester === null || row.semester === semester)) sections.add(row.section);
+    }
+    if (rows.length < ID_CHUNK) break;
+  }
+  return apiSuccess({
+    specializations: [...specializations.values()].sort(byText),
+    semesters: [...semesters].sort((a, b) => a - b),
+    sections: [...sections].sort(byText),
+  }, request, { startTime });
+}
+
 interface CandidateRow {
-  id: string; name: string | null; email: string | null;
+  id: string; name: string | null; email: string | null; semester: number | null; section: string | null;
   program: { name: string | null; department: { name: string | null } | null } | null;
 }
 
@@ -167,7 +245,7 @@ async function listCandidates(ctx: PickerContext, collegeId: string, params: Par
 
   const from = (page - 1) * pageSize;
   const { data, count, error } = await candidateQuery(
-    supabase, 'id, name, email, program:program_id(name, department:department_id(name))', filters, 'exact',
+    supabase, 'id, name, email, semester, section, program:program_id(name, department:department_id(name))', filters, 'exact',
   ).order('name', { ascending: true, nullsFirst: false }).order('id').range(from, from + pageSize - 1);
   if (error) return apiDbError(error, request, { startTime });
 
@@ -180,6 +258,8 @@ async function listCandidates(ctx: PickerContext, collegeId: string, params: Par
       email: r.email,
       program_name: r.program?.name ?? null,
       department_name: r.program?.department?.name ?? null,
+      semester: r.semester ?? null,
+      section: r.section ?? null,
       is_registered: registered.has(r.id),
     })),
     total: count ?? 0,
@@ -259,6 +339,7 @@ export async function handleEventLearnerPickerAction(action: string, params: Par
   if (!collegeId) return apiError(403, 'FORBIDDEN', 'Unable to verify college access', ctx.request, { startTime: ctx.startTime });
   switch (action) {
     case 'get-event-learner-filters': return getFilters(ctx, collegeId);
+    case 'get-event-learner-facets': return getFacets(ctx, collegeId, params);
     case 'list-event-candidates': return listCandidates(ctx, collegeId, params);
     case 'list-event-candidate-ids': return listCandidateIds(ctx, collegeId, params);
     case 'bulk-register-for-event': return bulkRegister(ctx, collegeId, params);

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const svc = vi.hoisted(() => ({
   getFilters: vi.fn(),
+  getFacets: vi.fn(),
   listCandidates: vi.fn(),
   listCandidateIds: vi.fn(),
   bulkRegister: vi.fn(),
@@ -19,7 +20,7 @@ vi.mock('react-hot-toast', () => ({ default: toast }));
 import { AddLearnersModal } from '../AddLearnersModal';
 
 const learner = (id: string, over: Record<string, unknown> = {}) => ({
-  id, name: `Learner ${id}`, email: `${id}@x.test`, program_name: 'B.Tech CSE', department_name: 'CS', is_registered: false, ...over,
+  id, name: `Learner ${id}`, email: `${id}@x.test`, program_name: 'B.Tech CSE', department_name: 'CS', semester: null, section: null, is_registered: false, ...over,
 });
 
 function setup(props: { capacity?: number | null; registeredCount?: number } = {}) {
@@ -47,6 +48,7 @@ beforeEach(() => {
     departments: [{ id: 'D1', name: 'Computer Science' }],
     programs: [{ id: 'P1', name: 'B.Tech CSE', department_id: 'D1' }],
   });
+  svc.getFacets.mockResolvedValue({ specializations: ['hr', 'Marketing'], semesters: [3, 5], sections: ['A'] });
   svc.listCandidates.mockResolvedValue({
     learners: [learner('L1'), learner('L2'), learner('L3', { is_registered: true })], total: 3, page: 1, page_size: 20,
   });
@@ -60,6 +62,9 @@ describe('AddLearnersModal', () => {
     expect(screen.getByLabelText('Search learners')).toBeInTheDocument();
     expect(screen.getByLabelText('Department')).toBeInTheDocument();
     expect(screen.getByLabelText('Program')).toBeInTheDocument();
+    expect(screen.getByLabelText('Specialization')).toBeInTheDocument();
+    expect(screen.getByLabelText('Semester')).toBeInTheDocument();
+    expect(screen.getByLabelText('Section')).toBeInTheDocument();
     expect(screen.queryByText('Type to search learners')).not.toBeInTheDocument();
   });
 
@@ -77,8 +82,29 @@ describe('AddLearnersModal', () => {
     expect(await screen.findByRole('option', { name: 'Computer Science' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Department'), { target: { value: 'D1' } });
     await waitFor(() => expect(svc.listCandidates).toHaveBeenLastCalledWith(
-      { eventId: 'E1', search: '', departmentId: 'D1', programId: null }, 1,
+      expect.objectContaining({ departmentId: 'D1', programId: null }), 1,
     ));
+  });
+
+  it('offers specialization, semester and section options and filters the list', async () => {
+    setup();
+    expect(await screen.findByRole('option', { name: 'Marketing' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'All specializations' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Semester 5' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Specialization'), { target: { value: 'Marketing' } });
+    fireEvent.change(screen.getByLabelText('Semester'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Section'), { target: { value: 'A' } });
+    await waitFor(() => expect(svc.listCandidates).toHaveBeenLastCalledWith(
+      expect.objectContaining({ specialization: 'Marketing', semester: 3, section: 'A' }), 1,
+    ));
+    fireEvent.change(screen.getByLabelText('Semester'), { target: { value: '' } });
+    expect(screen.getByLabelText('Section')).toHaveValue('');
+  });
+
+  it('shows semester and section in the learner row', async () => {
+    svc.listCandidates.mockResolvedValue({ learners: [learner('L1', { semester: 3, section: 'A' })], total: 1, page: 1, page_size: 20 });
+    setup();
+    expect(await screen.findByText('B.Tech CSE · CS · Sem 3 · Section A')).toBeInTheDocument();
   });
 
   it('disables Add until something is selected, then adds, toasts and closes', async () => {

@@ -19,12 +19,28 @@ const FiltersSchema = z.object({
 });
 export type EventLearnerFilters = z.infer<typeof FiltersSchema>;
 
+const FacetsSchema = z.object({
+  specializations: z.array(z.string()),
+  semesters: z.array(z.number().int()),
+  sections: z.array(z.string()),
+});
+export type EventLearnerFacets = z.infer<typeof FacetsSchema>;
+
+/** Department / program / semester narrowing for the Specialization, Semester and Section options. */
+export interface EventLearnerFacetQuery {
+  departmentId?: string | null;
+  programId?: string | null;
+  semester?: number | null;
+}
+
 const CandidateSchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
   email: z.string().nullable(),
   program_name: z.string().nullable(),
   department_name: z.string().nullable(),
+  semester: z.number().int().nullable(),
+  section: z.string().nullable(),
   is_registered: z.boolean(),
 });
 export type EventLearnerCandidate = z.infer<typeof CandidateSchema>;
@@ -46,12 +62,12 @@ const BulkResultSchema = z.object({
 });
 export type EventBulkRegisterResult = z.infer<typeof BulkResultSchema>;
 
-/** Department / program / search narrowing shared by the list and "Select all". */
-export interface EventLearnerQuery {
+/** Filters and search shared by the list and "Select all". */
+export interface EventLearnerQuery extends EventLearnerFacetQuery {
   eventId: string;
   search?: string;
-  departmentId?: string | null;
-  programId?: string | null;
+  specialization?: string | null;
+  section?: string | null;
 }
 
 /** Unwrap the `{ success, data }` envelope and validate the payload shape. */
@@ -62,12 +78,21 @@ async function post<T>(schema: z.ZodType<T>, body: Record<string, unknown>): Pro
   return parsed.data;
 }
 
-function filterBody(query: EventLearnerQuery): Record<string, unknown> {
-  const body: Record<string, unknown> = { event_id: query.eventId };
-  const search = query.search?.trim();
-  if (search) body.search = search;
+/** Request fields for the chosen filters; empty ones are left out. */
+function facetBody(query: EventLearnerFacetQuery): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
   if (query.departmentId) body.department_id = query.departmentId;
   if (query.programId) body.program_id = query.programId;
+  if (query.semester) body.semester = query.semester;
+  return body;
+}
+
+function filterBody(query: EventLearnerQuery): Record<string, unknown> {
+  const body: Record<string, unknown> = { event_id: query.eventId, ...facetBody(query) };
+  const search = query.search?.trim();
+  if (search) body.search = search;
+  if (query.specialization) body.specialization = query.specialization;
+  if (query.section) body.section = query.section;
   return body;
 }
 
@@ -75,6 +100,11 @@ export const eventLearnerPickerService = {
   /** Active departments and programs of the admin's college. */
   getFilters(): Promise<EventLearnerFilters> {
     return post(FiltersSchema, { action: 'get-event-learner-filters' });
+  },
+
+  /** Specialization / semester / section values that exist for the chosen department/program (sections narrowed by semester). */
+  getFacets(query: EventLearnerFacetQuery): Promise<EventLearnerFacets> {
+    return post(FacetsSchema, { action: 'get-event-learner-facets', ...facetBody(query) });
   },
 
   /** One page of approved learners matching the filters; already registered ones are flagged. */

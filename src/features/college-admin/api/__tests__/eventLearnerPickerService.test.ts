@@ -5,7 +5,7 @@ vi.mock('@/shared/api/apiClient', () => ({ apiPost: api }));
 
 import { eventLearnerPickerService } from '../eventLearnerPickerService';
 
-const learner = { id: 'L1', name: 'Aditya', email: 'a@x.test', program_name: null, department_name: null, is_registered: false };
+const learner = { id: 'L1', name: 'Aditya', email: 'a@x.test', program_name: null, department_name: null, semester: 3, section: 'A', is_registered: false };
 
 beforeEach(() => api.mockReset());
 
@@ -23,6 +23,26 @@ describe('eventLearnerPickerService', () => {
     expect(api).toHaveBeenCalledWith('/college-admin/events', {
       action: 'list-event-candidates', event_id: 'E1', search: 'riya', department_id: 'D1', page: 2, page_size: 20,
     });
+  });
+
+  it('sends the specialization, semester and section filters when set', async () => {
+    api.mockResolvedValue({ data: { learner_ids: [], total: 0 } });
+    await eventLearnerPickerService.listCandidateIds({ eventId: 'E1', specialization: 'hr', semester: 3, section: 'A' });
+    expect(api.mock.calls[0][1]).toEqual({
+      action: 'list-event-candidate-ids', event_id: 'E1', specialization: 'hr', semester: 3, section: 'A',
+    });
+  });
+
+  it('loads facets with only the filters that are set', async () => {
+    const data = { specializations: ['hr'], semesters: [3], sections: ['A'] };
+    api.mockResolvedValue({ data });
+    await expect(eventLearnerPickerService.getFacets({ departmentId: 'D1', programId: null, semester: 3 })).resolves.toEqual(data);
+    expect(api).toHaveBeenCalledWith('/college-admin/events', { action: 'get-event-learner-facets', department_id: 'D1', semester: 3 });
+  });
+
+  it('rejects facets with an unexpected shape', async () => {
+    api.mockResolvedValue({ data: { specializations: 'hr' } });
+    await expect(eventLearnerPickerService.getFacets({})).rejects.toThrow('Unexpected response');
   });
 
   it('omits an empty search', async () => {

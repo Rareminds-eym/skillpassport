@@ -19,8 +19,31 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 const fieldClass =
   'w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500';
 
+interface FilterSelectProps {
+  label: string;
+  /** Text of the first option, which clears the filter. */
+  allLabel: string;
+  value: string;
+  options: ReadonlyArray<{ value: string; label: string }>;
+  onChange: (value: string | null) => void;
+}
+
+/** Labelled filter dropdown; choosing the first option clears the filter (null). */
+const FilterSelect: FC<FilterSelectProps> = ({ label, allLabel, value, options, onChange }) => {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1 block text-xs font-medium text-gray-600">{label}</label>
+      <select id={id} className={fieldClass} value={value} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">{allLabel}</option>
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </div>
+  );
+};
+
 export const AddLearnersModal: FC<AddLearnersModalProps> =({ event, registeredCount, onClose, onAdded }) => {
-  const ids = { title: useId(), search: useId(), department: useId(), program: useId() };
+  const ids = { title: useId(), search: useId() };
   const picker = useEventLearnerPicker({ eventId: event.id, capacity: event.capacity, registeredCount });
   const { selectedCount, seatsLeft, isAdding } = picker;
 
@@ -65,7 +88,7 @@ export const AddLearnersModal: FC<AddLearnersModalProps> =({ event, registeredCo
         <div className="p-8 text-center">
           <MagnifyingGlassIcon className="mx-auto mb-3 h-10 w-10 text-gray-300" aria-hidden="true" />
           <p className="text-gray-500">No learners match these filters</p>
-          <p className="mt-1 text-sm text-gray-400">Try a different search, department or program</p>
+          <p className="mt-1 text-sm text-gray-400">Try a different search or filter</p>
         </div>
       );
     }
@@ -73,7 +96,12 @@ export const AddLearnersModal: FC<AddLearnersModalProps> =({ event, registeredCo
       <ul className="divide-y divide-gray-100" aria-label="Learners">
         {picker.learners.map((learner) => {
           const checked = learner.is_registered || picker.selected.has(learner.id);
-          const detail = [learner.program_name, learner.department_name].filter(Boolean).join(' · ');
+          const detail = [
+            learner.program_name,
+            learner.department_name,
+            learner.semester ? `Sem ${learner.semester}` : null,
+            learner.section ? `Section ${learner.section}` : null,
+          ].filter(Boolean).join(' · ');
           return (
             <li key={learner.id}>
               <label
@@ -128,8 +156,8 @@ export const AddLearnersModal: FC<AddLearnersModalProps> =({ event, registeredCo
         </div>
 
         {/* Filters */}
-        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
+        <div className="grid grid-cols-1 gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="sm:col-span-2 lg:col-span-3">
             <label htmlFor={ids.search} className="sr-only">Search learners</label>
             <div className="relative">
               <MagnifyingGlassIcon className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" aria-hidden="true" />
@@ -144,31 +172,43 @@ export const AddLearnersModal: FC<AddLearnersModalProps> =({ event, registeredCo
               />
             </div>
           </div>
-          <div>
-            <label htmlFor={ids.department} className="mb-1 block text-xs font-medium text-gray-600">Department</label>
-            <select
-              id={ids.department}
-              className={fieldClass}
-              value={picker.departmentId ?? ''}
-              onChange={(e) => picker.setDepartmentId(e.target.value || null)}
-            >
-              <option value="">All departments</option>
-              {picker.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </div>
-          <div>
-            <label htmlFor={ids.program} className="mb-1 block text-xs font-medium text-gray-600">Program</label>
-            <select
-              id={ids.program}
-              className={fieldClass}
-              value={picker.programId ?? ''}
-              onChange={(e) => picker.setProgramId(e.target.value || null)}
-            >
-              <option value="">All programs</option>
-              {picker.programs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </div>
-          {picker.filtersError && <p className="text-xs text-red-600 sm:col-span-2" role="alert">{picker.filtersError}</p>}
+          <FilterSelect
+            label="Department"
+            allLabel="All departments"
+            value={picker.departmentId ?? ''}
+            options={picker.departments.map((d) => ({ value: d.id, label: d.name }))}
+            onChange={picker.setDepartmentId}
+          />
+          <FilterSelect
+            label="Program"
+            allLabel="All programs"
+            value={picker.programId ?? ''}
+            options={picker.programs.map((p) => ({ value: p.id, label: p.name }))}
+            onChange={picker.setProgramId}
+          />
+          <FilterSelect
+            label="Specialization"
+            allLabel="All specializations"
+            value={picker.specialization ?? ''}
+            options={picker.specializations.map((v) => ({ value: v, label: v }))}
+            onChange={picker.setSpecialization}
+          />
+          <FilterSelect
+            label="Semester"
+            allLabel="All semesters"
+            value={picker.semester === null ? '' : String(picker.semester)}
+            options={picker.semesters.map((n) => ({ value: String(n), label: `Semester ${n}` }))}
+            onChange={(value) => picker.setSemester(value ? Number(value) : null)}
+          />
+          <FilterSelect
+            label="Section"
+            allLabel="All sections"
+            value={picker.section ?? ''}
+            options={picker.sections.map((v) => ({ value: v, label: v }))}
+            onChange={picker.setSection}
+          />
+          {picker.filtersError && <p className="text-xs text-red-600 sm:col-span-2 lg:col-span-3" role="alert">{picker.filtersError}</p>}
+          {picker.facetsError && <p className="text-xs text-red-600 sm:col-span-2 lg:col-span-3" role="alert">{picker.facetsError}</p>}
         </div>
 
         {/* Selection toolbar */}

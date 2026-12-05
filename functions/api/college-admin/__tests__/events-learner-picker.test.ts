@@ -39,7 +39,9 @@ vi.mock('../../../lib/supabase', () => ({
       Object.assign(chain, {
         select: (columns: string, opts?: { count?: string }) => { call.columns = columns; call.count = opts?.count; return chain; },
         eq: add('eq'), not: (col: string, op: string, val: unknown) => { call.filters.push(['not', col, `${op}.${val}`]); return chain; },
-        in: add('in'), or: (expr: string) => { call.filters.push(['or', expr, undefined]); return chain; },
+        in: add('in'),
+        filter: (col: string, op: string, val: unknown) => { call.filters.push(['filter', col, `${op}.${val}`]); return chain; },
+        or: (expr: string) => { call.filters.push(['or', expr, undefined]); return chain; },
         order: () => chain,
         range: (from: number, to: number) => { call.range = [from, to]; return chain; },
         maybeSingle: async () => result(),
@@ -88,8 +90,8 @@ beforeEach(() => {
   };
 });
 
-describe('college admin scope (all 4 actions)', () => {
-  const actions = ['get-event-learner-filters', 'list-event-candidates', 'list-event-candidate-ids', 'bulk-register-for-event'];
+describe('college admin scope (all 5 actions)', () => {
+  const actions = ['get-event-learner-filters', 'get-event-learner-facets', 'list-event-candidates', 'list-event-candidate-ids', 'bulk-register-for-event'];
 
   it.each(actions)('%s returns 403 FORBIDDEN for a non college admin', async (action) => {
     m.user = { id: 'learner-1', roles: ['learner'], org_id: undefined };
@@ -150,8 +152,8 @@ describe('list-event-candidates', () => {
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
       learners: [
-        { id: L1, name: 'Aditya', email: 'a@x.test', program_name: 'B.Tech CSE', department_name: 'Computer Science', is_registered: false },
-        { id: L2, name: 'Bhavna', email: 'b@x.test', program_name: null, department_name: null, is_registered: true },
+        { id: L1, name: 'Aditya', email: 'a@x.test', program_name: 'B.Tech CSE', department_name: 'Computer Science', semester: null, section: null, is_registered: false },
+        { id: L2, name: 'Bhavna', email: 'b@x.test', program_name: null, department_name: null, semester: null, section: null, is_registered: true },
       ],
       total: 2, page: 1, page_size: 20,
     });
@@ -176,6 +178,23 @@ describe('list-event-candidates', () => {
     const q = callsTo('learners')[0];
     expect(has(q, 'in', 'program_id', [PROG])).toBe(true);
     expect(has(q, 'or', 'name.ilike.%riyaorid%,email.ilike.%riyaorid%')).toBe(true);
+  });
+
+  it('applies the specialization, semester and section filters and returns semester/section', async () => {
+    m.handlers.learners = () => ok([{ id: L1, name: 'Aditya', email: 'a@x.test', semester: 3, section: 'A', program: null }], 1);
+    const res = await post({ action: 'list-event-candidates', event_id: EVENT, specialization: ' hr ', semester: '3', section: 'A' });
+    expect(res.status).toBe(200);
+    const q = callsTo('learners')[0];
+    expect(has(q, 'eq', 'semester', 3)).toBe(true);
+    expect(has(q, 'eq', 'section', 'A')).toBe(true);
+    expect(has(q, 'filter', 'specialization', 'imatch.(^|,)[[:space:]]*hr[[:space:]]*(,|$)')).toBe(true);
+    expect(res.body.data).toMatchObject({ learners: [{ id: L1, semester: 3, section: 'A' }] });
+  });
+
+  it('adds no learner filters when they are empty', async () => {
+    await post({ action: 'list-event-candidates', event_id: EVENT, specialization: '', semester: null, section: '' });
+    const q = callsTo('learners')[0];
+    expect(q.filters.some(([op, col]) => op === 'filter' || col === 'semester' || col === 'section')).toBe(false);
   });
 
   it('returns no learners when the department has no active programs', async () => {
@@ -212,6 +231,12 @@ describe('list-event-candidates', () => {
     { event_id: EVENT, page_size: 500 },
     { event_id: EVENT, department_id: 'x' },
     { event_id: EVENT, search: 42 },
+    { event_id: EVENT, semester: 0 },
+    { event_id: EVENT, semester: 13 },
+    { event_id: EVENT, semester: 'abc' },
+    { event_id: EVENT, semester: 2.5 },
+    { event_id: EVENT, section: 'a;b' },
+    { event_id: EVENT, specialization: 'hr,(x)' },
   ])('returns 400 VALIDATION_ERROR for %o', async (body) => {
     const res = await post({ action: 'list-event-candidates', ...body });
     expect(res.status).toBe(400);
@@ -242,6 +267,20 @@ describe('list-event-candidate-ids', () => {
     expect(callsTo('learners').map((c) => c.range)).toEqual([[0, 999], [1000, 1999], [2000, 2999]]);
   });
 
+  it('applies the same learner filters as the list', async () => {
+    m.handlers.learners = () => ok([{ id: L1 }]);
+    await post({ action: 'list-event-candidate-ids', event_id: EVENT, specialization: 'C++', semester: 5, section: 'B' });
+    const q = callsTo('learners')[0];
+    expect(has(q, 'eq', 'semester', 5) && has(q, 'eq', 'section', 'B')).toBe(true);
+    expect(has(q, 'filter', 'specialization', 'imatch.(^|,)[[:space:]]*C[+][+][[:space:]]*(,|$)')).toBe(true);
+  });
+
+  it('returns 400 VALIDATION_ERROR for an invalid learner filter', async () => {
+    const res = await post({ action: 'list-event-candidate-ids', event_id: EVENT, section: 'A)' });
+    expect(res.status).toBe(400);
+    expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+  });
+
   it('returns 404 EVENT_NOT_FOUND and 404 FILTER_NOT_FOUND like the list action', async () => {
     m.handlers.programs = () => ok(null);
     const filter = await post({ action: 'list-event-candidate-ids', event_id: EVENT, program_id: PROG });
@@ -250,6 +289,70 @@ describe('list-event-candidate-ids', () => {
     const event = await post({ action: 'list-event-candidate-ids', event_id: EVENT });
     expect(event.status).toBe(404);
     expect(event.body.error?.code).toBe('EVENT_NOT_FOUND');
+  });
+});
+
+describe('get-event-learner-facets', () => {
+  beforeEach(() => {
+    m.handlers.learners = () => ok([
+      { specialization: 'hr, Marketing', semester: 3, section: 'A' },
+      { specialization: 'marketing', semester: 3, section: 'B' },
+      { specialization: null, semester: 5, section: 'C' },
+      { specialization: ' , ', semester: null, section: '  ' },
+    ]);
+  });
+
+  it('returns distinct options of the college learners (comma split, case-insensitive)', async () => {
+    const res = await post({ action: 'get-event-learner-facets' });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ specializations: ['hr', 'Marketing'], semesters: [3, 5], sections: ['A', 'B', 'C'] });
+    const q = callsTo('learners')[0];
+    expect(has(q, 'eq', 'college_id', COLLEGE) && has(q, 'eq', 'approval_status', 'approved')).toBe(true);
+    expect(has(q, 'not', 'is_deleted', 'is.true')).toBe(true);
+    expect(q.columns).toBe('specialization, semester, section');
+  });
+
+  it('narrows sections by semester and learners by department', async () => {
+    const res = await post({ action: 'get-event-learner-facets', department_id: DEPT, semester: 3 });
+    expect(res.body.data).toMatchObject({ sections: ['A', 'B'], semesters: [3, 5] });
+    expect(has(callsTo('learners')[0], 'in', 'program_id', [PROG])).toBe(true);
+  });
+
+  it('reads learners in chunks of 1000', async () => {
+    m.handlers.learners = (c) => ok(c.range?.[0] === 0
+      ? Array.from({ length: 1000 }, () => ({ specialization: 'hr', semester: 1, section: 'A' }))
+      : [{ specialization: 'ai', semester: 2, section: 'B' }]);
+    const res = await post({ action: 'get-event-learner-facets' });
+    expect(callsTo('learners').map((c) => c.range)).toEqual([[0, 999], [1000, 1999]]);
+    expect(res.body.data).toEqual({ specializations: ['ai', 'hr'], semesters: [1, 2], sections: ['A', 'B'] });
+  });
+
+  it('returns empty options when the department has no active programs', async () => {
+    m.handlers.programs = () => ok([]);
+    const res = await post({ action: 'get-event-learner-facets', department_id: DEPT });
+    expect(res.body.data).toEqual({ specializations: [], semesters: [], sections: [] });
+    expect(callsTo('learners')).toHaveLength(0);
+  });
+
+  it('returns 404 FILTER_NOT_FOUND for a department of another college', async () => {
+    m.handlers.departments = () => ok(null);
+    const res = await post({ action: 'get-event-learner-facets', department_id: DEPT });
+    expect(res.status).toBe(404);
+    expect(res.body.error?.code).toBe('FILTER_NOT_FOUND');
+  });
+
+  it.each([{ semester: 0 }, { semester: 'x' }, { department_id: 'x' }, { program_id: 'x' }])(
+    'returns 400 VALIDATION_ERROR for %o', async (body) => {
+      const res = await post({ action: 'get-event-learner-facets', ...body });
+      expect(res.status).toBe(400);
+      expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+    },
+  );
+
+  it('returns a server error (not 200) when the database fails', async () => {
+    m.handlers.learners = () => ({ data: null, error: { code: 'XX000', message: 'boom' } });
+    const res = await post({ action: 'get-event-learner-facets' });
+    expect(res.status).toBeGreaterThanOrEqual(500);
   });
 });
 
