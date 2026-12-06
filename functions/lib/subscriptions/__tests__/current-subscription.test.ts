@@ -1,10 +1,12 @@
 import { SKILLPASSPORT_PRODUCT_ID } from '../../subscription-config';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const io = vi.hoisted(() => ({ user: {} as Record<string, unknown>, authenticated: true, current: vi.fn(), prepare: vi.fn(),
-  projection: vi.fn(), database: vi.fn(), inventory: vi.fn(), allocate: vi.fn(), consume: vi.fn(), usage: vi.fn(), readConsumption: vi.fn(), readAllocation: vi.fn() }));
+  projection: vi.fn(), database: vi.fn(), inventory: vi.fn(), allocate: vi.fn(), consume: vi.fn(), usage: vi.fn(), readConsumption: vi.fn(),
+  readAllocation: vi.fn(), promoRequired: vi.fn() }));
 vi.mock('../../auth', () => ({ getAuthInstance: () => ({ authenticate: (handler: (request: Request, auth: unknown) => Promise<Response>) =>
   (request: Request) => io.authenticated ? handler(request, { user: io.user }) : Response.json({}, { status: 401 }) }) }));
 vi.mock('../publication', () => ({ readApplicationPlanProjection: io.projection }));
+vi.mock('../../../shared/lib/promo-access', () => ({ promoPaymentRequired: io.promoRequired }));
 vi.mock('../catalog-inventory', () => ({ catalogInventoryDatabase: io.database, readApplicationFeatureInventory: io.inventory,
   applicationFeatureDefinition: (value: unknown) => value }));
 vi.mock('../credits', async importOriginal => ({ ...await importOriginal<typeof import('../credits')>(),
@@ -93,7 +95,9 @@ describe('subscription consumer owner boundary', () => {
         featureKey: 'synthetic_credit', poolKey: 'synthetic_pool' }, operationId: revision, actionKey: 'synthetic_action' }
       : { kind: 'consume', actorId: actor, command });
     io.consume.mockResolvedValue({ stored: true });
+    io.promoRequired.mockResolvedValueOnce(false);
     expect((await run(credits, '', body)).status).toBe(200);
+    expect(io.promoRequired).toHaveBeenCalledExactlyOnceWith({}, actor);
     expect(io.prepare).toHaveBeenNthCalledWith(2, 'synthetic-token', product, body, [{ key: 'synthetic_credit', type: 'metered' }]);
     expect(io.consume).toHaveBeenCalledExactlyOnceWith({}, command, actor);
     expect((await run(credits, '', { ...body, amount: 0 })).status).toBe(400);

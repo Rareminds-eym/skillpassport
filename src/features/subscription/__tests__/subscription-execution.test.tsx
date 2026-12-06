@@ -4,7 +4,7 @@ import MySubscriptionPage from '@/pages/subscription/MySubscription';
 import SubscriptionManagePage from '@/pages/subscription/SubscriptionManage';
 import SubscriptionPlansPage from '@/pages/subscription/SubscriptionPlans';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, renderHook, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,7 +63,7 @@ const catalog = {
     prices: [{
       id: id(8), currency: 'USD', minorUnit: 3, amountMinor: 12345, intervalUnit: 'month', intervalCount: 2,
       quantityBasis: 'seat', audiences: ['educator']
-    }], features, presentation: { priceLabel: 'exact', taxInclusive: false, badge: null, copy: null }
+    }], features, creditTerms: [], presentation: { priceLabel: 'exact', taxInclusive: false, badge: null, copy: null }
   }], nextCursor: null
 };
 const response = (value: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status }));
@@ -591,6 +591,15 @@ describe('subscription execution consumer', () => {
     fetchMock.mockImplementation(router);
     fireEvent.click(screen.getByRole('button', { name: 'Try reading again' }));
     expect(await screen.findByRole('heading', { name: 'Published membership' })).toBeInTheDocument();
+  });
+  it('requests published credit terms and does not accept an unversioned offer payload as a substitute', async () => {
+    const { creditTerms, ...legacyOffer } = catalog.plans[0];
+    expect(creditTerms).toEqual([]);
+    fetchMock.mockImplementation(() => response({ ...catalog, plans: [legacyOffer] }));
+    await expect(api.catalog()).rejects.toThrow('invalid response');
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/subscriptions/catalog', expect.objectContaining({
+      headers: expect.objectContaining({ 'X-Subscription-Catalog-View': 'credit-terms-v2' }),
+    }));
   });
   it('renders the published badge, "From" label, owner tax label and Talk to Sales from catalog data only', async () => {
     const starting = { ...catalog.plans[0], presentation: { priceLabel: 'starting_at', taxInclusive: false, badge: 'Recommended for Active Learner Management', copy: null } };
@@ -1155,8 +1164,10 @@ describe('owner-issued customer checkout', () => {
   });
   it('renews from the current subject and expected state rather than creating another subscription', async () => {
     fetchMock.mockImplementation(commerceRouter()); render(<SubscriptionWorkspace />); await selectSubscription();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Plan' }), { target: { value: revision } });
-    fireEvent.click(screen.getByRole('button', { name: /Pay / })); await screen.findByRole('alert');
+    const form = screen.getByRole('combobox', { name: 'Plan' });
+    fireEvent.change(form, { target: { value: revision } });
+    const renewal = within(form.closest('section')!);
+    fireEvent.click(renewal.getByRole('button', { name: /^Pay / })); await renewal.findByRole('alert');
     const command = JSON.parse(fetchMock.mock.calls.find(([url]) => url.endsWith('/commerce'))![1].body);
     expect(command.request).toMatchObject({ purpose: 'renew', subscriptionId: subscription, subject: row.subject, expectedVersion: 1, expectedRevisionId: revision });
     expect(payMock).toHaveBeenCalledOnce();

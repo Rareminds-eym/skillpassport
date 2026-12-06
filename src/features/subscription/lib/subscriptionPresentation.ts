@@ -17,6 +17,46 @@ export function featureValue(feature?: FeatureGrant) {
   return feature.limit.kind === 'contract_required' ? 'Contract required' : 'Policy-based; amount not specified';
 }
 
+const creditRecipient = { subscriber: '', organization: ' per organization', managed_learner: ' per learner' };
+const creditCadence = { activation: ' at activation', subscription_period: ' per subscription period', monthly: ' per month', yearly: ' per year' };
+const courseLtePreviewLabel = { preview_only: 'Preview only', sample_listing: 'Sample listing only' };
+export function catalogFeatureIsDisclosed(feature: FeatureGrant, plan: Catalog['plans'][number]) {
+  return feature.enabled || (feature.key === 'course_lte_assignments' && plan.presentation.courseLtePreview !== undefined)
+    || hasAddOnTerm(feature.key, plan);
+}
+function hasAddOnTerm(key: string, plan: Catalog['plans'][number]) {
+  return plan.presentation.addOnFeatureKeys?.some(featureKey => featureKey === key) === true;
+}
+export function catalogFeatureValue(feature: FeatureGrant, plan: Catalog['plans'][number]) {
+  const { courseLtePreview, assessmentQuotaPeriod } = plan.presentation;
+  const disclosure = plan.presentation.featureDisclosures?.find(item => item.featureKey === feature.key);
+  if (disclosure) return disclosure.description;
+  if (hasAddOnTerm(feature.key, plan)) {
+    return feature.enabled ? `${featureValue(feature)} · additional assignments by add-on` : 'Not included · add-on only';
+  }
+  if (feature.key === 'course_lte_assignments' && courseLtePreview) {
+    return `${courseLtePreviewLabel[courseLtePreview]} · no assignments`;
+  }
+  if (feature.key === 'assessment_attempts' && assessmentQuotaPeriod) {
+    const period = assessmentQuotaPeriod === 'billing_period' ? 'billing period' : 'subscription';
+    return `${featureValue(feature)} per learner per ${period}`;
+  }
+  if (plan.purchaseMode === 'contact_sales' && feature.enabled && feature.type === 'numeric_limit' && feature.limit.kind === 'contract_required') {
+    return 'Custom — agreed with Sales';
+  }
+  if (!feature.enabled || feature.type !== 'metered' || feature.limit.kind !== 'allocation_policy') return featureValue(feature);
+  const yearlyBilling = plan.prices.length > 0 && plan.prices.every(price => price.intervalUnit === 'year' && price.intervalCount === 1);
+  return plan.creditTerms.filter(term => term.featureKey === feature.key).map(term => {
+    const recipient = creditRecipient[term.recipient];
+    if (term.quantity.kind === 'contract_required') return `Custom${recipient} — agreed with Sales`;
+    const amount = term.quantity.value;
+    if (amount === 0) return '0 included';
+    const cadence = term.cadence === 'subscription_period' && yearlyBilling ? creditCadence.yearly : creditCadence[term.cadence];
+    const rollover = term.rollover === 'none' ? 'no rollover' : 'approved rollover';
+    return `${amount.toLocaleString()} ${amount === 1 ? 'credit' : 'credits'}${recipient}${cadence} · ${rollover}`;
+  }).join('; ');
+}
+
 /** Compare exact amounts only within the same currency, billing period and quantity basis.
  * Offers with multiple price choices retain their own position within the paid group.
  */

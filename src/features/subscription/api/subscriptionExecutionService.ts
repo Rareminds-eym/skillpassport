@@ -1,6 +1,7 @@
 import { DEFAULT_TIMEOUT } from '@/shared/api/httpClient';
 import { ssoClient } from '@/shared/api/ssoClient';
 import { z } from 'zod';
+import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, featureTermsView, learningPresentationFields, learningPresentationMatchesFeatures, salesStartingPriceMatchesOffer, salesStartingPriceSchema } from '../../../../shared/contracts/subscription-catalog';
 
 const uuid = z.string().uuid();
 const text = z.string().min(1);
@@ -68,6 +69,8 @@ export const discoverySchema = z.object({
 // Display terms are read from the owner's published configuration and tax policy; the browser never infers them.
 const presentation = z.object({
   priceLabel: z.enum(['exact', 'starting_at']), taxInclusive: z.boolean(), badge: text.nullable(),
+  salesStartingPrice: salesStartingPriceSchema.optional(),
+  ...learningPresentationFields,
   copy: z.object({
     tagline: text, positioning: text, description: text, priceText: text, termsNote: text,
     highlights: z.array(text).min(1).max(12)
@@ -79,8 +82,11 @@ export const catalogSchema = z.object({
   plans: z.array(z.object({
     plan: planIdentity, revisionId: uuid, revisionNumber: positive, name: text,
     audiences: z.array(text).min(1), purchaseMode: z.enum(['self_service', 'contact_sales', 'free']),
-    prices: z.array(price), features: z.array(featureGrant), presentation
-  }).strict()), nextCursor: uuid.nullable(),
+    prices: z.array(price), features: z.array(featureGrant), presentation,
+    creditTerms: z.array(catalogCreditTermSchema).max(1000),
+  }).strict().refine(creditTermsMatchFeatures, { path: ['creditTerms'] })
+    .refine(salesStartingPriceMatchesOffer, { path: ['presentation', 'salesStartingPrice'] })
+    .refine(learningPresentationMatchesFeatures, { path: ['presentation'] })), nextCursor: uuid.nullable(),
   // Non-null only while a promo code maps this actor to exactly one plan (see
   // functions/lib/subscriptions/discovery.ts); the frontend disables every other plan card
   // while this is set, and shows the ordinary catalog whenever it's null.
@@ -269,7 +275,7 @@ function quoteScope(quote: CommerceQuote) {
   return { subscriptionId: quote.subscriptionId, subject: quote.subject, expectedVersion: quote.stateVersion, expectedRevisionId: quote.expectedRevisionId };
 }
 
-async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal, body?: unknown): Promise<T> {
+async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal, body?: unknown, headers?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal?.aborted) controller.abort();
@@ -280,7 +286,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSign
     const response = await ssoClient.fetch(`/api/subscriptions${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       cache: 'no-store', signal: controller.signal,
-      headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     });
     if (response.status === 409) {
@@ -358,7 +364,8 @@ export const subscriptionExecutionService = {
     return receipt;
   },
   discover: (signal?: AbortSignal, cursor?: string) => request(cursorPath('', cursor), discoverySchema, signal),
-  catalog: (signal?: AbortSignal, cursor?: string) => request(cursorPath('/catalog', cursor), catalogSchema, signal),
+  catalog: (signal?: AbortSignal, cursor?: string) =>
+    request(cursorPath('/catalog', cursor), catalogSchema, signal, undefined, { [catalogViewHeader]: featureTermsView }),
   // PRD R16/R17: the only call that ever commits promo quota. Re-derives the live offer fresh
   // on the server and atomically snapshots it; calling again once already accepted just returns
   // the same immutable snapshot.
