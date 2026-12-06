@@ -55,7 +55,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
           supabase.from('skill_passports').select('*').eq('learnerId', userId || id).maybeSingle(),
           supabase.from('learner_streaks').select('*').eq('learner_id', id).maybeSingle(),
           supabase.from('learner_assignments').select('*, assignment:assignments(title, course_name, due_date, total_points)').eq('learner_id', userId || id).order('assigned_date', { ascending: false }).limit(10),
-          schoolId ? supabase.from('attendance_records').select('*').eq('learner_id', id).order('date', { ascending: false }).limit(30) : Promise.resolve({ data: [] }),
+          schoolId ? supabase.from('attendance_records').select('*').is('assessment_id',null).eq('learner_id', id).order('date', { ascending: false }).limit(30) : Promise.resolve({ data: [] }),
           collegeId ? supabase.from('college_event_registrations').select('*, event:college_events(title, event_type, start_date, end_date, venue)').eq('learner_id', id).order('registered_at', { ascending: false }) : Promise.resolve({ data: [] }),
           supabase.from('skills').select('*').eq('learner_id', id).order('created_at', { ascending: false }),
           supabase.from('education').select('*').eq('learner_id', id).order('year_of_passing', { ascending: false }),
@@ -287,7 +287,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-attendance-records': {
         const { learnerId, startDate, endDate } = params;
         if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
-        let query = supabase.from('attendance_records').select('*').eq('learner_id', learnerId);
+        let query = supabase.from('attendance_records').select('*').is('assessment_id',null).eq('learner_id', learnerId);
         if (startDate) query = query.gte('date', startDate);
         if (endDate) query = query.lte('date', endDate);
         const { data, error } = await query.order('date', { ascending: false }).limit(30);
@@ -1213,7 +1213,8 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         const { data: examLearner, error: examLearnerErr } = await supabase.from('learners').select('school_class_id, school_id, grade, section').eq('id', examLearnerId).single();
         if (examLearnerErr) return apiSuccess({ learner: null, timetable: [] }, context.request, { startTime });
         if (!examLearner?.school_class_id) return apiSuccess({ learner: examLearner, timetable: [] }, context.request, { startTime });
-        const { data: examTimetable, error: examTTErr } = await supabase.from('exam_timetable').select('*, assessments!inner(assessment_code, type, total_marks, pass_marks, instructions, status, school_id, target_classes)').eq('school_id', examLearner.school_id).order('exam_date', { ascending: true });
+        const { data: publishedExams, error: examTTErr } = await supabase.from('assessments').select('id,assessment_code,type,total_marks,pass_marks,instructions,status,school_id,target_classes,published_timetable').eq('school_id', examLearner.school_id).not('timetable_published_at','is',null);
+        const examTimetable = (publishedExams || []).filter((exam: any) => exam.target_classes?.class_ids?.includes(examLearner.school_class_id)).flatMap((exam: any) => (exam.published_timetable || []).map((entry: any) => ({...entry, assessments:exam})));
         if (examTTErr) return apiDbError(examTTErr, context.request, { startTime });
         return apiSuccess({ learner: examLearner, timetable: examTimetable || [] }, context.request, { startTime });
       }

@@ -190,7 +190,7 @@ async function handleFetchDashboardData(supabase: any, context: AuthenticatedCon
     enrollmentsData = ed || [];
   }
 
-  const { data: attendanceData } = await supabase.from('attendance_records').select('learner_id, status, date, created_at').eq('school_id', schoolId).gte('date', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]).order('created_at', { ascending: false }).limit(10);
+  const { data: attendanceData } = await supabase.from('attendance_records').select('learner_id, status, date, created_at').is('assessment_id',null).eq('school_id', schoolId).gte('date', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]).order('created_at', { ascending: false }).limit(10);
 
   const { data: learnersData } = await supabase.from('learners').select('id, name, created_at, grade, section').eq('school_id', schoolId).gte('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()).order('created_at', { ascending: false }).limit(5);
 
@@ -422,7 +422,7 @@ async function handleFetchAttendance(supabase: any, context: AuthenticatedContex
   if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
 
   const safeStartDate = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const { data, error } = await supabase.from('attendance_records').select('*').eq('school_id', schoolId).gte('date', safeStartDate).order('date', { ascending: false });
+  const { data, error } = await supabase.from('attendance_records').select('*').is('assessment_id',null).eq('school_id', schoolId).gte('date', safeStartDate).order('date', { ascending: false });
   if (error) throw error;
 
   const { data: learnersData } = await supabase.from('learners').select('id, name, roll_number, grade, section').eq('school_id', schoolId);

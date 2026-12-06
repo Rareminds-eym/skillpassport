@@ -1,3 +1,5 @@
+import {useSearchParams} from 'react-router-dom';
+import ExamInvigilationAttendance from '@/features/exams/ui/ExamInvigilationAttendance';
 import {useAssignedTeaching} from '@/features/external-teaching/model/teachingContext';
 import { markCombinedLearners, teaching } from '@/features/external-teaching/api/teachingApi';
 import { combinedMarkPayload, groupSessionEvents, type GroupClassRoster } from '@/features/external-teaching/model/combinedClass';
@@ -98,6 +100,8 @@ const isSlotLocked = (slotDate: string): boolean => {
 // ==================== MAIN COMPONENT ====================
 const MarkAttendance: React.FC = () => {
   const assignedTeaching=useAssignedTeaching();
+  const [attendanceParams,setAttendanceParams]=useSearchParams();
+  const examTab=attendanceParams.get('tab')==='exams';
   const [selectedDate, setSelectedDate] = useState<string>(
     new Date().toISOString().split("T")[0]
   );
@@ -941,8 +945,16 @@ const MarkAttendance: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {viewMode === "schedule" ? (
+      {viewMode==='schedule'&&educatorType==='school'&&!assignedTeaching&&<div className="px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
+        <h1 className="text-2xl font-semibold leading-8 tracking-tight text-gray-900">Attendance Management</h1>
+        <p className="mt-1 text-sm leading-6 text-gray-600">Record learner attendance for classes and assigned exams.</p>
+        <nav aria-label="Attendance type" className="mt-5 flex gap-1 border-b border-gray-200">
+          {([{key:'classes',label:'Class attendance'},{key:'exams',label:'Exam attendance'}] as const).map(item=><button key={item.key} type="button" aria-current={(examTab?item.key==='exams':item.key==='classes')?'page':undefined} onClick={()=>{const next=new URLSearchParams(attendanceParams);if(item.key==='exams')next.set('tab','exams');else next.delete('tab');setAttendanceParams(next);}} className={`min-h-11 border-b-2 px-4 py-3 text-sm font-medium ${examTab?item.key==='exams'?'border-indigo-600 text-indigo-700':'border-transparent text-gray-600':item.key==='classes'?'border-indigo-600 text-indigo-700':'border-transparent text-gray-600'}`}>{item.label}</button>)}
+        </nav>
+      </div>}
+      {viewMode==='schedule'&&educatorType==='school'&&!assignedTeaching&&examTab ? <div className="px-4 pb-6 pt-5 sm:px-6 lg:px-8"><ExamInvigilationAttendance/></div> : viewMode === "schedule" ? (
         <ScheduleView
+          hideHeader={educatorType==='school'&&!assignedTeaching}
           selectedDate={selectedDate}
           setSelectedDate={setSelectedDate}
           todaySlots={todaySlots}
@@ -981,6 +993,7 @@ export default MarkAttendance;
 
 // ==================== SCHEDULE VIEW COMPONENT ====================
 interface ScheduleViewProps {
+  hideHeader?: boolean;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
   todaySlots: TimetableSlot[];
@@ -999,6 +1012,7 @@ interface ScheduleViewProps {
 }
 
 const ScheduleView: React.FC<ScheduleViewProps> = ({
+  hideHeader=false,
   selectedDate,
   setSelectedDate,
   todaySlots,
@@ -1064,10 +1078,10 @@ const ScheduleView: React.FC<ScheduleViewProps> = ({
     <div className="min-h-screen bg-gray-50">
       {/* Header - Matching Classes Management Style */}
       <div className="p-4 sm:p-6 lg:p-8 mb-2">
-        <div className="mb-6">
+        {!hideHeader&&<div className="mb-6">
           <h1 className="text-xl md:text-3xl font-bold text-gray-900">Attendance Management</h1>
           <p className="text-base md:text-lg mt-2 text-gray-600">Mark attendance for your classes and track learner presence.</p>
-        </div>
+        </div>}
 
         {/* Search and Filters Row */}
         <div className="flex flex-col lg:flex-row gap-3 mb-4">

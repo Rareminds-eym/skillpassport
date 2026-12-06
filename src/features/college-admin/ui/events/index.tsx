@@ -207,11 +207,20 @@ const EventManagement: React.FC = () => {
           events={eventsHook.events}
           registrations={registrationsHook.registrations}
           loading={registrationsHook.loading}
+          total={registrationsHook.total}
+          page={registrationsHook.page}
+          totalPages={registrationsHook.totalPages}
+          onPageChange={(nextPage) => {
+            if (selectedEventForReg) void registrationsHook.loadRegistrations(selectedEventForReg.id, nextPage);
+          }}
           collegeId={collegeId}
           selectedEvent={selectedEventForReg}
           eventRegCounts={eventsHook.eventRegCounts}
           onSelectEvent={handleSelectEventForReg}
-          onAddRegistration={registrationsHook.addRegistration}
+          onLearnersAdded={(eventId) => {
+            void registrationsHook.loadRegistrations(eventId);
+            void eventsHook.loadRegistrationCounts();
+          }}
           onRemoveRegistration={handleRemoveRegistration}
           onMarkAttendance={registrationsHook.markAttendance}
           onExportCSV={registrationsHook.exportAttendeesCSV}

@@ -43,6 +43,26 @@ interface SkillRow {
   learner: LearnerJoin | LearnerJoin[];
 }
 
+/**
+ * An approve/reject update is guarded by `.eq('approval_status', 'pending')` so two
+ * admins (or a double-submit) can't process the same item twice. When that guard
+ * excludes every row, PostgREST's `.single()` reports it as PGRST116, which
+ * `apiDbError` would otherwise surface as a generic, misleading "Resource not found".
+ * This gives that specific, already-processed case its own clear message instead.
+ * (Same helper as functions/api/college-admin/school-admin.ts.)
+ */
+function handleApprovalDbError(
+  error: { code?: string } | null,
+  itemLabel: string,
+  request?: Request,
+  options?: { startTime?: number }
+) {
+  if (error?.code === 'PGRST116') {
+    return apiError(409, 'ALREADY_PROCESSED', `This ${itemLabel} has already been approved or rejected.`, request, options);
+  }
+  return apiDbError(error, request, options);
+}
+
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
   const env = context.env as Record<string, string>;
@@ -212,7 +232,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase
           .from('trainings')
           .select('*, learner:learners!trainings_learner_id_fkey(*)')
-          .eq('approval_status', 'pending')
           .eq('approval_authority', 'college_admin')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
@@ -253,7 +272,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'training', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Training approved', training_id }, context.request, { startTime });
       }
 
@@ -275,7 +294,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'training', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Training rejected', training_id }, context.request, { startTime });
       }
 
@@ -287,7 +306,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase
           .from('experience')
           .select('*, learner:learners!experience_learner_id_fkey(*)')
-          .eq('approval_status', 'pending')
           .eq('approval_authority', 'college_admin')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
@@ -329,7 +347,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'experience', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Experience approved', experience_id }, context.request, { startTime });
       }
 
@@ -351,7 +369,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'experience', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Experience rejected' }, context.request, { startTime });
       }
 
@@ -363,7 +381,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase
           .from('projects')
           .select('*, learner:learners!projects_learner_id_fkey(*)')
-          .eq('approval_status', 'pending')
           .eq('approval_authority', 'college_admin')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
@@ -404,7 +421,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Project approved', project_id }, context.request, { startTime });
       }
 
@@ -426,7 +443,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Project rejected', project_id }, context.request, { startTime });
       }
 
@@ -438,7 +455,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase
           .from('certificates')
           .select('*, learner:learners!certificates_learner_id_fkey(*)')
-          .eq('approval_status', 'pending')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -478,7 +494,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Certificate approved', certificate_id }, context.request, { startTime });
       }
 
@@ -500,7 +516,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Certificate rejected', certificate_id }, context.request, { startTime });
       }
 
@@ -512,7 +528,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase
           .from('skills')
           .select('*, learner:learners!skills_learner_id_fkey(*)')
-          .eq('approval_status', 'pending')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -552,7 +567,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'skill', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Skill approved', skill_id }, context.request, { startTime });
       }
 
@@ -574,7 +589,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('approval_status', 'pending')
           .select()
           .single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'skill', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Skill rejected', skill_id }, context.request, { startTime });
       }
 

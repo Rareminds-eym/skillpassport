@@ -204,11 +204,11 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               path: "/school-admin/communication/parents",
               icon: UserGroupIcon,
             },
-            {
-              name: "Message Center",
-              path: "/school-admin/communication/messages",
-              icon: BellIcon,
-            },
+            // {
+            //   name: "Message Center",
+            //   path: "/school-admin/communication/messages",
+            //   icon: BellIcon,
+            // },
             {
               name: "Parent Communication",
               path: "/school-admin/communication/circulars",

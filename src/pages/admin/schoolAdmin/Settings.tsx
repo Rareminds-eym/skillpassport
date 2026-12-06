@@ -879,6 +879,10 @@ const AcademicYearModal = ({
 
     if (!formData.year.trim()) {
       newErrors.year = "Academic year is required";
+    } else if (!/^[1-9][0-9]{3}-[1-9][0-9]{3}$/.test(formData.year.trim())) {
+      newErrors.year = "Use two four-digit years in YYYY-YYYY format, for example 2026-2027.";
+    } else if (Number(formData.year.trim().slice(5)) !== Number(formData.year.trim().slice(0, 4)) + 1) {
+      newErrors.year = "Academic years must be consecutive, for example 2026-2027.";
     }
     if (!formData.startDate) {
       newErrors.startDate = "Start date is required";
@@ -945,16 +949,24 @@ const AcademicYearModal = ({
 
       <div className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
+          <label htmlFor="academic-year-label" className="block text-sm font-medium text-gray-700 mb-2">
             Academic Year <span className="text-red-500">*</span>
           </label>
           <input
+            id="academic-year-label"
             value={formData.year}
             onChange={(e) => setFormData({ ...formData, year: e.target.value })}
+            maxLength={9}
+            pattern="[1-9][0-9]{3}-[1-9][0-9]{3}"
+            aria-invalid={Boolean(errors.year)}
+            aria-describedby="academic-year-format"
             className={`w-full rounded-lg border ${errors.year ? "border-red-300" : "border-gray-300"
               } px-4 py-2.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20`}
-            placeholder="e.g., 2025-2026"
+            placeholder="e.g., 2026-2027"
           />
+          <p id="academic-year-format" className={`mt-1.5 text-xs ${errors.year ? 'text-red-600' : 'text-gray-500'}`}>
+            {errors.year || 'Use consecutive four-digit years: YYYY-YYYY.'}
+          </p>
         </div>
 
         <div>

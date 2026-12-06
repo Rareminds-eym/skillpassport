@@ -297,6 +297,11 @@ export const ADMIN_FEATURE_POLICIES: Record<string, Record<string, readonly stri
     "get-factory-visit-learners": ["events"],
     "get-event-registration-counts": ["events"],
     "update-break": ["events"],
+    "get-event-learner-filters": ["events"],
+    "get-event-learner-facets": ["events"],
+    "list-event-candidates": ["events"],
+    "list-event-candidate-ids": ["events"],
+    "bulk-register-for-event": ["events"],
   },
   "college-admin/lesson-plans": {
     "get-lesson-plans": ["lesson_plans"],

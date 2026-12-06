@@ -50,7 +50,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             ? supabase.from('learners').select('*', { count: 'exact', head: true }).eq('school_id', schoolId)
             : { count: 0, error: null },
           (() => {
-            let q = supabase.from('attendance_records').select('status').eq('date', today);
+            let q = supabase.from('attendance_records').select('status').is('assessment_id',null).eq('date', today);
             if (schoolId) q = q.eq('school_id', schoolId);
             return q;
           })(),
@@ -144,7 +144,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             return q;
           })(),
           (() => {
-            let q = supabase.from('attendance_records').select('status, learner_id').eq('date', today);
+            let q = supabase.from('attendance_records').select('status, learner_id').is('assessment_id',null).eq('date', today);
             if (schoolId) q = q.eq('school_id', schoolId);
             return q;
           })(),

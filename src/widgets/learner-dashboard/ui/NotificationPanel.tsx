@@ -101,7 +101,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
     prevIdsRef.current = currentIds;
   }, [notifications]);
 
-  const handleNotificationClick = (notification: any) => {
+  const handleNotificationClick = (notification: (typeof notifications)[number]) => {
     // Mark as read
     if (!notification.read) {
       markRead(notification.id);
@@ -116,6 +116,12 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
     }
     // Navigate based on type
     switch (notification.type) {
+      case "exam_results_published":
+        navigate("/learner/my-class?tab=results");
+        break;
+      case "exam_timetable_published":
+        navigate("/learner/my-class?tab=exams");
+        break;
       case "new_message":
       case "message_reply":
         // Extract conversation ID if available in metadata, or just go to messages
