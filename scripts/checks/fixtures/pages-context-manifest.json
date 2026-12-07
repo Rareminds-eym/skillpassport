@@ -449,7 +449,8 @@
       "before": "2d67e1f14f868c37991f091c7ded50eadf0a0a13866ded15a24b6ae670facd3a",
       "after": "a8a4ca34471ce3b41e989e95b975f8c0e90c1638daff99be1a03553c7a36a1c7",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__college-admin__academic.ts.txt"
     },
     {
       "path": "functions/api/college-admin/actions.ts",
@@ -634,7 +635,8 @@
       "before": "7c7d7e118bbab5def67a364dcb66626bf4e251a3665daabb3b0f6be7cc52b31c",
       "after": "4af30a36a50d9668fb0088ce8bdc6d8d64b46dfd57722a08c19929ab10ebebb8",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__college-admin__mentors.ts.txt"
     },
     {
       "path": "functions/api/college-admin/notifications.ts",
@@ -1232,7 +1234,8 @@
       "before": "8f48048b50d069a645cd4eea4491421bb20d49905b825f9fdd777db132e2995f",
       "after": "cbce8c9e3def7bcc84b3fa54a0ed4d6b86dc1c9ef2691c41cfa326c27e536511",
       "old": "import type { AuthenticatedContext } from '@rareminds-eym/auth-core';",
-      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';"
+      "new": "import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';",
+      "snapshot": "qa-merge/functions__api__notifications__index.ts.txt"
     },
     {
       "path": "functions/api/promotional/actions.ts",

@@ -330,7 +330,7 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
   ]);
 
   const mentoredLearnerIds = Array.from(
-    new Set((mentoredAllocations || []).map((a: any) => a.learner_id).filter(Boolean))
+    new Set((mentoredAllocations || []).map((a: { learner_id: string | null }) => a.learner_id).filter(Boolean))
   );
 
   const orParts = (sections || []).map(s =>
@@ -342,7 +342,7 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
 
   if (orParts.length === 0) return zeroKPIs();
 
-  let collegeLearnersQuery = supabase
+  const collegeLearnersQuery = supabase
     .from('learners')
     .select('id, user_id, name, email, college_id, program_id, semester, section')
     .eq('is_deleted', false)
@@ -362,9 +362,9 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
     safeQuery(supabase.from('certificates').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
     safeQuery(supabase.from('college_attendance_records').select('status, learner_id, date, college_id').in('learner_id', learnerIds), []),
     safeQuery(supabase.from('personal_assessment_results').select('status').in('learner_id', learnerIds).eq('status', 'completed'), [] as AssessmentStatusRow[]),
-    safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), [] as any[]),
-    safeQuery(supabase.from('mentor_notes').select('id').eq('college_lecturer_id', educatorData.id).in('learner_id', learnerIds), [] as any[]),
-    safeQuery(supabase.from('college_mentor_notes').select('id').eq('mentor_id', educatorData.id).in('learner_id', learnerIds), [] as any[]),
+    safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), [] as { status: string }[]),
+    safeQuery(supabase.from('mentor_notes').select('id').eq('college_lecturer_id', educatorData.id).in('learner_id', learnerIds), [] as { id: string }[]),
+    safeQuery(supabase.from('college_mentor_notes').select('id').eq('mentor_id', educatorData.id).in('learner_id', learnerIds), [] as { id: string }[]),
   ]);
 
   const verifiableActivities = [
