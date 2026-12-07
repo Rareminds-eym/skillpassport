@@ -83,7 +83,8 @@ jobs:
           case "${KIRO_RESULT:-}" in skipped*) echo "Kiro skipped ($KIRO_RESULT), no Cliq message."; exit 0;; esac
           # Kiro's summary comment holds the findings and changed files.
           gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" 2>/dev/null \
-            | jq -s 'add // []' > "$RUNNER_TEMP/comments.json" || echo '[]' > "$RUNNER_TEMP/comments.json"
+            | jq -s 'add // []' > "$RUNNER_TEMP/comments.json" \
+            || { echo "::warning::Could not read PR comments; Cliq card will have no findings."; echo '[]' > "$RUNNER_TEMP/comments.json"; }
           python3 - <<'PY' > "$RUNNER_TEMP/cliq.json"
           import json, os, re
           env = os.environ.get
@@ -95,15 +96,17 @@ jobs:
               # Plain one-line text: no markdown links, mentions or fake lines.
               s = re.sub(r"\s+", " ", str(s or "")).strip()
               s = s.replace("@", "@\u200b")
-              s = re.sub(r"[\[\]()<>*_`|#]" if strict else r"[\[\]<>|`]", "", s)
+              s = re.sub(r"[\[\]()<>*`|#]" if strict else r"[\[\]<>`]", "", s)
               return s[:n] + ("…" if len(s) > n else "")
 
           rid = env("KIRO_REVIEW_ID") or ""
           summary = None
-          for c in comments:
-              body = c.get("body") or ""
-              if "kiro-review-summary" in body and (not rid or rid in body or summary is None):
-                  summary = c
+          # Kiro keeps one summary comment per PR and edits it; prefer the one
+          # naming this run's review id, else the most recently updated one.
+          cands = [c for c in comments if "kiro-review-summary" in (c.get("body") or "")]
+          match = [c for c in cands if rid and rid in c["body"]]
+          pool = match or cands
+          summary = max(pool, key=lambda c: c.get("updated_at") or "") if pool else None
           body = (summary or {}).get("body", "")
 
           def table(section):
@@ -115,7 +118,9 @@ jobs:
                   line = line.strip()
                   if not line.startswith("|") or set(line) <= set("|- "):
                       continue
-                  cells = [x.strip() for x in line.strip("|").split("|")]
+                  cells = [x.strip().replace("\x00", "|") for x in
+                           line.replace("\\|", "\x00").strip("|").split("|")]
+                  cells += [""] * (3 - len(cells))
                   if cells and cells[0].lower() in ("severity", "file"):
                       continue
                   rows.append(cells)
@@ -182,6 +187,6 @@ jobs:
           print(json.dumps(msg))
           PY
           curl -sS --fail-with-body --connect-timeout 10 --max-time 30 \
-            --retry 3 --retry-delay 2 --retry-all-errors \
+            --retry 2 --retry-delay 3 \
             -X POST -H 'Content-Type: application/json' \
             --data @"$RUNNER_TEMP/cliq.json" "$CLIQ_WEBHOOK_URL"
