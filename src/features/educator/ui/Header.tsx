@@ -32,6 +32,7 @@ const Header: React.FC<HeaderProps> = ({
   const [educatorEmail, setEducatorEmail] = useState<string | null>(null)
   const navigate = useNavigate()
   const assignedTeaching=useAssignedTeaching()
+  const authUser = useAuthStore((state) => state.user)
   const profileRef = useRef<HTMLDivElement>(null)
   const notificationRef = useRef<HTMLDivElement>(null)
 
@@ -67,11 +68,11 @@ const Header: React.FC<HeaderProps> = ({
   const loadEducatorProfile = async () => {
     if(assignedTeaching){setEducatorProfile({name:assignedTeaching.staff.name,specialization:'Trainer'});setEducatorEmail(null);return;}
     try {
-      // Get email from localStorage (same method as ProfileFixed)
-      const storedUser = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"))
-      const storedEmail = (useAuthStore.getState().user?.email || localStorage.getItem("userEmail"))
+      // Get email from auth store / localStorage (same method as ProfileFixed)
+      const storedUser = (authUser ? JSON.stringify(authUser) : localStorage.getItem("user"))
+      const storedEmail = (authUser?.email || localStorage.getItem("userEmail"))
 
-      let email = 'karthikeyan@rareminds.in' // Default fallback
+      let email = authUser?.email || storedEmail || ''
 
       if (storedUser) {
         try {
@@ -80,11 +81,10 @@ const Header: React.FC<HeaderProps> = ({
         } catch (e) {
           logger.error('Failed to parse stored user data', e as Error);
         }
-      } else if (storedEmail) {
-        email = storedEmail
       }
 
-      setEducatorEmail(email)
+      setEducatorEmail(email || null)
+      if (!email) return
 
       // Fetch educator data
       const res = await apiPost('/educator/actions', { action: 'fetch-educator-by-email', email })
@@ -124,7 +124,7 @@ const Header: React.FC<HeaderProps> = ({
     return () => {
       window.removeEventListener('educatorProfileUpdated', handleProfileUpdate)
     }
-  }, [])
+  }, [authUser?.email])
 
   const handleNotificationClick = () => {
     setShowNotifications((prev) => !prev)

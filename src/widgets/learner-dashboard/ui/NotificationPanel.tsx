@@ -122,6 +122,9 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
       case "exam_timetable_published":
         navigate("/learner/my-class?tab=exams");
         break;
+      case "mentor_assigned":
+        navigate(notification.action_url || "/learner/my-class?tab=mentor");
+        break;
       case "new_message":
       case "message_reply":
         // Extract conversation ID if available in metadata, or just go to messages
@@ -174,111 +177,51 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
     onClose();
   };
 
-  const filteredNotifications = notifications.filter((n) => {
-    switch (selectedFilter) {
-      case "unread":
-        return !n.read;
-      case "opportunities":
-        return [
-          "offer_accepted",
-          "offer_declined",
-          "offer_created",
-          "offer_withdrawn",
-          "offer_expiring",
-          "candidate_shortlisted",
-          "new_application",
-          "new_opportunity",
-          "opportunity_closed"
-        ].includes(n.type);
-      case "interviews":
-        return [
-          "interview_scheduled",
-          "interview_rescheduled",
-          "interview_completed",
-          "interview_reminder",
-          "pipeline_stage_changed",
-          "candidate_rejected"
-        ].includes(n.type);
-      case "courses":
-        return [
-          "assignment_assigned",
-          "assignment_submission_received",
-          "assignment_evaluated",
-          "assignment_submitted",
-          "class_activity_pending",
-          "learner_achievement",
-          "new_learner_enrolled",
-          "course_added",
-          "course_updated"
-        ].includes(n.type);
-      case "messages":
-        return [
-          "new_message",
-          "message_reply"
-        ].includes(n.type);
-      default:
-        return true;
-    }
-  });
-
-
-
-  // Helper function to get count for each filter
-  const getFilterCount = (filterKey: FilterKey): number => {
-    if (filterKey === "all") return notifications.length;
-    if (filterKey === "unread") return notifications.filter((n) => !n.read).length;
-    if (filterKey === "opportunities") {
-      return notifications.filter((n) =>
-        [
-          "offer_accepted",
-          "offer_declined",
-          "offer_created",
-          "offer_withdrawn",
-          "offer_expiring",
-          "candidate_shortlisted",
-          "new_application",
-          "new_opportunity",
-          "opportunity_closed"
-        ].includes(n.type)
-      ).length;
-    }
-    if (filterKey === "interviews") {
-      return notifications.filter((n) =>
-        [
-          "interview_scheduled",
-          "interview_rescheduled",
-          "interview_completed",
-          "interview_reminder",
-          "pipeline_stage_changed",
-          "candidate_rejected"
-        ].includes(n.type)
-      ).length;
-    }
-    if (filterKey === "courses") {
-      return notifications.filter((n) =>
-        [
-          "assignment_assigned",
-          "assignment_submission_received",
-          "assignment_evaluated",
-          "assignment_submitted",
-          "class_activity_pending",
-          "learner_achievement",
-          "new_learner_enrolled",
-          "course_added",
-          "course_updated"
-        ].includes(n.type)
-      ).length;
-    }
-    if (filterKey === "messages") {
-      return notifications.filter((n) =>
-        [
-          "new_message",
-          "message_reply"
-        ].includes(n.type)
-      ).length;
-    }
-    return 0;
+  const FILTER_TYPES: Record<Exclude<FilterKey, "all" | "unread">, string[]> = {
+    opportunities: [
+      "offer_accepted",
+      "offer_declined",
+      "offer_created",
+      "offer_withdrawn",
+      "offer_expiring",
+      "candidate_shortlisted",
+      "new_application",
+      "new_opportunity",
+      "opportunity_closed",
+    ],
+    interviews: [
+      "interview_scheduled",
+      "interview_rescheduled",
+      "interview_completed",
+      "interview_reminder",
+      "pipeline_stage_changed",
+      "candidate_rejected",
+    ],
+    courses: [
+      "assignment_assigned",
+      "assignment_submission_received",
+      "assignment_evaluated",
+      "assignment_submitted",
+      "class_activity_pending",
+      "learner_achievement",
+      "new_learner_enrolled",
+      "course_added",
+      "course_updated",
+      "mentor_assigned",
+    ],
+    messages: ["new_message", "message_reply"],
   };
+
+  const matchesFilter = (n: (typeof notifications)[number], filterKey: FilterKey): boolean => {
+    if (filterKey === "all") return true;
+    if (filterKey === "unread") return !n.read;
+    return FILTER_TYPES[filterKey].includes(n.type);
+  };
+
+  const filteredNotifications = notifications.filter((n) => matchesFilter(n, selectedFilter));
+
+  const getFilterCount = (filterKey: FilterKey): number =>
+    filterKey === "all" ? notifications.length : notifications.filter((n) => matchesFilter(n, filterKey)).length;
 
   const getNotificationIcon = (type: NotificationType) => {
     const base = "h-5 w-5";
@@ -311,6 +254,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
       case "assignment_submitted":
       case "class_activity_pending":
       case "learner_achievement":
+      case "mentor_assigned":
         return <AcademicCapIcon className={`${base} text-blue-500`} />;
       case "course_added":
         return <CheckCircleIcon className={`${base} text-green-500`} />;

@@ -1,5 +1,6 @@
 import { CurriculumNotificationLink } from '@/features/notifications/ui/CurriculumNotificationLink';
 import React, { useState, useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom';
 import {
     BellIcon,
     XMarkIcon,
@@ -106,7 +107,10 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                 return <XMarkIcon className={`${base} text-red-500`} />
             case 'learner_enrolled':
             case 'learner_achievement':
+            case 'intervention_response_submitted':
                 return <UserGroupIcon className={`${base} text-blue-500`} />
+            case 'intervention_escalated':
+                return <ExclamationTriangleIcon className={`${base} text-red-500`} />
             case 'assignment_submitted':
             case 'class_activity_pending':
             case 'assessment_completed':
@@ -149,87 +153,46 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         await remove(id);
     }
 
-    const filteredNotifications = notifications.filter((n) => {
-        switch (selectedFilter) {
-            case 'unread':
-                return !n.read
-            case 'approvals':
-                return [
-                    'curriculum_change_submitted',
-                    'training_submitted',
-                    'experience_submitted',
-                    'project_submitted',
-                    'approval_required',
-                    'verification_required'
-                ].includes(n.type)
-            case 'learners':
-                return [
-                    'learner_enrolled',
-                    'learner_achievement',
-                    'assignment_submitted',
-                    'class_activity_pending',
-                    'assessment_completed',
-                    'assessment_submitted'
-                ].includes(n.type)
-            case 'system':
-                return [
-                    'system_alert',
-                    'training_approved',
-                    'training_rejected',
-                    'experience_approved',
-                    'experience_rejected',
-                    'project_approved',
-                    'project_rejected'
-                ].includes(n.type)
-            default:
-                return true
-        }
-    })
+    const FILTER_TYPES: Record<Exclude<FilterKey, 'all' | 'unread'>, string[]> = {
+        approvals: [
+            'curriculum_change_submitted',
+            'training_submitted',
+            'experience_submitted',
+            'project_submitted',
+            'approval_required',
+            'verification_required',
+        ],
+        learners: [
+            'learner_enrolled',
+            'learner_achievement',
+            'assignment_submitted',
+            'class_activity_pending',
+            'assessment_completed',
+            'assessment_submitted',
+            'intervention_response_submitted',
+            'intervention_escalated',
+        ],
+        system: [
+            'system_alert',
+            'training_approved',
+            'training_rejected',
+            'experience_approved',
+            'experience_rejected',
+            'project_approved',
+            'project_rejected',
+        ],
+    };
 
-    const getFilterCount = (filterKey: FilterKey): number => {
-        switch (filterKey) {
-            case 'all':
-                return notifications.length
-            case 'unread':
-                return notifications.filter((n) => !n.read).length
-            case 'approvals':
-                return notifications.filter((n) =>
-                    [
-                        'curriculum_change_submitted',
-                        'training_submitted',
-                        'experience_submitted',
-                        'project_submitted',
-                        'approval_required',
-                        'verification_required'
-                    ].includes(n.type)
-                ).length
-            case 'learners':
-                return notifications.filter((n) =>
-                    [
-                        'learner_enrolled',
-                        'learner_achievement',
-                        'assignment_submitted',
-                        'class_activity_pending',
-                        'assessment_completed',
-                        'assessment_submitted'
-                    ].includes(n.type)
-                ).length
-            case 'system':
-                return notifications.filter((n) =>
-                    [
-                        'system_alert',
-                        'training_approved',
-                        'training_rejected',
-                        'experience_approved',
-                        'experience_rejected',
-                        'project_approved',
-                        'project_rejected'
-                    ].includes(n.type)
-                ).length
-            default:
-                return 0
-        }
-    }
+    const matchesFilter = (n: (typeof notifications)[number], filterKey: FilterKey): boolean => {
+        if (filterKey === 'all') return true;
+        if (filterKey === 'unread') return !n.read;
+        return FILTER_TYPES[filterKey].includes(n.type);
+    };
+
+    const filteredNotifications = notifications.filter((n) => matchesFilter(n, selectedFilter));
+
+    const getFilterCount = (filterKey: FilterKey): number =>
+        filterKey === 'all' ? notifications.length : notifications.filter((n) => matchesFilter(n, filterKey)).length;
 
     if (!isOpen) {
         return null;
@@ -383,6 +346,18 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                                         </p>
 
                                         <CurriculumNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
+                                        {['intervention_response_submitted', 'intervention_escalated'].includes(notification.type) && (
+                                            <Link
+                                                to={notification.action_url || '/college-admin/mentors'}
+                                                onClick={() => {
+                                                    if (!notification.read) void markRead(notification.id);
+                                                    onClose();
+                                                }}
+                                                className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-indigo-700 hover:underline"
+                                            >
+                                                View Mentor Interventions
+                                            </Link>
+                                        )}
                                         {/* Footer */}
                                         <div className="flex items-center justify-between mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-gray-200/50">
                                             <span className="text-[11px] text-gray-400">

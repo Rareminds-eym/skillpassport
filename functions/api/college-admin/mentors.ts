@@ -6,6 +6,7 @@ import { withAuth } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+import { notifyLearnersMentorAssigned, notifyInterventionNoteEvent } from '../../lib/mentor-notifications';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as Record<string, string>;
@@ -22,6 +23,12 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
 
   const startTime = Date.now();
+  const waitUntil = typeof context.waitUntil === 'function' ? context.waitUntil.bind(context) : undefined;
+  const emitNoteEvent = (
+    event: 'created' | 'response' | 'feedback' | 'resolved' | 'escalated',
+    note: any,
+    actorId?: string | null,
+  ) => notifyInterventionNoteEvent(supabase, env, { event, note, actorId: actorId || null }, waitUntil);
 
   try {
     switch (action) {
@@ -155,7 +162,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .insert(allocations)
           .select();
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+        const createdAllocations = data || [];
+        await notifyLearnersMentorAssigned(supabase, env, createdAllocations, waitUntil);
+        return apiSuccess(createdAllocations, context.request, { startTime });
       }
 
       case 'create-mentor-note': {
@@ -166,6 +175,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select()
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
+        await emitNoteEvent('created', data, note?.created_by_id);
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -258,6 +268,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select()
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
+        await emitNoteEvent('response', data, updates.last_updated_by);
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -289,6 +300,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select()
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
+        await emitNoteEvent('feedback', data, updates.last_updated_by);
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -317,6 +329,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select()
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
+        await emitNoteEvent('resolved', data, resolved_by);
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -334,6 +347,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select()
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
+        await emitNoteEvent('escalated', data, escalated_by);
         return apiSuccess(data, context.request, { startTime });
       }
 

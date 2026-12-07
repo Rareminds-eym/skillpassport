@@ -26,6 +26,11 @@ type NotificationType =
     | 'assignment_allocation_complete'
     | 'class_activity_pending'
     | 'new_learner_enrolled'
+    | 'mentee_assigned'
+    | 'intervention_assigned'
+    | 'intervention_feedback'
+    | 'intervention_resolved'
+    | 'intervention_escalated'
     | 'attendance_reminder'
     | 'system_maintenance'
 
@@ -79,19 +84,24 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({ isOpen, onClose, 
                 return <ShieldCheckIcon className={`${base} text-amber-500`} />
             case 'curriculum_change_approved':
             case 'verification_approved':
+            case 'intervention_resolved':
                 return <CheckCircleIcon className={`${base} text-green-500`} />
             case 'curriculum_change_rejected':
             case 'verification_rejected':
+            case 'intervention_escalated':
                 return <ExclamationTriangleIcon className={`${base} text-red-500`} />
             case 'assignment_allocation_complete':
             case 'assignment_submitted':
                 return <DocumentTextIcon className={`${base} text-green-500`} />
             case 'class_activity_pending':
+            case 'intervention_assigned':
                 return <ExclamationTriangleIcon className={`${base} text-amber-500`} />
             case 'new_learner_enrolled':
+            case 'mentee_assigned':
                 return <UserGroupIcon className={`${base} text-indigo-500`} />
             case 'attendance_reminder':
-                return <ExclamationTriangleIcon className={`${base} text-orange-500`} />
+            case 'intervention_feedback':
+                return <InformationCircleIcon className={`${base} text-blue-500`} />
             case 'system_maintenance':
                 return <InformationCircleIcon className={`${base} text-gray-500`} />
             default:
@@ -114,20 +124,27 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({ isOpen, onClose, 
         return date.toLocaleDateString()
     }
 
-    const filteredNotifications = notifications.filter((n) => {
-        switch (selectedFilter) {
-            case 'unread':
-                return !n.read
-            case 'learners':
-                return ['learner_verification_required', 'new_learner_enrolled'].includes(n.type)
-            case 'assignments':
-                return ['assignment_allocation_complete', 'assignment_submitted', 'class_activity_pending'].includes(n.type)
-            case 'verifications':
-                return ['learner_verification_required', 'verification_approved', 'verification_rejected', 'verification_pending_review'].includes(n.type)
-            default:
-                return true
-        }
-    })
+    const FILTER_TYPES: Record<Exclude<FilterKey, 'all' | 'unread'>, string[]> = {
+        learners: [
+            'learner_verification_required',
+            'new_learner_enrolled',
+            'mentee_assigned',
+            'intervention_assigned',
+            'intervention_feedback',
+            'intervention_resolved',
+            'intervention_escalated',
+        ],
+        assignments: ['assignment_allocation_complete', 'assignment_submitted', 'class_activity_pending'],
+        verifications: ['learner_verification_required', 'verification_approved', 'verification_rejected', 'verification_pending_review'],
+    }
+
+    const matchesFilter = (n: (typeof notifications)[number], filterKey: FilterKey): boolean => {
+        if (filterKey === 'all') return true
+        if (filterKey === 'unread') return !n.read
+        return FILTER_TYPES[filterKey].includes(n.type)
+    }
+
+    const filteredNotifications = notifications.filter((n) => matchesFilter(n, selectedFilter))
 
     // Determine which notifications to display
     const displayedNotifications = showAll
@@ -136,28 +153,8 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({ isOpen, onClose, 
 
     const hasMoreToShow = filteredNotifications.length > PREVIEW_LIMIT
 
-    const getFilterCount = (filterKey: FilterKey): number => {
-        switch (filterKey) {
-            case 'all':
-                return notifications.length
-            case 'unread':
-                return notifications.filter((n) => !n.read).length
-            case 'learners':
-                return notifications.filter((n) =>
-                    ['learner_verification_required', 'new_learner_enrolled'].includes(n.type)
-                ).length
-            case 'assignments':
-                return notifications.filter((n) =>
-                    ['assignment_allocation_complete', 'assignment_submitted', 'class_activity_pending'].includes(n.type)
-                ).length
-            case 'verifications':
-                return notifications.filter((n) =>
-                    ['learner_verification_required', 'verification_approved', 'verification_rejected', 'verification_pending_review'].includes(n.type)
-                ).length
-            default:
-                return 0
-        }
-    }
+    const getFilterCount = (filterKey: FilterKey): number =>
+        filterKey === 'all' ? notifications.length : notifications.filter((n) => matchesFilter(n, filterKey)).length
 
     const handleMarkRead = async (id: string) => {
         await markRead(id)
@@ -301,6 +298,10 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({ isOpen, onClose, 
                                             }}>Open assignment</button>}
 
                                             {notification.type==='exam_duty_assigned'&&<button type="button" className="mt-1 min-h-11 text-sm font-medium text-indigo-700 hover:underline" onClick={()=>{if(!notification.read)void markRead(notification.id);navigate('/educator/mark-attendance?tab=exams');onClose();}}>View exam duty</button>}
+
+                                            {notification.type==='mentee_assigned'&&<button type="button" className="mt-1 min-h-11 text-sm font-medium text-indigo-700 hover:underline" onClick={()=>{if(!notification.read)void markRead(notification.id);navigate(notification.action_url||'/educator/my-mentees');onClose();}}>View My Mentees</button>}
+
+                                            {['intervention_assigned','intervention_feedback','intervention_resolved','intervention_escalated'].includes(notification.type)&&<button type="button" className="mt-1 min-h-11 text-sm font-medium text-indigo-700 hover:underline" onClick={()=>{if(!notification.read)void markRead(notification.id);navigate(notification.action_url||'/educator/my-mentees');onClose();}}>View Intervention Notes</button>}
 
                                             <CurriculumNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
                                         {/* Footer */}

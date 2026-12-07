@@ -1467,14 +1467,38 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('status', 'active');
 
         if (sectionsError) return apiDbError(sectionsError, context.request, { startTime });
-        if (!sections || sections.length === 0) {
+
+        // Also include learners allocated to this lecturer as a mentor
+        let mentoredLearnerIds: string[] = [];
+        const { data: lecturer } = await supabase
+          .from('college_lecturers')
+          .select('id')
+          .eq('user_id', targetUserId)
+          .maybeSingle();
+
+        if (lecturer?.id) {
+          const { data: mentoredAllocations } = await supabase
+            .from('college_mentor_learner_allocations')
+            .select('learner_id')
+            .eq('mentor_id', lecturer.id)
+            .in('status', ['active', 'pending']);
+          mentoredLearnerIds = Array.from(
+            new Set((mentoredAllocations || []).map((a: any) => a.learner_id).filter(Boolean))
+          );
+        }
+
+        const orParts = (sections || []).map(
+          (s: any) => `and(program_id.eq.${s.program_id},semester.eq.${s.semester},section.eq.${s.section})`
+        );
+        if (mentoredLearnerIds.length > 0) {
+          orParts.push(`id.in.(${mentoredLearnerIds.join(',')})`);
+        }
+        if (orParts.length === 0) {
           return apiSuccess([], context.request, { startTime });
         }
 
-        // Build OR conditions: (program_id=X AND semester=Y AND section=Z) OR ...
-        const orConditions = sections
-          .map((s: any) => `and(program_id.eq.${s.program_id},semester.eq.${s.semester},section.eq.${s.section})`)
-          .join(',');
+        // Build OR conditions: (program_id=X AND semester=Y AND section=Z) OR id.in.(...)
+        const orConditions = orParts.join(',');
 
         const { data, error } = await supabase
           .from('learners')

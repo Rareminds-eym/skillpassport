@@ -22,6 +22,8 @@ export type AdminNotificationType =
   | "system_alert"
   | "approval_required"
   | "verification_required"
+  | "intervention_response_submitted"
+  | "intervention_escalated"
   | string;
 
 export type AdminNotification = {
@@ -29,6 +31,7 @@ export type AdminNotification = {
   recipient_id: string;
   curriculum_change_id?: string | null;
   action_url?: string | null;
+  metadata?: { note_id?: string; allocation_id?: string; mentor_id?: string; learner_id?: string } | null;
   type: AdminNotificationType;
   title: string;
   message: string;

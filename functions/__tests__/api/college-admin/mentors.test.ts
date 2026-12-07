@@ -4,6 +4,8 @@ import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
+  notifyLearnersMentorAssigned: vi.fn(),
+  notifyInterventionNoteEvent: vi.fn(),
 }));
 
 vi.mock('../../../lib/auth', () => ({
@@ -16,6 +18,11 @@ vi.mock('../../../lib/auth', () => ({
 
 vi.mock('../../../lib/supabase', () => ({
   getServiceClient: () => ({ from: mocks.from }),
+}));
+
+vi.mock('../../../lib/mentor-notifications', () => ({
+  notifyLearnersMentorAssigned: mocks.notifyLearnersMentorAssigned,
+  notifyInterventionNoteEvent: mocks.notifyInterventionNoteEvent,
 }));
 
 import { onRequestPost } from '../../../api/college-admin/mentors';
@@ -188,5 +195,169 @@ describe('college-admin mentors API create-period', () => {
     expect(json.success).toBe(false);
     expect(json.error.code).toBe('REFERENCE_ERROR');
     expect(json.error.message).toBe('Referenced resource not found');
+  });
+});
+
+describe('college-admin mentors API create-allocations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.notifyLearnersMentorAssigned.mockResolvedValue(undefined);
+  });
+
+  it('notifies assigned learners after inserting mentor allocations', async () => {
+    const createdRows = [
+      {
+        id: 'alloc-new-1',
+        mentor_id: LECTURER_ID,
+        learner_id: 'learner-1',
+        period_id: PERIOD_ID,
+        status: 'active',
+      },
+    ];
+
+    mocks.from.mockImplementation((table: string) => {
+      if (table === 'college_mentor_learner_allocations') {
+        return {
+          select: () => ({
+            in: () => ({
+              in: async () => ({ data: [], error: null }),
+            }),
+          }),
+          insert: () => ({
+            select: async () => ({ data: createdRows, error: null }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    const res = await onRequestPost(
+      makeContext({
+        action: 'create-allocations',
+        allocations: [
+          {
+            mentor_id: LECTURER_ID,
+            learner_id: 'learner-1',
+            period_id: PERIOD_ID,
+            status: 'active',
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.data).toEqual(createdRows);
+    expect(mocks.notifyLearnersMentorAssigned).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      createdRows,
+      undefined,
+    );
+  });
+});
+
+describe('college-admin mentors API intervention notifications', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.notifyInterventionNoteEvent.mockResolvedValue(undefined);
+  });
+
+  it('notifies college admin when educator submits update-note-response', async () => {
+    const currentNote = {
+      id: 'note-1',
+      mentor_id: LECTURER_ID,
+      learner_id: 'learner-1',
+      status: 'pending',
+      educator_response: null,
+      created_by_id: ADMIN_USER_ID,
+    };
+    const updatedNote = {
+      ...currentNote,
+      educator_response: 'Spoke with learner',
+      status: 'acknowledged',
+      last_updated_by: 'educator-user-1',
+    };
+
+    mocks.from.mockImplementation((table: string) => {
+      if (table === 'college_mentor_notes') {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({ data: currentNote, error: null }),
+            }),
+          }),
+          update: () => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({ data: updatedNote, error: null }),
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    const res = await onRequestPost(
+      makeContext({
+        action: 'update-note-response',
+        note_id: 'note-1',
+        educator_response: 'Spoke with learner',
+        last_updated_by: 'educator-user-1',
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.notifyInterventionNoteEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { event: 'response', note: updatedNote, actorId: 'educator-user-1' },
+      undefined,
+    );
+  });
+
+  it('notifies educator when admin creates an intervention note', async () => {
+    const createdNote = {
+      id: 'note-2',
+      mentor_id: LECTURER_ID,
+      learner_id: 'learner-1',
+      created_by_id: ADMIN_USER_ID,
+      status: 'pending',
+    };
+
+    mocks.from.mockImplementation((table: string) => {
+      if (table === 'college_mentor_notes') {
+        return {
+          insert: () => ({
+            select: () => ({
+              single: async () => ({ data: createdNote, error: null }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    const res = await onRequestPost(
+      makeContext({
+        action: 'create-mentor-note',
+        note: {
+          mentor_id: LECTURER_ID,
+          learner_id: 'learner-1',
+          note_text: 'Needs attendance check',
+          created_by_id: ADMIN_USER_ID,
+        },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.notifyInterventionNoteEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { event: 'created', note: createdNote, actorId: ADMIN_USER_ID },
+      undefined,
+    );
   });
 });
