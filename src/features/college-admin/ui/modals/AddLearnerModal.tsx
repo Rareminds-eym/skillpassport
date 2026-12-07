@@ -66,7 +66,8 @@ interface Props {
   isOpen: boolean
   onClose: () => void
   // For CSV imports the page may return a promise that resolves once the imported learners are visible.
-  onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | Promise<void>
+  // Resolving to false means they did not all appear in time, so the modal does not report success.
+  onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | boolean | Promise<void | boolean>
   seatAvailability?: SeatAvailability | null
 }
 
@@ -960,15 +961,16 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
 
             // Imported accounts reach the learner list through the sync queue, a few at a time.
             // Stay on the loading screen until the page reports they are visible.
+            let allVisible = true
             if (s.success_count > 0) {
               setFinalizingImport(true)
               try {
-                await onSuccess?.({
+                allVisible = (await onSuccess?.({
                   bulk: true,
                   emails: importable.map(row => String(row.email || '').trim().toLowerCase()).filter(Boolean),
                   expected: s.success_count,
                   partial: s.failed_count > 0,
-                })
+                })) !== false
               } finally {
                 if (current()) setFinalizingImport(false)
               }
@@ -976,12 +978,16 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
             }
             setLoading(false)
 
-            if (s.success_count > 0 && s.failed_count === 0) {
+            const failedRows = `${s.failed_count} failed:\n${errorList.slice(0, 5).join('\n')}${errorList.length > 5 ? `\n...and ${errorList.length - 5} more` : ''}`
+            if (s.success_count > 0 && !allVisible) {
+              // Not every imported learner is on the list yet, so this is not reported as a success.
+              setError(`${s.success_count} learner${s.success_count > 1 ? 's were' : ' was'} imported but ${s.success_count > 1 ? 'are' : 'is'} still being added to your list. Please check again in a minute.${s.failed_count > 0 ? `\n${failedRows}` : ''}`)
+            } else if (s.success_count > 0 && s.failed_count === 0) {
               setSuccess(`Successfully imported ${s.success_count} learner${s.success_count > 1 ? 's' : ''}!`)
               setTimeout(() => { if (current()) onClose() }, 2000)
             } else if (s.success_count > 0 && s.failed_count > 0) {
               setSuccess(`Imported ${s.success_count} learner${s.success_count > 1 ? 's' : ''} successfully`)
-              setError(`${s.failed_count} failed:\n${errorList.slice(0, 5).join('\n')}${errorList.length > 5 ? `\n...and ${errorList.length - 5} more` : ''}`)
+              setError(failedRows)
             } else {
               setError(`All imports failed. Errors:\n${errorList.slice(0, 10).join('\n')}${errorList.length > 10 ? `\n...and ${errorList.length - 10} more` : ''}`)
             }
