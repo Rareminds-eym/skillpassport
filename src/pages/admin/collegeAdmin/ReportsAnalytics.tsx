@@ -25,7 +25,7 @@ import {
     Users,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import ReactApexChart from "react-apexcharts";
+import ReactApexChart from "@/shared/ui/ApexChart";
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 
