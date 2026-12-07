@@ -209,7 +209,13 @@ ON public.event_registrations (event_id);
 CREATE INDEX IF NOT EXISTS idx_event_registrations_metadata
 ON public.event_registrations USING gin (metadata);
 
--- 7. Documentation comments
+-- 6. Update email uniqueness constraint to composite (event_id, email)
+DROP INDEX IF EXISTS public.ux_event_registrations_email_lowercase;
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_event_registrations_event_email_lowercase 
+ON public.event_registrations (event_id, lower(email));
+
+-- 8. Documentation comments
 COMMENT ON COLUMN public.event_registrations.event_id IS
 'Canonical Event ID (e.g. EVT-RM-EDU100-2026-002, EVT-RM-LRN100-2026-001, EVT-RM-EXPR26-2026-001)';
 

@@ -34,14 +34,24 @@ const CreateCourseModal: React.FC<CreateCourseModalProps> = ({
     targetOutcomes: [''],
     linkedClasses: [],
     modules: [],
-    status: 'Draft'
+    status: 'Draft',
+    metadata: {} // Add metadata field
   });
+
+  // Certificate type state
+  const [certificateType, setCertificateType] = useState<'standard' | '100k_learners' | '100k_educators'>('standard');
 
   // Update courseData when editingCourse changes
   useEffect(() => {
     if (editingCourse) {
       setCourseSource('create'); // Editing means it's already created
       setCurrentStep(1); // Skip source selection when editing
+      
+      // Extract certificate type from metadata
+      const initiative = editingCourse.metadata?.initiative;
+      const certType = initiative === '100k_learners' || initiative === '100k_educators' ? initiative : 'standard';
+      setCertificateType(certType);
+      
       setCourseData({
         title: editingCourse.title || '',
         code: editingCourse.code || '',
@@ -52,13 +62,15 @@ const CreateCourseModal: React.FC<CreateCourseModalProps> = ({
         targetOutcomes: editingCourse.targetOutcomes || [''],
         linkedClasses: editingCourse.linkedClasses || [],
         modules: editingCourse.modules || [],
-        status: editingCourse.status || 'Draft'
+        status: editingCourse.status || 'Draft',
+        metadata: editingCourse.metadata || {}
       });
     } else {
       // Reset to empty state for new course
       setCourseSource(null);
       setCurrentStep(0); // Start at source selection
       setImportPlatform('');
+      setCertificateType('standard'); // Reset certificate type
       setCourseData({
         title: '',
         code: '',
@@ -69,7 +81,8 @@ const CreateCourseModal: React.FC<CreateCourseModalProps> = ({
         targetOutcomes: [''],
         linkedClasses: [],
         modules: [],
-        status: 'Draft'
+        status: 'Draft',
+        metadata: {}
       });
     }
   }, [editingCourse, isOpen]);
@@ -200,7 +213,18 @@ const CreateCourseModal: React.FC<CreateCourseModalProps> = ({
   };
 
   const handleSubmit = () => {
-    onSubmit(courseData);
+    // Build metadata based on certificate selection
+    const metadata: any = {};
+    if (certificateType !== 'standard') {
+      metadata.initiative = certificateType;
+    }
+    
+    const finalCourseData = {
+      ...courseData,
+      metadata
+    };
+    
+    onSubmit(finalCourseData);
     onClose();
     resetForm();
   };
@@ -208,6 +232,7 @@ const CreateCourseModal: React.FC<CreateCourseModalProps> = ({
   const resetForm = () => {
     setCourseSource(null);
     setImportPlatform('');
+    setCertificateType('standard'); // Reset certificate type
     setCourseData({
       title: '',
       code: '',
@@ -218,7 +243,8 @@ const CreateCourseModal: React.FC<CreateCourseModalProps> = ({
       targetOutcomes: [''],
       linkedClasses: [],
       modules: [],
-      status: 'Draft'
+      status: 'Draft',
+      metadata: {}
     });
     setCurrentStep(editingCourse ? 1 : 0);
   };
@@ -498,6 +524,101 @@ const CreateCourseModal: React.FC<CreateCourseModalProps> = ({
                         <option value="Archived">Archived</option>
                       </select>
                     </div>
+                  </div>
+
+                  {/* Certificate Type Selector - NEW */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Certificate Template
+                    </label>
+                    <div className="grid grid-cols-3 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setCertificateType('standard')}
+                        className={`p-4 rounded-lg border-2 transition-all text-left ${
+                          certificateType === 'standard'
+                            ? 'border-indigo-500 bg-indigo-50'
+                            : 'border-gray-200 hover:border-gray-300 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                            certificateType === 'standard'
+                              ? 'border-indigo-600 bg-indigo-600'
+                              : 'border-gray-300'
+                          }`}>
+                            {certificateType === 'standard' && (
+                              <CheckIcon className="h-4 w-4 text-white" />
+                            )}
+                          </div>
+                          <div className="flex-1">
+                            <div className="font-semibold text-gray-900 text-sm">Standard</div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              Default certificate for all learners
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setCertificateType('100k_learners')}
+                        className={`p-4 rounded-lg border-2 transition-all text-left ${
+                          certificateType === '100k_learners'
+                            ? 'border-indigo-500 bg-indigo-50'
+                            : 'border-gray-200 hover:border-gray-300 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                            certificateType === '100k_learners'
+                              ? 'border-indigo-600 bg-indigo-600'
+                              : 'border-gray-300'
+                          }`}>
+                            {certificateType === '100k_learners' && (
+                              <CheckIcon className="h-4 w-4 text-white" />
+                            )}
+                          </div>
+                          <div className="flex-1">
+                            <div className="font-semibold text-gray-900 text-sm">100k Learners</div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              Special certificate for 100k Learners Initiative
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setCertificateType('100k_educators')}
+                        className={`p-4 rounded-lg border-2 transition-all text-left ${
+                          certificateType === '100k_educators'
+                            ? 'border-indigo-500 bg-indigo-50'
+                            : 'border-gray-200 hover:border-gray-300 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                            certificateType === '100k_educators'
+                              ? 'border-indigo-600 bg-indigo-600'
+                              : 'border-gray-300'
+                          }`}>
+                            {certificateType === '100k_educators' && (
+                              <CheckIcon className="h-4 w-4 text-white" />
+                            )}
+                          </div>
+                          <div className="flex-1">
+                            <div className="font-semibold text-gray-900 text-sm">100k Educators</div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              Special certificate for 100k Educators Initiative
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-2">
+                      This determines which certificate template learners receive when they complete this course.
+                    </p>
                   </div>
 
                   {/* Image Upload Component */}

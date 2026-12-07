@@ -139,7 +139,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           : enrollQuery.eq('learner_id', '00000000-0000-0000-0000-000000000000');
         const { data: enrollments } = await enrollQuery;
 
-        const { data: courses } = await supabase.from('courses').select('id, title, category');
+        const { data: courses } = await supabase.from('courses').select('course_id, title, category');
 
         let deptQuery = supabase.from('departments').select('id, name');
         if (collegeId) deptQuery = deptQuery.eq('college_id', collegeId);

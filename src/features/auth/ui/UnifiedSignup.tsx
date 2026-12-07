@@ -802,9 +802,7 @@ const UnifiedSignup = () => {
         console.log('[UnifiedSignup] ✓ Institution admin account created with org, user:', ssoUserId);
       } else {
         // Member signup (learner, invited recruiter) — no org creation
-        console.log('[UnifiedSignup] Creating member account (no org)');
-
-        const ssoResult = await ssoClient.signupMember({
+        const memberSignupPayload = {
           email: emailToUse,
           password: state.password,
           role: state.selectedRole!,
@@ -818,15 +816,15 @@ const UnifiedSignup = () => {
             // Store recruiter type for routing logic
             recruiterType: state.recruiterType || null,
           },
-        });
+        };
+
+        const ssoResult = await ssoClient.signupMember(memberSignupPayload);
         ssoUserId = ssoResult.user.id;
         accountCreated = true;
         ssoUserIdentity = ssoResult.user;
         if (ssoResult.email_sent === false) {
           sessionStorage.setItem('email_sent_failed', 'true');
         }
-
-        console.log('[UnifiedSignup] ✓ Member account created, user:', ssoUserId);
       }
 
       // Update auth store with the new user

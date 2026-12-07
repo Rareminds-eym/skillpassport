@@ -182,7 +182,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase
           .from('courses')
           .update(courseData)
-          .eq('id', courseId)
+          .eq('course_id', courseId)
           .select()
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
@@ -195,7 +195,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase
           .from('courses')
           .update({ status })
-          .eq('id', courseId)
+          .eq('course_id', courseId)
           .select()
           .single();
         if (error) return apiDbError(error, context.request, { startTime });

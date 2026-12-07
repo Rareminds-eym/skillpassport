@@ -9,6 +9,9 @@ import type { PagesFunction } from '../../../lib/types';
 import { apiError } from '../../../lib/response';;
 import { corsHeaders } from '../../../lib/cors';
 import { R2Client } from '../utils/r2-client';
+import { createLogger } from '../../../lib/logger';
+
+const logger = createLogger('course-certificate');
 
 /**
  * Get course certificate file
@@ -73,7 +76,11 @@ export const handleCourseCertificate: PagesFunction = async ({ request, env }) =
       },
     });
   } catch (error) {
-    console.error('[CourseCertificate] Error:', error);
+    logger.error('Failed to retrieve course certificate', error, {
+      fileKey: url.searchParams.get('key'),
+      fileUrl: url.searchParams.get('url'),
+      mode: url.searchParams.get('mode')
+    });
     return apiError(500, 'INTERNAL_ERROR', 'Failed to get certificate', request);
   }
 };

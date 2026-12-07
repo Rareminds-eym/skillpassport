@@ -259,5 +259,5 @@ export const ssoClient = {
     enforceRequestBudget("session");
     return authClient.initialize({ force });
   },
-  onAuthStateChange: (listener: (event: AuthStateEvent) => void, options?: {emitCurrent?:boolean}) => authClient.subscribe(listener, options),
+  onAuthStateChange: (listener: (event: AuthStateEvent) => void, options?: { emitCurrent?: boolean }) => authClient.subscribe(listener, options),
 };
