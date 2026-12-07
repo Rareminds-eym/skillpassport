@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { FunnelIcon, TableCellsIcon, Squares2X2Icon, EyeIcon, ChevronDownIcon, StarIcon, PencilSquareIcon, SparklesIcon } from '@heroicons/react/24/outline';
 import { UserPlusIcon } from 'lucide-react';
 import { SearchBar } from '@/shared/ui';
-import { Pagination } from '@/shared/ui';
+// The @/shared/ui Pagination is only a <nav> wrapper and ignores these props; this one renders the page buttons.
+import Pagination from '@/features/admin/ui/Pagination';
 import { LearnerProfileDrawer, SchoolAdmissionNoteModal } from '@/features/learner-profile';
 import { AddLearnerModal } from '@/features/college-admin';
 import { useLearners } from '@/entities/learner/model/useAdminLearners';
