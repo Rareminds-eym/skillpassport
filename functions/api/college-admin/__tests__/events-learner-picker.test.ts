@@ -40,6 +40,7 @@ vi.mock('../../../lib/supabase', () => ({
         select: (columns: string, opts?: { count?: string }) => { call.columns = columns; call.count = opts?.count; return chain; },
         eq: add('eq'), not: (col: string, op: string, val: unknown) => { call.filters.push(['not', col, `${op}.${val}`]); return chain; },
         in: add('in'),
+        delete: () => { call.filters.push(['delete', '', undefined]); return chain; },
         filter: (col: string, op: string, val: unknown) => { call.filters.push(['filter', col, `${op}.${val}`]); return chain; },
         or: (expr: string) => { call.filters.push(['or', expr, undefined]); return chain; },
         order: () => chain,
@@ -450,5 +451,22 @@ describe('get-event-registrations pagination', () => {
     m.handlers.college_event_registrations = () => ({ data: null, error: { code: 'XX000', message: 'boom' } });
     const res = await post({ action: 'get-event-registrations', event_id: EVENT });
     expect(res.status).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe('cancel-registration (RQD-551)', () => {
+  it('deletes the registration by the id the Registrations tab sends', async () => {
+    const res = await post({ action: 'cancel-registration', id: 'r1' });
+    expect(res.status).toBe(200);
+    const q = callsTo('college_event_registrations')[0];
+    expect(has(q, 'delete', '')).toBe(true);
+    expect(has(q, 'eq', 'id', 'r1')).toBe(true);
+  });
+
+  it('rejects a request without id and deletes nothing', async () => {
+    const res = await post({ action: 'cancel-registration', registration_id: 'r1' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Missing id' });
+    expect(callsTo('college_event_registrations')).toEqual([]);
   });
 });
