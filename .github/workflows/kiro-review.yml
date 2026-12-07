@@ -18,17 +18,39 @@ jobs:
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
        startsWith(github.event.comment.body, '/kiro-review'))
     concurrency:
-      group: kiro-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      group: kiro-review-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Look up the PR itself so comment-triggered runs use the PR's code
+      # and follow the same rules: base must be qa-environment, no forks.
+      - name: Resolve pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          data=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          base=$(jq -r '.base.ref' <<<"$data")
+          head_repo=$(jq -r '.head.repo.full_name' <<<"$data")
+          sha=$(jq -r '.head.sha' <<<"$data")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [ "$base" = "qa-environment" ] && [ "$head_repo" = "$REPO" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Kiro review: base is '$base', head repo is '$head_repo'."
+          fi
+      - if: steps.pr.outputs.run == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ steps.pr.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: kirodotdev/kiro-reviewer-action@v0.0.2
+      - if: steps.pr.outputs.run == 'true'
+        uses: kirodotdev/kiro-reviewer-action@a8e5d5bfca9ce2bcbb1daf88266db9a488ab4a67 # v0.0.2
         with:
           kiro-api-key: ${{ secrets.KIRO_API_KEY }}
           fail-on-blocking: false
