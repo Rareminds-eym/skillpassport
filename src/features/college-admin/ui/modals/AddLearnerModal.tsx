@@ -1105,7 +1105,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
           )}
 
           {mode === 'manual' ? (
-            <fieldset disabled={loading || Boolean(enrollment)} className="max-h-[60vh] px-2 overflow-y-auto">
+            <fieldset disabled={loading || Boolean(enrollment)} className="min-w-0">
+              {/* Scroll in a div, not the fieldset: Chrome mis-measures inputs inside a scrolling fieldset and jumps on typing. */}
+              <div className="max-h-[60vh] px-2 overflow-y-auto">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Basic Information */}
                 <div className="md:col-span-2">
@@ -1521,6 +1523,7 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
                     </div>
                   )}
                 </div>
+              </div>
               </div>
             </fieldset>
           ) : (
