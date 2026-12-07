@@ -50,7 +50,48 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - if: steps.pr.outputs.run == 'true'
+        id: kiro
         uses: kirodotdev/kiro-reviewer-action@a8e5d5bfca9ce2bcbb1daf88266db9a488ab4a67 # v0.0.2
         with:
           kiro-api-key: ${{ secrets.KIRO_API_KEY }}
           fail-on-blocking: false
+
+      # Post the review result to the Zoho Cliq channel (#prweb).
+      # CLIQ_WEBHOOK_URL is the full Cliq incoming webhook URL
+      # (channelsbyname/prweb/message?zapikey=...&bot_unique_name=...).
+      # Skipped when the secret is missing; never fails the job.
+      - name: Notify Zoho Cliq
+        if: always() && steps.pr.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          CLIQ_WEBHOOK_URL: ${{ secrets.CLIQ_WEBHOOK_URL }}
+          KIRO_OUTCOME: ${{ steps.kiro.outcome }}
+          KIRO_RESULT: ${{ steps.kiro.outputs.result }}
+          KIRO_BLOCKING: ${{ steps.kiro.outputs.blocking }}
+        run: |
+          if [ -z "$CLIQ_WEBHOOK_URL" ]; then
+            echo "::notice::CLIQ_WEBHOOK_URL not set, skipping Cliq message."
+            exit 0
+          fi
+          data=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          title=$(jq -r '.title' <<<"$data")
+          url=$(jq -r '.html_url' <<<"$data")
+          author=$(jq -r '.user.login' <<<"$data")
+          head=$(jq -r '.head.ref' <<<"$data")
+          result="${KIRO_RESULT:-$KIRO_OUTCOME}"
+          case "$result" in skipped*) echo "Kiro skipped ($result), no Cliq message."; exit 0;; esac
+          blocking="${KIRO_BLOCKING:-0}"
+          if [ "$KIRO_OUTCOME" != "success" ]; then
+            status="Kiro review did not finish ($KIRO_OUTCOME)"
+          elif [ "$blocking" != "0" ] && [ -n "$blocking" ]; then
+            status="$blocking blocking issue(s) found"
+          else
+            status="No blocking issues"
+          fi
+          text=$(printf '*%s* #%s: %s\nBy %s, %s into qa-environment\nKiro: %s (%s)\n[Open the PR](%s)' \
+            "$REPO" "$PR_NUMBER" "$title" "$author" "$head" "$status" "$result" "$url")
+          jq -n --arg t "$text" '{text: $t}' |
+            curl -sS --fail-with-body -X POST -H 'Content-Type: application/json' --data @- "$CLIQ_WEBHOOK_URL"
