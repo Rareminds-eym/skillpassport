@@ -19,6 +19,7 @@ import {
   type MembershipPayloadData
 } from './sync-schemas';
 import { syncPlanCache, syncUserShadow } from './sync-shadow';
+import { matchSchoolClass, type SchoolClassSeats } from '../../src/shared/lib/schoolClassPlacement';
 import type { PagesEnv } from './types';
 
 export type SyncResult =
@@ -574,8 +575,20 @@ export class SyncService {
       ...mapLearnerProfileToColumns(parsed.learner_profile),
     };
 
+    let schoolClass: SchoolClassSeats | null = null;
+    let previousClassId: string | null = null;
     if (orgType === 'school') {
       learnerPayload.school_id = parsed.organization_id;
+      // Bulk import sends grade, section and academic year; link the learner to that exact class.
+      const found = await this.findLearnerSchoolClass(parsed.organization_id, parsed.learner_profile);
+      if ('error' in found) return found.error;
+      schoolClass = found.schoolClass;
+      if (schoolClass) {
+        const { data: existing, error } = await this.db.from('learners').select('school_class_id').eq('user_id', parsed.user_id).maybeSingle();
+        if (error) return fail('DB_ERROR', error.message, true);
+        previousClassId = existing?.school_class_id ?? null;
+        learnerPayload.school_class_id = schoolClass.id;
+      }
     } else if (orgType === 'college') {
       learnerPayload.college_id = parsed.organization_id;
     }
@@ -583,7 +596,63 @@ export class SyncService {
     const { error: learnerError } = await this.db.from('learners').upsert(learnerPayload, { onConflict: 'user_id' });
     if (learnerError) return fail('DB_ERROR', learnerError.message, true);
 
+    if (schoolClass) {
+      const seated = await this.settleSchoolClassSeat(schoolClass, parsed.user_id, previousClassId);
+      if (!seated.success) return seated;
+      if (previousClassId && previousClassId !== schoolClass.id) return this.refreshClassCount(previousClassId);
+    }
     return ok();
+  }
+
+  /** The one active class matching the learner's grade, section and academic year; null when none matches. */
+  private async findLearnerSchoolClass(
+    schoolId: string,
+    profile: Record<string, unknown> | undefined,
+  ): Promise<{ schoolClass: SchoolClassSeats | null } | { error: SyncResult }> {
+    if (!profile?.grade || !profile?.section) return { schoolClass: null };
+    const { data, error } = await this.db.from('school_classes')
+      .select('id, grade, section, academic_year, max_learners')
+      .eq('school_id', schoolId)
+      .eq('account_status', 'active');
+    if (error) return { error: fail('DB_ERROR', error.message, true) };
+    const classes = (data ?? []) as SchoolClassSeats[];
+    const placement = matchSchoolClass({ grade: profile.grade, section: profile.section, academicYear: profile.admission_academic_year }, classes);
+    if (placement.error) console.warn('[sync] learner not linked to a class', { school_id: schoolId, reason: placement.error });
+    return { schoolClass: classes.find((c) => c.id === placement.classId) ?? null };
+  }
+
+  /**
+   * Same capacity rule as class-management add-learners: count after linking and undo the link when the
+   * class went over max_learners (e.g. two imports took the last seat at once), then store the count.
+   */
+  private async settleSchoolClassSeat(schoolClass: SchoolClassSeats, userId: string, previousClassId: string | null): Promise<SyncResult> {
+    const counted = await this.countClassLearners(schoolClass.id);
+    if (typeof counted !== 'number') return counted;
+    if (schoolClass.max_learners != null && counted > schoolClass.max_learners) {
+      const { error } = await this.db.from('learners')
+        .update({ school_class_id: previousClassId })
+        .eq('user_id', userId)
+        .eq('school_class_id', schoolClass.id);
+      if (error) return fail('DB_ERROR', error.message, true);
+      console.warn('[sync] class is full; learner not linked', { class_id: schoolClass.id, user_id: userId });
+    }
+    return this.refreshClassCount(schoolClass.id);
+  }
+
+  private async countClassLearners(classId: string): Promise<number | SyncResult> {
+    const { count, error } = await this.db.from('learners')
+      .select('id', { count: 'exact', head: true })
+      .eq('school_class_id', classId);
+    return error ? fail('DB_ERROR', error.message, true) : count ?? 0;
+  }
+
+  private async refreshClassCount(classId: string): Promise<SyncResult> {
+    const counted = await this.countClassLearners(classId);
+    if (typeof counted !== 'number') return counted;
+    const { error } = await this.db.from('school_classes')
+      .update({ current_learners: counted, updated_at: new Date().toISOString() })
+      .eq('id', classId);
+    return error ? fail('DB_ERROR', error.message, true) : ok();
   }
 
   /**

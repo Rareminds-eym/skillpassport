@@ -48,6 +48,7 @@ export class FakeSupabase {
     let conflict: string | undefined;
     const filters: Array<[string, unknown]> = [];
     let returnRows = false;
+    let countOnly = false;
 
     const run = (single: boolean) => {
       self.accesses.push({ table, op, values, filters: [...filters] });
@@ -59,6 +60,7 @@ export class FakeSupabase {
       const rows = self.tables[table] ?? (self.tables[table] = []);
       const matches = rows.filter((row) => filters.every(([col, val]) => row[col] === val));
       if (op === 'select') {
+        if (countOnly) return { data: null, count: matches.length, error: null };
         return { data: single ? (matches[0] ?? null) : matches, error: null };
       }
       if (op === 'insert') {
@@ -83,7 +85,11 @@ export class FakeSupabase {
     };
 
     const builder: any = {
-      select() { if (op !== 'select') returnRows = true; return builder; },
+      select(_columns?: string, options?: { count?: string; head?: boolean }) {
+        if (op !== 'select') returnRows = true;
+        countOnly = Boolean(options?.head);
+        return builder;
+      },
       insert(v: unknown) { op = 'insert'; values = v; return builder; },
       update(v: unknown) { op = 'update'; values = v; return builder; },
       upsert(v: unknown, options?: { onConflict?: string }) { op = 'upsert'; values = v; conflict = options?.onConflict; return builder; },
