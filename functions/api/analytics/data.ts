@@ -1,6 +1,6 @@
 import { recruitmentScope, scopedRecruitmentQuery, RecruitmentAccessError } from '../../lib/recruitment-scope';
 import { PERMISSIONS } from '../../lib/permissions';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 
 import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';

@@ -478,7 +478,7 @@ const TeacherOnboardingPage: React.FC = () => {
       // ssoClient (JWT attached) and returns the API envelope { success, data }.
       const teacherResult = await apiPost('/user/create-teacher', teacherData) as {
         success: boolean;
-        data?: { authUserId: string; teacherId: string; password: string };
+        data?: { authUserId: string; teacherId: string; emailStatus?: string };
         error?: any;
       };
 
@@ -491,7 +491,7 @@ const TeacherOnboardingPage: React.FC = () => {
 
       const userId = teacherResult.data.authUserId;
       const teacherId = teacherResult.data.teacherId;
-      const tempPassword = teacherResult.data.password;
+      const emailStatus = teacherResult.data.emailStatus;
 
       // Step 2: Upload documents if any exist
       let documentUrls: {
@@ -531,9 +531,12 @@ const TeacherOnboardingPage: React.FC = () => {
       }
 
       const documentCount = (documentUrls.degreeUrl ? 1 : 0) + (documentUrls.idProofUrl ? 1 : 0) + documentUrls.experienceUrls.length;
+      const emailNote = emailStatus === 'sent'
+        ? `Login credentials have been sent to ${formData.email}.`
+        : `Account created, but the credentials email could not be delivered to ${formData.email}. Please contact support or ask the teacher to use the password reset flow.`;
       const successMsg = documentCount > 0
-        ? `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully with ${documentCount} document${documentCount > 1 ? 's' : ''}! Login credentials sent to ${formData.email}. Temporary password: ${tempPassword}`
-        : `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully! Login credentials sent to ${formData.email}. Temporary password: ${tempPassword}`;
+        ? `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully with ${documentCount} document${documentCount > 1 ? 's' : ''}! ${emailNote}`
+        : `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully! ${emailNote}`;
 
       setMessage({
         type: "success",

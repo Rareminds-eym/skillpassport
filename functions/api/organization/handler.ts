@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
 import { getContextUser } from '../../lib/auth';

@@ -3,7 +3,7 @@
  * POST: Action-based dispatch for adaptive_aptitude_questions_cache operations
  * and update_question_usage RPC call
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';
 import { withAuth } from '../lib/auth';
 import { apiDbError, apiError, apiSuccess } from '../lib/response';
 import { getServiceClient } from '../lib/supabase';

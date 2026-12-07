@@ -464,9 +464,9 @@ interface Club {
     description: string;
     capacity: number;
     members?: string[];
-    meeting_day?: string;
-    meeting_time?: string;
-    location?: string;
+    meeting_day?: string | null;
+    meeting_time?: string | null;
+    location?: string | null;
     upcomingCompetitions?: any[];
     avgAttendance?: number;
     is_active?: boolean;
@@ -678,7 +678,7 @@ export default function ClubsActivitiesPage() {
                 try {
                     logger.info('Fetching learners for educator type', { educatorType });
 
-                    const response = await apiPost<any[]>('/educator/actions', {
+                    const response = await apiPost<{ data: Learner[] }>('/educator/actions', {
                         action: 'get-educator-learners',
                         educatorType,
                         schoolId: educatorSchool?.id,
@@ -686,7 +686,7 @@ export default function ClubsActivitiesPage() {
                         assignedClassIds: educatorType === 'school' ? assignedClassIds : undefined
                     });
 
-                    learners = response || [];
+                    learners = response.data;
                     logger.info('Fetched learners', { count: learners.length });
                 } catch (err) {
                     logger.error('Error fetching learners from API', err);
@@ -1584,9 +1584,9 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
                 category: editClubForm.category,
                 description: editClubForm.description.trim(),
                 capacity: Number(editClubForm.capacity),
-                meeting_day: editClubForm.meeting_day.trim() || undefined,
-                meeting_time: editClubForm.meeting_time.trim() || undefined,
-                location: editClubForm.location.trim() || undefined
+                meeting_day: editClubForm.meeting_day.trim() || null,
+                meeting_time: editClubForm.meeting_time.trim() || null,
+                location: editClubForm.location.trim() || null
             });
 
             const updatedClubs = clubs.map(c => 

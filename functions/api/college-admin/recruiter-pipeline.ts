@@ -1,6 +1,6 @@
 import { withAuth } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiMethodNotAllowed } from '../../lib/response';
 
 export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {

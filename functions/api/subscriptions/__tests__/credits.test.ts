@@ -47,6 +47,11 @@ describe('authenticated refresh HTTP caller, isolated SSO and page-delivery owne
     io.prepare.mockResolvedValue({ kind: 'forbidden' });
     expect((await run()).status).toBe(403); expect(io.refresh).not.toHaveBeenCalled();
   });
+  it.each(['resource_refresh', 'resource_consume'])('keeps %s private to the server resource owner', async kind => {
+    expect((await run({ ...body(), kind })).status).toBe(400);
+    expect(io.prepare).not.toHaveBeenCalled();
+    expect(io.consume).not.toHaveBeenCalled();
+  });
   it('surfaces unavailable or uncertain owners without retry', async () => {
     io.prepare.mockRejectedValueOnce(new Error('Owner unavailable'));
     expect((await run()).status).toBe(503); expect(io.prepare).toHaveBeenCalledTimes(1);

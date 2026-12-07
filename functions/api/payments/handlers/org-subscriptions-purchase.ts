@@ -10,7 +10,7 @@ import { requireSelfServePlan, assertPlanPurchaseScope, catalogPlanErrorResponse
  */
 
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser } from '../../../lib/auth';
 import { getPaymentWorker, rpcErrorResponse, type PaymentWorkerEnv } from '../lib/paymentBinding';
 import { createLogger } from '../../../lib/logger';

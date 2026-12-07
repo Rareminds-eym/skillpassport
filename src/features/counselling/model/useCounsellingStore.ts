@@ -6,7 +6,7 @@ import type {
   CounsellingSession, 
   CounsellingMessage,
   CounsellingTopicType 
-} from '@/features/learner-profile/model';
+} from './types';
 
 export interface CounsellingStore {
   sessions: CounsellingSession[];

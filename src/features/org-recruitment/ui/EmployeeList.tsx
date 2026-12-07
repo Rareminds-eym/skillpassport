@@ -4,19 +4,11 @@
  */
 
 import React, { useState } from 'react';
-import {
-    MagnifyingGlassIcon,
-    FunnelIcon,
-    EllipsisVerticalIcon,
-    UserCircleIcon,
-    EnvelopeIcon,
-    PhoneIcon,
-    PencilIcon,
-} from '@heroicons/react/24/outline';
+import { MagnifyingGlassIcon, UserCircleIcon, EnvelopeIcon, PhoneIcon, PencilIcon } from '@heroicons/react/24/outline';
 import { useRecruitmentMembers, useUpdateMemberStatus, useUpdateMemberRole } from '@/entities/recruitment/model/useRecruitmentMembers';
 import { RoleIndicator } from './RoleIndicator';
 import { ChangeRoleModal } from './ChangeRoleModal';
-import { getRoleDisplayName } from '@/entities/recruitment/lib/permissions';
+
 import type { RecruitmentRole } from '@/entities/recruitment/model/types';
 
 interface EmployeeListProps {

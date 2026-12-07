@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  CheckCircleIcon,
-  ClockIcon,
-  XCircleIcon,
-  PauseCircleIcon,
-  DocumentTextIcon,
-  CurrencyRupeeIcon,
-} from '@heroicons/react/24/outline';
+import { CheckCircleIcon, ClockIcon, XCircleIcon, DocumentTextIcon, CurrencyRupeeIcon } from '@heroicons/react/24/outline';
 import { ProjectStatus, ProposalStatus, MilestoneStatus, ProjectCategory } from '@/shared/types/project';
 
 // Status Badge Component

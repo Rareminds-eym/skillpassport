@@ -17,26 +17,7 @@ import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('learner-profile');
-import {
-  getlearnerById,
-  getlearnerByEmail,
-  updateLearnerProfile,
-  addEducation,
-  updateEducation,
-  deleteEducation,
-  addTraining,
-  updateTraining,
-  deleteTraining,
-  addExperience,
-  updateExperience,
-  deleteExperience,
-  addTechnicalSkill,
-  updateTechnicalSkill,
-  deleteTechnicalSkill,
-  addSoftSkill,
-  updateSoftSkill,
-  deleteSoftSkill
-} from '@/features/learner-profile/api';
+import { getlearnerById, getlearnerByEmail, updateLearnerProfile, addEducation, updateEducation, deleteEducation, addExperience, updateExperience, deleteExperience, addTechnicalSkill, updateTechnicalSkill, deleteTechnicalSkill, addSoftSkill, updateSoftSkill } from '@/features/learner-profile/api';
 
 export interface UselearnerProfileOptions {
   learnerId?: string | null;

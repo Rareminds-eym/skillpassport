@@ -1,6 +1,6 @@
 import { extractErrorMessage } from '@/features/subscription/api/paymentsApiService';
 import { ssoClient } from '@/shared/api/ssoClient';
-import { getRazorpayKeyId, getRazorpayKeyMode } from '@/shared/config';
+
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('organizationPayment');

@@ -8,7 +8,7 @@
  * Requirements: 5.10-5.20, 15.1-15.14, 16.1-16.9
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 
 // Import subscription feature components and services
 import {

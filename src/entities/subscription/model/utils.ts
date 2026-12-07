@@ -2,7 +2,6 @@
  * Subscription Entity - Utility Functions
  */
 
-import { formatSubscriptionDate, formatPrice } from '../../shared/lib/format';
 import type {
   Subscription,
   SubscriptionStatus,
@@ -12,7 +11,7 @@ import type {
   OrganizationSubscription,
   SubscriptionStats,
   PricingBreakdown
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Subscription Status Utilities
@@ -45,7 +44,7 @@ export function getSubscriptionStatusColor(status: SubscriptionStatus): string {
 // ============================================================================
 
 export function getBillingCycleDisplayName(cycle: BillingCycle): string {
-  const displayNames: Record<BillingCycle, string> = {
+  const displayNames: Partial<Record<BillingCycle, string>> = {
     monthly: 'Monthly',
     annual: 'Annual'
   };

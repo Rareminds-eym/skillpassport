@@ -3,7 +3,7 @@
  * GET: Fetch saved questions for a learner
  * POST: Action-based dispatch for save/clear operations on career_assessment_ai_questions
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';
 import { withAuth } from '../lib/auth';
 import { apiDbError, apiError, apiSuccess } from '../lib/response';
 import { getServiceClient } from '../lib/supabase';

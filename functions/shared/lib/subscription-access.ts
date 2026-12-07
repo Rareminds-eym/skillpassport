@@ -3,6 +3,9 @@ import { SKILLPASSPORT_PRODUCT_ID } from '../../lib/subscription-config';
 import { z } from 'zod';
 import { apiError } from '../../lib/response';
 import type { CreditConsumptionCommand } from '../../lib/subscriptions/credits';
+import { refreshSubscriptionCredits } from '../../lib/subscriptions/credit-refresh';
+import { subscriptionCreditOccurrenceSchema } from '../../lib/subscriptions/credits';
+import boostPolicy from './job-boost-policy.json';
 import type { PagesEnv } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getAuthToken } from '../../lib/supabase';
@@ -12,6 +15,11 @@ import { readApplicationPlanProjection } from '../../lib/subscriptions/publicati
 import { authorizeSubscriptionAction, SubscriptionActionDenied, type ActionScope } from '../../lib/subscriptions/action';
 
 const uuid = z.string().uuid().transform(value => value.toLowerCase());
+/** Published opportunity tiers that include personalized matching. */
+export const MATCHED_OPPORTUNITY_ACCESS = {
+  key: 'opportunity_access',
+  acceptedValues: ['matched_opportunities', 'priority_matching_and_advanced_alerts'],
+} as const;
 const forbidden = z.object({ kind: z.literal('forbidden') }).strict();
 const subject = z.object({ kind: z.enum(['user', 'organization']), id: uuid }).strict();
 const pageSchema = z.object({ schemaVersion: z.literal(1), actorId: uuid, productId: uuid,
@@ -104,7 +112,7 @@ export async function requireSubscriptionAccess(input: AccessRequest) {
       if (!grant.enabled || grant.value === null || !acceptedValues.includes(grant.value)) return accessFailure(input, 403, 'FEATURE_ACCESS_DENIED',
         'Your current plan does not include matched opportunities. You can still browse all job openings below.');
     }
-    return { current };
+    return { current, bundle: stored.projection.bundle };
   } catch (error) {
     return subscriptionFailure(error instanceof SubscriptionActionDenied ? 403 : 503);
   }
@@ -214,6 +222,8 @@ export async function readRecruiterInterviewViews(input: RecruiterRequest, value
 }
 
 /** The signed owner derives the tariff; debit, unlock claim and consent recheck commit together in SQL. */
+const contactUnlockAction = 'recruiter.contact.unlock';
+const jobBoostAction = 'recruiter.job.boost';
 export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest, actionKey: string, operationId: string) {
   try {
     operationId = uuid.parse(operationId);
@@ -222,8 +232,12 @@ export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest
       mode: 'write', actionKey });
     if (decision instanceof Response) return decision;
     if (!('binding' in decision) || decision.grant.type !== 'metered') return subscriptionFailure(503);
-    const pools = [...new Set(decision.projection.bundle.includedCredits.rules.filter(rule => rule.featureKey === decision.binding.featureKey
-      && rule.recipient === 'organization' && rule.audiences.includes(decision.context.audience)).map(rule => rule.poolKey))];
+    const { periodEndsAt } = decision.context.state;
+    const { subscriptionEndsAt } = decision.context;
+    if (periodEndsAt === null || subscriptionEndsAt === null) return subscriptionFailure(403);
+    const rules = decision.projection.bundle.includedCredits.rules.filter(rule => rule.featureKey === decision.binding.featureKey
+      && rule.recipient === 'organization' && rule.audiences.includes(decision.context.audience));
+    const pools = [...new Set(rules.map(rule => rule.poolKey))];
     if (pools.length !== 1) return subscriptionFailure(503);
     const features = (await readApplicationFeatureInventory(input.database)).map(item => {
       const { key, type, ...rest } = applicationFeatureDefinition(item);
@@ -231,8 +245,9 @@ export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest
     });
     const token = getAuthToken(input.request);
     if (!token || !input.env.SSO_SERVICE) return subscriptionFailure(503);
+    const isResourceAction = actionKey === contactUnlockAction || actionKey === jobBoostAction;
     const raw = await input.env.SSO_SERVICE.prepareSubscriptionCreditExecution(token, decision.context.state.productId,
-      { kind: 'consume', subscriptionId: decision.context.state.id, recipientId: organizationId,
+      { kind: isResourceAction ? 'resource_consume' : 'consume', subscriptionId: decision.context.state.id, recipientId: organizationId,
         poolKey: pools[0], actionKey: decision.binding.actionKey, operationId }, features);
     if (forbidden.safeParse(raw).success) return subscriptionFailure(403);
     const prepared = z.object({ kind: z.literal('consume'), actorId: uuid, command: z.object({ productId: uuid, subscriptionId: uuid,
@@ -244,10 +259,59 @@ export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest
       || prepared.command.poolKey !== pools[0] || prepared.command.featureKey !== decision.binding.featureKey
       || prepared.command.operationId !== operationId || prepared.command.actionKey !== decision.binding.actionKey) throw new Error('Recruiter credit preparation scope differs');
     const command: CreditConsumptionCommand = prepared.command;
+    if (isResourceAction) {
+      const [rule] = rules;
+      if (rules.length !== 1 || rule.quantity.kind !== 'finite' || rule.quantity.value === 0
+        || rule.cadence.kind !== 'subscription_period' || rule.expiry.kind !== 'allocation_period_end') return subscriptionFailure(403);
+      const includedQuantity = rule.quantity.value;
+      const refresh = await input.env.SSO_SERVICE.prepareSubscriptionCreditExecution(token, command.productId, {
+        kind: 'resource_refresh', actionKey, subscriptionId: command.subscriptionId, recipientId: organizationId,
+        ruleId: rule.id, cursor: null,
+      }, features);
+      if (forbidden.safeParse(refresh).success) return subscriptionFailure(403);
+      const scopedPage = z.object({ revisionId: uuid, planId: uuid, nextCursor: z.null(),
+        occurrences: z.array(subscriptionCreditOccurrenceSchema).max(1) }).passthrough().parse(refresh);
+      if (scopedPage.revisionId !== decision.context.state.revisionId || scopedPage.planId !== decision.context.state.planId
+        || scopedPage.occurrences.some(occurrence => occurrence.poolKey !== command.poolKey
+          || occurrence.featureKey !== command.featureKey || occurrence.quantity !== includedQuantity
+          || occurrence.startsAt !== decision.context.state.periodStartsAt || occurrence.endsAt !== decision.context.state.periodEndsAt
+          || occurrence.expiresAt !== occurrence.endsAt)) {
+        throw new Error('Recruiter credit refresh scope differs');
+      }
+      await refreshSubscriptionCredits(input.database, refresh, {
+        actorId: input.actorId, productId: command.productId, subscriptionId: command.subscriptionId,
+        recipientId: organizationId, ruleId: rule.id, cursor: null,
+      });
+    }
     return { command, authorization: { actorId: input.actorId, subject: decision.context.state.subject,
       subscriptionId: decision.context.state.id, productId: decision.context.state.productId,
       revisionId: decision.context.state.revisionId, version: decision.context.state.version,
-      actionKey, validUntil: Math.min(decision.context.state.periodEndsAt, decision.context.subscriptionEndsAt) } };
+      actionKey, validUntil: Math.min(periodEndsAt, subscriptionEndsAt) } };
+  } catch { return subscriptionFailure(503); }
+}
+
+export async function boostRecruiterOpportunity(input: RecruiterRequest, opportunityId: string, operationId: string) {
+  try {
+    const target = uuid.parse(opportunityId);
+    const prepared = await prepareRecruiterSubscriptionCredit(input, jobBoostAction, operationId);
+    if (prepared instanceof Response) return prepared;
+    const durationDays = z.number().int().positive().parse(boostPolicy.durationDays);
+    const result = await input.database.rpc('boost_subscription_opportunity', {
+      p_actor_id: input.actorId, p_organization_id: input.organizationId, p_opportunity_id: target,
+      p_credit_command: prepared.command, p_authorization: prepared.authorization, p_duration_days: durationDays,
+    });
+    if (result.error) {
+      if (String(result.error.message).includes('INSUFFICIENT_SUBSCRIPTION_CREDITS')) return subscriptionFailure(402);
+      if (result.error.code === '42501') return subscriptionFailure(403);
+      if (result.error.code === '22023') return subscriptionFailure(409);
+      if (result.error.code === 'P0002') return new Response(null, { status: 404 });
+      throw new Error('Job boost persistence unavailable');
+    }
+    const receipt = z.object({ opportunity: z.object({
+      id: uuid, boosted_until: z.string().datetime({ offset: true }), featured_until: z.string().datetime({ offset: true }).nullable(),
+    }).strict(), credits_remaining: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict().parse(result.data);
+    if (receipt.opportunity.id !== target) throw new Error('Job boost acknowledgement differs');
+    return receipt;
   } catch { return subscriptionFailure(503); }
 }
 
@@ -256,7 +320,7 @@ export async function unlockRecruiterCandidateContact(input: RecruiterRequest, c
   try {
     candidateId = uuid.parse(candidateId);
     const organizationId = uuid.parse(input.organizationId);
-    const prepared = await prepareRecruiterSubscriptionCredit(input, 'recruiter.contact.unlock', operationId);
+    const prepared = await prepareRecruiterSubscriptionCredit(input, contactUnlockAction, operationId);
     if (prepared instanceof Response) return prepared;
     const result = await input.database.rpc('unlock_subscription_candidate_contact', { p_actor_id: input.actorId,
       p_organization_id: organizationId, p_candidate_id: candidateId, p_credit_command: prepared.command,

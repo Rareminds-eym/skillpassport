@@ -4,6 +4,7 @@
  */
 
 import { getDomainKeywordsWithCache } from './fieldDomainService';
+import type { CourseMatchProfile } from './matchingTypes';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('profile-builder');
@@ -20,7 +21,7 @@ const logger = getLogger('profile-builder');
  * 
  * Requirements: 2.1, 2.2
  */
-export const buildProfileText = async (assessmentResults) => {
+export const buildProfileText = async (assessmentResults: CourseMatchProfile | null | undefined) => {
   if (!assessmentResults) {
     throw new Error('Assessment results are required');
   }

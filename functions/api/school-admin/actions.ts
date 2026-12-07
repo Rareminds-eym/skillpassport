@@ -1,10 +1,12 @@
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
+import { CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
+import { readAllRows } from '../../lib/read-all-rows';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
 
 interface AssessmentLearnerRow {
@@ -1207,16 +1209,17 @@ async function handleGetEducatorAndSchool(supabase: any, context: AuthenticatedC
 }
 
 async function handleGetCurricularLearners(supabase: any, context: AuthenticatedContext, body: any) {
-  const { schoolId } = body;
-  if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
-
-  const { data, error } = await supabase
-    .from('learners')
-    .select('*')
-    .eq('school_id', schoolId)
-    .eq('is_deleted', false)
-    .order('name');
-
-  if (error) throw error;
-  return apiSuccess(data || [], context.request);
+  try {
+    const scope = await resolveCurricularScope(supabase, context);
+    if (body.schoolId !== undefined && body.schoolId !== scope.schoolId) {
+      return apiError(403, 'FORBIDDEN', 'Learner school is outside the active school', context.request);
+    }
+    const data = await readAllRows(supabase.from('learners')
+      .select('email,name,grade,section,roll_number,school_id').eq('school_id', scope.schoolId)
+      .eq('is_deleted', false).order('id'));
+    return apiSuccess(data, context.request);
+  } catch (error) {
+    if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request);
+    throw error;
+  }
 }

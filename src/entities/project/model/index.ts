@@ -24,7 +24,7 @@ export type {
   ProjectAnalytics,
   QA,
   LearnerProject
-} from '@/shared/types';
+} from './types';
 
 // Validation exports
 export {

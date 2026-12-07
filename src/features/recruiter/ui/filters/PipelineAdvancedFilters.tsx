@@ -1,18 +1,5 @@
 import React, { useState } from 'react';
-import {
-  FunnelIcon,
-  XMarkIcon,
-  ChevronDownIcon,
-  AdjustmentsHorizontalIcon,
-  CalendarIcon,
-  MapPinIcon,
-  BriefcaseIcon,
-  UserGroupIcon,
-  SparklesIcon,
-  ChartBarIcon,
-  ClockIcon,
-  UserIcon
-} from '@heroicons/react/24/outline';
+import { FunnelIcon, XMarkIcon, ChevronDownIcon, AdjustmentsHorizontalIcon, MapPinIcon, BriefcaseIcon, UserGroupIcon, SparklesIcon, ChartBarIcon, ClockIcon, UserIcon } from '@heroicons/react/24/outline';
 import { PipelineFilters } from '@/shared/types/recruiter';
 import { STAGES, SKILLS, DEPARTMENTS, LOCATIONS, SOURCES, NEXT_ACTION_TYPES } from '@/features/recruiter/model/constants';
 

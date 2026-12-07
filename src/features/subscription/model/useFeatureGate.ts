@@ -29,7 +29,8 @@
  * `functions/lib/auth.ts`.
  */
 
-import { addOnCatalogService, entitlementService } from '@/features/subscription';
+import addOnCatalogService from '../api/addOnCatalogService';
+import entitlementService from '../api/entitlementService';
 import { createFeatureAccessErrorLog, logError } from '@/shared/lib/error-logging';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 

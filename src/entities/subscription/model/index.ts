@@ -21,7 +21,7 @@ export type {
   UserEntitlement,
   SubscriptionStats,
   SubscriptionFilters
-} from '@/shared/types';
+} from './types';
 
 // Validation exports
 export {
@@ -54,7 +54,6 @@ export {
   hasAvailableSeats,
   canAssignSeats,
   calculatePricing,
-  formatPrice,
   calculateAnnualSavings,
   calculateSavingsPercentage,
   filterSubscriptionsByStatus,
@@ -65,6 +64,5 @@ export {
   sortSubscriptionsByStartDate,
   calculateSubscriptionStats,
   calculateEndDate,
-  formatSubscriptionDate,
   getSubscriptionDuration
 } from './utils';

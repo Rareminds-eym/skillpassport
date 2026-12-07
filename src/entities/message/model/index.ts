@@ -16,7 +16,7 @@ export type {
   MessageStats,
   TypingIndicator,
   MessageAttachment
-} from '@/shared/types';
+} from './types';
 
 // Validation exports
 export {
@@ -25,7 +25,6 @@ export {
   isValidConversationStatus,
   validateMessage,
   validateSendMessageRequest,
-  validateConversation,
   isValidMessageText,
   sanitizeMessageText,
   validateAttachment

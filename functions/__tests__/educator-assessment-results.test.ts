@@ -83,13 +83,13 @@ describe('handleFetchEducatorAssessmentResults', () => {
 
     mocks.from.mockImplementation((table: string) => {
       mocks.tablesAccessed.push(table);
-      if (table === 'school_educators') {
+      if (table === 'school_educators' || table === 'college_lecturers') {
         const q: any = {
           select: () => q,
           eq: () => q,
           ilike: () => q,
           limit: () => q,
-          maybeSingle: async () => ({ data: educatorRow, error: null }),
+          maybeSingle: async () => ({ data: table === 'school_educators' ? educatorRow : null, error: null }),
         };
         return q;
       }
@@ -114,6 +114,7 @@ describe('handleFetchEducatorAssessmentResults', () => {
           select: () => q,
           eq: () => q,
           or: () => q,
+          not: () => q,
           in: async () => ({ data: learnerRows, error: null }),
           then: (resolve: any) => {
             if (!chained) {

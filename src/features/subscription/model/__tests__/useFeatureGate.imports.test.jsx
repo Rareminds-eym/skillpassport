@@ -1,0 +1,69 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+
+const fixture = vi.hoisted(() => ({
+  check: vi.fn(), catalog: vi.fn(), sync: vi.fn(), log: vi.fn(),
+  entitlements: [],
+}));
+// The former self-import eagerly evaluated subscription UI, including educator
+// modules. A regression must fail instead of silently loading those modules.
+vi.mock('@/features/subscription', () => { throw new Error('Feature UI barrel must not load from its own model hook'); });
+vi.mock('../../api/entitlementService', () => ({ default: { hasFeatureAccess: fixture.check } }));
+vi.mock('../../api/addOnCatalogService', () => ({ default: { getAddOnByFeatureKey: fixture.catalog } }));
+vi.mock('../subscriptionStore', () => ({ useUserEntitlements: () => ({
+  activeEntitlements: fixture.entitlements, hasAddOnAccessSync: fixture.sync,
+}) }));
+vi.mock('../useSubscriptionQuery', () => ({ useSubscriptionQuery: () => ({ subscriptionData: { plan: 'synthetic-plan' } }) }));
+vi.mock('@/shared/model/authStore', () => ({ useUser: () => ({ id: 'synthetic-user' }) }));
+vi.mock('@/shared/lib/error-logging', () => ({ createFeatureAccessErrorLog: vi.fn(), logError: fixture.log }));
+import { clearFeatureAccessCache, useFeatureGate } from '../useFeatureGate';
+
+beforeEach(() => {
+  clearFeatureAccessCache();
+  fixture.entitlements = [];
+  fixture.check.mockReset(); fixture.catalog.mockReset(); fixture.log.mockClear();
+  fixture.sync.mockReset().mockReturnValue(false);
+});
+
+it('uses the same authenticated entitlement service for plan access', async () => {
+  fixture.check.mockResolvedValue({ success: true, data: { hasAccess: true, accessSource: 'plan' } });
+  const { result } = renderHook(() => useFeatureGate('synthetic-feature'));
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.hasAccess).toBe(true);
+  expect(result.current.accessSource).toBe('plan');
+  expect(fixture.check).toHaveBeenCalledExactlyOnceWith('synthetic-user', 'synthetic-feature');
+  expect(fixture.catalog).not.toHaveBeenCalled();
+});
+
+it('preserves denied access and obtains upgrade metadata from the same catalog owner', async () => {
+  const addon = { feature_key: 'synthetic-feature', addon_price_monthly: 12, addon_price_annual: 120 };
+  fixture.check.mockResolvedValue({ success: true, data: { hasAccess: false, accessSource: null } });
+  fixture.catalog.mockResolvedValue({ success: true, data: addon });
+  const { result } = renderHook(() => useFeatureGate('synthetic-feature'));
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.hasAccess).toBe(false);
+  expect(result.current.requiredAddOn).toBe(addon);
+  expect(result.current.canUpgrade).toBe(true);
+  expect(fixture.catalog).toHaveBeenCalledExactlyOnceWith('synthetic-feature');
+});
+
+it('keeps the existing active add-on path without an extra service request', async () => {
+  fixture.entitlements = [{ feature_key: 'synthetic-feature' }];
+  fixture.sync.mockReturnValue(true);
+  const { result } = renderHook(() => useFeatureGate('synthetic-feature'));
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.hasAccess).toBe(true);
+  expect(result.current.accessSource).toBe('addon');
+  expect(fixture.check).not.toHaveBeenCalled();
+  expect(fixture.catalog).not.toHaveBeenCalled();
+});
+
+it('retains the error/denial contract when entitlement verification fails', async () => {
+  fixture.check.mockResolvedValue({ success: false, error: 'Synthetic access lookup failure' });
+  const { result } = renderHook(() => useFeatureGate('synthetic-feature'));
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.hasAccess).toBe(false);
+  expect(result.current.error).toBe('Synthetic access lookup failure');
+  expect(fixture.catalog).not.toHaveBeenCalled();
+  expect(fixture.log).toHaveBeenCalledOnce();
+});

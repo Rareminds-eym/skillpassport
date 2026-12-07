@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { ChevronDownIcon, CheckIcon, BuildingOfficeIcon } from '@heroicons/react/24/outline';
 import { useUserOrgContexts } from '@/entities/recruitment/model/useOrgContext';
-import type { OrgContext } from '@/entities/recruitment/model/types';
+
 
 interface OrgSelectorProps {
     onOrgChange?: (orgId: string) => void;

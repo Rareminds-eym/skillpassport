@@ -1,0 +1,68 @@
+.recommendation-state {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: calc(var(--radius) + 4px);
+  background: hsl(var(--muted) / .45);
+  color: hsl(var(--foreground));
+}
+.recommendation-state__icon {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--card));
+  color: hsl(var(--primary));
+}
+.recommendation-state--error .recommendation-state__icon { color: hsl(var(--destructive)); }
+.recommendation-state__copy { display: grid; gap: .5rem; min-width: 0; }
+.recommendation-state__copy h3 {
+  margin: 0;
+  font-size: .9375rem;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: -.015em;
+  color: hsl(var(--foreground));
+}
+.recommendation-state__copy p {
+  margin: 0;
+  font-size: .8125rem;
+  line-height: 1.65;
+  color: hsl(var(--muted-foreground));
+  overflow-wrap: anywhere;
+}
+.recommendation-state__actions { display: flex; flex-wrap: wrap; gap: .625rem; width: 100%; }
+.recommendation-state__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding: .625rem .875rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.recommendation-state__action:hover { background: hsl(var(--muted)); border-color: hsl(var(--primary) / .4); }
+.recommendation-state__action--primary { background: hsl(var(--primary)); border-color: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.recommendation-state__action--primary:hover { background: hsl(var(--primary) / .9); }
+.recommendation-state__action:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 3px; }
+@media (max-width: 480px) {
+  .recommendation-state { padding: 1rem; }
+  .recommendation-state__action { flex: 1 1 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recommendation-state__action { transition: none; }
+}

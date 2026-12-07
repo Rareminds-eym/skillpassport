@@ -2,7 +2,7 @@ import { withAuth, getContextUser } from '../../lib/auth';
 import { schoolExamAction } from '../../lib/school-exams';
 import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../lib/response';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {

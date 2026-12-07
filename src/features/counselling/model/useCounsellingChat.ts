@@ -5,7 +5,7 @@ import type {
   CounsellingMessage,
   CounsellingTopicType,
   LearnerContext
-} from '@/features/learner-profile/model';
+} from './types';
 import { counsellingService } from '../api';
 import { getLogger } from '@/shared/config/logging';
 

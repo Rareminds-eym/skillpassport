@@ -1,21 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  X,
-  GraduationCap,
-  Users,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  FileText,
-  Download,
-  ExternalLink,
-  MessageSquare,
-  Search,
-  Award,
-  Loader2,
-  Calendar,
-  BookOpen
-} from 'lucide-react';
+import { X, GraduationCap, Users, CheckCircle2, Clock, FileText, ExternalLink, Search, Award, Loader2, Calendar, BookOpen } from 'lucide-react';
 import { useAuthStore } from '@/shared/model/authStore';
 import { getDocumentUrl } from '@/shared/api';
 import { ssoClient } from '@/shared/api/ssoClient';

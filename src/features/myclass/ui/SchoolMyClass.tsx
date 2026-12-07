@@ -4,8 +4,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Loader2, AlertCircle } from 'lucide-react';
 
 import { useLearnerDataByEmail } from '@/entities/learner';
-import { getApiUrl } from '@/shared/api/apiUtils';
-import { useLearnerProfile } from '@/features/learner-profile';
+
+
 import { useClassInfo } from '../model/useClassInfo';
 import { useOverviewData } from '../model/useOverviewData';
 import { useAssignmentsData } from '../model/useAssignmentsData';
@@ -17,10 +17,10 @@ import { useNotification } from '../model/useNotification';
 import { useAssignmentActions } from '../model/useAssignmentActions';
 import { parseAsLocalDate, isOverdue } from '../lib/dateHelpers';
 import { getStatusBadge } from '../lib/assignmentHelpers';
-import SchoolClassHeader, { SchoolClassInfo } from './SchoolClassHeader';
+import SchoolClassHeader from './SchoolClassHeader';
 // Import shared components
 import { NotificationModal } from '@/shared/ui';
-import OverviewTab, { AssignmentStats, TimetableSlot } from './tabs/OverviewTab';
+import OverviewTab, { TimetableSlot } from './tabs/OverviewTab';
 import ClassmatesTab from './tabs/ClassmatesTab';
 import AssignmentsTab from './tabs/AssignmentsTab';
 import SchoolTimetableView from './tabs/TimetableViewTab';
@@ -44,24 +44,9 @@ import {
   CoCurricularsSkeletonLoader,
   LibrarySkeletonLoader
 } from './modals/SkeletonLoaders';
-import {
-  getlearnerClassInfo,
-  getClassmates,
-  getClassTimetable,
-  getTodaySchedule
-} from '@/features/learner-profile/api';
-import {
-  getAssignmentsByLearnerId,
-  getAssignmentStats,
-  updateAssignmentStatus,
-  submitAssignmentWithStagedFiles,
-  getAssignmentWithFiles
-} from '@/features/educator';
-import {
-  getGroupedlearnerExams,
-  getlearnerResults,
-  getlearnerResultStats
-} from '@/features/learner-profile/api';
+
+
+
 
 type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library';
 type TimetableViewType = 'week' | 'day';

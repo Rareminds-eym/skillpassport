@@ -1,7 +1,7 @@
 import {verifyOrgAccess,PERMISSIONS} from '../../lib/permissions';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { PagesEnv } from '../../lib/types';
 import { apiSuccess, apiError, apiDbError, apiMethodNotAllowed } from '../../lib/response';
 import { notifyLearnerOfPipelineChange } from '../../lib/pipelineNotifications';

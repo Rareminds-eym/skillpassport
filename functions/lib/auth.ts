@@ -87,7 +87,7 @@ function requireVerifiedEmail(user: SSOAuthUser): Response | null {
   );
 }
 
-export function withAuth(handler: (context: any) => Promise<Response>) {
+export function withAuth(handler: (context: any) => Response | Promise<Response>) {
   return async (context: any) => {
     const env = context.env as Record<string, unknown>;
     const auth = getAuthInstance(env);
@@ -178,7 +178,7 @@ export function withAuth(handler: (context: any) => Promise<Response>) {
               userId: authedContext.user.sub,
               accountStatus: lecturer.accountStatus
             });
-            const messages = {
+            const messages: Partial<Record<string, string>> = {
               'deactivated': 'Your account has been deactivated. Please contact your administrator.',
               'suspended': 'Your account has been suspended. Please contact your administrator.',
               'pending': 'Your account is pending approval. Please contact your administrator.',
@@ -245,9 +245,13 @@ export function getContextUser(context: { data?: { user?: SSOAuthUser } }): Auth
   return { ...user, id: user.sub };
 }
 
+type AuthHandler = Parameters<typeof withAuth>[0];
+
+export function requireRole(allowedRoles: string | readonly string[], handler: AuthHandler): AuthHandler;
+export function requireRole(allowedRoles: string | readonly string[]): (handler: AuthHandler) => AuthHandler;
 export function requireRole(
   allowedRoles: string | readonly string[],
-  handler?: (context: any) => Promise<Response>
+  handler?: AuthHandler
 ) {
   const roles = Array.isArray(allowedRoles)
     ? allowedRoles
@@ -255,7 +259,7 @@ export function requireRole(
       ? [allowedRoles]
       : [];
 
-  const run = (ctx: any, fn: (c: any) => Promise<Response>) => {
+  const run = (ctx: Parameters<AuthHandler>[0], fn: AuthHandler) => {
     const user = ctx.data?.user;
     if (!user || !user.roles || !roles.some((r: string) => user.roles.includes(r))) {
       return new Response(JSON.stringify({ error: "Forbidden: insufficient role" }), {
@@ -267,14 +271,16 @@ export function requireRole(
   };
 
   if (handler) {
-    return (context: any) => run(context, handler);
+    return (context: Parameters<AuthHandler>[0]) => run(context, handler);
   }
-  return (fn: (c: any) => Promise<Response>) => (context: any) => run(context, fn);
+  return (fn: AuthHandler) => (context: Parameters<AuthHandler>[0]) => run(context, fn);
 }
 
+export function requireProduct(allowedProducts: string | readonly string[], handler: AuthHandler): AuthHandler;
+export function requireProduct(allowedProducts: string | readonly string[]): (handler: AuthHandler) => AuthHandler;
 export function requireProduct(
   allowedProducts: string | readonly string[],
-  handler?: (context: any) => Promise<Response>
+  handler?: AuthHandler
 ) {
   const products = Array.isArray(allowedProducts)
     ? allowedProducts
@@ -282,7 +288,7 @@ export function requireProduct(
       ? [allowedProducts]
       : [];
 
-  const run = (ctx: any, fn: (c: any) => Promise<Response>) => {
+  const run = (ctx: Parameters<AuthHandler>[0], fn: AuthHandler) => {
     const user = ctx.data?.user;
     if (!user || !user.products || !products.some((p: string) => user.products.includes(p))) {
       return new Response(JSON.stringify({ error: "Forbidden: product access denied" }), {
@@ -294,12 +300,12 @@ export function requireProduct(
   };
 
   if (handler) {
-    return (context: any) => run(context, handler);
+    return (context: Parameters<AuthHandler>[0]) => run(context, handler);
   }
-  return (fn: (c: any) => Promise<Response>) => (context: any) => run(context, fn);
+  return (fn: AuthHandler) => (context: Parameters<AuthHandler>[0]) => run(context, fn);
 }
 
-export function requireAdmin(handler: (context: any) => Promise<Response>) {
+export function requireAdmin(handler: AuthHandler) {
   return requireRole([...ADMIN_ROLES], handler);
 }
 

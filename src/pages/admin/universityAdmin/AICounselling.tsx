@@ -1,6 +1,6 @@
 // University Admin - AI Counselling Page
 
-import React from 'react';
+import 'react';
 import { CounsellingChat } from '@/features/counselling';
 
 export default function AICounselling() {

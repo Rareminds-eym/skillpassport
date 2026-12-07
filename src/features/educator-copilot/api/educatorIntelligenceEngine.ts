@@ -1,11 +1,13 @@
 import OpenAI from 'openai';
 import { buildEducatorSystemPrompt, buildIntentClassificationPrompt } from '../lib/prompts/intelligentPrompt';
 import { buildEducatorContext } from '@/features/educator-copilot';
-import { EducatorAIResponse, EducatorIntent } from '@/features/learner-profile/model';
+import type { EducatorAIResponse, EducatorIntent } from '../model';
 import { educatorInsights } from './educatorInsights';
 import { dataFetcherService } from './dataFetcherService';
 import { educatorAnalyticsService } from './educatorAnalyticsService';
 import { getLogger } from '@/shared/config/logging';
+
+type FollowUpSuggestion = { id: string; label: string; query: string };
 
 const logger = getLogger('educator-intelligence-engine');
 
@@ -449,8 +451,8 @@ class EducatorIntelligenceEngine {
   /**
    * Generate follow-up suggestions
    */
-  private generateSuggestions(intent: EducatorIntent): any[] {
-    const suggestions: Record<EducatorIntent, any[]> = {
+  private generateSuggestions(intent: EducatorIntent): FollowUpSuggestion[] {
+    const suggestions: Partial<Record<EducatorIntent, FollowUpSuggestion[]>> & { general: FollowUpSuggestion[] } = {
       'learner-insights': [
         { id: '1', label: 'Show me struggling learners', query: 'Which learners are struggling and need intervention?' },
         { id: '2', label: 'Identify top performers', query: 'Which learners are excelling and ready for advanced opportunities?' }

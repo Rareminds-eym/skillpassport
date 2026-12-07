@@ -3,7 +3,7 @@ import { resolveCurriculumSchool } from '../../lib/school-curriculum';
  * School Admin API
  * POST: Action-based dispatch for school-level admin operations
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
@@ -120,6 +120,25 @@ function filterAndFlattenBySchool(
     });
 }
 
+/**
+ * An approve/reject update is guarded by `.eq('approval_status', 'pending')` so two
+ * admins (or a double-submit) can't process the same item twice. When that guard
+ * excludes every row, PostgREST's `.single()` reports it as PGRST116, which
+ * `apiDbError` would otherwise surface as a generic, misleading "Resource not found".
+ * This gives that specific, already-processed case its own clear message instead.
+ */
+function handleApprovalDbError(
+  error: { code?: string } | null,
+  itemLabel: string,
+  request?: Request,
+  options?: { startTime?: number }
+) {
+  if (error?.code === 'PGRST116') {
+    return apiError(409, 'ALREADY_PROCESSED', `This ${itemLabel} has already been approved or rejected.`, request, options);
+  }
+  return apiDbError(error, request, options);
+}
+
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
   const env = context.env as Record<string, string>;
@@ -227,14 +246,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
 
-        const { data, error } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').eq('approval_status', 'pending').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         let results = filterAndFlattenBySchool(validatedData, school_id);
 
         if (results.length === 0) {
-          const { data: fb } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+          const { data: fb } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').order('created_at', { ascending: false });
           if (fb) {
             const fallback = (fb as RecordWithLearner[]).filter((t) => {
               const l = Array.isArray(t.learner) ? t.learner[0] : t.learner;
@@ -252,7 +271,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { training_id, approver_id, notes } = params;
         if (!training_id) return apiError(400, 'VALIDATION_ERROR', 'Missing training_id', context.request, { startTime });
         const { error } = await supabase.from('trainings').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', training_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'training', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Training approved', training_id }, context.request, { startTime });
       }
 
@@ -261,7 +280,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!training_id) return apiError(400, 'VALIDATION_ERROR', 'Missing training_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('trainings').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', training_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'training', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Training rejected', training_id, reason: notes }, context.request, { startTime });
       }
 
@@ -269,7 +288,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-pending-experiences': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('experience').select('*, learner:learners!experience_learner_id_fkey(*)').eq('approval_status', 'pending').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('experience').select('*, learner:learners!experience_learner_id_fkey(*)').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         const results = filterAndFlattenBySchool(validatedData, school_id, (l) => ({
@@ -282,7 +301,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { experience_id, approver_id, notes } = params;
         if (!experience_id) return apiError(400, 'VALIDATION_ERROR', 'Missing experience_id', context.request, { startTime });
         const { error } = await supabase.from('experience').update({ approval_status: 'approved', verified: true, approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', experience_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'experience', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Experience approved', experience_id }, context.request, { startTime });
       }
 
@@ -290,16 +309,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { experience_id, rejector_id, notes } = params;
         if (!experience_id) return apiError(400, 'VALIDATION_ERROR', 'Missing experience_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
-        const { data, error } = await supabase.rpc('reject_experience', { experience_id, rejector_id: rejector_id || user.id, notes });
-        if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || { success: true }, context.request, { startTime });
+        const { error } = await supabase.from('experience').update({ approval_status: 'rejected', verified: false, rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', experience_id).eq('approval_status', 'pending').select().single();
+        if (error) return handleApprovalDbError(error, 'experience', context.request, { startTime });
+        return apiSuccess({ success: true, message: 'Experience rejected', experience_id, reason: notes }, context.request, { startTime });
       }
 
       // ── Certificate Approvals ──
       case 'get-pending-certificates': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('certificates').select('*, learner:learners!certificates_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('certificates').select('*, learner:learners!certificates_learner_id_fkey(*)').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         const results = filterAndFlattenBySchool(validatedData, school_id);
@@ -310,7 +329,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { certificate_id, approver_id, notes } = params;
         if (!certificate_id) return apiError(400, 'VALIDATION_ERROR', 'Missing certificate_id', context.request, { startTime });
         const { error } = await supabase.from('certificates').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', certificate_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Certificate approved', certificate_id }, context.request, { startTime });
       }
 
@@ -319,7 +338,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!certificate_id) return apiError(400, 'VALIDATION_ERROR', 'Missing certificate_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('certificates').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', certificate_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Certificate rejected', certificate_id, reason: notes }, context.request, { startTime });
       }
 
@@ -355,7 +374,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-pending-skills': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('skills').select('*, learner:learners!skills_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('skills').select('*, learner:learners!skills_learner_id_fkey(*)').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         const results = filterAndFlattenBySchool(validatedData, school_id);
@@ -366,7 +385,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { skill_id, approver_id, notes } = params;
         if (!skill_id) return apiError(400, 'VALIDATION_ERROR', 'Missing skill_id', context.request, { startTime });
         const { error } = await supabase.from('skills').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', skill_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'skill', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Skill approved', skill_id }, context.request, { startTime });
       }
 
@@ -375,7 +394,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!skill_id) return apiError(400, 'VALIDATION_ERROR', 'Missing skill_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('skills').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', skill_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'skill', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Skill rejected', skill_id, reason: notes }, context.request, { startTime });
       }
 
@@ -411,14 +430,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-pending-projects': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').eq('approval_status', 'pending').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         let results = filterAndFlattenBySchool(validatedData, school_id);
 
         if (results.length === 0) {
-          const { data: fb } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+          const { data: fb } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').order('created_at', { ascending: false });
           if (fb) {
             const fallback = (fb as RecordWithLearner[]).filter((p) => {
               const l = Array.isArray(p.learner) ? p.learner[0] : p.learner;
@@ -434,7 +453,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { project_id, approver_id, notes } = params;
         if (!project_id) return apiError(400, 'VALIDATION_ERROR', 'Missing project_id', context.request, { startTime });
         const { error } = await supabase.from('projects').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', project_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Project approved', project_id }, context.request, { startTime });
       }
 
@@ -443,7 +462,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!project_id) return apiError(400, 'VALIDATION_ERROR', 'Missing project_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('projects').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', project_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Project rejected', project_id, reason: notes }, context.request, { startTime });
       }
 

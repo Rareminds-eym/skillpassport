@@ -2,30 +2,14 @@
  * College Admin - Clubs API
  * POST: Action-based dispatch for clubs, enrollments, attendance
  */
-import { withAuth, getContextUser } from '../../lib/auth';
+import { withAuth } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+import { authorizeCurricularAction, CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
 
-async function getUserSchoolContext(supabase: any, userId: string): Promise<{ schoolId: string; type: 'educator' | 'admin'; id: string } | null> {
-  const { data: educator } = await supabase.from('school_educators').select('id, school_id').eq('user_id', userId).maybeSingle();
-  if (educator?.school_id) return { schoolId: educator.school_id, type: 'educator', id: educator.id };
-
-  const { data: org } = await supabase.from('organizations').select('id').eq('organization_type', 'school').or(`admin_id.eq.${userId}`).maybeSingle();
-  if (org?.id) return { schoolId: org.id, type: 'admin', id: org.id };
-
-  const { data: profile } = await supabase.from('user_profiles').select('email').eq('user_id', userId).maybeSingle();
-  if (profile?.email) {
-    const { data: orgByEmail } = await supabase.from('organizations').select('id').eq('organization_type', 'school').eq('email', profile.email).maybeSingle();
-    if (orgByEmail?.id) return { schoolId: orgByEmail.id, type: 'admin', id: orgByEmail.id };
-  }
-
-  return null;
-}
-
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
-  const user = getContextUser(context);
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
@@ -36,16 +20,17 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     return apiError(400, 'VALIDATION_ERROR', 'Invalid JSON body', context.request);
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError(400, 'VALIDATION_ERROR', 'Invalid request body', context.request);
   const { action, ...params } = body;
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
 
   const startTime = Date.now();
 
   try {
+    const ctx = await resolveCurricularScope(supabase, context);
+    await authorizeCurricularAction(supabase, ctx, 'club', action, params);
     switch (action) {
       case 'get-clubs': {
-        const ctx = await getUserSchoolContext(supabase, user.id);
-        if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
         const { data: clubs, error } = await supabase.from('clubs').select('*').eq('school_id', ctx.schoolId).eq('is_active', true).order('name');
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -58,8 +43,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'create-club': {
-        const ctx = await getUserSchoolContext(supabase, user.id);
-        if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
         const { name, category, description, capacity, mentor_email, mentor_type, mentor_educator_id, mentor_school_id, meeting_day, meeting_time, location, school_id } = params;
 
         const targetSchoolId = school_id || ctx.schoolId;
@@ -91,8 +74,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'enroll-learner': {
         const { club_id, learner_email } = params;
-        const ctx = await getUserSchoolContext(supabase, user.id);
-        if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
 
         const { data: existing } = await supabase.from('club_memberships').select('*').eq('club_id', club_id).eq('learner_email', learner_email).maybeSingle();
 
@@ -104,7 +85,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           context.waitUntil((async () => {
             const [{ data: club }, { data: learner }] = await Promise.all([
               supabase.from('clubs').select('name').eq('club_id', club_id).maybeSingle(),
-              supabase.from('learners').select('user_id').eq('email', learner_email).maybeSingle(),
+              supabase.from('learners').select('user_id').eq('email', learner_email).eq('school_id', ctx.schoolId).maybeSingle(),
             ]);
             if (!learner?.user_id) return;
             await publishErpNotification(supabase, context.env, 'club_enrollment', {
@@ -157,7 +138,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         context.waitUntil((async () => {
           const [{ data: club }, { data: learner }] = await Promise.all([
             supabase.from('clubs').select('name').eq('club_id', club_id).maybeSingle(),
-            supabase.from('learners').select('user_id').eq('email', learner_email).maybeSingle(),
+            supabase.from('learners').select('user_id').eq('email', learner_email).eq('school_id', ctx.schoolId).maybeSingle(),
           ]);
           if (!learner?.user_id) return;
           await publishErpNotification(supabase, context.env, 'club_removal', {
@@ -178,44 +159,15 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'mark-attendance': {
         const { club_id, session_date, session_topic, attendance_records } = params;
-        const ctx = await getUserSchoolContext(supabase, user.id);
-        if (!ctx) return apiError(403, 'AUTH_ERROR', 'Unable to determine school affiliation', context.request, { startTime });
 
-        let sessionData: any;
-        const { data: existingSession } = await supabase.from('club_attendance').select('attendance_id').eq('club_id', club_id).eq('session_date', session_date).maybeSingle();
-
-        if (existingSession) {
-          const { error: ue } = await supabase.from('club_attendance').update({ session_topic }).eq('attendance_id', existingSession.attendance_id);
-          if (ue) return apiDbError(ue, context.request, { startTime });
-          sessionData = existingSession;
-        } else {
-          const session = {
-            club_id, session_date, session_topic,
-            created_by_type: ctx.type,
-            ...(ctx.type === 'educator' ? { created_by_educator_id: ctx.id } : { created_by_admin_id: ctx.id }),
-          };
-          const { data: newSession, error: se } = await supabase.from('club_attendance').insert([session]).select().single();
-          if (se) return apiDbError(se, context.request, { startTime });
-          sessionData = newSession;
-        }
-
-        const records = (attendance_records || []).map((r: any) => ({
-          attendance_id: sessionData.attendance_id,
-          learner_email: r.learner_email,
-          status: r.status,
-          marked_by_type: ctx.type,
-          ...(ctx.type === 'educator' ? { marked_by_educator_id: ctx.id } : { marked_by_admin_id: ctx.id }),
-        }));
-
-        const { error: re } = await supabase.from('club_attendance_records').insert(records);
-        if (re) {
-          if (re.code === '23505') {
-            await supabase.from('club_attendance_records').delete().eq('attendance_id', sessionData.attendance_id);
-            const { error: re2 } = await supabase.from('club_attendance_records').insert(records);
-            if (re2) return apiDbError(re2, context.request, { startTime });
-          } else {
-            return apiDbError(re, context.request, { startTime });
-          }
+        const { error } = await supabase.rpc('save_club_attendance', {
+          p_school_id: ctx.schoolId, p_club_id: club_id, p_session_date: session_date,
+          p_session_topic: session_topic, p_actor_type: ctx.type, p_actor_id: ctx.id,
+          p_records: attendance_records,
+        });
+        if (error) {
+          if (error.code === '42501') return apiError(403, 'FORBIDDEN', 'Attendance references are outside the active school or club', context.request, { startTime });
+          return apiDbError(error, context.request, { startTime });
         }
 
         return apiSuccess(null, context.request, { startTime });
@@ -223,7 +175,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'get-club-attendance': {
         const { club_id, session_date } = params;
-        const { data: session } = await supabase.from('club_attendance').select('attendance_id, session_topic').eq('club_id', club_id).eq('session_date', session_date).maybeSingle();
+        const { data: session, error: sessionError } = await supabase.from('club_attendance').select('attendance_id, session_topic').eq('club_id', club_id).eq('session_date', session_date).maybeSingle();
+        if (sessionError) return apiDbError(sessionError, context.request, { startTime });
 
         if (!session) {
           return apiSuccess({ session_topic: null, records: [] }, context.request, { startTime });
@@ -260,14 +213,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'update-club': {
         const { club_id, ...updates } = params;
-        const { data, error } = await supabase.from('clubs').update({ ...updates, updated_at: new Date().toISOString() }).eq('club_id', club_id).select().single();
+        const { data, error } = await supabase.from('clubs').update({ ...updates, updated_at: new Date().toISOString() }).eq('club_id', club_id).eq('school_id', ctx.schoolId).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'delete-club': {
         const { club_id } = params;
-        const { error } = await supabase.from('clubs').update({ is_active: false, updated_at: new Date().toISOString() }).eq('club_id', club_id);
+        const { error } = await supabase.from('clubs').update({ is_active: false, updated_at: new Date().toISOString() }).eq('club_id', club_id).eq('school_id', ctx.schoolId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(null, context.request, { startTime });
       }
@@ -276,6 +229,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
     }
   } catch (error: any) {
+    if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request, { startTime });
     console.error(`[clubs POST] action=${action}:`, error?.message || error);
     return apiDbError(error, context.request, { startTime });
   }

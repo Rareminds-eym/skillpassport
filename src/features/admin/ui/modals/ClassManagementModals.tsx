@@ -3,7 +3,7 @@
 
 import { useState, useEffect } from "react"
 import toast from "react-hot-toast"
-import { XMarkIcon, UserPlusIcon } from "@heroicons/react/24/outline"
+import { XMarkIcon, UserPlusIcon, UserMinusIcon } from "@heroicons/react/24/outline"
 import { apiPost } from '@/shared/api/apiClient'
 import { getLogger } from '@/shared/config/logging'
 

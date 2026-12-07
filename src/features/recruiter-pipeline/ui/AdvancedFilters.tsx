@@ -1,16 +1,5 @@
 import React, { useState } from 'react';
-import {
-  FunnelIcon,
-  XMarkIcon,
-  ChevronDownIcon,
-  AdjustmentsHorizontalIcon,
-  CalendarIcon,
-  MapPinIcon,
-  BriefcaseIcon,
-  UserGroupIcon,
-  AcademicCapIcon,
-  SparklesIcon
-} from '@heroicons/react/24/outline';
+import { FunnelIcon, XMarkIcon, ChevronDownIcon, AdjustmentsHorizontalIcon, MapPinIcon, BriefcaseIcon, UserGroupIcon, AcademicCapIcon, SparklesIcon } from '@heroicons/react/24/outline';
 import { AnalyticsFilters } from '@/shared/types/recruiter';
 
 interface AdvancedFiltersProps {

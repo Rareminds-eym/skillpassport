@@ -50,7 +50,6 @@ export {
   hasAvailableSeats,
   canAssignSeats,
   calculatePricing,
-  formatPrice,
   calculateAnnualSavings,
   calculateSavingsPercentage,
   filterSubscriptionsByStatus,
@@ -61,6 +60,5 @@ export {
   sortSubscriptionsByStartDate,
   calculateSubscriptionStats,
   calculateEndDate,
-  formatSubscriptionDate,
   getSubscriptionDuration
 } from './model';

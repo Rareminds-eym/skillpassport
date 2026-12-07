@@ -1,16 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
-import {
-  BookOpen,
-  CheckCircle,
-  AlertTriangle,
-  Camera,
-  Mic,
-  MonitorX,
-  Clock,
-  Home,
-  Timer,
-} from "lucide-react";
+import { BookOpen, CheckCircle, AlertTriangle, MonitorX, Clock, Home, Timer } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 interface InstructionsPageProps {

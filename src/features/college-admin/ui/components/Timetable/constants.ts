@@ -1,4 +1,4 @@
-import { TimePeriod } from '@/features/learner-profile/model';
+import type { TimePeriod } from './types';
 
 // Faculty colors for visual distinction
 export const FACULTY_COLORS = [

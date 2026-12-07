@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { allocateSubscriptionCredits, readAuthorizedSubscriptionCreditAllocation, subscriptionCreditOccurrenceSchema,
+import { allocateSubscriptionCredits, ensureOrganizationSubscriptionCredit, readAuthorizedSubscriptionCreditAllocation, subscriptionCreditOccurrenceSchema,
   type CreditAllocationReceipt, type SubscriptionCreditDatabase, type SubscriptionCreditReceiptDatabase } from './credits';
 
 const reference = z.string().uuid().transform(value => value.toLowerCase());
@@ -29,8 +29,12 @@ export async function refreshSubscriptionCredits(database: SubscriptionCreditDat
   // resumed explicitly with the same cursor: retained reference IDs deduplicate it.
   const receipts: CreditAllocationReceipt[] = [];
   for (const occurrence of owner.occurrences) {
-    const saved = await readAuthorizedSubscriptionCreditAllocation(database, occurrence);
-    receipts.push(saved ?? await allocateSubscriptionCredits(database, occurrence, owner.actorId));
+    if (occurrence.recipient.kind === 'organization') {
+      receipts.push(await ensureOrganizationSubscriptionCredit(database, occurrence, owner.actorId));
+    } else {
+      const saved = await readAuthorizedSubscriptionCreditAllocation(database, occurrence);
+      receipts.push(saved ?? await allocateSubscriptionCredits(database, occurrence, owner.actorId));
+    }
   }
   return { schemaVersion: 1 as const, subscriptionId: owner.subscriptionId, productId: owner.productId,
     recipient: owner.recipient, ruleId: owner.ruleId, asOf: owner.asOf, receipts, nextCursor: owner.nextCursor };

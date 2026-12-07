@@ -1,4 +1,6 @@
-﻿import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { readAllRows } from '../../../lib/read-all-rows';
+import { EducatorAccessError, resolveEducatorProfile } from '../../../lib/educator-data-access';
+﻿import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser } from '../../../lib/auth';
 import { apiDbError, apiError, apiSuccess } from '../../../lib/response';
 import { getServiceClient } from '../../../lib/supabase';
@@ -95,16 +97,21 @@ export async function handleFetchEducatorId(params: any, context: AuthenticatedC
 }
 
 export async function handleFetchEducatorByEmail(params: any, context: AuthenticatedContext, startTime: number) {
+  const user = getContextUser(context);
+  if (!user.id) return apiError(401, 'UNAUTHORIZED', 'Authentication required', context.request, { startTime });
+  if (params.email !== undefined && params.email !== user.email) return apiError(403, 'FORBIDDEN', 'Educator identity does not match the authenticated user', context.request, { startTime });
   const supabase = getSub(context);
-  const { email } = params;
-  if (!email) return apiError(400, 'VALIDATION_ERROR', 'Missing email', context.request, { startTime });
-  const { data, error } = await supabase
-    .from('school_educators')
-    .select('first_name, last_name, photo_url, email, specialization')
-    .eq('email', email)
-    .maybeSingle();
-  if (error && error.code !== 'PGRST116') return apiDbError(error, context.request, { startTime });
-  return apiSuccess(data || null, context.request, { startTime });
+  try {
+    const profile = await resolveEducatorProfile(supabase, context);
+    if (!profile.row) return apiSuccess(null, context.request, { startTime });
+    const row = profile.row;
+    return apiSuccess({ first_name: row.first_name, last_name: row.last_name,
+      photo_url: profile.college ? row.metadata?.photo_url : row.photo_url,
+      email: row.email, specialization: row.specialization }, context.request, { startTime });
+  } catch (error) {
+    if (error instanceof EducatorAccessError) return apiError(error.status, 'FORBIDDEN', error.message, context.request, { startTime });
+    return apiDbError(error, context.request, { startTime });
+  }
 }
 
 export async function handleGetSchoolEducatorByEmail(params: any, context: AuthenticatedContext, startTime: number) {
@@ -159,7 +166,7 @@ export async function handleUpdateSchoolEducator(params: any, context: Authentic
   let { id, values } = params;
   if (!id || !values) return apiError(400, 'VALIDATION_ERROR', 'Missing id or values', context.request, { startTime });
   id = String(id);
-  const { data, error } = await supabase.from('school_educators').update(values).eq('id', id).select().maybeSingle();
+  const { data, error } = await supabase.from('school_educators').update(values).eq('id', id).eq('school_id', context.data.user.org_id).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data, context.request, { startTime });
 }
@@ -169,7 +176,7 @@ export async function handleUpdateSchoolEducatorByEmail(params: any, context: Au
   let { email, values } = params;
   if (!email || !values) return apiError(400, 'VALIDATION_ERROR', 'Missing email or values', context.request, { startTime });
   email = String(email);
-  const { data, error } = await supabase.from('school_educators').update(values).eq('email', email).select().maybeSingle();
+  const { data, error } = await supabase.from('school_educators').update(values).eq('email', email).eq('user_id', context.data.user.sub).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data, context.request, { startTime });
 }
@@ -179,7 +186,7 @@ export async function handleDeleteSchoolEducator(params: any, context: Authentic
   let { id } = params;
   if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
   id = String(id);
-  const { error } = await supabase.from('school_educators').delete().eq('id', id);
+  const { error } = await supabase.from('school_educators').delete().eq('id', id).eq('school_id', context.data.user.org_id);
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess({ deleted: true }, context.request, { startTime });
 }
@@ -235,7 +242,7 @@ export async function handleSaveEducatorProfile(params: any, context: Authentica
   let query = supabase.from(table).update({ ...updates, [tsField]: new Date().toISOString() });
   if (userId) query = query.eq('user_id', userId);
   else if (email) query = query.eq('email', email);
-  const { data, error } = await query.select().maybeSingle();
+  const { data, error } = await query.eq('user_id', context.data.user.sub).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data || null, context.request, { startTime });
 }
@@ -328,7 +335,7 @@ export async function handleRemoveExperienceLetter(params: any, context: Authent
   let updateQuery = supabase.from(table).update({ experience_letters_url: urls, [tsField]: new Date().toISOString() });
   if (userId) updateQuery = updateQuery.eq('user_id', userId);
   else updateQuery = updateQuery.eq('email', email);
-  const { data, error } = await updateQuery.select().maybeSingle();
+  const { data, error } = await updateQuery.eq('user_id', context.data.user.sub).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data || null, context.request, { startTime });
 }
@@ -423,15 +430,14 @@ export async function handleGetEducatorSchoolAndClasses(params: any, context: Au
       return apiSuccess({ school_id: null, classes: [] }, context.request, { startTime });
     }
 
-    const { data: classesData, error: classesError } = await supabase
+    const classesData = await readAllRows(supabase
       .from('school_classes')
       .select('id, name, grade, section')
       .eq('school_id', educatorData.school_id)
+      .in('id', params.authorizedSchoolClassIds)
       .eq('account_status', 'active')
       .order('grade', { ascending: true })
-      .order('section', { ascending: true });
-
-    if (classesError) return apiDbError(classesError, context.request, { startTime });
+      .order('section', { ascending: true }).order('id'));
 
     return apiSuccess({
       school_id: educatorData.school_id,

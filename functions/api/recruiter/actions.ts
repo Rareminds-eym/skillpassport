@@ -3,6 +3,8 @@ import { requireSubscriptionAccess, readRecruiterContactPermissions, recruiterCa
 import type { PagesEnv, AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
+import { readSubscriptionCreditUsage } from '../../lib/subscriptions/credits';
+import { subscriptionFailure } from '../../lib/subscriptions/current-subscription';
 import { apiSuccess, apiError, apiDbError, apiMethodNotAllowed } from '../../lib/response';
 import { notifyLearnersOfNewOpportunity } from '../../lib/newOpportunityNotifications';
 import { verifyOrgAccess, PERMISSIONS, getUserRecruitmentRoles } from '../../lib/permissions';
@@ -1359,69 +1361,43 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     }
 
     if (action === 'get-quota-usage') {
-      // Quota snapshot contract:
-      //   { used_active_posts: number,
-      //     limit_active_posts: number | null,
-      //     credits: { [featureKey]: { allocated, consumed, remaining } } }
-      // featureKeys: contact_unlocks, job_boost_credits, ai_credits, candidate_invites
-      const CREDIT_FEATURE_KEYS = ['contact_unlocks', 'job_boost_credits', 'ai_credits', 'candidate_invites'] as const;
-
-      const orgId = await resolveOrgId();
-      if (!orgId) return apiError(400, 'VALIDATION_ERROR', 'organizationId required', context.request);
-
-      // Live active-post count (single cheap head-count, fail-closed on error)
-      const { count, error: countErr } = await supabase
-        .from('opportunities')
+      if (!lifecycle.current || !lifecycle.bundle) return subscriptionFailure(503);
+      const { current, bundle: { draft, includedCredits } } = lifecycle;
+      if (!draft.audiences.includes(current.audience)) return subscriptionFailure(503);
+      const jobPosts = draft.features.find(feature => feature.key === 'active_job_posts');
+      if (jobPosts?.type !== 'numeric_limit') return subscriptionFailure(503);
+      const jobPostLimit = !jobPosts.enabled ? 0 : jobPosts.limit.kind === 'finite' ? jobPosts.limit.value : null;
+      const jobPostLimitKind = jobPosts.enabled ? jobPosts.limit.kind : 'finite';
+      const creditKeys = new Set(['contact_unlocks', 'job_boost_credits', 'ai_credits', 'candidate_invites']);
+      const pools = current.pools.filter(pool => pool.recipient === 'organization' && creditKeys.has(pool.featureKey));
+      // An organization pool must be tied to this verified plan and audience; never
+      // aggregate ambiguous feature scopes or substitute the legacy tenant balance.
+      if (new Set(pools.map(pool => pool.featureKey)).size !== pools.length
+        || pools.some(pool => !includedCredits.rules.some(rule => rule.featureKey === pool.featureKey && rule.poolKey === pool.key
+          && rule.recipient === pool.recipient && rule.audiences.includes(current.audience)))) {
+        return subscriptionFailure(503);
+      }
+      const { count, error } = await supabase.from('opportunities')
         .select('id', { count: 'exact', head: true })
         .eq('organization_id', orgId)
         .or('is_active.eq.true,status.eq.open');
-      if (countErr) return apiDbError(countErr, context.request);
+      if (error || count === null) return subscriptionFailure(503);
 
-      // active_job_posts numeric limit from the entitlement manifest
-      const { getTenantEntitlements } = await import('../../shared/lib/entitlement-service');
-      const manifest = await getTenantEntitlements(supabase, orgId).catch((err: any) => {
-        console.error('[actions] get-quota-usage: entitlement manifest failed:', err?.message || err);
-        return null;
-      });
-      if (!manifest) {
-        return apiError(500, 'INTERNAL_ERROR', 'Failed to resolve plan entitlements', context.request);
+      try {
+        const credits = Object.fromEntries(await Promise.all(pools.map(async pool => {
+          const { allocated, consumed, remaining } = await readSubscriptionCreditUsage(supabase, {
+            productId: current.state.productId, subscriptionId: current.state.id,
+            recipient: { kind: 'organization', id: orgId }, featureKey: pool.featureKey, poolKey: pool.key,
+          });
+          return [pool.featureKey, { allocated, consumed, remaining }] as const;
+        })));
+        const response = apiSuccess({ used_active_posts: count, limit_active_posts: jobPostLimit,
+          active_post_limit_kind: jobPostLimitKind, credits }, context.request);
+        response.headers.set('Cache-Control', 'private, no-store');
+        return response;
+      } catch {
+        return subscriptionFailure(503);
       }
-      const limit_active_posts = manifest.features?.['active_job_posts']?.limit ?? null;
-
-      // Metered credit balances (all scoped to the caller's org)
-      const credits: Record<string, { allocated: number; consumed: number; remaining: number }> = {};
-      for (const featureKey of CREDIT_FEATURE_KEYS) {
-        const mapped = manifest.features?.[featureKey];
-        if (mapped && mapped.feature_type === 'metered') {
-          credits[featureKey] = {
-            allocated: Number(mapped.allocated ?? 0),
-            consumed: Number(mapped.consumed ?? 0),
-            remaining: Number(mapped.remaining ?? 0),
-          };
-          continue;
-        }
-        // Feature absent from the manifest catalog: query the ledger RPC directly
-        const { data: bal, error: balErr } = await supabase.rpc('get_credit_balance', {
-          p_tenant_id: orgId,
-          p_feature_key: featureKey,
-        });
-        if (balErr) {
-          console.error('[actions] get-quota-usage: credit balance query failed:', { featureKey });
-          credits[featureKey] = { allocated: 0, consumed: 0, remaining: 0 };
-          continue;
-        }
-        const row = (Array.isArray(bal) ? bal[0] : bal) as { allocated?: number; consumed?: number; remaining?: number } | undefined;
-        credits[featureKey] = {
-          allocated: Number(row?.allocated ?? 0),
-          consumed: Number(row?.consumed ?? 0),
-          remaining: Number(row?.remaining ?? 0),
-        };
-      }
-
-      return apiSuccess(
-        { used_active_posts: count ?? 0, limit_active_posts, credits },
-        context.request
-      );
     }
 
     return apiError(400, 'BAD_REQUEST', `Unknown action: ${action}`, context.request);

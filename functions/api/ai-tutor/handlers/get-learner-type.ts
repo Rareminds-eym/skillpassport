@@ -27,7 +27,7 @@
  * - Admin tools: For checking other users' learner types
  */
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser, getServiceClient } from '../../../lib/auth';
 import { createLogger } from '../../../lib/logger';
 import { apiError, apiSuccess } from '../../../lib/response';

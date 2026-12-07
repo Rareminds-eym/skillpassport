@@ -1,4 +1,4 @@
-import { useAuthStore } from '@/shared/model/authStore';
+
 import { PASSWORD_MIN } from '@/shared/constants';
 // ============================================================================
 // CONSTANTS

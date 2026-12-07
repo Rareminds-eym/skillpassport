@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { lifecycleOperation, lifecycleReferenceFields, type Catalog, type Current, type Discovery, type FeatureGrant, type LifecycleRequest } from '../api/subscriptionExecutionService';
 import { useAcceptPromoOffer, useCatalogPurchaseContext, useCreditHistory, useCreditUsage, useCurrentSubscription, useHistoricalCreditPools, usePublishedCatalog, useSubscriptionAudit, useSubscriptionCheckout, useSubscriptionDiscovery, useSubscriptionExecution, type LoadState } from '../model/useSubscriptionExecution';
 import SubscriptionCatalog, { SubscriptionCatalogFrame, SubscriptionAddOns } from './SubscriptionCatalog';
-import { enumLabel, featureName, featureValue, formatPrice, handleTabKeyDown } from '../lib/subscriptionPresentation';
+import { catalogFeatureValue, enumLabel, featureName, featureValue, formatPrice, handleTabKeyDown } from '../lib/subscriptionPresentation';
 import styles from './SubscriptionWorkspace.module.css';
 
 function ReadPanel<T>({ state, retry, children }: { state: LoadState<T>; retry: () => void; children: (value: T) => ReactNode }) {
@@ -16,9 +16,9 @@ function ReadPanel<T>({ state, retry, children }: { state: LoadState<T>; retry: 
   if (state.status === 'error') return <div role="alert" className={styles.notice}><p>{state.message}</p><button onClick={retry}>Try reading again</button></div>;
   return <>{children(state.data)}</>;
 }
-function FeatureList({ features }: { features: FeatureGrant[] }) {
+function FeatureList({ features, value = featureValue }: { features: FeatureGrant[]; value?: (feature: FeatureGrant) => string }) {
   return <ul className={styles.features}>{features.map(feature => <li key={feature.key}>
-    <span>{featureName(feature.key)}</span><strong>{featureValue(feature)}</strong>
+    <span>{featureName(feature.key)}</span><strong>{value(feature)}</strong>
   </li>)}</ul>;
 }
 /** Display only the tax treatment supplied by the published owner policy. */
@@ -182,6 +182,12 @@ function PlanPurchase({ plan, catalog, checkout, current, operations, allowRenew
   </div>;
 }
 function CatalogPrices({ plan, catalog }: { plan: Catalog['plans'][number]; catalog: Catalog }) {
+  const salesPrice = plan.presentation.salesStartingPrice;
+  if (plan.purchaseMode === 'contact_sales' && salesPrice) return <div className={styles.prices}>
+    <strong>From {formatPrice(salesPrice.amountMinor, salesPrice.minorUnit, salesPrice.currency)}</strong>
+    <span className={styles.billingPeriod}>/ {salesPrice.intervalUnit}</span>
+    <span className={styles.tax}>{taxLabel(catalog.tax, plan.presentation.taxInclusive)}</span>
+  </div>;
   if (plan.purchaseMode !== 'self_service') return <div className={styles.prices}>
     <strong>{plan.purchaseMode === 'free' ? 'Free' : 'Contact Sales'}</strong>
     <span className={styles.billingPeriod}>{plan.purchaseMode === 'free' ? 'No payment required' : 'Contact our team for pricing'}</span>
@@ -213,7 +219,7 @@ function PurchaseCatalog({ catalog, selectedRevisionId, qaPresentation = false, 
     <p className={styles.eyebrow}>{plan.plan.code} · Revision {plan.revisionNumber}</p><h3>{plan.name}</h3><p>For {plan.audiences.join(', ')}</p>
     <CatalogPrices plan={plan} catalog={catalog} />
     {plan.purchaseMode === 'contact_sales' && <a className={styles.sales} href={ROUTES.CONTACT}>Talk to Sales</a>}
-    <FeatureList features={plan.features} />{purchase(plan)}
+    <FeatureList features={plan.features} value={feature => catalogFeatureValue(feature, plan)} />{purchase(plan)}
   </article>)}</div></>;
 }
 function PublishedPlans({ selectedRevisionId, qaPresentation = false, onPaymentConfirmed, managedSubscriptionId, catalogMode }: { selectedRevisionId?: string; qaPresentation?: boolean; onPaymentConfirmed?: PaymentConfirmed } & CatalogSelection) {

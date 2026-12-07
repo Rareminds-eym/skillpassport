@@ -4,12 +4,12 @@
 
 import type {
   Message,
-  Conversation,
+  MessageAttachment,
   UserType,
   ConversationType,
   ConversationStatus,
   SendMessageRequest
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // User Type Validation
@@ -172,7 +172,7 @@ export function sanitizeMessageText(text: string): string {
 // Attachment Validation
 // ============================================================================
 
-export function validateAttachment(attachment: any): {
+export function validateAttachment(attachment: Partial<MessageAttachment>): {
   valid: boolean;
   errors: string[];
 } {

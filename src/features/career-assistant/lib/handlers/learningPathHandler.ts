@@ -12,7 +12,7 @@ import {
   SYSTEM_PROMPTS,
   QueryContext
 } from '../prompts/intelligentPrompt';
-import { AIResponse, LearnerProfile } from '@/features/learner-profile/model';
+import type { AIResponse, LearnerProfile } from '../../model';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('learning-path-handler');

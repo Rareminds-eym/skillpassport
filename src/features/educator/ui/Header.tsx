@@ -1,5 +1,5 @@
 import {useAssignedTeaching} from '@/features/external-teaching/model/teachingContext';
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, type FC } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   BellIcon,
@@ -17,22 +17,32 @@ import { useAuthStore } from '@/shared/model/authStore';
 
 const logger = getLogger('EducatorHeader')
 
+interface EducatorHeaderProfile {
+  name: string
+  photo_url?: string
+  email?: string
+  specialization: string
+}
+
 interface HeaderProps {
   onMenuToggle: () => void
   showMobileMenu: boolean
 }
 
-const Header: React.FC<HeaderProps> = ({
+const Header: FC<HeaderProps> = ({
   onMenuToggle,
   showMobileMenu,
 }) => {
   const [showNotifications, setShowNotifications] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
-  const [educatorProfile, setEducatorProfile] = useState<any>(null)
-  const [educatorEmail, setEducatorEmail] = useState<string | null>(null)
+  const user = useAuthStore(state => state.user)
+  const [loadedProfile, setLoadedProfile] = useState<{ userId: string; profile: EducatorHeaderProfile } | null>(null)
   const navigate = useNavigate()
   const assignedTeaching=useAssignedTeaching()
-  const authUser = useAuthStore((state) => state.user)
+  const educatorProfile: EducatorHeaderProfile | null | undefined = assignedTeaching
+    ? { name: assignedTeaching.staff.name, specialization: 'Trainer' }
+    : loadedProfile?.userId === user?.id ? loadedProfile?.profile : null
+  const educatorEmail = assignedTeaching ? null : user?.email ?? null
   const profileRef = useRef<HTMLDivElement>(null)
   const notificationRef = useRef<HTMLDivElement>(null)
 
@@ -64,67 +74,46 @@ const Header: React.FC<HeaderProps> = ({
   } = useNotifications(educatorEmail)
 
 
-  // Load educator profile for header
-  const loadEducatorProfile = async () => {
-    if(assignedTeaching){setEducatorProfile({name:assignedTeaching.staff.name,specialization:'Trainer'});setEducatorEmail(null);return;}
-    try {
-      // Get email from auth store / localStorage (same method as ProfileFixed)
-      const storedUser = (authUser ? JSON.stringify(authUser) : localStorage.getItem("user"))
-      const storedEmail = (authUser?.email || localStorage.getItem("userEmail"))
+  // Bind requests and rendered profiles to the current authenticated account.
+  useEffect(() => {
+    let disposed = false
+    let requestVersion = 0
+    setLoadedProfile(null)
+    if (assignedTeaching || !user?.id) return
+    const userId = user.id
 
-      let email = authUser?.email || storedEmail || ''
-
-      if (storedUser) {
-        try {
-          const userData = JSON.parse(storedUser)
-          email = userData.email || email
-        } catch (e) {
-          logger.error('Failed to parse stored user data', e as Error);
+    const loadEducatorProfile = async () => {
+      const version = ++requestVersion
+      try {
+        const res = await apiPost('/educator/actions', { action: 'fetch-educator-by-email' })
+        if (disposed || version !== requestVersion) return
+        const educatorData = res?.data
+        if (!educatorData) {
+          setLoadedProfile(null)
+          return
         }
-      }
-
-      setEducatorEmail(email || null)
-      if (!email) return
-
-      // Fetch educator data
-      const res = await apiPost('/educator/actions', { action: 'fetch-educator-by-email', email })
-      const educatorData = res?.data
-
-      if (!educatorData) {
-        return
-      }
-
-      if (educatorData) {
-        setEducatorProfile({
+        setLoadedProfile({ userId, profile: {
           name: educatorData.first_name && educatorData.last_name
             ? `${educatorData.first_name} ${educatorData.last_name}`
             : educatorData.first_name || 'Educator',
           photo_url: educatorData.photo_url,
           email: educatorData.email,
           specialization: educatorData.specialization || 'Account'
-        })
+        } })
+      } catch (error) {
+        if (disposed || version !== requestVersion) return
+        setLoadedProfile(null)
+        logger.error('Failed to load educator profile', error as Error)
       }
-    } catch (error) {
-      logger.error('Failed to load educator profile', error as Error);
     }
-  }
-
-  useEffect(() => {
-    loadEducatorProfile()
-
-    // Listen for profile updates
-    const handleProfileUpdate = () => {
-      loadEducatorProfile()
-    }
-
-    // Add event listener for profile updates
+    void loadEducatorProfile()
+    const handleProfileUpdate = () => { void loadEducatorProfile() }
     window.addEventListener('educatorProfileUpdated', handleProfileUpdate)
-
-    // Cleanup
     return () => {
+      disposed = true
       window.removeEventListener('educatorProfileUpdated', handleProfileUpdate)
     }
-  }, [authUser?.email])
+  }, [assignedTeaching, user?.id])
 
   const handleNotificationClick = () => {
     setShowNotifications((prev) => !prev)

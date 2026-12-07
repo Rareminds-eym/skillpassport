@@ -244,7 +244,21 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
     return apiError(400, 'VALIDATION_ERROR', 'Admin organization not found in session', request);
   }
 
-  const teacherPassword = generatePassword();
+  // Guard: email delivery must be available before we create any account.
+  // This matches the college admin staff onboarding behaviour — no account is
+  // created when the email service is absent so the admin knows to retry.
+  if (!env.EMAIL_SERVICE) {
+    return apiError(503, 'EMAIL_UNAVAILABLE', 'Email delivery is not configured. No account was created.', request);
+  }
+
+  let loginUrl: string;
+  try {
+    loginUrl = facultyLoginUrl(env, request.url);
+  } catch {
+    return apiError(503, 'EMAIL_UNAVAILABLE', 'The application email URL is not configured correctly. No account was created.', request);
+  }
+
+  const teacherPassword = generateFacultyPassword();
 
   // ── Create the AUTH user in the SSO worker (never Supabase Auth) ──
   // This makes the teacher a real, active SSO member of the school's org with
@@ -317,10 +331,13 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
       state: teacher.state || null,
       country: teacher.country || null,
       pincode: teacher.pincode || null,
+      // Credential delivery tracking — mirrors college_lecturers pattern
+      credentials_email_status: 'sending',
+      credentials_email_attempted_at: new Date().toISOString(),
       metadata: {
-        temporary_password: teacherPassword,
         created_by: user.id,
         source: 'school_admin_added',
+        // temporary_password intentionally NOT stored — email delivery is authoritative
       },
     };
 
@@ -339,14 +356,28 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
 
     console.log('✅ Teacher record created successfully:', teacherRecord);
 
+    // Send credentials email — password is never returned to the browser.
+    const teacherFullName = `${teacher.first_name} ${teacher.last_name}`;
+    const emailStatus = await sendFacultyCredentials(env, teacher.email.toLowerCase(), teacherFullName, teacherPassword, loginUrl);
+
+    // Persist delivery status so the admin can see if it failed and retry.
+    try {
+      await supabaseAdmin
+        .from('school_educators')
+        .update({ credentials_email_status: emailStatus })
+        .eq('id', teacherRecord.id);
+    } catch {
+      // Status write failure is non-fatal; the account and email attempt stand.
+    }
+
     return apiSuccess({
-      message: `Teacher ${teacher.first_name} ${teacher.last_name} created successfully`,
+      message: `Teacher ${teacherFullName} created successfully`,
       authUserId: ssoUserId,
       teacherId: teacherRecord.id,
       email: teacher.email,
-      name: `${teacher.first_name} ${teacher.last_name}`,
-      password: teacherPassword,
+      name: teacherFullName,
       role: teacher.role,
+      emailStatus,
     }, request);
   } catch (error) {
     // Best-effort rollback of the app-DB profile row. The SSO user already

@@ -14,7 +14,7 @@ import { apiSuccess, apiError } from '../../../lib/response';
 import { handleCorsPreflightRequest } from '../../../lib/cors';
 import type { PagesFunction, PagesEnv } from '../../../lib/types';
 import { withAuth, getContextUser } from '../../../lib/auth';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { handleGetSettings } from './handlers/get-settings';
 import { handleUpdateSettings } from './handlers/update-settings';
 import { handleUpdateProfile } from './handlers/update-profile';

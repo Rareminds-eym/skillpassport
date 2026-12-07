@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { enrollmentService } from '../api/enrollmentService';
-import { queryKeys } from '@/shared/lib/queryKeys';
+import { queryKeys } from '@/shared/lib';
 
 /**
  * Hook for managing course enrollment operations

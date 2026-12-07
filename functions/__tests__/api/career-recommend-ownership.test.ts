@@ -29,6 +29,7 @@ const fixture = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
   entitled: vi.fn(async () => true),
+  matchingAccess: vi.fn(async (): Promise<Response | null> => null),
   rateLimit: vi.fn(async (_key: string, _env?: unknown) => true),
   buildText: vi.fn(async (_db?: unknown, _learner?: string, _user?: string) => ({ text: 'Controlled profile input', inputRevision: '1', readiness: { state: 'ready' as string, policyVersion: 'career-readiness-4', coverage: ['skills'], suggestedActions: [] as string[] } })),
   embed: vi.fn(async () => Array(1536).fill(0.01)),
@@ -53,6 +54,9 @@ vi.mock('../../api/embedding/services/embeddingWorkerClient', () => ({ callEmbed
 vi.mock('../../api/embedding/services/databaseUpdater', () => ({ updateEmbedding: fixture.persist }));
 vi.mock('../../api/embedding/handlers/generateEmbedding', () => ({}));
 vi.mock('../../lib/entitlements', () => ({ hasFeatureEntitlement: fixture.entitled }));
+vi.mock('../../shared/lib/subscription-access', async () => ({
+  ...await vi.importActual('../../shared/lib/subscription-access'), requireSubscriptionAccess: fixture.matchingAccess,
+}));
 vi.mock('../../api/shared/ai-config', () => ({ getAPIKeys: () => ({}) }));
 vi.mock('../../api/career/handlers/chat', () => ({}));
 vi.mock('../../api/career/handlers/analyze-assessment', () => ({}));
@@ -168,6 +172,7 @@ beforeEach(() => {
   fixture.from.mockImplementation(makeQuery);
   fixture.rateLimit.mockResolvedValue(true);
   fixture.entitled.mockResolvedValue(true);
+  fixture.matchingAccess.mockResolvedValue(null);
   fixture.rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
     if (name === 'get_recommendation_state_v3') {
       const own = args.p_learner_id === fixture.learners[0]?.id;
@@ -494,9 +499,11 @@ describe('release boundary regressions', () => {
   });
 
   it.each(aliases)('enforces matching entitlement on %s before target work', async alias => {
-    fixture.entitled.mockResolvedValue(false);
+    fixture.matchingAccess.mockResolvedValue(new Response(null, {status:403}));
     expect((await request(undefined, alias)).status).toBe(403);
-    expect(fixture.entitled).toHaveBeenCalledWith(expect.anything(), fixture.userId, 'ai_job_matching');
+    expect(fixture.matchingAccess).toHaveBeenCalledWith(expect.objectContaining({actorId:fixture.userId,
+      subject:{kind:'user',id:fixture.userId}, mode:'read', feature:{key:'opportunity_access',
+        acceptedValues:['matched_opportunities','priority_matching_and_advanced_alerts']}}));
     noRecommendationWork();
   });
 

@@ -1,11 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, creditTermsView, featureTermsView, learningPresentationFields, learningPresentationMatchesFeatures, salesStartingPriceMatchesOffer, salesStartingPriceSchema } from '../../../shared/contracts/subscription-catalog';
 import { checkPromoEligibility, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, type PromoOfferSnapshot } from '../../api/payments/lib/promoCode';
 import { getServiceClient } from '../supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from './catalog-inventory';
 import { subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
 import { readApplicationPlanProjections } from './publication';
-import { readThroughSubscription, SubscriptionReadDenied } from './read-cache';
+import { atSubscriptionReadStage, readThroughSubscription, SubscriptionReadDenied } from './read-cache';
 
 const reference = z.string().uuid().transform(value => value.toLowerCase());
 const text = z.string().min(1).refine(value => value === value.trim());
@@ -60,6 +61,8 @@ export const publishedSubscriptionPlanSchema = z.object(publishedSubscriptionPla
 /** Display terms from the owner's immutable published configuration; never inferred from names or prices. */
 export const publishedPresentationSchema = z.object({
   priceLabel: z.enum(['exact', 'starting_at']), taxInclusive: z.boolean(),
+  salesStartingPrice: salesStartingPriceSchema.optional(),
+  ...learningPresentationFields,
   badge: z.string().min(1).max(200).refine(value => value === value.trim()).nullable(),
   // Owner card copy for offers such as Hybrid; null when the published configuration has none.
   copy: z.object({ tagline: text, positioning: text, description: text, priceText: text, termsNote: text,
@@ -69,7 +72,14 @@ export const catalogTaxSchema = z.object({
   kind: z.literal('gst'), rateBasisPoints: integer.min(1).max(10000),
   priceDisplay: z.enum(['exclusive', 'inclusive'])
 }).strict();
-const listedPlanSchema = z.object({ ...publishedSubscriptionPlanShape, presentation: publishedPresentationSchema }).strict().superRefine(freeOfferHasNoPrice);
+const listedPlan = z.object({ ...publishedSubscriptionPlanShape, presentation: publishedPresentationSchema }).strict();
+const listedPlanSchema = listedPlan.superRefine(freeOfferHasNoPrice)
+  .refine(salesStartingPriceMatchesOffer, { path: ['presentation', 'salesStartingPrice'] })
+  .refine(learningPresentationMatchesFeatures, { path: ['presentation'] });
+const listedPlanWithCreditTerms = listedPlan.extend({ creditTerms: z.array(catalogCreditTermSchema).max(1000) })
+  .superRefine(freeOfferHasNoPrice).refine(salesStartingPriceMatchesOffer, { path: ['presentation', 'salesStartingPrice'] })
+  .refine(learningPresentationMatchesFeatures, { path: ['presentation'] })
+  .refine(creditTermsMatchFeatures, { path: ['creditTerms'] });
 function taxDisplayMatches(value: { tax: { priceDisplay: string }; plans: { presentation: { taxInclusive: boolean } }[] }, context: z.RefinementCtx) {
   if (value.plans.some(plan => plan.presentation.taxInclusive !== (value.tax.priceDisplay === 'inclusive'))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans'], message: 'Plan tax display differs from the tax policy' });
@@ -79,12 +89,13 @@ function taxDisplayMatches(value: { tax: { priceDisplay: string }; plans: { pres
 export const administrationCatalogSchema = z.object({ schemaVersion: z.literal(1), actorId: reference, productId: reference,
   tax: catalogTaxSchema, plans: z.array(listedPlanSchema).max(50), nextCursor: reference.nullable() }).strict().superRefine(taxDisplayMatches);
 // `audience` is the single owner audience this actor may browse (null: none); every listed plan must serve it.
-const catalog = z.object({
+const catalogPage = z.object({
   schemaVersion: z.literal(1), actorId: reference, productId: reference, audience: text.nullable(),
   subjectKind: z.enum(['user', 'organization']).nullable(), tax: catalogTaxSchema,
   plans: z.array(listedPlanSchema).max(50),
   nextCursor: reference.nullable()
-}).strict().superRefine((value, context) => {
+}).strict();
+function validateCatalogScope(value: z.infer<typeof catalogPage>, context: z.RefinementCtx) {
   if ((value.audience === null) !== (value.subjectKind === null)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['subjectKind'], message: 'Buyer subject must accompany the audience' });
   }
@@ -92,7 +103,10 @@ const catalog = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans'], message: 'Listed plan is outside the actor audience' });
   }
   taxDisplayMatches(value, context);
-});
+}
+const catalog = catalogPage.superRefine(validateCatalogScope);
+const catalogWithCreditTerms = catalogPage.extend({ plans: z.array(listedPlanWithCreditTerms).max(50) })
+  .superRefine(validateCatalogScope);
 export function readCursor(request: Request) {
   const parameters = [...new URL(request.url).searchParams];
   if (parameters.length === 0) return { valid: true as const, cursor: null };
@@ -126,7 +140,7 @@ export const subscriptionDiscoveryEndpoint = subscriptionConsumerEndpoint('GET',
     return page;
   });
   return Response.json(page, { headers: subscriptionResponseHeaders });
-});
+}, 'discovery');
 
 /**
  * Best-effort: SkillPassport remains the sole authority on promo validity, role eligibility and
@@ -221,7 +235,7 @@ export async function fetchAcceptableOffer(context: { env: unknown; request: Req
 }
 
 /** Locally overrides the accepted plan's matched price with the exact, immutable accepted amount â€” no further SSO round-trip or live recompute. */
-function applyAcceptedOfferToPage(page: z.infer<typeof catalog>, offer: PromoOfferSnapshot): z.infer<typeof catalog> {
+function applyAcceptedOfferToPage<T extends z.infer<typeof catalog>>(page: T, offer: PromoOfferSnapshot): T {
   let applied = false;
   const plans = page.plans.map(plan => {
     if (plan.plan.id !== offer.planId || plan.revisionId !== offer.revisionId) return plan;
@@ -238,24 +252,47 @@ function applyAcceptedOfferToPage(page: z.infer<typeof catalog>, offer: PromoOff
 export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint('GET', async context => {
   const input = readCursor(context.request);
   if (!input.valid) return subscriptionFailure(400);
+  const view = context.request.headers.get(catalogViewHeader);
+  if (view !== null && view !== creditTermsView && view !== featureTermsView) return subscriptionFailure(400);
   const database = catalogInventoryDatabase(context.env);
-  const validate = (raw: unknown) => {
-    const page = catalog.parse(raw);
+  const validateScope = <T extends z.infer<typeof catalog>>(page: T) => {
     pageScope(context.actorId, context.productId, page, input.cursor, page.plans.map(item => item.plan.id));
     return page;
   };
-  const page = await readThroughSubscription(database, context, 'catalog', { cursor: input.cursor }, async () => {
-    const inventory = await readApplicationFeatureInventory(database);
-    const features = inventory.map(item => {
+  const cacheInput = view === null ? { cursor: input.cursor } : { cursor: input.cursor, view };
+  const page = await readThroughSubscription(database, context, 'catalog', cacheInput, async () => {
+    const inventory = await atSubscriptionReadStage('feature-inventory', () => readApplicationFeatureInventory(database));
+    const features = await atSubscriptionReadStage('feature-inventory', () => inventory.map(item => {
       const { key, type, ...rest } = applicationFeatureDefinition(item);
       return { key, type, ...('options' in rest ? { options: rest.options } : {}) };
-    });
-    const raw = await context.env.SSO_SERVICE!.listPublishedSubscriptionPlans(context.token, context.productId, features, input.cursor);
+    }));
+    const owner = context.env.SSO_SERVICE!;
+    const raw = view === null
+      ? await owner.listPublishedSubscriptionPlans(context.token, context.productId, features, input.cursor)
+      : await owner.listPublishedSubscriptionPlans(context.token, context.productId, features, input.cursor, undefined, undefined, true);
     if (z.object({ kind: z.literal('forbidden') }).strict().safeParse(raw).success) throw new SubscriptionReadDenied();
-    const page = validate(raw);
-    await verifyPublishedTermsAgainstProjections(database, page.plans, context.productId, inventory);
-    return page;
-  }, validate);
+    const page = await atSubscriptionReadStage('owner-payload', () => validateScope(catalog.parse(raw)));
+    return atSubscriptionReadStage('projection', async () => {
+      const projections = await verifyPublishedTermsAgainstProjections(database, page.plans, context.productId, inventory);
+      if (view === null) return { ...page, plans: page.plans.map(plan => {
+        const { salesStartingPrice: _displayOnly, courseLtePreview: _preview, assessmentQuotaPeriod: _period,
+          addOnFeatureKeys: _addOnFeatures, featureDisclosures: _disclosures, ...presentation } = plan.presentation;
+        return { ...plan, presentation };
+      }) };
+      if (page.audience === null) return page;
+      const audience = page.audience;
+      const plans = page.plans.map(plan => {
+        const rules = projections.get(plan.revisionId)!.projection.bundle.includedCredits.rules;
+        const { featureDisclosures: _disclosures, ...olderPresentation } = plan.presentation;
+        const presentation = view === featureTermsView ? plan.presentation : olderPresentation;
+        return { ...plan, presentation, creditTerms: rules.filter(rule => rule.audiences.includes(audience)).map(rule => ({
+          featureKey: rule.featureKey, recipient: rule.recipient, quantity: rule.quantity,
+          cadence: rule.cadence.kind, rollover: rule.rollover.kind,
+        })) };
+      });
+      return { ...page, plans };
+    });
+  }, raw => validateScope((view === null ? catalog : catalogWithCreditTerms).parse(raw)));
   // R16/R17: once an offer has been explicitly accepted, the catalog must show the exact,
   // immutable accepted price forever â€” never recompute a fresh live adjustment for it again.
   const env = context.env as Parameters<typeof getServiceClient>[0];
@@ -283,15 +320,15 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
     ...adjustment, amountMinor: adjustment.baseAmountMinor + adjustment.priceAdjustmentMinor, acceptedAt: '',
   });
   return Response.json({ ...adjustedPage, eligiblePlanId: adjustment.planId, offerAccepted: false }, { headers: subscriptionResponseHeaders });
-});
+}, 'catalog');
 
 /** Every surface shows terms the application independently stored for the same revision (single catalog source). */
 export async function verifyPublishedTermsAgainstProjections(database: SupabaseClient, plans: readonly z.infer<typeof listedPlanSchema>[], productId: string,
   inventory?: Awaited<ReturnType<typeof readApplicationFeatureInventory>>) {
-  if (!plans.length) return;
   if (plans.some(terms => terms.plan.productId !== productId)) throw new Error('Published product differs');
-  const projections = await readApplicationPlanProjections(database,
-    plans.map(terms => ({ planId: terms.plan.id, revisionId: terms.revisionId })), productId, inventory);
+  const projections = plans.length ? await readApplicationPlanProjections(database,
+    plans.map(terms => ({ planId: terms.plan.id, revisionId: terms.revisionId })), productId, inventory)
+    : new Map<string, never>();
   for (const terms of plans) {
     const stored = projections.get(terms.revisionId)!;
     const { id, schemaVersion: _, ...draft } = stored.projection.bundle.draft;
@@ -301,4 +338,5 @@ export async function verifyPublishedTermsAgainstProjections(database: SupabaseC
     const { presentation: _presentation, ...commercial } = terms;
     if (JSON.stringify(projected) !== JSON.stringify(publishedSubscriptionPlanSchema.parse(commercial))) throw new Error('Published application projection differs');
   }
+  return projections;
 }

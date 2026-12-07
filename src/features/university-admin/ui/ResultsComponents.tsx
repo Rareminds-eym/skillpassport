@@ -1,15 +1,5 @@
 import React, { useState } from 'react';
-import {
-  ChartBarIcon,
-  DocumentArrowDownIcon,
-  CalendarIcon,
-  UserGroupIcon,
-  AcademicCapIcon,
-  CheckCircleIcon,
-  XCircleIcon,
-  ClockIcon,
-  ExclamationTriangleIcon
-} from '@heroicons/react/24/outline';
+import { CheckCircleIcon, XCircleIcon, ClockIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 
 // Result Status Badge Component
 export const ResultStatusBadge: React.FC<{ status: string }> = ({ status }) => {

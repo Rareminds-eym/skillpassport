@@ -2,4 +2,4 @@
  * Exam Workflow Model - Public API
  */
 
-export type { ExamWorkflowProps } from '@/features/learner-profile/model'
+export type { ExamWorkflowProps } from './types'

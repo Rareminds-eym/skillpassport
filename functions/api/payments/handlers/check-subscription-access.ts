@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { apiSuccess } from '../../../lib/response';
 import { handleGetActiveSubscription } from './get-active-subscription';
 

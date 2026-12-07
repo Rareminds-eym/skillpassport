@@ -1,27 +1,5 @@
 import React, { useState } from 'react';
-import {
-  UserPlusIcon,
-  MagnifyingGlassIcon,
-  FunnelIcon,
-  EllipsisVerticalIcon,
-  PencilIcon,
-  TrashIcon,
-  EyeIcon,
-  CheckIcon,
-  XMarkIcon,
-  DocumentTextIcon,
-  AcademicCapIcon,
-  BuildingOfficeIcon,
-  CalendarIcon,
-  ClockIcon,
-  UserGroupIcon,
-  StarIcon,
-  ChevronDownIcon,
-  ArrowUpTrayIcon,
-  ArrowDownTrayIcon,
-  PrinterIcon,
-  ShareIcon,
-} from '@heroicons/react/24/outline';
+import { UserPlusIcon, MagnifyingGlassIcon, FunnelIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon, EyeIcon, CheckIcon, XMarkIcon, DocumentTextIcon, AcademicCapIcon, BuildingOfficeIcon, ClockIcon, UserGroupIcon, StarIcon, ChevronDownIcon, ArrowUpTrayIcon, ArrowDownTrayIcon } from '@heroicons/react/24/outline';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('university-admin-faculty-empanelment');

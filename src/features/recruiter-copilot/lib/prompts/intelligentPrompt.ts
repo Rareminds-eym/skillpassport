@@ -1,4 +1,4 @@
-import { RecruiterContext, RecruiterIntent } from '@/features/learner-profile/model';
+import type { RecruiterContext } from '../../model';
 
 /**
  * Build system prompt for recruiter AI (Senior Prompt Engineering)

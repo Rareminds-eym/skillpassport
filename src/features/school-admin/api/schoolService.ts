@@ -1,5 +1,5 @@
-import { useAuthStore } from '@/shared/model/authStore';
-import { apiPost, apiGet } from '@/shared/api/apiClient';
+
+import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('school-service');

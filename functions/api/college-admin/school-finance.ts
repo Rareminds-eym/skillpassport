@@ -4,7 +4,7 @@
  */
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 
 /** Unpacks a `fee_structures` row back into the shape the school-admin UI expects. */
@@ -149,6 +149,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // learner_record_id join if a future caller needs it.
         const { school_id, learner_id, learner_name, roll_number, fee_structure_id, fee_head_id, fee_head_name, due_amount, due_date } = params;
         if (!school_id || !learner_id) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request, { startTime });
+        if (typeof due_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(due_date) || due_date.startsWith('0000-')
+          || !Number.isFinite(Date.parse(due_date)) || new Date(due_date).toISOString().slice(0, 10) !== due_date) {
+          return apiError(400, 'VALIDATION_ERROR', 'A valid due_date in YYYY-MM-DD format is required.', context.request, { startTime });
+        }
 
         // learner_id is a users.id (learner_ledgers_learner_id_fkey -> users(id), the
         // same convention college-admin/finance.ts relies on via `users!learner_id`) —
@@ -160,14 +164,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(403, 'AUTH_ERROR', 'Learner does not belong to this school', context.request, { startTime });
         }
 
-        // due_date is NOT NULL on learner_ledgers (and drives the overdue-status trigger
-        // and the Fee Reminder sweep) — default to 30 days out, matching the fee
-        // tracking UI's existing mock-data fallback, when the caller doesn't supply one.
-        const resolvedDueDate = due_date || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-
         const { data, error } = await supabase.from('learner_ledgers').insert({
           learner_id, learner_record_id: learner.id, learner_name, roll_number,
-          fee_structure_id, fee_head_id, fee_head_name, due_amount, due_date: resolvedDueDate,
+          fee_structure_id, fee_head_id, fee_head_name, due_amount, due_date,
           // balance is a generated (due_amount - paid_amount) column — Postgres rejects
           // any insert that supplies it directly.
           paid_amount: 0, payment_status: 'pending',

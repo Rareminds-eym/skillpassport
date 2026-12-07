@@ -4,7 +4,7 @@
  */
 import { withAuth } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 import { notifyLearnersMentorAssigned, notifyInterventionNoteEvent } from '../../lib/mentor-notifications';
 

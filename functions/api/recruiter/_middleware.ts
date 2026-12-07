@@ -7,7 +7,7 @@
 
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiError } from '../../lib/response';
 
 export interface RecruiterContext extends AuthenticatedContext {

@@ -1,23 +1,5 @@
 import React, { useState, useEffect } from "react";
-import {
-  Users,
-  Building2,
-  GraduationCap,
-  Briefcase,
-  TrendingUp,
-  Award,
-  ChevronRight,
-  Clock,
-  BookOpen,
-  FileText,
-  DollarSign,
-  Download,
-  Filter,
-  Bell,
-  CheckCircle,
-  AlertCircle,
-  Loader2,
-} from "lucide-react";
+import { Users, Building2, Briefcase, Award, BookOpen, FileText, CheckCircle } from "lucide-react";
 import { KPICard } from '@/features/analytics';
 import { useNavigate } from "react-router-dom";
 

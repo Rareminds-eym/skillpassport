@@ -2,7 +2,7 @@
  * Recruitment Invitations API Router
  * Handles all /api/recruitment/invitations/* routes
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { withAuth } from '../../../lib/auth';
 import { PERMISSIONS, verifyOrgAccess } from '../../../lib/permissions';
 import {

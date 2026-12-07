@@ -1,5 +1,5 @@
 import { apiPost } from '@/shared/api/apiClient';
-import { AdminNotificationService } from '@/features/admin';
+
 
 export class CurriculumChangeFallbackService {
   async addPendingChange(

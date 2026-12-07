@@ -8,23 +8,18 @@
  *
  * ── Approach (Strategy A: guard-layer composition) ─────────────────────────
  * The converted handlers are `withAuth(requireAdmin(inner))` /
- * `withAuth(requireRole([...], inner))`. `withAuth` itself verifies a real SSO
- * JWT via the `SSO_SERVICE` Service Binding (JWKS fetch + crypto), which is NOT
- * available in a unit test without a live binding — and that JWT-verification
- * layer is already covered by auth-core's own test suite (task 9.2). What this
+ * `withAuth(requireRole([...], inner))`. These isolated tests do not exercise
+ * the SSO binding or JWT-verification layer. What this
  * P2 GATE must prove is the AUTHORIZATION decision: that the guard the handler
  * composes lets an authorized role through and denies an unauthorized role
  * server-side (403), BEFORE the wrapped handler runs.
  *
  * So we exercise the guard composition DETERMINISTICALLY: invoke the exported
- * guard (`requireAdmin` from `functions/lib/auth.ts`, and the re-exported
- * generic `requireRole`) with a mock `ContextWithUser` whose `data.user.roles`
- * is set to a given role set — exactly the shape `withAuth` populates after a
- * successful JWT verify (`context.data.user = verifyJWT(token)`), see
- * auth-core `withAuth.ts`. We assert:
+ * application guards (`requireAdmin` and `requireRole` from `functions/lib/auth.ts`)
+ * with the Pages bridge's `data.user.roles` shape. We assert:
  *   - authorized role  → the wrapped handler IS invoked and its 200 is returned;
  *   - unauthorized role → 403 `{error:"Forbidden: insufficient role"}` from the
- *     SERVER guard (auth-core `jsonError`), and the wrapped handler is NOT
+ *     SERVER guard, and the wrapped handler is NOT
  *     invoked (no client check involved).
  *
  * This is the SAME guard instance the real endpoints compose, so the decision
@@ -34,7 +29,7 @@
  * group backing every such endpoint is validated too.
  */
 
-import type { ContextWithUser } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext } from '../../lib/types';
 import { describe, expect, it } from 'vitest';
 import { requireAdmin, requireRole } from '../../lib/auth';
 import { ADMIN_ROLES, ROLE_CATEGORIES } from '../../lib/roleCategories';
@@ -59,11 +54,11 @@ const NON_ADMIN_ROLES = [
 ];
 
 /**
- * Build a mock `ContextWithUser` in the exact shape auth-core's `withAuth`
- * produces after a successful JWT verify (`context.data.user = <AuthUser>`).
- * Only `data.user.roles` matters to the role guards; the rest satisfies types.
+ * Build the Pages auth bridge's minimal role-guard input. The missing-user
+ * branch deliberately exercises denial before a protected handler can run;
+ * it is not presented as a successfully authenticated Pages context.
  */
-function makeCtx(roles: string[] | undefined): ContextWithUser {
+function makeCtx(roles: string[] | undefined) {
     return {
         request: new Request('https://example.test/api/protected', { method: 'POST' }),
         env: {},
@@ -79,11 +74,11 @@ function makeCtx(roles: string[] | undefined): ContextWithUser {
                     products: [],
                     membership_status: 'active',
                     is_email_verified: true,
-                },
+                } satisfies AuthenticatedPagesContext['data']['user'],
         },
         waitUntil: () => { },
         passThroughOnException: () => { },
-    } as unknown as ContextWithUser;
+    };
 }
 
 /**
@@ -93,7 +88,7 @@ function makeCtx(roles: string[] | undefined): ContextWithUser {
  */
 function makeSpyHandler() {
     const state = { invoked: false };
-    const handler = async (_ctx: ContextWithUser): Promise<Response> => {
+    const handler = async (_ctx: AuthenticatedPagesContext): Promise<Response> => {
         state.invoked = true;
         return new Response(JSON.stringify({ ok: true }), {
             status: 200,

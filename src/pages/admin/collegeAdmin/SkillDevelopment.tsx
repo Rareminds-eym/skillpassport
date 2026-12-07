@@ -1,40 +1,5 @@
 import React, { useState } from "react";
-import {
-  Award,
-  BookOpen,
-  Users,
-  TrendingUp,
-  Plus,
-  Search,
-  Filter,
-  Download,
-  CheckCircle,
-  Edit,
-  Eye,
-  ToggleLeft,
-  ToggleRight,
-  X,
-  UserPlus,
-  GraduationCap,
-  Target,
-  AlertTriangle,
-  RefreshCw,
-  Trash2,
-  BarChart3,
-  Clock,
-  Upload,
-  FileSpreadsheet,
-  CheckSquare,
-  XCircle,
-  AlertCircle,
-  MessageSquare,
-  Star,
-  FileText,
-  Send,
-  ThumbsUp,
-  ThumbsDown,
-  Archive,
-} from "lucide-react";
+import { Award, BookOpen, Users, TrendingUp, Plus, Search, Filter, Download, CheckCircle, Edit, Eye, ToggleLeft, ToggleRight, X, UserPlus, GraduationCap, Target, AlertTriangle, RefreshCw, Trash2, BarChart3, Clock, Upload, FileSpreadsheet, CheckSquare, XCircle, AlertCircle, MessageSquare, Star, FileText, Send } from "lucide-react";
 import { getLogger } from '@/shared/config/logging';
 
 interface SkillCourse {

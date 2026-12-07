@@ -7,8 +7,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
-import { apiSuccess, apiDbError, apiError } from '../../lib/response';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
+import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 
 const COLLEGE_BOOK_FIELDS = [
   'title',

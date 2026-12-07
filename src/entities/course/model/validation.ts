@@ -3,7 +3,7 @@
  * Validation rules and functions for course data
  */
 
-import type { Course, CourseModule, Lesson } from '@/shared/types';
+import type { Course, CourseModule, Lesson } from './types';
 
 // ============================================================================
 // Course Status Validation
@@ -12,7 +12,7 @@ import type { Course, CourseModule, Lesson } from '@/shared/types';
 const VALID_STATUSES = ['Active', 'Draft', 'Upcoming', 'Archived', 'Inactive', 'Pending'] as const;
 
 export const isValidCourseStatus = (status: string): boolean => {
-  return VALID_STATUSES.includes(status as any);
+  return VALID_STATUSES.includes(status as typeof VALID_STATUSES[number]);
 };
 
 // ============================================================================

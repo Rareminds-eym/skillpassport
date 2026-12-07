@@ -118,7 +118,7 @@ describe('cache-first subscription reads through the actual PostgREST client', (
       await withSubscriptionReadInvalidation(f.database, scope.productId, async () => undefined);
       return payload;
     });
-    await expect(f.read()).rejects.toThrow('cache changed while loading');
+    await expect(f.read()).rejects.toMatchObject({ stage: 'cache-generation', message: expect.stringContaining('cache changed while loading') });
     expect(f.entries.size).toBe(0); expect(f.load).toHaveBeenCalledTimes(1);
   });
   it('does not call a mutation if invalidation cannot be confirmed', async () => {

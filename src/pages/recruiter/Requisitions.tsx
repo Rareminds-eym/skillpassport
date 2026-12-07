@@ -121,6 +121,7 @@ export interface Recruiter {
 interface QuotaUsageData {
   used_active_posts?: number;
   limit_active_posts?: number | null;
+  active_post_limit_kind?: 'finite' | 'unlimited' | 'contract_required';
   credits?: Partial<
     Record<'contact_unlocks' | 'job_boost_credits' | 'ai_credits' | 'candidate_invites', {
       allocated: number;
@@ -663,6 +664,7 @@ const Requisitions = () => {
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-md px-3 py-1.5">
             <span className="font-medium text-gray-700">
               {quotaUsage.used_active_posts}{quotaUsage.limit_active_posts != null ? ` / ${quotaUsage.limit_active_posts}` : ''} active posts
+              {quotaUsage.active_post_limit_kind === 'contract_required' && ' · Custom limit'}
             </span>
             <span aria-hidden="true">·</span>
             <span>

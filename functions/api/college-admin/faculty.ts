@@ -2,7 +2,7 @@
  * College Admin - Faculty Management API
  * POST: Action-based dispatch for faculty, lecturers, leaves, substitutions, users, budget, organizations
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
@@ -631,7 +631,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
 
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || { id: targetId, ...updates }, context.request, { startTime });
+        if (!data) return apiError(404, 'NOT_FOUND', 'Faculty member not found.', context.request, { startTime });
+        return apiSuccess(data, context.request, { startTime });
       }
 
       // NOTE: the `get-user-roles` and `assign-role` actions were REMOVED here

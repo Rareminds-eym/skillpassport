@@ -14,7 +14,7 @@ import { completePlanSelection } from '../../../shared/lib/org-subscription';
  */
 
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser } from '../../../lib/auth';
 import { sendEmailSafe } from '../../../lib/email-service';
 import { createLogger } from '../../../lib/logger';
