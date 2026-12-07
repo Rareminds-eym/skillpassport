@@ -9,7 +9,10 @@ import {
 } from '@heroicons/react/24/outline';
 import { CheckCircleIcon, ClockIcon as ClockSolidIcon } from '@heroicons/react/24/solid';
 import { useEffect, useMemo, useState } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import RawReactApexChart from 'react-apexcharts';
+const ReactApexChart = (typeof RawReactApexChart === 'function'
+  ? RawReactApexChart
+  : (RawReactApexChart as any)?.default || RawReactApexChart) as typeof RawReactApexChart;
 
 import { apiPost } from '@/shared/api/apiClient';
 
@@ -159,7 +162,7 @@ export default function EducatorAttendanceTracking() {
       setWeeklyTrend(trendResult.data?.weeklyTrend || []);
       setDepartmentBreakdown(trendResult.data?.departmentBreakdown || []);
       setFacultyList(facultyResult.data?.faculty || []);
-      
+
     } catch (err) {
       console.error('Error fetching educator attendance data:', err);
       setError('Failed to load educator attendance data. Please try again.');
@@ -261,8 +264,8 @@ export default function EducatorAttendanceTracking() {
       colors: ["#3b82f6"], // Blue color
       dataLabels: { enabled: false },
       xaxis: {
-        categories: weeklyTrend.length === 7 
-          ? weeklyTrend.map(d => d.dayName || 'N/A') 
+        categories: weeklyTrend.length === 7
+          ? weeklyTrend.map(d => d.dayName || 'N/A')
           : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         labels: {
           style: { colors: "#6b7280" },
@@ -277,23 +280,23 @@ export default function EducatorAttendanceTracking() {
       },
       tooltip: {
         theme: "light",
-        custom: function({ series, seriesIndex, dataPointIndex, w }: any) {
+        custom: function ({ series, seriesIndex, dataPointIndex, w }: any) {
           const count = series[seriesIndex][dataPointIndex];
           const dayName = w.globals.labels[dataPointIndex];
-          
+
           // Build department breakdown text
           let departmentText = '';
           if (departmentBreakdown.length > 0) {
             departmentText = '<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #e5e7eb;">' +
               '<div style="font-size: 11px; font-weight: 600; color: #6b7280; margin-bottom: 4px;">Departments:</div>';
-            
+
             departmentBreakdown.forEach(dept => {
               departmentText += `<div style="font-size: 11px; color: #374151; margin-bottom: 2px;">• ${dept.department}: ${dept.count} session${dept.count !== 1 ? 's' : ''}</div>`;
             });
-            
+
             departmentText += '</div>';
           }
-          
+
           return '<div style="padding: 10px; background: white; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.15);">' +
             '<div style="font-weight: 600; color: #111827; margin-bottom: 4px;">' + dayName + '</div>' +
             '<div style="color: #3b82f6; font-weight: 500;">Sessions Completed: ' + count + '</div>' +
