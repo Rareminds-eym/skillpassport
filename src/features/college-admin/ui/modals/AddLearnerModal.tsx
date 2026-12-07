@@ -10,6 +10,7 @@ import { getFileSizeLimit } from '@/shared/config/fileSizeLimits'
 import { getLogger } from '@/shared/config/logging'
 import { useAuthStore } from '@/shared/model/authStore'
 import { learnerAdmissionService, type BulkUploadError } from '@/features/college-admin/api/learnerAdmissionService';
+import { matchSchoolClass, placeLearnersInSchoolClasses, type SchoolClassSeats } from '@/shared/lib/schoolClassPlacement'
 
 
 interface DocumentUploadProgress {
@@ -754,15 +755,17 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
           // Check which classes exist in database and store their IDs
           const existingClasses = new Set<string>()
           const classIdMap = new Map<string, string>() // Map of "grade-section" to class_id
+          let schoolClasses: SchoolClassSeats[] = []
 
           if ((schoolId || collegeId) && classesToCheck.size > 0) {
             // Use college or school endpoint based on which ID we have
-            const classResult = await apiPost<{ data: Array<{ id: string; grade: string; section: string }> }>('/college-admin/admissions', {
+            const classResult = await apiPost<{ data: SchoolClassSeats[] }>('/college-admin/admissions', {
               action: 'get-admission-classes',
               organization_id: context.data.id,
             })
             if (!current()) return
             const classes = classResult?.data || []
+            schoolClasses = classes
 
             classes.forEach((cls) => {
               const key = `${cls.grade}-${cls.section}`
@@ -796,7 +799,11 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
             const section = learner.section || learner.division
             let schoolClassId: string | null = null
 
-            if (grade && section) {
+            if (schoolId) {
+              // School classes are matched on grade, section and academic year; seats are checked below.
+              const placement = matchSchoolClass({ grade, section, academicYear: learner.academicyear }, schoolClasses)
+              if (placement.error) errors.push(placement.error)
+            } else if (grade && section) {
               const classKey = `${grade}-${section}`
               const exists = existingClasses.has(classKey)
               if (!exists) {
@@ -829,6 +836,22 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
               errors
             }
           })
+
+          if (schoolId) {
+            // Seats go to the rows that are otherwise valid, in CSV order; the rest are rejected as full.
+            const valid = validated.filter(row => row.isValid)
+            const placements = placeLearnersInSchoolClasses(valid.map(row => ({
+              grade: row.data.grade, section: row.data.section, academicYear: row.data.academicyear,
+            })), schoolClasses)
+            valid.forEach((row, i) => {
+              const placement = placements[i]
+              row.data.schoolClassId = placement.classId
+              if (placement.error) {
+                row.errors.push(placement.error)
+                row.isValid = false
+              }
+            })
+          }
 
           setValidatedlearners(validated)
           setShowEnhancedPreview(true)
