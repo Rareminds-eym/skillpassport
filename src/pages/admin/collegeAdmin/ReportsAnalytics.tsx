@@ -25,7 +25,10 @@ import {
     Users,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import ReactApexChart from "react-apexcharts";
+import RawReactApexChart from "react-apexcharts";
+const ReactApexChart = (typeof RawReactApexChart === 'function'
+  ? RawReactApexChart
+  : (RawReactApexChart as any)?.default || RawReactApexChart) as typeof RawReactApexChart;
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 
