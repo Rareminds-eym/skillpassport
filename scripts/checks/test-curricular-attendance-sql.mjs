@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const migration = '20261203111005_curricular_attendance_atomic.sql';
+const migration = '20270411000000_curricular_attendance_atomic.sql';
 const container = process.argv[2];
 assert.match(container || '', /^[a-zA-Z0-9_-]+$/, 'Specify the approved local Postgres fixture container');
 const database = `curricular_attendance_test_${process.pid}`;
