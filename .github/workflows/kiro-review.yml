@@ -80,12 +80,13 @@ jobs:
             echo "::notice::CLIQ_WEBHOOK_URL not set, skipping Cliq message."
             exit 0
           fi
+          set -o pipefail
           case "${KIRO_RESULT:-}" in skipped*) echo "Kiro skipped ($KIRO_RESULT), no Cliq message."; exit 0;; esac
           # Kiro's summary comment holds the findings and changed files.
           gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" 2>/dev/null \
             | jq -s 'add // []' > "$RUNNER_TEMP/comments.json" \
             || { echo "::warning::Could not read PR comments; Cliq card will have no findings."; echo '[]' > "$RUNNER_TEMP/comments.json"; }
-          python3 - <<'PY' > "$RUNNER_TEMP/cliq.json"
+          (cd "$RUNNER_TEMP" && python3 -I - <<'PY' > "$RUNNER_TEMP/cliq.json"
           import json, os, re
           env = os.environ.get
           tmp = env("RUNNER_TEMP")
@@ -103,7 +104,8 @@ jobs:
           summary = None
           # Kiro keeps one summary comment per PR and edits it; prefer the one
           # naming this run's review id, else the most recently updated one.
-          cands = [c for c in comments if "kiro-review-summary" in (c.get("body") or "")]
+          cands = [c for c in comments if "kiro-review-summary" in (c.get("body") or "")
+                   and (c.get("user") or {}).get("login") == "github-actions[bot]"]
           match = [c for c in cands if rid and rid in c["body"]]
           pool = match or cands
           summary = max(pool, key=lambda c: c.get("updated_at") or "") if pool else None
@@ -116,7 +118,7 @@ jobs:
                   return rows
               for line in m.group(1).splitlines():
                   line = line.strip()
-                  if not line.startswith("|") or set(line) <= set("|- "):
+                  if not line.startswith("|") or set(line) <= set("|-: "):
                       continue
                   cells = [x.strip().replace("\x00", "|") for x in
                            line.replace("\\|", "\x00").strip("|").split("|")]
@@ -186,6 +188,7 @@ jobs:
               del msg["slides"]
           print(json.dumps(msg))
           PY
+          )
           curl -sS --fail-with-body --connect-timeout 10 --max-time 30 \
             --retry 2 --retry-delay 3 \
             -X POST -H 'Content-Type: application/json' \
