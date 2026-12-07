@@ -647,9 +647,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (organizationError && organizationError.code !== 'PGRST116') return apiDbError(organizationError, context.request, { startTime });
 
         return apiSuccess(
-          organization?.admin_id 
-          ? { id: null, user_id: organization.admin_id } // id is null intentionally — callers only use user_id
-          : null,
+          organization?.admin_id
+            ? { id: null, user_id: organization.admin_id } // id is null intentionally — callers only use user_id
+            : null,
           context.request,
           { startTime }
         );
@@ -689,6 +689,148 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('id', trainingId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ deleted: true }, context.request, { startTime });
+      }
+
+      // ───────── My Class (Assigned Mentor) ─────────
+
+      case 'get-assigned-mentor': {
+        const actor = getContextUser(context);
+        const learnerFields = 'id, user_id, college_id';
+
+        let learnerRes = await supabase
+          .from('learners')
+          .select(learnerFields)
+          .eq('user_id', actor.id)
+          .not('is_deleted', 'is', true)
+          .maybeSingle();
+        if (learnerRes.error && learnerRes.error.code !== 'PGRST116') {
+          return apiDbError(learnerRes.error, context.request, { startTime });
+        }
+
+        if (!learnerRes.data && actor.email) {
+          learnerRes = await supabase
+            .from('learners')
+            .select(learnerFields)
+            .is('user_id', null)
+            .eq('email', actor.email)
+            .not('is_deleted', 'is', true)
+            .maybeSingle();
+          if (learnerRes.error && learnerRes.error.code !== 'PGRST116') {
+            return apiDbError(learnerRes.error, context.request, { startTime });
+          }
+        }
+
+        const learner = learnerRes.data;
+        if (!learner) {
+          return apiSuccess({ assignments: [] }, context.request, { startTime });
+        }
+
+        const { data: allocations, error: allocError } = await supabase
+          .from('college_mentor_learner_allocations')
+          .select('id, mentor_id, period_id, assigned_date, status, created_at')
+          .eq('learner_id', learner.id)
+          .in('status', ['active', 'pending'])
+          .order('created_at', { ascending: false });
+
+        if (allocError) return apiDbError(allocError, context.request, { startTime });
+        if (!allocations || allocations.length === 0) {
+          return apiSuccess({ assignments: [] }, context.request, { startTime });
+        }
+
+        const mentorIds = Array.from(new Set(allocations.map((a: any) => a.mentor_id).filter(Boolean)));
+        const periodIds = Array.from(new Set(allocations.map((a: any) => a.period_id).filter(Boolean)));
+
+        const [mentorsRes, periodsRes] = await Promise.all([
+          mentorIds.length > 0
+            ? supabase
+              .from('college_lecturers')
+              .select('id, user_id, employeeId, first_name, last_name, email, phone, department, designation, specialization, qualification, experienceYears, dateOfJoining, metadata')
+              .in('id', mentorIds)
+            : Promise.resolve({ data: [], error: null }),
+          periodIds.length > 0
+            ? supabase
+              .from('college_mentor_periods')
+              .select('id, name, academic_year, start_date, end_date, default_office_location, default_available_hours, is_active')
+              .in('id', periodIds)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+
+        if (mentorsRes.error) return apiDbError(mentorsRes.error, context.request, { startTime });
+        if (periodsRes.error) return apiDbError(periodsRes.error, context.request, { startTime });
+
+        const mentorRows = mentorsRes.data || [];
+        const userPhoneMap = new Map<string, string>();
+        const userIdsMissingPhone = Array.from(
+          new Set(
+            mentorRows
+              .filter((m: any) => !m.phone && m.user_id)
+              .map((m: any) => m.user_id),
+          ),
+        );
+
+        if (userIdsMissingPhone.length > 0) {
+          const usersPhoneRes = await supabase
+            .from('users')
+            .select('id, phone')
+            .in('id', userIdsMissingPhone);
+          if (!usersPhoneRes.error && usersPhoneRes.data) {
+            for (const u of usersPhoneRes.data as any[]) {
+              if (u.id && u.phone) {
+                userPhoneMap.set(u.id, u.phone);
+              }
+            }
+          }
+        }
+
+        const mentorMap = new Map(mentorRows.map((m: any) => [m.id, m]));
+        const periodMap = new Map((periodsRes.data || []).map((p: any) => [p.id, p]));
+
+        const assignments = allocations.map((allocation: any) => {
+          const mentor = mentorMap.get(allocation.mentor_id) || null;
+          const period = periodMap.get(allocation.period_id) || null;
+          const metaPhone =
+            mentor?.metadata && typeof mentor.metadata === 'object'
+              ? mentor.metadata.phone || mentor.metadata.contactNumber || null
+              : null;
+          const resolvedPhone =
+            mentor?.phone || metaPhone || (mentor?.user_id ? userPhoneMap.get(mentor.user_id) : null) || null;
+
+          return {
+            id: allocation.id,
+            status: allocation.status,
+            assigned_date: allocation.assigned_date,
+            mentor: mentor
+              ? {
+                id: mentor.id,
+                employee_id: mentor.employeeId || null,
+                first_name: mentor.first_name || '',
+                last_name: mentor.last_name || '',
+                email: mentor.email || '',
+                phone: resolvedPhone,
+                department: mentor.department || '',
+                designation: mentor.designation || null,
+                specialization: mentor.specialization || null,
+                qualification: mentor.qualification || null,
+                experience_years: mentor.experienceYears ?? null,
+                date_of_joining: mentor.dateOfJoining || null,
+              }
+              : null,
+            period: period
+              ? {
+                id: period.id,
+                name: period.name,
+                academic_year: period.academic_year,
+                start_date: period.start_date,
+                end_date: period.end_date,
+                office_location: period.default_office_location || null,
+                available_hours: period.default_available_hours || null,
+                is_active: period.is_active ?? true,
+              }
+              : null,
+          };
+        });
+
+        return apiSuccess({ assignments }, context.request, { startTime });
       }
 
       default:

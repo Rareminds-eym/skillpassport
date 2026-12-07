@@ -244,6 +244,27 @@ export const LibrarySkeletonLoader: React.FC = () => (
   </div>
 );
 
+// Mentor tab skeleton (mobile-first)
+export const MentorSkeletonLoader: React.FC = () => (
+  <div className="space-y-4" role="status" aria-label="Loading assigned mentor">
+    <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+        <Skeleton className="w-14 h-14 rounded-full shrink-0" />
+        <div className="space-y-2 flex-1">
+          <Skeleton className="h-5 w-48" />
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-3 w-44" />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
+        <Skeleton className="h-16 w-full rounded-lg" />
+        <Skeleton className="h-16 w-full rounded-lg" />
+        <Skeleton className="h-16 w-full rounded-lg" />
+      </div>
+    </div>
+  </div>
+);
+
 // Add shimmer keyframe animation to global styles
 export const SkeletonStyles = () => (
   <style>{`

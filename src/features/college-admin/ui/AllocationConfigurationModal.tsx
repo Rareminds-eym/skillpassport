@@ -25,7 +25,7 @@ interface MentorAllocation {
   capacity: number;
   officeLocation: string;
   availableHours: string;
-  status: 'active' | 'completed' | 'cancelled';
+  status: 'active' | 'completed' | 'cancelled' | 'available' | 'pending' | 'transferred';
   createdAt: string;
   createdBy: string;
   academicYear: string;
@@ -76,9 +76,19 @@ const AllocationConfigurationModal: React.FC<AllocationConfigurationModalProps> 
     new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   )[0];
   
+  const getTodayLocalYmd = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  const todayStr = getTodayLocalYmd();
+
   // Allocation Period State
   const [allocationPeriod, setAllocationPeriod] = useState({
-    startDate: new Date().toISOString().split('T')[0], // Today
+    startDate: todayStr, // Today
     endDate: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 6 months from now
   });
   const [periodError, setPeriodError] = useState("");
@@ -91,45 +101,55 @@ const AllocationConfigurationModal: React.FC<AllocationConfigurationModalProps> 
   });
   const [capacityErrors, setCapacityErrors] = useState<{[key: string]: string}>({});
 
-  const validatePeriod = () => {
-    if (!allocationPeriod.startDate || !allocationPeriod.endDate) {
-      setPeriodError("Both start and end dates are required");
-      return false;
+  const getPeriodValidationError = (period: { startDate: string; endDate: string }): string => {
+    if (!period.startDate || !period.endDate) {
+      return "Both start and end dates are required";
     }
 
-    if (new Date(allocationPeriod.startDate) >= new Date(allocationPeriod.endDate)) {
-      setPeriodError("End date must be after start date");
-      return false;
+    if (period.startDate < todayStr) {
+      return "Start date cannot be in the past. Please choose today or a future date.";
     }
 
-    if (new Date(allocationPeriod.endDate) < new Date()) {
-      setPeriodError("End date cannot be in the past");
-      return false;
+    if (period.endDate < todayStr) {
+      return "End date cannot be in the past. Please choose a future date.";
+    }
+
+    if (period.startDate >= period.endDate) {
+      return "End date must be after start date";
     }
 
     // Check for overlapping periods for this mentor
-    const newStartDate = new Date(allocationPeriod.startDate);
-    const newEndDate = new Date(allocationPeriod.endDate);
-    
+    const newStartDate = new Date(period.startDate);
+    const newEndDate = new Date(period.endDate);
+
     const overlappingAllocation = allAllocations.find(allocation => {
-      if (allocation.mentorId !== selectedMentor.id || allocation.status !== 'active') {
+      if (
+        allocation.mentorId !== selectedMentor.id ||
+        allocation.status !== 'active' ||
+        !allocation.learners ||
+        allocation.learners.length === 0
+      ) {
         return false;
       }
-      
+
       const existingStartDate = new Date(allocation.allocationPeriod.startDate);
       const existingEndDate = new Date(allocation.allocationPeriod.endDate);
-      
+
       // Check if periods overlap: start1 <= end2 && start2 <= end1
       return newStartDate <= existingEndDate && existingStartDate <= newEndDate;
     });
 
     if (overlappingAllocation) {
-      setPeriodError(`This period overlaps with an existing allocation (${overlappingAllocation.allocationPeriod.startDate} to ${overlappingAllocation.allocationPeriod.endDate}). Please choose a different date range.`);
-      return false;
+      return `This period overlaps with an existing allocation (${overlappingAllocation.allocationPeriod.startDate} to ${overlappingAllocation.allocationPeriod.endDate}). Please choose a different date range.`;
     }
 
-    setPeriodError("");
-    return true;
+    return "";
+  };
+
+  const validatePeriod = () => {
+    const errorMsg = getPeriodValidationError(allocationPeriod);
+    setPeriodError(errorMsg);
+    return errorMsg === "";
   };
 
   const validateCapacity = () => {
@@ -153,11 +173,12 @@ const AllocationConfigurationModal: React.FC<AllocationConfigurationModalProps> 
   };
 
   const handlePeriodChange = (field: 'startDate' | 'endDate', value: string) => {
-    setAllocationPeriod(prev => ({
-      ...prev,
-      [field]: value
-    }));
-    setPeriodError(""); // Clear error when user makes changes
+    const nextPeriod = {
+      ...allocationPeriod,
+      [field]: value,
+    };
+    setAllocationPeriod(nextPeriod);
+    setPeriodError(getPeriodValidationError(nextPeriod));
   };
 
   const handleCapacityChange = (field: string, value: string | number) => {
@@ -238,30 +259,38 @@ const AllocationConfigurationModal: React.FC<AllocationConfigurationModalProps> 
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="allocation-start-date" className="block text-sm font-medium text-gray-700 mb-1">
                 Start Date *
               </label>
               <input
+                id="allocation-start-date"
                 type="date"
+                min={todayStr}
                 value={allocationPeriod.startDate}
                 onChange={(e) => handlePeriodChange('startDate', e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
+                  periodError ? 'border-red-300 bg-red-50/40' : 'border-gray-300'
+                }`}
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="allocation-end-date" className="block text-sm font-medium text-gray-700 mb-1">
                 End Date *
               </label>
               <input
+                id="allocation-end-date"
                 type="date"
+                min={allocationPeriod.startDate && allocationPeriod.startDate > todayStr ? allocationPeriod.startDate : todayStr}
                 value={allocationPeriod.endDate}
                 onChange={(e) => handlePeriodChange('endDate', e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
+                  periodError ? 'border-red-300 bg-red-50/40' : 'border-gray-300'
+                }`}
               />
             </div>
           </div>
           {periodError && (
-            <div className="mt-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-600">
+            <div role="alert" className="mt-2 p-2.5 bg-red-50 border border-red-200 rounded text-sm text-red-700 font-medium">
               {periodError}
             </div>
           )}
@@ -358,7 +387,8 @@ const AllocationConfigurationModal: React.FC<AllocationConfigurationModalProps> 
             </button>
             <button
               onClick={handleAllocate}
-              className="flex items-center gap-2 px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+              disabled={Boolean(periodError)}
+              className="flex items-center gap-2 px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <CheckCircleIcon className="h-5 w-5" />
               Complete Allocation

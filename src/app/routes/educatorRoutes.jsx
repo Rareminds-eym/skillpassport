@@ -95,6 +95,7 @@ export const educatorRoutes = (
     <Route path="college-assignments" element={<CollegeAssignments />} />
     <Route path="mentor-notes" element={<EducatorMentorNotes />} />
     <Route path="mentees" element={<EducatorMyMentees />} />
+    <Route path="my-mentees" element={<EducatorMyMentees />} />
     <Route path="digital-portfolio" element={<EducatorDigitalPortfolio />} />
     <Route path="settings" element={<EducatorSettings />} />
     <Route path="subscription/manage" element={<SubscriptionManage />} />

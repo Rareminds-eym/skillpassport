@@ -316,25 +316,39 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
     };
   }
 
-  const { data: sections } = await supabase
-    .from('program_sections')
-    .select('program_id, semester, section')
-    .eq('faculty_id', user.id)
-    .eq('status', 'active');
+  const [{ data: sections }, { data: mentoredAllocations }] = await Promise.all([
+    supabase
+      .from('program_sections')
+      .select('program_id, semester, section')
+      .eq('faculty_id', user.id)
+      .eq('status', 'active'),
+    supabase
+      .from('college_mentor_learner_allocations')
+      .select('learner_id')
+      .eq('mentor_id', educatorData.id)
+      .in('status', ['active', 'pending']),
+  ]);
 
-  if (!sections || sections.length === 0) return zeroKPIs();
+  const mentoredLearnerIds = Array.from(
+    new Set((mentoredAllocations || []).map((a: { learner_id: string | null }) => a.learner_id).filter(Boolean))
+  );
 
-  let collegeLearnersQuery = supabase
+  const orParts = (sections || []).map(s =>
+    `and(program_id.eq.${sanitizeFilterValue(s.program_id)},semester.eq.${sanitizeFilterValue(s.semester)},section.eq.${sanitizeFilterValue(s.section)})`
+  );
+  if (mentoredLearnerIds.length > 0) {
+    orParts.push(`id.in.(${mentoredLearnerIds.map(sanitizeFilterValue).join(',')})`);
+  }
+
+  if (orParts.length === 0) return zeroKPIs();
+
+  const collegeLearnersQuery = supabase
     .from('learners')
     .select('id, user_id, name, email, college_id, program_id, semester, section')
     .eq('is_deleted', false)
     .not('learner_id', 'is', null)
-    .eq('college_id', educatorData.school_id);
-
-  const orConditions = sections.map(s =>
-    `and(program_id.eq.${sanitizeFilterValue(s.program_id)},semester.eq.${sanitizeFilterValue(s.semester)},section.eq.${sanitizeFilterValue(s.section)})`
-  ).join(',');
-  collegeLearnersQuery = collegeLearnersQuery.or(orConditions);
+    .eq('college_id', educatorData.school_id)
+    .or(orParts.join(','));
 
   const { data: learnersData } = await collegeLearnersQuery;
   if (!learnersData || learnersData.length === 0) return zeroKPIs();
@@ -342,14 +356,15 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
   const learnerUserIds = learnersData.map(s => s.user_id).filter(Boolean);
   const learnerIds = learnersData.map(s => s.id).filter(Boolean);
 
-  const [projectsData, trainingsData, certificatesData, attendanceData, assessmentData, assignmentData, mentorNotesData] = await Promise.all([
+  const [projectsData, trainingsData, certificatesData, attendanceData, assessmentData, assignmentData, mentorNotesData, collegeMentorNotesData] = await Promise.all([
     safeQuery(supabase.from('projects').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
     safeQuery(supabase.from('trainings').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
     safeQuery(supabase.from('certificates').select('approval_status').in('learner_id', learnerIds), [] as ActivityApprovalRow[]),
     safeQuery(supabase.from('college_attendance_records').select('status, learner_id, date, college_id').in('learner_id', learnerIds), []),
     safeQuery(supabase.from('personal_assessment_results').select('status').in('learner_id', learnerIds).eq('status', 'completed'), [] as AssessmentStatusRow[]),
-    safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), []),
-    safeQuery(supabase.from('mentor_notes').select('id').eq('college_lecturer_id', educatorData.id).in('learner_id', learnerIds), []),
+    safeQuery(supabase.from('learner_assignments').select('status').in('learner_id', learnerIds).in('status', ['submitted', 'graded']), [] as { status: string }[]),
+    safeQuery(supabase.from('mentor_notes').select('id').eq('college_lecturer_id', educatorData.id).in('learner_id', learnerIds), [] as { id: string }[]),
+    safeQuery(supabase.from('college_mentor_notes').select('id').eq('mentor_id', educatorData.id).in('learner_id', learnerIds), [] as { id: string }[]),
   ]);
 
   const verifiableActivities = [
@@ -358,11 +373,13 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
     ...(certificatesData || []).map(c => ({ status: c.approval_status })),
   ];
 
+  const combinedMentorNotesCount = (mentorNotesData || []).length + (collegeMentorNotesData || []).length;
+
   const totalActivities = verifiableActivities.length
     + (attendanceData || []).length
     + (assessmentData || []).length
     + (assignmentData || []).length
-    + (mentorNotesData || []).length;
+    + combinedMentorNotesCount;
 
   const pendingActivities = verifiableActivities.filter(a => a.status === 'pending').length;
   const verifiedActivities = verifiableActivities.filter(a => a.status === 'approved' || a.status === 'sent_to_admin').length;
@@ -377,7 +394,7 @@ async function getKPIs(supabase: SupabaseClient, educator: EducatorInfo): Promis
     totalActivities,
     verificationRate,
     recentActivitiesCount: Math.min(totalActivities, 10),
-    totalMentorNotes: (mentorNotesData || []).length,
+    totalMentorNotes: combinedMentorNotesCount,
   };
 }
 

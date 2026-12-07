@@ -992,11 +992,37 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { period_id } = params;
         if (!period_id) return apiError(400, 'VALIDATION_ERROR', 'Missing period_id', context.request, { startTime });
 
-        const { error: allocError } = await supabase
+        const { data: periodAllocations, error: allocFetchError } = await supabase
           .from('college_mentor_learner_allocations')
-          .delete()
+          .select('id')
           .eq('period_id', period_id);
-        if (allocError) return apiDbError(allocError, context.request, { startTime });
+        if (allocFetchError) return apiDbError(allocFetchError, context.request, { startTime });
+
+        const allocationIds = (periodAllocations || []).map((a: any) => a.id).filter(Boolean);
+        if (allocationIds.length > 0) {
+          const { data: existingNotes, error: notesCheckError } = await supabase
+            .from('college_mentor_notes')
+            .select('id')
+            .in('allocation_id', allocationIds)
+            .limit(1);
+          if (notesCheckError) return apiDbError(notesCheckError, context.request, { startTime });
+
+          if (existingNotes && existingNotes.length > 0) {
+            return apiError(
+              409,
+              'CONFLICT',
+              'Cannot delete period while intervention notes exist for learners in this session.',
+              context.request,
+              { startTime },
+            );
+          }
+
+          const { error: allocError } = await supabase
+            .from('college_mentor_learner_allocations')
+            .delete()
+            .eq('period_id', period_id);
+          if (allocError) return apiDbError(allocError, context.request, { startTime });
+        }
 
         const { error: periodError } = await supabase
           .from('college_mentor_periods')

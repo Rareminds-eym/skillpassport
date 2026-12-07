@@ -43,3 +43,13 @@ it('opens Results from the exam result notification',()=>{
  expect(f.navigate).toHaveBeenCalledWith('/learner/my-class?tab=results');
  expect(f.read).toHaveBeenCalledWith('alert');expect(f.close).toHaveBeenCalledOnce();
 });
+
+it('opens the Mentor tab when a mentor_assigned notification is clicked',()=>{
+ f.items=[{...f.items[0],type:'mentor_assigned',title:'Faculty Mentor Assigned',message:'You have been assigned to Seema Kr as your mentor.',action_url:'/learner/my-class?tab=mentor'}];
+ render(<NotificationPanel isOpen onClose={f.close}/>);
+ fireEvent.click(screen.getByRole('button',{name:/Courses/i}));
+ fireEvent.click(screen.getByText('Faculty Mentor Assigned'));
+ expect(f.navigate).toHaveBeenCalledWith('/learner/my-class?tab=mentor');
+ expect(f.read).toHaveBeenCalledWith('alert');
+ expect(f.close).toHaveBeenCalledOnce();
+});

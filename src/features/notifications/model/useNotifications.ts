@@ -26,6 +26,13 @@ export type NotificationType =
   | "attendance_reminder"
   | "course_added"
   | "course_updated"
+  | "mentor_assigned"
+  | "mentee_assigned"
+  | "intervention_assigned"
+  | "intervention_response_submitted"
+  | "intervention_feedback"
+  | "intervention_resolved"
+  | "intervention_escalated"
   | "new_message"
   | "message_reply"
   | "approval_required"
@@ -40,7 +47,7 @@ export type Notification = {
   action_url?: string | null;
   opportunity_id?: string | null;
   learning_requirements_version?: number | null;
-  metadata?: { course_id?: string; assignment_id?: string; allocation_id?: string; submission_id?: string; result_id?: string } | null;
+  metadata?: { course_id?: string; assignment_id?: string; allocation_id?: string; mentor_id?: string; learner_id?: string; period_id?: string; note_id?: string; submission_id?: string; result_id?: string } | null;
   type: NotificationType;
   title: string;
   message: string;

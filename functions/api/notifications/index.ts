@@ -239,15 +239,15 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
 
         if (!isUUID) {
-          const tables = ['school_educators', 'learners', 'recruiters', 'users'];
+          const tables = ['school_educators', 'college_lecturers', 'learners', 'recruiters', 'users'];
           for (const table of tables) {
-            const idField = table === 'school_educators' || table === 'learners' ? 'user_id' : 'id';
+            const idField = table === 'school_educators' || table === 'college_lecturers' || table === 'learners' ? 'user_id' : 'id';
             const { data: row } = await supabase
               .from(table)
               .select(idField)
               .ilike('email', identifier)
               .maybeSingle();
-            if (row) { resolved[identifier] = row[idField]; break; }
+            if (row?.[idField]) { resolved[identifier] = row[idField]; break; }
           }
           if (!resolved[identifier]) resolved[identifier] = null;
           continue;
@@ -259,6 +259,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('id', identifier)
           .maybeSingle();
         if (learnerRow?.user_id) { resolved[identifier] = learnerRow.user_id; continue; }
+
+        const { data: lecturerRow } = await supabase
+          .from('college_lecturers')
+          .select('user_id')
+          .eq('id', identifier)
+          .maybeSingle();
+        if (lecturerRow?.user_id) { resolved[identifier] = lecturerRow.user_id; continue; }
 
         const { data: userRow } = await supabase
           .from('users')
