@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/notifications', async () => ({
+  useNewNotificationToast: (await import('@/features/notifications/model/useNewNotificationToast')).useNewNotificationToast,
   useAdminNotifications: () => ({
     items: mocks.items,
     unreadCount: mocks.items.filter((i) => !i.read).length,
