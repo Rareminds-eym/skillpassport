@@ -243,6 +243,15 @@ export async function getPendingSkills(collegeId: string): Promise<unknown[]> {
   return result.data;
 }
 
+export async function getPendingEducation(collegeId: string): Promise<unknown[]> {
+  const result = await apiPost('/college-admin/notifications', {
+    action: 'get-pending-education',
+    college_id: collegeId
+  }) as ApiResponse<unknown[]>;
+
+  return result.data;
+}
+
 export async function approveSkill(
   skillId: string,
   approverId: string,
@@ -308,6 +317,7 @@ export const CollegeAdminNotificationService = {
   getPendingProjects,
   getPendingCertificates,
   getPendingSkills,
+  getPendingEducation,
   markAsRead,
   approveTraining,
   rejectTraining,

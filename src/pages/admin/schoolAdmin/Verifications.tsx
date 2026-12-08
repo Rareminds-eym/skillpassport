@@ -20,6 +20,7 @@ import {
   Award,
   FileText,
   Zap,
+  GraduationCap,
   Menu
 } from 'lucide-react';
 import { getLogger } from '@/shared/config/logging';
@@ -32,7 +33,9 @@ import {
   ExperienceDetailsModal, 
   ProjectDetailsModal,
   CertificateDetailsModal,
-  SkillDetailsModal
+  SkillDetailsModal,
+  EducationDetailsModal,
+  EducationCard
 } from '@/features/school-admin';
 import { apiPost } from '@/shared/api/apiClient';
 
@@ -106,13 +109,14 @@ const FilterBar: React.FC<{
 
 const Verifications: React.FC = () => {
   const user = useUser();
-  const [activeTab, setActiveTab] = useState<"trainings" | "experiences" | "certificates" | "skills" | "projects">("trainings");
+  const [activeTab, setActiveTab] = useState<"trainings" | "experiences" | "certificates" | "skills" | "projects" | "education">("trainings");
   const [schoolId, setSchoolId] = useState<string | undefined>(undefined);
   const [pendingTrainings, setPendingTrainings] = useState<PendingItem[]>([]);
   const [pendingExperiences, setPendingExperiences] = useState<PendingItem[]>([]);
   const [pendingCertificates, setPendingCertificates] = useState<PendingItem[]>([]);
   const [pendingSkills, setPendingSkills] = useState<PendingItem[]>([]);
   const [pendingProjects, setPendingProjects] = useState<PendingItem[]>([]);
+  const [pendingEducation, setPendingEducation] = useState<PendingItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [selectedTraining, setSelectedTraining] = useState<PendingItem | null>(null);
@@ -120,11 +124,13 @@ const Verifications: React.FC = () => {
   const [selectedCertificate, setSelectedCertificate] = useState<PendingItem | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<PendingItem | null>(null);
   const [selectedProject, setSelectedProject] = useState<PendingItem | null>(null);
+  const [selectedEducation, setSelectedEducation] = useState<PendingItem | null>(null);
   const [showTrainingModal, setShowTrainingModal] = useState(false);
   const [showExperienceModal, setShowExperienceModal] = useState(false);
   const [showCertificateModal, setShowCertificateModal] = useState(false);
   const [showSkillModal, setShowSkillModal] = useState(false);
   const [showProjectModal, setShowProjectModal] = useState(false);
+  const [showEducationModal, setShowEducationModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   
@@ -201,6 +207,7 @@ const Verifications: React.FC = () => {
         fetchCertificateData(),
         fetchSkillData(),
         fetchProjectData(),
+        fetchEducationData(),
       ]);
       if (!cancelled) setInitialLoading(false);
     };
@@ -301,6 +308,23 @@ const Verifications: React.FC = () => {
     }
   };
 
+  const fetchEducationData = async () => {
+    if (!schoolId) return;
+
+    setLoading(true);
+    try {
+      logger.info('Fetching education for school', { schoolId });
+      const pendingData = await SchoolAdminNotificationService.getPendingEducation(schoolId);
+      logger.info('Received education data', { count: pendingData?.length || 0 });
+      setPendingEducation(pendingData || []);
+    } catch (error) {
+      logger.error('Error fetching education data', error instanceof Error ? error : new Error(String(error)));
+      toast.error("Failed to load education data");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleTrainingAction = async (action: string, training: PendingItem) => {
     if (action === 'view') {
       setSelectedTraining(training);
@@ -351,6 +375,15 @@ const Verifications: React.FC = () => {
     }
   };
 
+  const handleEducationAction = async (action: string, education: PendingItem) => {
+    if (action === 'view') {
+      setSelectedEducation(education);
+      setShowEducationModal(true);
+    } else if (action === 'approved' || action === 'rejected') {
+      await fetchEducationData();
+    }
+  };
+
   const formatDate = (dateString: string) => {
     if (!dateString) return 'Not specified';
     return new Date(dateString).toLocaleDateString();
@@ -381,7 +414,7 @@ const Verifications: React.FC = () => {
 
   const handleTabChange = (tab: string) => {
     // Type-safe tab validation
-    const validTabs = ['trainings', 'experiences', 'certificates', 'skills', 'projects'] as const;
+    const validTabs = ['trainings', 'experiences', 'certificates', 'skills', 'projects', 'education'] as const;
     type ValidTab = typeof validTabs[number];
     
     // Proper type guard - check includes on readonly string array
@@ -467,6 +500,15 @@ const Verifications: React.FC = () => {
   const filteredCertificates = getFilteredCertificates();
   const filteredSkills = getFilteredSkills();
   const filteredProjects = getFilteredProjects();
+
+  const filteredEducation = pendingEducation.filter(edu => {
+    const matchesSearch = (edu.degree || edu.level || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                         (edu.learner_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                         (edu.learner_email || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+                         (edu.university || edu.school_name || '').toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesStatus = statusFilter === 'all' || edu.approval_status === statusFilter;
+    return matchesSearch && matchesStatus;
+  });
   
   // Pending-only counts for the KPI cards and tab badges. The pendingX arrays
   // now hold every status for the school (not just 'pending'), since the
@@ -478,12 +520,14 @@ const Verifications: React.FC = () => {
   const pendingCertificatesCount = pendingCertificates.filter((c) => c.approval_status === 'pending').length;
   const pendingSkillsCount = pendingSkills.filter((s) => s.approval_status === 'pending').length;
   const pendingProjectsCount = pendingProjects.filter((p) => p.approval_status === 'pending').length;
+  const pendingEducationCount = pendingEducation.filter((e) => e.approval_status === 'pending').length;
 
   const currentTrainings = getCurrentPageData(filteredTrainings);
   const currentExperiences = getCurrentPageData(filteredExperiences);
   const currentCertificates = getCurrentPageData(filteredCertificates);
   const currentSkills = getCurrentPageData(filteredSkills);
   const currentProjects = getCurrentPageData(filteredProjects);
+  const currentEducation = getCurrentPageData(filteredEducation);
 
   // Shared bits for a clean, modern look across all five tabs ---------------
 
@@ -881,12 +925,14 @@ const Verifications: React.FC = () => {
     { value: 'certificates' as const, label: 'Certificate', icon: Award, count: pendingCertificatesCount },
     { value: 'skills' as const, label: 'Skills', icon: Zap, count: pendingSkillsCount },
     { value: 'projects' as const, label: 'Project', icon: Building2, count: pendingProjectsCount },
+    { value: 'education' as const, label: 'Education', icon: GraduationCap, count: pendingEducationCount },
   ], [
   pendingTrainingsCount,
   pendingExperiencesCount,
   pendingCertificatesCount,
   pendingSkillsCount,
   pendingProjectsCount,
+  pendingEducationCount,
 ]);
 
   const MobileTabMenu: React.FC<{ activeTab: string; onTabChange: (tab: string) => void }> = ({ activeTab, onTabChange }) => {
@@ -930,7 +976,7 @@ const Verifications: React.FC = () => {
   };
 
   const totalPending =
-    pendingTrainingsCount + pendingExperiencesCount + pendingCertificatesCount + pendingSkillsCount + pendingProjectsCount;
+    pendingTrainingsCount + pendingExperiencesCount + pendingCertificatesCount + pendingSkillsCount + pendingProjectsCount + pendingEducationCount;
 
   const statCards: { label: string; value: number; icon: React.ElementType; iconBg: string; iconColor: string }[] = [
     { label: 'Pending Trainings', value: pendingTrainingsCount, icon: BookOpen, iconBg: 'bg-blue-50', iconColor: 'text-blue-600' },
@@ -938,6 +984,7 @@ const Verifications: React.FC = () => {
     { label: 'Pending Projects', value: pendingProjectsCount, icon: FileText, iconBg: 'bg-purple-50', iconColor: 'text-purple-600' },
     { label: 'Pending Certificates', value: pendingCertificatesCount, icon: Award, iconBg: 'bg-violet-50', iconColor: 'text-violet-600' },
     { label: 'Pending Skills', value: pendingSkillsCount, icon: Zap, iconBg: 'bg-teal-50', iconColor: 'text-teal-600' },
+    { label: 'Pending Education', value: pendingEducationCount, icon: GraduationCap, iconBg: 'bg-indigo-50', iconColor: 'text-indigo-600' },
   ];
 
   if (initialLoading) {
@@ -994,7 +1041,7 @@ const Verifications: React.FC = () => {
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-6">
           {/* Desktop tabs */}
-          <TabsList className="hidden lg:grid lg:grid-cols-5 w-full gap-0 bg-transparent p-0 rounded-none">
+          <TabsList className="hidden lg:grid lg:grid-cols-6 w-full gap-0 bg-transparent p-0 rounded-none">
             <TabsTrigger
               value="trainings"
               className="group flex items-center justify-center gap-2 !bg-transparent !shadow-none !rounded-none border-b-2 border-transparent px-0.5 pb-3 text-sm font-medium text-gray-500 transition-colors hover:text-gray-700 data-[state=active]:border-blue-600 data-[state=active]:!text-blue-600"
@@ -1043,6 +1090,16 @@ const Verifications: React.FC = () => {
               Project
               <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-500 group-data-[state=active]:bg-blue-50 group-data-[state=active]:text-blue-600">
                 {pendingProjectsCount}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="education"
+              className="group flex items-center justify-center gap-2 !bg-transparent !shadow-none !rounded-none border-b-2 border-transparent px-0.5 pb-3 text-sm font-medium text-gray-500 transition-colors hover:text-gray-700 data-[state=active]:border-blue-600 data-[state=active]:!text-blue-600"
+            >
+              <GraduationCap className="w-4 h-4" />
+              Education
+              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-500 group-data-[state=active]:bg-blue-50 group-data-[state=active]:text-blue-600">
+                {pendingEducationCount}
               </span>
             </TabsTrigger>
           </TabsList>
@@ -1257,6 +1314,52 @@ const Verifications: React.FC = () => {
               </>
             )}
           </TabsContent>
+
+          {/* Education Verification Tab */}
+          <TabsContent value="education" className="space-y-6">
+            <FilterBar
+              placeholder="Search education, learners, or institutions..."
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
+            />
+
+            {filteredEducation.length === 0 ? (
+              <EmptyState
+                icon={GraduationCap}
+                title={searchQuery || statusFilter !== 'all' ? 'No education records found' : 'No Pending Education Verifications'}
+                description={
+                  searchQuery || statusFilter !== 'all'
+                    ? 'Try adjusting your search or filter criteria'
+                    : 'All education submissions have been reviewed. New submissions will appear here.'
+                }
+              />
+            ) : (
+              <>
+                <div className={viewMode === 'grid'
+                  ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6"
+                  : "space-y-4"
+                }>
+                  {currentEducation.map((education) => (
+                    <EducationCard
+                      key={education.id}
+                      education={education}
+                      onView={(item) => handleEducationAction('view', item)}
+                      formatSubmissionDate={formatSubmissionDate}
+                    />
+                  ))}
+                </div>
+                <PaginationControls
+                  totalPages={getTotalPages(filteredEducation)}
+                  currentPage={currentPage}
+                  onPageChange={handlePageChange}
+                />
+              </>
+            )}
+          </TabsContent>
         </Tabs>
 
         {/* Training Details Modal */}
@@ -1321,6 +1424,19 @@ const Verifications: React.FC = () => {
             setSelectedProject(null);
           }}
           onAction={handleProjectAction}
+          currentUserId={user?.id}
+        />
+
+        {/* Education Details Modal */}
+        <EducationDetailsModal
+          key={selectedEducation?.id ?? 'none'}
+          education={selectedEducation}
+          isOpen={showEducationModal}
+          onClose={() => {
+            setShowEducationModal(false);
+            setSelectedEducation(null);
+          }}
+          onAction={handleEducationAction}
           currentUserId={user?.id}
         />
       </div>

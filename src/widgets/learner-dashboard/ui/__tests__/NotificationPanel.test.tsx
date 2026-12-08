@@ -53,3 +53,15 @@ it('opens the Mentor tab when a mentor_assigned notification is clicked',()=>{
  expect(f.read).toHaveBeenCalledWith('alert');
  expect(f.close).toHaveBeenCalledOnce();
 });
+
+it('navigates to digital portfolio when profile approval/rejection notifications are clicked',()=>{
+ f.items=[
+  {id:'n-app',type:'certificate_approved',title:'Certificate Approved',message:'Your certificate "AWS Cloud" has been approved',read:false,created_at:new Date().toISOString()},
+  {id:'n-rej',type:'technical_skill_rejected',title:'Technical Skill Rejected',message:'Your technical skill "React" was rejected',read:false,created_at:new Date().toISOString()},
+ ];
+ render(<NotificationPanel isOpen onClose={f.close}/>);
+ fireEvent.click(screen.getByText('Certificate Approved'));
+ expect(f.navigate).toHaveBeenCalledWith('/learner/digital-portfolio');
+ expect(f.read).toHaveBeenCalledWith('n-app');
+ expect(f.close).toHaveBeenCalledOnce();
+});
