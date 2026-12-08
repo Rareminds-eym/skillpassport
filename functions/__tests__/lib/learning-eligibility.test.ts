@@ -42,11 +42,106 @@ describe('service boundary and application proof',()=>{
  it('does not contact an insecure remote endpoint',async()=>{await expect(readLearningSnapshot({...env,LTE_APP_URL:'http://remote.invalid'},null,null)).rejects.toMatchObject({code:'LEARNING_UNAVAILABLE'});expect(fetch).not.toHaveBeenCalled();});
  it('canonicalizes recruiter labels from the signed catalog',async()=>{const database=db();const result=await validateLearningRequirements(database as any,env,[{...req,title:'Forged label'}]);expect(result[0].title).toBe(level.title);});
  it('rejects stale catalog selections before any job write',async()=>{await expect(validateLearningRequirements(db() as any,env,[{...req,fingerprint:'b'.repeat(32)}])).rejects.toMatchObject({status:409});});
- it('lets an approved learner apply without the AI Job Matching add-on (RQD-259)',async()=>{vi.mocked(hasFeatureEntitlement).mockResolvedValue(false);vi.mocked(fetch).mockResolvedValue(Response.json({...snapshot,levels:[{...level,approved:true}]}));const database=db();expect(await verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:1})).toBe('private-proof');expect(fetch).toHaveBeenCalled();});
+ it('lets an approved learner apply without the AI Job Matching add-on (RQD-259)',async()=>{vi.mocked(hasFeatureEntitlement).mockResolvedValue(false);vi.mocked(fetch).mockResolvedValue(Response.json({...snapshot,levels:[{...level,approved:true}]}));const database=db();expect(await verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:1})).toMatchObject({learningVerificationId:'private-proof'});expect(fetch).toHaveBeenCalled();});
  it('evaluates job eligibility without the AI Job Matching add-on (RQD-259)',async()=>{vi.mocked(hasFeatureEntitlement).mockResolvedValue(false);const job={id:'job',learning_requirements:[req]};
   expect((await learningDecisions(db() as any,env,'user','learner',[job]))[0].learning_eligibility).toMatchObject({state:'not_yet_eligible',canApply:false});
   vi.mocked(fetch).mockResolvedValue(Response.json({...snapshot,levels:[{...level,approved:true}]}));
   expect((await learningDecisions(db() as any,env,'user','learner',[job]))[0].learning_eligibility).toMatchObject({state:'eligible',canApply:true});});
- it('does not issue application proof for an unapproved level',async()=>{const database=db();await expect(verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req]})).rejects.toMatchObject({code:'REQUIRED_LEVEL_NOT_APPROVED'});expect(database.insert).not.toHaveBeenCalled();});
- it('issues private version-bound proof only after authoritative approval',async()=>{vi.mocked(fetch).mockResolvedValue(Response.json({...snapshot,levels:[{...level,approved:true}]}));const database=db();expect(await verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:3})).toBe('private-proof');expect(database.insert).toHaveBeenCalledWith(expect.objectContaining({user_id:'user',learner_id:'learner',requirements_version:3,evidence:expect.objectContaining({state:'eligible'})}));});
+ it('does not issue application proof for an unapproved level',async()=>{const database=db();await expect(verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req]})).rejects.toMatchObject({code:'REQUIRED_LEVEL_NOT_APPROVED'});expect(database.insert).toHaveBeenCalledTimes(1);expect(database.insert).toHaveBeenCalledWith(expect.objectContaining({outcome:'blocked'}));});
+ it('issues private version-bound proof only after authoritative approval',async()=>{vi.mocked(fetch).mockResolvedValue(Response.json({...snapshot,levels:[{...level,approved:true}]}));const database=db();expect(await verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:3})).toMatchObject({learningVerificationId:'private-proof'});expect(database.insert).toHaveBeenCalledWith(expect.objectContaining({user_id:'user',learner_id:'learner',requirements_version:3,evidence:expect.objectContaining({state:'eligible'})}));});
+});
+describe('full outcome matrix — readiness + qualifications + policy (TSD business_logic.execution_flow)',()=>{
+ const preferredLevelId='10000000-0000-4000-8000-000000000004';
+ const preferredReq:LearningRequirement={...req,levelId:preferredLevelId,mandatory:false};
+ const pendingEvidence=[{submissionId:'20000000-0000-4000-8000-000000000001',reviewId:null,reviewVersion:null,reviewedAt:'2024-01-01T00:00:00.000Z'}];
+ function routedFetch(responses:{qualifications?:unknown;readiness?:unknown;['gap-path']?:unknown;qualificationsError?:boolean}){
+  return vi.fn(async(url:any)=>{
+   const pathname=new URL(String(url)).pathname;
+   if(pathname.endsWith('/qualifications')){if(responses.qualificationsError)throw new Error('upstream down');return Response.json(responses.qualifications);}
+   if(pathname.endsWith('/readiness'))return Response.json(responses.readiness);
+   if(pathname.endsWith('/gap-path'))return Response.json(responses['gap-path']??{hasPath:false,reason:'NO_APPROVED_PATH'});
+   throw new Error('unmocked path: '+pathname);
+  });
+ }
+ function decisionOutcome(database:ReturnType<typeof db>){return database.insert.mock.calls[0][0].outcome;}
+ it('eligible — mandatory level approved, no readiness/qualification gate configured',async()=>{
+  vi.stubGlobal('fetch',routedFetch({qualifications:{...snapshot,levels:[{...level,approved:true}]}}));
+  const database=db();
+  await expect(verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:1,application_policy:'strict'})).resolves.toMatchObject({learningVerificationId:'private-proof'});
+  expect(decisionOutcome(database)).toBe('eligible');
+ });
+ it('partially_eligible — mandatory level approved, a preferred (non-mandatory) level unmet',async()=>{
+  vi.stubGlobal('fetch',routedFetch({qualifications:{...snapshot,levels:[{...level,approved:true},{...level,levelId:preferredLevelId,approved:false,evidence:[]}]}}));
+  const database=db();
+  await expect(verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req,preferredReq],learning_requirements_version:1,application_policy:'strict'})).resolves.toMatchObject({learningVerificationId:'private-proof'});
+  expect(decisionOutcome(database)).toBe('partially_eligible');
+ });
+ it('not_eligible — open policy, mandatory gap with zero evidence lets the learner through without a proof slip',async()=>{
+  vi.stubGlobal('fetch',routedFetch({qualifications:{...snapshot,levels:[{...level,approved:false,evidence:[]}]}}));
+  const database=db();
+  await expect(verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:1,application_policy:'open'})).resolves.toMatchObject({learningVerificationId:null});
+  expect(decisionOutcome(database)).toBe('not_eligible');
+ });
+ it('pending_evaluation — advisory policy, mandatory gap with reviewer evidence already submitted',async()=>{
+  vi.stubGlobal('fetch',routedFetch({qualifications:{...snapshot,levels:[{...level,approved:false,evidence:pendingEvidence}]}}));
+  const database=db();
+  await expect(verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:1,application_policy:'advisory'})).resolves.toMatchObject({learningVerificationId:null});
+  expect(decisionOutcome(database)).toBe('pending_evaluation');
+ });
+ it('blocked — strict policy, the same pending-evidence mandatory gap now blocks instead of passing through',async()=>{
+  vi.stubGlobal('fetch',routedFetch({qualifications:{...snapshot,levels:[{...level,approved:false,evidence:pendingEvidence}]}}));
+  const database=db();
+  await expect(verifyLearningApplication(database as any,env,'user','learner',{id:'job',learning_requirements:[req],learning_requirements_version:1,application_policy:'strict'})).rejects.toMatchObject({code:'NOT_ELIGIBLE_BLOCKED',status:403});
+  expect(decisionOutcome(database)).toBe('blocked');
+ });
+ it('blocked — strict policy, mandatory level approved but a configured qualification is unmet (fail-closed stub, Q1)',async()=>{
+  vi.stubGlobal('fetch',routedFetch({qualifications:{...snapshot,levels:[{...level,approved:true}]}}));
+  const database=db();
+  const job={id:'job',learning_requirements:[req],learning_requirements_version:1,application_policy:'strict',qualification_requirements:[{type:'work_authorization',required:'authorized_to_work_in_india'}]};
+  await expect(verifyLearningApplication(database as any,env,'user','learner',job)).rejects.toMatchObject({code:'QUALIFICATION_NOT_MET',status:403});
+  expect(decisionOutcome(database)).toBe('blocked');
+ });
+ it('blocked — strict policy, mandatory level approved but Role Readiness is below the configured threshold',async()=>{
+  vi.stubGlobal('fetch',routedFetch({qualifications:{...snapshot,levels:[{...level,approved:true}]},readiness:{schemaVersion:1,score:50,computedAt:'2024-01-01T00:00:00.000Z'}}));
+  const database=db();
+  const job={id:'job',learning_requirements:[req],learning_requirements_version:1,application_policy:'strict',min_readiness_score:70};
+  await expect(verifyLearningApplication(database as any,env,'user','learner',job)).rejects.toMatchObject({code:'READINESS_BELOW_THRESHOLD',status:409});
+  expect(decisionOutcome(database)).toBe('blocked');
+ });
+ it.each(['strict','open','advisory'] as const)('temporarily_unavailable overrides policy (%s) — an upstream capability-snapshot failure always fails closed, never policy-bypassed',async policy=>{
+  vi.stubGlobal('fetch',routedFetch({qualificationsError:true}));
+  const database=db();
+  const job={id:'job',learning_requirements:[req],learning_requirements_version:1,application_policy:policy};
+  await expect(verifyLearningApplication(database as any,env,'user','learner',job)).rejects.toMatchObject({code:'LEARNING_UNAVAILABLE',status:503});
+  expect(decisionOutcome(database)).toBe('temporarily_unavailable');
+ });
+});
+describe('display-time outcome decoration (learningDecisions -> deriveDisplayOutcome/decorateOutcome)',()=>{
+ it('eligible mandatory level decorates as outcome "eligible" with no gap requirement',async()=>{
+  vi.mocked(fetch).mockResolvedValue(Response.json({...snapshot,levels:[{...level,approved:true}]}));
+  const job={id:'job',learning_requirements:[req],application_policy:'strict'};
+  const [decorated]=await learningDecisions(db() as any,env,'user','learner',[job]);
+  expect(decorated.learning_eligibility).toMatchObject({outcome:'eligible',applicationPolicy:'strict',firstGapRequirement:null});
+ });
+ it('a mandatory gap under a strict job decorates as outcome "blocked" and names the gap',async()=>{
+  const job={id:'job',learning_requirements:[req],application_policy:'strict'};
+  const [decorated]=await learningDecisions(db() as any,env,'user','learner',[job]);
+  expect(decorated.learning_eligibility).toMatchObject({outcome:'blocked',applicationPolicy:'strict',firstGapRequirement:{levelId,levelNumber:req.levelNumber,capabilityName:req.capabilityName,title:req.title}});
+ });
+ it('the exact same mandatory gap under an open/advisory job decorates as outcome "not_eligible" instead of "blocked"',async()=>{
+  const openJob={id:'job',learning_requirements:[req],application_policy:'open'};
+  const [decorated]=await learningDecisions(db() as any,env,'user','learner',[openJob]);
+  expect(decorated.learning_eligibility.outcome).toBe('not_eligible');
+ });
+ it('missing application_policy on the job row defaults the display decoration to strict',async()=>{
+  const job={id:'job',learning_requirements:[req]};
+  const [decorated]=await learningDecisions(db() as any,env,'user','learner',[job]);
+  expect(decorated.learning_eligibility).toMatchObject({outcome:'blocked',applicationPolicy:'strict'});
+ });
+ it('an upstream failure decorates as outcome "temporarily_unavailable" regardless of policy',async()=>{
+  vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('upstream down')));
+  const job={id:'job',learning_requirements:[req],application_policy:'open'};
+  const [decorated]=await learningDecisions(db() as any,env,'user','learner',[job]);
+  expect(decorated.learning_eligibility).toMatchObject({state:'unknown',canApply:false,outcome:'temporarily_unavailable'});
+ });
 });

@@ -111,6 +111,30 @@ export async function readLearningEquivalents(db:SupabaseClient,learnerId:string
  }
 }
 
+// TSD-learner-opportunities-lte-eligibility.yml impact_analysis (Opportunities.jsx):
+// the card's primary CTA needs to know, at list/display time, whether a mandatory gap
+// is actually policy-blocked — without re-running the full readiness+qualification
+// evaluateEligibility() per job on every list render (that would add an LTE round trip
+// per opportunity; the authoritative, correctness-critical evaluation still only ever
+// runs once, at actual apply time, inside verifyLearningApplication). This cheaply
+// reclassifies the existing 4-state evaluateLearning() result into the TSD's 6-state
+// display vocabulary using only data already on the job row (application_policy).
+// Readiness/qualification gates are intentionally not reflected here — a job
+// configured with those can still show `blocked` only once the learner actually
+// applies; the display-time outcome below only ever narrows an already-not_yet_eligible
+// mandatory capability gap.
+function deriveDisplayOutcome(state: string, policy: 'open'|'advisory'|'strict'): EligibilityOutcome {
+  if (state === 'unknown') return 'temporarily_unavailable';
+  if (state === 'eligible' || state === 'requirements_unspecified') return 'eligible';
+  return policy === 'strict' ? 'blocked' : 'not_eligible';
+}
+function decorateOutcome(job: any, result: ReturnType<typeof evaluateLearning>) {
+  const policy: 'open'|'advisory'|'strict' = job.application_policy ?? 'strict';
+  const outcome = deriveDisplayOutcome(result.state, policy);
+  const firstGap = result.criteria.find((c: any) => c.mandatory && c.status !== 'eligible') ?? null;
+  return { ...result, outcome, applicationPolicy: policy,
+    firstGapRequirement: firstGap ? { levelId: firstGap.levelId, levelNumber: firstGap.levelNumber, capabilityName: firstGap.capabilityName, title: firstGap.title } : null };
+}
 export async function learningDecisions(db: SupabaseClient, env: Record<string, any>, userId: string, learnerId: string, jobs: any[]) {
   const structured = jobs.filter(j=>Array.isArray(j.learning_requirements)&&j.learning_requirements.length);
   if (!structured.length) return jobs;
@@ -122,26 +146,168 @@ export async function learningDecisions(db: SupabaseClient, env: Record<string, 
     const policy=await learningEvaluationPolicy(db,userId,learnerId);
     const snapshot=await readLearningSnapshot(env,userId,ids,policy);
     const equivalents=await readLearningEquivalents(db,learnerId,policy);
-    return jobs.map(j=>j.learning_requirements?.length ? {...j,learning_eligibility:evaluateLearning(requirementsSchema.parse(j.learning_requirements),snapshot,equivalents||[])} : j);
-  } catch { return jobs.map(j=>j.learning_requirements?.length ? {...j,learning_eligibility:{state:'unknown',canApply:false,criteria:[]}} : j); }
+    return jobs.map(j=>j.learning_requirements?.length ? {...j,learning_eligibility:decorateOutcome(j,evaluateLearning(requirementsSchema.parse(j.learning_requirements),snapshot,equivalents||[]))} : j);
+  } catch { return jobs.map(j=>j.learning_requirements?.length ? {...j,learning_eligibility:{state:'unknown',canApply:false,criteria:[],outcome:'temporarily_unavailable' as const}} : j); }
 }
 
-export async function verifyLearningApplication(db: SupabaseClient, env: Record<string, any>, userId: string, learnerId: string, job: any): Promise<string | null> {
-  if (!job.learning_requirements?.length) return null;
-  // Applying is decided by the learning requirements only, not by the AI Job Matching add-on (RQD-259).
-  const policy=await learningEvaluationPolicy(db,userId,learnerId);
-  const snapshot=await readLearningSnapshot(env,userId,job.learning_requirements.map((r:LearningRequirement)=>r.levelId),policy);
-  const equivalents=await readLearningEquivalents(db,learnerId,policy);
-  const decision=evaluateLearning(requirementsSchema.parse(job.learning_requirements),snapshot,equivalents||[]);
-  if(!decision.canApply) throw new LearningError(decision.state==='unknown'?'LEARNING_UNAVAILABLE':'REQUIRED_LEVEL_NOT_APPROVED',decision.state==='unknown'?'The required learning content changed or cannot be verified. Please retry after the employer updates the requirements.':policy==='ai'?'Complete the required learning and pass AI evaluation, or submit equivalent evidence for AI evaluation.':'Complete the required levels and obtain reviewer approval, or submit equivalent evidence for review.',decision.state==='unknown'?503:403);
-  const {data,error:proofError}=await db.from('job_application_verifications').insert({learner_id:learnerId,user_id:userId,opportunity_id:job.id,requirements_version:job.learning_requirements_version,evidence:decision}).select('id').single();
+// TSD-learner-opportunities-lte-eligibility.yml, technical_design.api_contract — the two
+// new lte internal endpoints. Both take userId as the real lookup key (lte's tables are
+// keyed by user_id, not skillpassport's learner_id); learnerId travels along only for the
+// caller's own correlation/logging, matching how readLearningSnapshot already calls
+// /api/v1/internal/learning/qualifications today.
+const readinessResponseSchema = z.object({ schemaVersion: z.literal(1), score: z.number().min(0).max(100), computedAt: z.string() }).passthrough();
+const gapPathStepSchema = z.object({ levelId: z.string().uuid(), levelNumber: z.number().int().positive(), courseTitle: z.string() });
+const gapPathResponseSchema = z.union([
+  z.object({ hasPath: z.literal(true), path: z.array(gapPathStepSchema) }),
+  z.object({ hasPath: z.literal(false), reason: z.string(), crossIndustrySuggestion: z.unknown().optional() }),
+]);
+export type GapPathResult = z.infer<typeof gapPathResponseSchema>;
+export type EligibilityOutcome = 'eligible' | 'partially_eligible' | 'not_eligible' | 'blocked' | 'pending_evaluation' | 'temporarily_unavailable';
+
+/** Role Readiness score (0-100). Throws LEARNING_UNAVAILABLE on any upstream failure — never a partial/warning result, per the TSD's temporarily_unavailable design. */
+export async function readReadiness(env: Record<string, any>, userId: string, learnerId: string): Promise<number> {
+  const parsed = readinessResponseSchema.safeParse(await learningServiceRequest(env,'/api/v1/internal/learning/readiness',{userId,learnerId}));
+  if (!parsed.success) throw new LearningError('LEARNING_UNAVAILABLE','Learning evaluation is temporarily unavailable. Please retry.');
+  return parsed.data.score;
+}
+
+/** Gap-to-course lookup. Purely informational display content: an upstream failure here never blocks an apply decision, it just omits the course link. */
+export async function readGapPath(env: Record<string, any>, userId: string, learnerId: string, capabilityId: string, requiredLevel: number): Promise<GapPathResult> {
+  try {
+    const parsed = gapPathResponseSchema.safeParse(await learningServiceRequest(env,'/api/v1/internal/learning/gap-path',{userId,learnerId,capabilityId,requiredLevel}));
+    if (!parsed.success) return { hasPath:false, reason:'GAP_PATH_UNAVAILABLE' };
+    return parsed.data;
+  } catch { return { hasPath:false, reason:'GAP_PATH_UNAVAILABLE' }; }
+}
+
+/** Fail-closed per TSD open question Q1: no data owner yet for non-learning qualifications, so every configured requirement evaluates as "missing", never silently satisfied. */
+function evaluateQualifications(requirements: any[]) {
+  return requirements.map(r => ({ type: r?.type ?? 'unknown', required: r?.required ?? null, learnerValue: null, status: 'missing' as const }));
+}
+
+interface EligibilityDecision {
+  outcome: EligibilityOutcome; canApply: boolean; legacyMode: boolean;
+  errorCode?: string; errorStatus?: number; errorMessage?: string;
+  decisionInputs: Record<string, unknown>; rawDecision: ReturnType<typeof evaluateLearning> | null;
+}
+
+/**
+ * TSD-learner-opportunities-lte-eligibility.yml, business_logic.execution_flow +
+ * state_transitions (the outcome/policy decision matrix). Evaluates, in order: mandatory
+ * capability levels (existing) -> Role Readiness threshold (new) -> qualifications (new,
+ * fail-closed stub) -> one of the 6 outcomes. temporarily_unavailable is policy-independent
+ * by design (mirrors the pre-existing state==='unknown' fail-closed throw).
+ */
+async function evaluateEligibility(db: SupabaseClient, env: Record<string, any>, userId: string, learnerId: string, job: any): Promise<EligibilityDecision> {
+  const policy: 'open'|'advisory'|'strict' = job.application_policy ?? 'strict';
+  const requirements = requirementsSchema.parse(job.learning_requirements ?? []);
+  const qualificationRequirements: any[] = Array.isArray(job.qualification_requirements) ? job.qualification_requirements : [];
+  const needsReadiness = job.min_readiness_score != null;
+  const legacyMode = !needsReadiness && qualificationRequirements.length === 0;
+
+  let readinessScore: number | null = null, readinessUnavailable = false, capabilityUnavailable = false;
+  let evalPolicy: 'human'|'ai' = 'human', snapshot: LearningSnapshot | null = null, equivalents: any[] = [];
+  const levelIds = requirements.map(r => r.levelId);
+  try {
+    evalPolicy = await learningEvaluationPolicy(db, userId, learnerId);
+    const [snapshotResult, equivalentsResult, readinessResult] = await Promise.allSettled([
+      levelIds.length ? readLearningSnapshot(env, userId, levelIds, evalPolicy) : Promise.resolve(null),
+      readLearningEquivalents(db, learnerId, evalPolicy),
+      needsReadiness ? readReadiness(env, userId, learnerId) : Promise.resolve(null),
+    ]);
+    snapshot = snapshotResult.status === 'fulfilled' ? snapshotResult.value : null;
+    if (snapshotResult.status === 'rejected' && levelIds.length) capabilityUnavailable = true;
+    equivalents = equivalentsResult.status === 'fulfilled' ? (equivalentsResult.value || []) : [];
+    if (needsReadiness) {
+      if (readinessResult.status === 'fulfilled') readinessScore = readinessResult.value as number;
+      else readinessUnavailable = true;
+    }
+  } catch { capabilityUnavailable = levelIds.length > 0; }
+
+  const decision = snapshot ? evaluateLearning(requirements, snapshot, equivalents) : { state: requirements.length ? 'unknown' : 'requirements_unspecified', canApply: true, criteria: [] as any[], evaluationPolicy: evalPolicy, evidenceRevision: '', evaluatorVersion: '' };
+  const readinessRequired = job.min_readiness_score ?? null;
+
+  if (capabilityUnavailable || decision.state === 'unknown' || readinessUnavailable) {
+    return {
+      outcome: 'temporarily_unavailable', canApply: false, legacyMode, rawDecision: null,
+      errorCode: 'LEARNING_UNAVAILABLE', errorStatus: 503, errorMessage: 'Learning evaluation is temporarily unavailable. Please retry.',
+      decisionInputs: { policy, readinessScoreAtDecision: readinessScore, readinessRequired, capabilityUnavailable, readinessUnavailable },
+    };
+  }
+
+  const snapshotLevels = snapshot ? new Map(snapshot.levels.map(l => [l.levelId, l])) : new Map();
+  const mandatoryCriteria = decision.criteria.filter((c: any) => c.mandatory);
+  const preferredUnmet = decision.criteria.some((c: any) => !c.mandatory && c.status !== 'eligible');
+  const mandatoryGaps = mandatoryCriteria.filter((c: any) => c.status !== 'eligible');
+  const mandatoryPendingOnly = mandatoryGaps.length > 0 && mandatoryGaps.every((c: any) => (snapshotLevels.get(c.levelId)?.evidence.length ?? 0) > 0);
+
+  const readinessPass = !needsReadiness || (readinessScore != null && readinessScore >= job.min_readiness_score);
+  const qualifications = evaluateQualifications(qualificationRequirements);
+  const qualificationsFailing = qualifications.length > 0;
+
+  const decisionInputsBase = {
+    policy, readinessScoreAtDecision: readinessScore, readinessRequired,
+    capabilities: mandatoryCriteria.map((c: any) => ({ capabilityName: c.capabilityName, requiredLevel: c.levelNumber, status: c.status })),
+    qualifications,
+  };
+
+  if (mandatoryGaps.length === 0 && readinessPass && !qualificationsFailing)
+    return { outcome: preferredUnmet ? 'partially_eligible' : 'eligible', canApply: true, legacyMode, rawDecision: decision, decisionInputs: decisionInputsBase };
+
+  // Gap-to-course links for each remediable mandatory gap (PRD "gap-to-course"); best-effort, never blocks the decision itself.
+  const gapPaths = await Promise.all(mandatoryGaps.map(async (c: any) => {
+    const level = snapshotLevels.get(c.levelId);
+    const gapPath = level ? await readGapPath(env, userId, learnerId, level.capabilityId, c.levelNumber) : { hasPath: false as const, reason: 'NO_APPROVED_PATH' };
+    return { capabilityName: c.capabilityName, title: c.title, requiredLevel: c.levelNumber, ...gapPath };
+  }));
+  const decisionInputs = { ...decisionInputsBase, gapPaths };
+
+  if (mandatoryPendingOnly && readinessPass && !qualificationsFailing) {
+    if (policy === 'strict') return { outcome: 'blocked', canApply: false, legacyMode, rawDecision: decision, decisionInputs, errorCode: 'NOT_ELIGIBLE_BLOCKED', errorStatus: 403, errorMessage: "This role requires a readiness/capability level you haven't reached yet." };
+    return { outcome: 'pending_evaluation', canApply: true, legacyMode, rawDecision: decision, decisionInputs };
+  }
+
+  if (policy !== 'strict') return { outcome: 'not_eligible', canApply: true, legacyMode, rawDecision: decision, decisionInputs };
+
+  if (legacyMode) return { outcome: 'blocked', canApply: false, legacyMode, rawDecision: decision, decisionInputs, errorCode: 'REQUIRED_LEVEL_NOT_APPROVED', errorStatus: 403, errorMessage: evalPolicy === 'ai' ? 'Complete the required learning and pass AI evaluation, or submit equivalent evidence for AI evaluation.' : 'Complete the required levels and obtain reviewer approval, or submit equivalent evidence for review.' };
+  if (qualificationsFailing) return { outcome: 'blocked', canApply: false, legacyMode, rawDecision: decision, decisionInputs, errorCode: 'QUALIFICATION_NOT_MET', errorStatus: 403, errorMessage: "This role requires a qualification you haven't confirmed yet." };
+  if (!readinessPass) return { outcome: 'blocked', canApply: false, legacyMode, rawDecision: decision, decisionInputs, errorCode: 'READINESS_BELOW_THRESHOLD', errorStatus: 409, errorMessage: "Your Role Readiness score is below this role's minimum." };
+  return { outcome: 'blocked', canApply: false, legacyMode, rawDecision: decision, decisionInputs, errorCode: 'NOT_ELIGIBLE_BLOCKED', errorStatus: 403, errorMessage: "This role requires a readiness/capability level you haven't reached yet." };
+}
+
+export interface LearningApplicationVerification { learningVerificationId: string | null; eligibilityDecisionId: string | null }
+
+export async function verifyLearningApplication(db: SupabaseClient, env: Record<string, any>, userId: string, learnerId: string, job: any): Promise<LearningApplicationVerification> {
+  const hasAnyRequirement = (job.learning_requirements?.length ?? 0) > 0 || job.min_readiness_score != null || (Array.isArray(job.qualification_requirements) && job.qualification_requirements.length > 0);
+  if (!hasAnyRequirement) return { learningVerificationId: null, eligibilityDecisionId: null };
+  // Applying is decided by the learning requirements (+readiness+qualifications) only, not by the AI Job Matching add-on (RQD-259).
+  const result = await evaluateEligibility(db, env, userId, learnerId, job);
+
+  // Decision history is append-only and correctness-critical (FR-014/020/025): an insert
+  // failure here fails the whole attempt rather than silently proceeding without a record (risk R4).
+  const { data: decisionRow, error: decisionError } = await db.from('application_eligibility_decisions').insert({
+    opportunity_id: job.id, learner_id: learnerId, requirements_version: job.learning_requirements_version ?? 0,
+    outcome: result.outcome, decision_inputs: result.decisionInputs,
+  }).select('id').single();
+  if (decisionError || !decisionRow) throw new LearningError('LEARNING_UNAVAILABLE','Your eligibility decision could not be recorded. Please retry.',503);
+
+  if (!result.canApply) throw new LearningError(result.errorCode!, result.errorMessage!, result.errorStatus!);
+
+  // A proof-slip is only ever written when the mandatory capability levels themselves
+  // actually passed — matches guard_learning_application's strict-policy branch and
+  // preserves today's exact behaviour for legacy jobs with no readiness/qualification
+  // configured. Under open/advisory, an unmet mandatory gap can still let the apply
+  // through, but it does so via the trigger's policy-bypass branch, not a proof row.
+  if ((result.outcome !== 'eligible' && result.outcome !== 'partially_eligible') || !job.learning_requirements?.length)
+    return { learningVerificationId: null, eligibilityDecisionId: decisionRow.id };
+  const {data,error:proofError}=await db.from('job_application_verifications').insert({learner_id:learnerId,user_id:userId,opportunity_id:job.id,requirements_version:job.learning_requirements_version,evidence:result.rawDecision}).select('id').single();
   if(proofError||!data) throw new LearningError('LEARNING_UNAVAILABLE','Application evidence could not be recorded.');
-  return data.id;
+  return { learningVerificationId: data.id, eligibilityDecisionId: decisionRow.id };
 }
 
 export async function decorateLearningForActor(db: SupabaseClient, env: Record<string, any>, user: any, jobs: any[]) {
   if (!user.roles?.includes('learner') || !jobs.some(j=>j.learning_requirements?.length)) return jobs;
   const {data,error}=await db.from('learners').select('id').eq('user_id',user.id).maybeSingle();
-  if(error||!data) return jobs.map(j=>j.learning_requirements?.length ? {...j,learning_eligibility:{state:'unknown',canApply:false,criteria:[]}} : j);
+  if(error||!data) return jobs.map(j=>j.learning_requirements?.length ? {...j,learning_eligibility:{state:'unknown',canApply:false,criteria:[],outcome:'temporarily_unavailable' as const}} : j);
   return learningDecisions(db,env,user.id,data.id,jobs);
 }

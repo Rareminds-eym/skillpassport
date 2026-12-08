@@ -20,8 +20,19 @@ it('keeps recorded external applications distinct from employer submission', () 
   ).toBe('Application Recorded');
 });
 it.each([{is_active: false}, {status: 'closed'}, {deadline: '2020-01-01'}])('disables applications for an unavailable job: %j', job => {
-  expect(applicationState(job)).toEqual({disabled: true, label: 'Applications closed'});
+  expect(applicationState(job)).toEqual({disabled: true, action: 'disabled', label: 'Applications closed'});
   expect(applicationState(job, {isApplied: true}).label).toBe('Application Submitted');
+});
+it('swaps Apply Now for Start Course when the policy-gated outcome is blocked, without disabling the button', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'blocked'}}))
+    .toEqual({disabled: false, action: 'start_course', label: 'Start Course'});
+});
+it.each(['not_eligible', 'pending_evaluation'])('lets the learner apply when an open/advisory policy outcome is %s', outcome => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: true, outcome}}).disabled).toBe(false);
+});
+it('disables applying when the outcome is temporarily_unavailable, regardless of policy', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'temporarily_unavailable'}}))
+    .toEqual({disabled: true, action: 'disabled', label: 'Learning evaluation unavailable'});
 });
 it.each([
   {deadline: null, closing_date: '2020-01-01'},

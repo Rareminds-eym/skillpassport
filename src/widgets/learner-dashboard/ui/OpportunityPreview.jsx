@@ -12,6 +12,7 @@ import {
   textItems,
 } from '@/features/opportunities/lib/presentation';
 import { openExternalApplication } from '@/features/opportunities/lib/externalApplication';
+import { startCourseForGap } from '@/features/opportunities/lib/gapToCourse';
 
 const button =
   'min-h-10 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60';
@@ -83,7 +84,14 @@ export default function OpportunityPreview({
   });
   const external = !!opportunity?.application_link;
   const startApplication = useCallback(() => {
-    if (!opportunity || state.disabled || profileCheckLoading || accessCheckLoading) return;
+    if (!opportunity || profileCheckLoading || accessCheckLoading) return;
+    // TSD-learner-opportunities-lte-eligibility.yml impact_analysis: Start Course
+    // deep-links straight into LTE instead of opening the apply confirmation dialog.
+    if (state.action === 'start_course') {
+      startCourseForGap(opportunity.learning_eligibility?.firstGapRequirement);
+      return;
+    }
+    if (state.disabled) return;
     if (profileCheckError || accessCheckError) {
       setDetails(true);
       return;
@@ -99,7 +107,7 @@ export default function OpportunityPreview({
     setActionError('');
     setStatus('confirm');
     setConfirmation(true);
-  }, [opportunity, state.disabled, profileCheckLoading, profileCheckError, accessCheckLoading, accessCheckError, canAccessOpportunities, needsProfileCompletion, onShowUpgradePrompt, setDetails]);
+  }, [opportunity, state.action, state.disabled, profileCheckLoading, profileCheckError, accessCheckLoading, accessCheckError, canAccessOpportunities, needsProfileCompletion, onShowUpgradePrompt, setDetails]);
   useEffect(() => {
     if (!applicationRequest || applicationRequest.jobId !== opportunity?.id ||
       profileCheckLoading || accessCheckLoading || submissionPending || isApplying || consumedApplicationRequest.current === applicationRequest) return;
@@ -264,7 +272,9 @@ export default function OpportunityPreview({
                         ? 'Complete Profile Info'
                         : !canAccessOpportunities
                           ? 'View application plans'
-                          : 'Apply Now'}
+                          : state.action === 'start_course'
+                            ? state.label
+                            : 'Apply Now'}
               </button>
               {save}
               {external && (

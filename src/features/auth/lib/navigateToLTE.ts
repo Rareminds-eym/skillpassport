@@ -2,9 +2,9 @@ import { generateLteCode } from '../api/lteSsoApi';
 
 const LTE_SSO_STATE_KEY = 'lte_sso_state';
 
-export async function navigateToLTE(): Promise<void> {
+export async function navigateToLTE(next?: string): Promise<void> {
   try {
-    const { redirectUrl } = await generateLteCode();
+    const { redirectUrl } = await generateLteCode(next);
     const url = new URL(redirectUrl);
     const state = url.searchParams.get('state');
 

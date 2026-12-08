@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bookmark, Briefcase, Eye, MapPin } from 'lucide-react';
+import { ArrowUpRight, Bookmark, Briefcase, Eye, GraduationCap, MapPin } from 'lucide-react';
 import { LearningEligibilityPanel } from '@/features/opportunities/ui/LearningEligibilityPanel';
 import {
   applicationState,
@@ -182,11 +182,19 @@ const OpportunityCard = ({
               >
                 <span className="break-words">{state.label}</span>
                 {!state.disabled && (
-                  <ArrowUpRight
-                    size={14}
-                    className="shrink-0"
-                    aria-hidden="true"
-                  />
+                  state.action === 'start_course' ? (
+                    <GraduationCap
+                      size={14}
+                      className="shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <ArrowUpRight
+                      size={14}
+                      className="shrink-0"
+                      aria-hidden="true"
+                    />
+                  )
                 )}
               </button>
             ) : isApplied ? (

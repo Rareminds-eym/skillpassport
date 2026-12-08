@@ -9,7 +9,7 @@ interface PresentedJob {
   is_active?: boolean;
   deadline?: string | null;
   closing_date?: string;
-  learning_eligibility?: { canApply?: boolean };
+  learning_eligibility?: { canApply?: boolean; outcome?: string; firstGapRequirement?: unknown };
 }
 interface LearnerApplicationProfile {
   currentBacklogs?: number | string;
@@ -57,21 +57,31 @@ export function applicationState(
   if (isApplied)
     return {
       disabled: true,
+      action: 'applied' as const,
       label: job?.application_link
         ? 'Application Recorded'
         : 'Application Submitted',
     };
-  if (isApplying) return { disabled: true, label: 'Submitting…' };
+  if (isApplying) return { disabled: true, action: 'applying' as const, label: 'Submitting…' };
   // The API closes jobs using deadline; closing_date is legacy display metadata.
   const deadline = job?.deadline;
   if (job?.is_active === false || (job?.status && job.status !== 'open') ||
       (deadline != null && !(Date.parse(deadline) > Date.now())))
-    return { disabled: true, label: 'Applications closed' };
+    return { disabled: true, action: 'disabled' as const, label: 'Applications closed' };
   if (Number(learnerData?.currentBacklogs || 0) > 0)
-    return { disabled: true, label: 'Clear backlogs to apply' };
+    return { disabled: true, action: 'disabled' as const, label: 'Clear backlogs to apply' };
+  // TSD-learner-opportunities-lte-eligibility.yml impact_analysis: the card's primary CTA
+  // swaps to Start Course when the policy-gated outcome is blocked, instead of a dead
+  // "Requirements not met" disable — the learner can always act on a blocked outcome by
+  // starting the specific gap-closing course.
+  const outcome = job?.learning_eligibility?.outcome;
+  if (outcome === 'temporarily_unavailable')
+    return { disabled: true, action: 'disabled' as const, label: 'Learning evaluation unavailable' };
+  if (outcome === 'blocked')
+    return { disabled: false, action: 'start_course' as const, label: 'Start Course' };
   if (job?.learning_eligibility?.canApply === false)
-    return { disabled: true, label: 'Requirements not met' };
-  return { disabled: false, label: 'Apply Now' };
+    return { disabled: true, action: 'disabled' as const, label: 'Requirements not met' };
+  return { disabled: false, action: 'apply' as const, label: 'Apply Now' };
 }
 export function textItems(value: unknown): string[] {
   if (Array.isArray(value))

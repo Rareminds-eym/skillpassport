@@ -1,0 +1,515 @@
+  task_info:
+    id: "SK-TSD-LTE-ELIG"  # placeholder — assign real tracker ID before sprint planning
+    title: "Role-Readiness-Based Application Eligibility + Gap-to-Course Guidance for Learner Opportunities"
+    task_type: "Feature"
+    priority: "High"
+    estimated_effort: "~4-5 dev-days backend (schema + eligibility engine + gap-to-course), ~2-3 dev-days frontend (eligibility panel states + admin requirement builder), ~1 day migrations/QA"
+
+  problem_statement:
+    business_requirement: >
+      Rareminds_Learner_Opportunities_LTE_PRD_v2.1 requires that "Apply" on a job be gated by whether
+      the learner is actually capable of the role, not just whether their account is in good standing.
+      Eligibility must be driven by the learner's LTE Role Readiness score, verified capability levels,
+      accepted equivalent evidence, and non-learning qualifications. Every opportunity must declare an
+      Application Policy (Open / Advisory / Strict) controlling whether a failed check blocks Apply, and
+      every failing/blocked decision must show the learner the exact gap-to-course path that closes it.
+    current_behaviour: >
+      functions/api/opportunities/index.ts, case 'apply-to-job' (index.ts:942-979) gates applying on:
+      auth -> own-profile/resume check -> opportunity still open -> duplicate-application check ->
+      verifyLearningApplication(...) (functions/lib/learning-eligibility.ts:129-140). That function only
+      checks mandatory LTE capability levels (mandatory:true rows in opportunities.learning_requirements);
+      it has no concept of Role Readiness, policy, or qualifications, and a failing mandatory level always
+      throws REQUIRED_LEVEL_NOT_APPROVED (403) - i.e. today's behaviour is effectively hardcoded Strict
+      with no switch. The outcome vocabulary is 4 states only (evaluateLearning, learning-eligibility.ts:94):
+      eligible / not_yet_eligible / unknown / requirements_unspecified. LearningEligibilityPanel.tsx renders
+      that 4-state badge plus two generic static links and never swaps out the card's "Apply Now" button.
+      Role Readiness (courseCompletion*0.3 + artifactCompletion*0.25 + aiAverageScore*0.25 +
+      xpAchievement*0.1 + profileCompletion*0.1, lte/functions/api/v1/readiness/index.ts:345-349) is
+      computed on demand and never persisted or read by skillpassport's eligibility engine.
+      navigateToLTE() -> generate-lte-code.ts already accepts a `next` param end-to-end
+      (functions/api/auth/generate-lte-code.ts:49-80) but every current caller passes no value, so
+      "Start Course" always lands on LTE's generic dashboard; LTE has no return-to-SkillPassport link
+      anywhere in its UI (getSkillpassportUrl(), lte/src/shared/config/index.ts:35-37, is wired only into
+      an access-denied/subscription page - reconfirmed this session by grep of the current lte/src tree).
+    expected_behaviour: |
+      1. Every opportunity carries an explicit application_policy (Open/Advisory/Strict) and an optional
+        min_readiness_score; recruiters set these when publishing the job.
+      2. Applying evaluates, in order: mandatory capability levels (existing, extended) -> Role Readiness
+        threshold (new) -> non-learning qualifications (new) -> one of 6 outcomes: eligible /
+        partially_eligible / not_eligible / blocked / pending_evaluation / temporarily_unavailable.
+      3. The configured policy, not a hardcoded throw, decides whether a failing outcome blocks the
+        applied_jobs insert (see business_logic.state_transitions / execution_flow decision matrix).
+      4. Every decision (passing or failing) is written to a new append-only
+        application_eligibility_decisions row, so a later requirement-version or policy change never
+        retroactively reclassifies a past decision (mechanism: row is immutable, keyed by the
+        requirements_version captured at decision time, never updated in place).
+      5. For each remediable mandatory gap, the learner sees current level, required level, and a
+        specific course/level link from the new lte gap-to-course function, not a generic "my learning" link.
+      6. "Start Course" passes the specific level/course id through the existing but currently-unused
+        `next` param on navigateToLTE()/generate-lte-code.ts.
+
+  scope:
+    in_scope:
+      - "opportunities schema: application_policy, min_readiness_score, qualification_requirements columns"
+      - "New table application_eligibility_decisions (append-only decision history)"
+      - "New column applied_jobs.eligibility_decision_id"
+      - "Extending functions/lib/learning-eligibility.ts (evaluateLearning, verifyLearningApplication) to read Role Readiness, apply policy, evaluate qualifications, emit the 6-state vocabulary"
+      - "New lte internal endpoint + function for Role Readiness lookup by skillpassport (HMAC call, same pattern as learningServiceRequest)"
+      - "New gap-to-course recommendation function in lte (role_capability_sequence + levels joined to level_scale on levels.level_id = level_scale.id, ordered by level_scale.level_no + user_capability_level_progress)"
+      - "LearningEligibilityPanel.tsx new states/CTAs, including replacing Apply Now with a blocked/gap state when policy=Strict and outcome=blocked"
+      - "Passing a specific course/level id into the existing next param on navigateToLTE()/generate-lte-code.ts"
+      - "Recruiter requirement builder (LearningRequirementsEditor.tsx / RequisitionDialogs.tsx): policy selector + readiness threshold field"
+    out_of_scope:
+      - "Discovery/search/filters/pagination, AI similarity/match score ranking, subscription/duplicate/quota access checks, application tracking/pipeline/interviews/offers (PRD 'Retain' list, untouched)"
+      - "Admin/recruiter override/exception workflow (PRD section 8.5) - deferred to a follow-up TSD; no override path exists in this policy engine"
+      - "Attempt cap (1 original + 2 resubmissions) for LTE evidence resubmission - separate LTE-side change"
+      - "Evidence/capability-level expiry or revocation (only certificate revocation exists today)"
+      - "Analytics/funnel tracking dashboard (reads application_eligibility_decisions once it exists, but the dashboard/reporting layer itself is separate)"
+      - "A built 'return to SkillPassport' link inside the LTE app after course progress - real gap, tracked as a non-blocking open question, not built here"
+      - "Admin qualification builder UI and publish-time validation for qualification requirements - fast-follow, depends on open question Q1"
+      - "All PRD governance decisions still marked Pending approval (D-01...D-14) - this design uses only the already-agreed default (application_policy defaults to 'strict' for every existing job, preserving current behaviour exactly) and implements nothing contingent on an unapproved decision"
+
+  current_analysis:
+    files_reviewed:
+      - path: "skillpassport/functions/lib/learning-eligibility.ts"
+        purpose: "Eligibility engine"
+        key_finding: "No Role Readiness, no policy concept; verifyLearningApplication (line 129) throws unconditionally on a failing mandatory level; writes job_application_verifications only on a passing decision (line 137)."
+      - path: "skillpassport/functions/api/opportunities/index.ts:942-979"
+        purpose: "Apply-to-job handler"
+        key_finding: "Hardcoded ordering of checks; verifyLearningApplication call at line 962 is the only eligibility gate."
+      - path: "skillpassport/src/features/opportunities/ui/LearningEligibilityPanel.tsx"
+        purpose: "Learner-facing eligibility badge"
+        key_finding: "4-state vocabulary only (labels map, line 2); two generic static links (lines 12-13); never swaps the card's Apply button."
+      - path: "skillpassport/supabase/migrations/20261022110000_learning_job_eligibility.sql"
+        purpose: "Original eligibility schema"
+        key_finding: "Created job_learning_catalog, job_application_verifications, learning_equivalencies, guard_learning_application trigger requiring a proof row created within 30 seconds of the applied_jobs insert (trigger line ~95)."
+      - path: "skillpassport/supabase/migrations/20261022132000_normalized_learning_requirements.sql"
+        purpose: "Normalized learning requirements"
+        key_finding: "Added opportunity_learning_requirements and learning_requirements_format; opportunities.learning_requirements is DB-trigger-owned (guard_job_learning_requirements), writable only by service_role/postgres - new columns on opportunities must not touch that trigger's guarded columns."
+      - path: "skillpassport/supabase/migrations/20261022123000_learning_evidence_maintenance.sql"
+        purpose: "Maintenance / purge job"
+        key_finding: "purge_unused_learning_verifications() permanently deletes job_application_verifications rows older than 1 day not linked via applied_jobs.learning_verification_id (lines 10-17); confirmed live via functions/api/internal/learning/maintenance.ts:16, not dead code. This is why a failing eligibility decision cannot be stored in job_application_verifications."
+      - path: "lte/functions/api/v1/readiness/index.ts:345-349"
+        purpose: "Role Readiness formula"
+        key_finding: "courseCompletion*0.3 + artifactCompletion*0.25 + aiAverageScore*0.25 + xpAchievement*0.1 + profileCompletion*0.1; computed on request, never persisted in any table."
+      - path: "lte/supabase/migrations/20260729093954_lte_9tables.sql:21-37,77-97"
+        purpose: "Capability/progress tables"
+        key_finding: "user_capabilities (current_level, required_level, gap, has_gap, gap_score), user_capability_level_progress (from_level, to_level, status, priority_band)."
+      - path: "lte/supabase/migrations/20260716092555_lte_learning_catalog.sql:124-163,202-222"
+        purpose: "Role/level catalogue"
+        key_finding: "level_scale (level_no integer UNIQUE CHECK BETWEEN 1 AND 5, level_label) is the authoritative ordering table - confirmed this session. role_capability_sequence (role_id, capability_id, sequence_step, required_level); levels (capability_id, level_id -> level_scale.id, status, version_no, is_active). Gap-to-course orders levels by joining levels.level_id -> level_scale.id and sorting on level_scale.level_no."
+      - path: "skillpassport/functions/api/auth/generate-lte-code.ts:49-80"
+        purpose: "SSO handoff to LTE"
+        key_finding: "`next` body param is parsed and appended as a query param to the LTE redirect URL today - plumbing exists, just unused by any caller."
+      - path: "lte/src/shared/config/index.ts:35-37, lte/src/app/layouts/DashboardLayout.tsx:75-90"
+        purpose: "LTE-side return link"
+        key_finding: "getSkillpassportUrl() exists but is wired only into the access-denied/subscription page, not into any post-course-progress flow. Re-confirmed this session by grepping the current lte/src tree."
+    existing_flow: >
+      Learner clicks Apply Now -> Opportunities.jsx handleApply() -> submitApplication() ->
+      POST /opportunities {action:'apply-to-job'} -> auth -> own-profile/resume check -> opportunity
+      open? -> duplicate check? -> verifyLearningApplication(): fetch LTE snapshot (mandatory levels
+      only) -> canApply ? insert proof row : throw 403 -> insert applied_jobs (DB trigger
+      guard_learning_application re-validates the proof row server-side). No step today reads
+      opportunities.application_policy (doesn't exist), Role Readiness, or qualifications, because
+      none of those concepts exist in the current schema or code path.
+
+  proposed_solution:
+    overview: >
+      Extend the existing capability-level eligibility engine in place rather than building a parallel
+      one. learning-eligibility.ts gains two new upstream reads (Role Readiness, qualifications) and one
+      new downstream branch (policy-gated outcome), and every decision - pass or fail - is persisted to a
+      new table. The lte side gains one new internal endpoint (Role Readiness, already computed, just not
+      currently exposed to skillpassport) and one new function (gap-to-course), both read-only against
+      existing tables.
+    why_this_approach: >
+      Reuses, rather than replaces, the 30-second proof-slip mechanism (job_application_verifications +
+      guard_learning_application trigger) because it is live, DB-enforced, and correctly scoped to
+      passing decisions only. A new table, application_eligibility_decisions, is required - not optional -
+      because purge_unused_learning_verifications() deletes any job_application_verifications row older
+      than 24 hours that never gets linked to an applied_jobs row. A blocked/not_eligible decision by
+      definition never creates an applied_jobs row, so storing it there would mean the existing purge job
+      silently destroys the exact decision history the PRD requires to survive (FR-014, FR-020, FR-025).
+      The new table is append-only and is never a purge target. Role Readiness stays computed-on-demand,
+      not duplicated into a new column, matching how lte already treats it (no readiness column exists
+      anywhere today) - avoids a second source of truth that would drift from the live calculation.
+      qualification_requirements is a jsonb column, not a new table, mirroring exactly how
+      learning_requirements itself started as jsonb before being normalized - the PRD explicitly keeps
+      opportunity search/filtering out of scope for this feature, so no SQL-level filtering requirement
+      justifies a relational table yet.
+    alternatives_considered:
+      - option: "Store the eligibility decision in job_application_verifications instead of a new table"
+        reason_rejected: "Same 24h purge job would delete failing decisions, directly violating the never-retroactively-lose-decision-history requirement."
+      - option: "Persist Role Readiness as a new column (e.g. on user_capabilities), refreshed by a cron"
+        reason_rejected: "Adds a second source of truth and a sync/staleness problem; current formula is cheap enough to compute per-request, matching lte's own existing pattern."
+      - option: "Merge application_policy + min_readiness_score into one jsonb column"
+        reason_rejected: "Rejected in favour of two small typed columns with a native CHECK constraint on the policy enum, matching this codebase's existing convention for anything that gates behavior."
+      - option: "Normalize qualification_requirements into its own table immediately"
+        reason_rejected: "No query today needs to filter opportunities by qualification value; a GIN index can be added later without a rewrite if that need appears."
+
+  technical_design:
+    architecture: >
+      SkillPassport: Opportunities.jsx/LearningEligibilityPanel.tsx -> functions/api/opportunities/index.ts
+      (apply-to-job) -> functions/lib/learning-eligibility.ts -> Supabase (opportunities,
+      application_eligibility_decisions, job_application_verifications, applied_jobs). The eligibility
+      engine makes HMAC-signed calls to lte for three things: the existing mandatory-level snapshot
+      (/api/v1/internal/learning/qualifications), the new Role Readiness lookup
+      (/api/v1/internal/learning/readiness), and the new gap-to-course function
+      (/api/v1/internal/learning/gap-path) - each reading lte's role_capability_sequence, levels,
+      user_capabilities and user_capability_level_progress tables. Separately, "Start Course" uses the
+      existing navigateToLTE() SSO handoff with a populated `next` param to deep-link into LTE.
+    sequence_diagram: |
+      1. Learner -> opportunities/index.ts: POST /opportunities {action: apply-to-job}
+      2. opportunities/index.ts: auth, own-profile, opportunity-open, duplicate checks (unchanged)
+      3. opportunities/index.ts -> learning-eligibility.ts: verifyLearningApplication(job)
+      4. learning-eligibility.ts -> lte: readLearningSnapshot (existing) - mandatory levels
+      5. learning-eligibility.ts -> lte: readReadiness (new) - role readiness score
+      6. learning-eligibility.ts -> Supabase: read opportunity.qualification_requirements
+      7. learning-eligibility.ts: evaluate mandatory levels + readiness + qualifications -> outcome
+      8. learning-eligibility.ts -> Supabase: INSERT application_eligibility_decisions (always, append-only)
+      9. IF outcome allows apply (policy matrix): INSERT job_application_verifications (existing proof slip)
+        -> return verification_id -> opportunities/index.ts: INSERT applied_jobs (trigger
+        guard_learning_application re-checks proof) -> 200 application submitted
+      10. ELSE (outcome blocks apply): throw LearningError(code, status) -> 403/409/503 response with
+          eligibility outcome + gap-to-course links
+    database_changes:
+      - table: "opportunities"
+        status: "MODIFIED"
+        changes: >
+          +application_policy text NOT NULL DEFAULT 'strict' CHECK (application_policy IN
+          ('open','advisory','strict')); +min_readiness_score numeric NULL CHECK (min_readiness_score
+          BETWEEN 0 AND 100); +qualification_requirements jsonb NOT NULL DEFAULT '[]'
+        migration_file: "supabase/migrations/<new>_opportunity_eligibility_policy.sql"
+      - table: "application_eligibility_decisions"
+        status: "NEW"
+        changes: >
+          id uuid PK; opportunity_id uuid FK->opportunities; learner_id uuid FK->learners;
+          requirements_version bigint; outcome text CHECK IN (eligible, partially_eligible, not_eligible,
+          blocked, pending_evaluation, temporarily_unavailable); decided_at timestamptz DEFAULT
+          clock_timestamp(); decision_inputs jsonb NOT NULL (policy, readinessScoreAtDecision,
+          readinessRequired, capabilities[], qualifications[]). Append-only: REVOKE UPDATE, DELETE from
+          every role except service_role's own insert path. Index on (learner_id, opportunity_id,
+          decided_at DESC) for latest-decision lookups [optional/performance].
+        migration_file: "supabase/migrations/<new>_application_eligibility_decisions.sql"
+      - table: "applied_jobs"
+        status: "MODIFIED"
+        changes: "+eligibility_decision_id uuid NULL REFERENCES application_eligibility_decisions(id), populated only when an application is actually created (mirrors the existing learning_verification_id pattern)."
+        migration_file: "supabase/migrations/<new>_application_eligibility_decisions.sql"
+      - table: "job_application_verifications"
+        status: "UNCHANGED"
+        changes: "Confirmed untouched - keeps its original 30-second proof-slip job only; the purge job keeps working exactly as today."
+      - table: "lte: role_capability_sequence, levels, level_scale, user_capabilities, user_capability_level_progress"
+        status: "UNCHANGED"
+        changes: "Read-only inputs to the new gap-to-course function; existing columns (required_level, current_level, gap, sequence_step, level_scale.level_no) are sufficient to compute a path."
+    er_diagram: |
+      ```mermaid
+      erDiagram
+          opportunities ||--o{ application_eligibility_decisions : "has decisions"
+          opportunities ||--o{ applied_jobs : "receives applications for"
+          application_eligibility_decisions ||--o| applied_jobs : "may back"
+
+          opportunities {
+              uuid id PK
+              text application_policy "NEW: open/advisory/strict"
+              numeric min_readiness_score "NEW: nullable"
+              jsonb qualification_requirements "NEW"
+          }
+          application_eligibility_decisions {
+              uuid id PK
+              uuid opportunity_id FK
+              uuid learner_id FK
+              bigint requirements_version
+              text outcome "6-state enum"
+              timestamptz decided_at
+              jsonb decision_inputs
+          }
+          applied_jobs {
+              uuid id PK
+              uuid learner_id FK
+              uuid opportunity_id FK
+              uuid eligibility_decision_id FK "NEW, nullable"
+          }
+      ```
+    api_contract:
+      - method: "POST"
+        path: "/opportunities (action: apply-to-job)"
+        auth_required: true
+        request_body: { "learner_id": "uuid", "opportunity_id": "uuid" }
+        responses:
+          success:
+            status: 200
+            body: { "success": true, "message": "string", "data": { "...": "unchanged fields", "eligibility_decision_id": "uuid (new)" } }
+          errors:
+            - status: 403
+              code: "NOT_ELIGIBLE_BLOCKED"
+              message: "This role requires a readiness/capability level you haven't reached yet."
+            - status: 403
+              code: "QUALIFICATION_NOT_MET"
+              message: "This role requires a qualification you haven't confirmed yet."
+            - status: 409
+              code: "READINESS_BELOW_THRESHOLD"
+              message: "Your Role Readiness score is below this role's minimum."
+            - status: 503
+              code: "LEARNING_UNAVAILABLE"
+              message: "Learning evaluation is temporarily unavailable. Please retry. (existing, unchanged; also used for outcome=temporarily_unavailable, policy-independent)"
+            - status: 403
+              code: "REQUIRED_LEVEL_NOT_APPROVED"
+              message: "Existing code, unchanged - kept for jobs with no readiness/qualification requirement configured."
+      - method: "POST"
+        path: "/api/v1/internal/learning/readiness (new, lte)"
+        auth_required: true
+        request_body: { "userId": "uuid", "learnerId": "uuid" }
+        responses:
+          success:
+            status: 200
+            body: { "schemaVersion": 1, "score": "number", "computedAt": "string" }
+          errors:
+            - status: 503
+              code: "READINESS_UNAVAILABLE"
+              message: "Never a partial/warning 200 on internal failure."
+      - method: "POST"
+        path: "/api/v1/internal/learning/gap-path (new, lte)"
+        auth_required: true
+        request_body: { "learnerId": "uuid", "capabilityId": "uuid", "requiredLevel": "number" }
+        implementation: >
+          Query levels for the given capability_id, JOIN level_scale ON levels.level_id = level_scale.id,
+          filter levels.status='published' AND levels.is_active=true, ORDER BY level_scale.level_no.
+          The path is the contiguous run of level_scale.level_no values strictly between the learner's
+          current level and requiredLevel; if any level_no in that run has no matching published/active
+          levels row, the path is broken - return NO_APPROVED_PATH, never skip the missing level.
+        responses:
+          success:
+            status: 200
+            body: { "hasPath": true, "path": [ { "levelId": "uuid", "levelNumber": "number (level_scale.level_no)", "courseTitle": "string" } ] }
+            alt_body: { "hasPath": false, "reason": "NO_APPROVED_PATH | LEVEL_NOT_PUBLISHED", "crossIndustrySuggestion": "optional object" }
+          errors:
+            - status: 503
+              code: "GAP_PATH_UNAVAILABLE"
+              message: "Internal failure only - the hasPath:false cases above are 200 success responses, not errors."
+
+  impact_analysis:
+    affected_components:
+      - component: "src/pages/learner/Opportunities.jsx"
+        change_type: "Modified"
+        notes: "Opportunity card's primary CTA becomes conditional: renders Apply Now when the eligibility outcome allows applying, swaps to Start Course (deep-linking via navigateToLTE() with the specific gap-closing level in next) when application_policy='strict' and outcome='blocked'."
+      - component: "functions/lib/learning-eligibility.ts"
+        change_type: "Modified"
+        notes: "Adds readiness + qualification reads, policy branch, decision persistence."
+      - component: "functions/api/opportunities/index.ts (apply-to-job)"
+        change_type: "Modified"
+        notes: "New error codes surfaced; existing check ordering unchanged."
+      - component: "src/features/opportunities/ui/LearningEligibilityPanel.tsx"
+        change_type: "Modified"
+        notes: "New 6-state rendering, gap-to-course deep links, replaces Apply Now when blocked."
+      - component: "src/features/auth/lib/navigateToLTE.ts"
+        change_type: "Modified"
+        notes: "Passes a specific levelId/course path into next."
+      - component: "src/pages/recruiter/components/RequisitionDialogs.tsx / LearningRequirementsEditor.tsx"
+        change_type: "Modified"
+        notes: "Policy selector + readiness threshold input added."
+      - component: "lte/functions/api/v1/readiness/index.ts"
+        change_type: "Modified"
+        notes: "Exposes the existing formula via a new internal (HMAC) route."
+      - component: "lte gap-to-course module"
+        change_type: "New"
+        notes: "Pure read, no schema change."
+      - component: "opportunities, applied_jobs (schema)"
+        change_type: "Modified"
+        notes: "See technical_design.database_changes."
+      - component: "job_application_verifications, discovery/search, AI ranking, subscription/quota checks, pipeline/interviews/offers"
+        change_type: "Unchanged"
+        notes: "Confirmed out of this change's path; no code in those areas reads the new columns/table."
+      - component: "Non-learner roles (recruiter, admin)"
+        change_type: "Modified (requirement builder only)"
+        notes: "Recruiters gain new fields when publishing; no behavioural change for roles that don't post jobs."
+      - component: "Multi-role users (e.g. learner + recruiter)"
+        change_type: "Unchanged beyond their respective existing behaviour"
+        notes: "Eligibility check only runs on the learner-facing apply-to-job action, scoped to the caller's own learner_id (existing ownership check at index.ts:946-948); never runs for a user acting as recruiter."
+
+  business_logic:
+    execution_flow: |
+      1. Existing pre-checks run unchanged (auth, own-profile/resume, opportunity open, duplicate application).
+      2. verifyLearningApplication is extended to, in order:
+        a. Fetch the mandatory/preferred capability-level snapshot (existing readLearningSnapshot).
+        b. If opportunity.min_readiness_score is set, call the new lte readiness endpoint.
+        c. If opportunity.qualification_requirements is non-empty, evaluate it against the learner's
+            profile fields (data owner is open question Q1 - until resolved, any configured requirement
+            evaluates to "missing" rather than silently passing: fail-closed default).
+        d. Compute the outcome from the decision matrix below.
+        e. Insert one row into application_eligibility_decisions unconditionally (pass or fail).
+        f. Apply the policy matrix to decide whether to proceed to the proof-slip + applied_jobs insert,
+            or throw.
+      Outcome / Policy Decision Matrix:
+        - all mandatory capability+readiness+qualification checks pass -> eligible -> Apply under every policy
+        - only non-mandatory (preferred) requirements unmet -> partially_eligible -> Apply under every policy
+        - mandatory check fails, no evidence submitted yet, policy=open -> not_eligible -> Apply (informational banner + gap-to-course links)
+        - mandatory check fails, no evidence submitted yet, policy=advisory -> not_eligible -> Apply behind an explicit non-generic confirmation (never the banned generic "Apply Anyway", FR-031)
+        - mandatory check fails, no evidence submitted yet, policy=strict -> blocked -> Apply button replaced by gap-to-course panel; applied_jobs insert never attempted
+        - mandatory gap has evidence submitted, awaiting human reviewer -> pending_evaluation -> Apply (informational) under open/advisory; blocked under strict (same treatment as the blocked row)
+        - LTE/readiness call fails or returns an unverifiable snapshot -> temporarily_unavailable -> Blocked under every policy (policy-independent by design)
+      temporarily_unavailable is policy-independent by design - preserves the existing fail-closed
+      behaviour in evaluateLearning today (state==='unknown' already throws unconditionally,
+      learning-eligibility.ts:136), so an unreachable/unverifiable LTE service can never be used to
+      admit an application under any policy.
+    state_transitions:
+      - from: "(no prior decision)"
+        to: "eligible | partially_eligible | not_eligible | blocked | pending_evaluation | temporarily_unavailable"
+        trigger: "Learner clicks Apply, or a re-evaluation trigger fires (FR-013)"
+        guard: "Decision matrix above, evaluated fresh against the live opportunity row and live learner state"
+      - from: "any prior decision for (learner_id, opportunity_id)"
+        to: "a new decision row with the same or different outcome"
+        trigger: "Any subsequent apply attempt or re-evaluation"
+        guard: >
+          Decisions are never mutated in place - each attempt produces a new application_eligibility_decisions
+          row carrying its own requirements_version, so a later requirement-version bump or policy change
+          creates a new decision without altering any prior one (FR-025 satisfied by the append-only design
+          itself, not by special-case code).
+
+  edge_cases:
+    - scenario: "Learner applies twice in quick succession (double-click)"
+      expected_behaviour: "Second request rejected by the existing duplicate-application check, which runs before the new eligibility logic."
+      handling: "Existing check at index.ts:958-959 runs first; two concurrent eligibility evaluations could still both insert a decision row, which is harmless since decisions are an append-only log, not current state (no uniqueness constraint needed)."
+    - scenario: "Recruiter changes application_policy or min_readiness_score between the learner viewing the job and clicking Apply"
+      expected_behaviour: "Apply-time evaluation uses whatever policy/threshold is live at the moment of the actual request."
+      handling: "No caching introduced; opportunity row is always read fresh, consistent with how learning_requirements_version is already handled for capability levels."
+    - scenario: "LTE readiness endpoint times out"
+      expected_behaviour: "Mapped to temporarily_unavailable, blocked under every policy."
+      handling: "Reuses the existing LearningError('LEARNING_UNAVAILABLE', ..., 503) pattern and the existing learningServiceRequest timeout (15000ms, learning-eligibility.ts:24)."
+    - scenario: "Qualification data has no owner yet (open question Q1)"
+      expected_behaviour: "Never silently treated as satisfied."
+      handling: "Fail-closed: any configured qualification_requirements entry evaluates as unmet until a real data source is wired in."
+    - scenario: "Learner holds multiple roles (e.g. learner + recruiter)"
+      expected_behaviour: "No cross-role interaction."
+      handling: "Eligibility check only triggers on the learner-scoped apply-to-job action and only evaluates that caller's own learner_id (ownership already enforced at index.ts:946-948)."
+    - scenario: "Opportunity closes/expires between decision insert and applied_jobs insert"
+      expected_behaviour: "No new race introduced."
+      handling: "Existing isEligibleJob check (index.ts:956) already runs before the eligibility evaluation; the DB trigger guard_learning_application independently re-checks job.status='open' at insert time regardless."
+    - scenario: "min_readiness_score is null (not configured)"
+      expected_behaviour: "Readiness check skipped entirely for that opportunity."
+      handling: "Matches every existing job's current behaviour (no readiness gate) by explicit design, not by omission."
+    - scenario: "Gap-to-course finds no continuous level path (e.g. an intermediate level is unpublished/draft)"
+      expected_behaviour: "Learner sees an explicit 'no approved path yet' message, never a broken link."
+      handling: "gap-path returns {hasPath:false, reason:'NO_APPROVED_PATH'} with an optional cross-industry suggestion."
+    - scenario: "application_eligibility_decisions insert itself fails (DB error)"
+      expected_behaviour: "Whole apply attempt fails rather than silently proceeding without a decision record."
+      handling: "Fail-closed 503 LEARNING_UNAVAILABLE - decision history is a correctness requirement (FR-014/020), not best-effort logging."
+
+  security:
+    authentication: >
+      Unchanged - apply-to-job still runs under the existing session/JWT check in
+      functions/api/opportunities/index.ts. The new lte endpoints (readiness, gap-path) are
+      internal-only, authenticated via the existing path-bound HMAC scheme (x-lte-timestamp +
+      x-lte-signature, learning-eligibility.ts:24-47) - never a browser-forwarded token, matching the
+      existing readLearningSnapshot call.
+    authorization: >
+      verifyLearningApplication only ever evaluates the caller's own learner_id, enforced by the
+      existing ownership check at index.ts:946-948 before any eligibility code runs - unchanged.
+      application_eligibility_decisions is REVOKE ALL FROM PUBLIC,anon,authenticated with
+      GRANT SELECT,INSERT ON ... TO service_role only (same pattern as job_application_verifications),
+      so no client can read another learner's decisions or forge one directly.
+    validation: >
+      application_policy is DB-CHECK-constrained to the 3 valid values; min_readiness_score is
+      CHECK (BETWEEN 0 AND 100); qualification_requirements jsonb is validated at the application
+      layer (Zod, same pattern as requirementsSchema) before being written, not trusted directly from
+      client input into the trigger-owned opportunities row.
+    data_protection: >
+      decision_inputs jsonb contains learner capability/readiness snapshots - same sensitivity class
+      as the existing job_application_verifications.evidence column, so it inherits the same
+      RLS/role-grant posture (service-role-only, no direct anon/authenticated access).
+
+  testing_plan:
+    unit_tests:
+      - name: "evaluateLearning policy branch - full outcome matrix"
+        input: "Each combination of (policy x mandatory-gap present/absent x readiness above/below threshold x qualification met/unmet)"
+        expect: "Exactly the correct one of the 6 outcomes per the decision matrix"
+      - name: "temporarily_unavailable overrides policy"
+        input: "LTE/readiness call throws, for each of open/advisory/strict"
+        expect: "Outcome is temporarily_unavailable and apply is blocked regardless of policy"
+    integration_tests:
+      - name: "Strict policy blocks a below-level learner"
+        steps: ["Seed opportunity with application_policy='strict' and a mandatory level the learner hasn't reached", "Call apply-to-job"]
+        expect: "403 NOT_ELIGIBLE_BLOCKED; exactly one new application_eligibility_decisions row with outcome='blocked'; no applied_jobs row created"
+      - name: "Open policy allows the same below-level learner through"
+        steps: ["Same seed with application_policy='open'", "Call apply-to-job"]
+        expect: "200 success; applied_jobs row created with eligibility_decision_id populated; decision row outcome='not_eligible'"
+      - name: "Purge job does not remove decision history"
+        steps: ["Run the Strict-blocked scenario above", "Execute purge_unused_learning_verifications()"]
+        expect: "application_eligibility_decisions row for the blocked attempt is still present (only job_application_verifications is ever a purge target)"
+    manual_tests:
+      - scenario: "Recruiter posts a Strict job with a readiness threshold"
+        steps: ["Post job as recruiter with policy=Strict and a readiness threshold", "Log in as a learner below that threshold and open the job"]
+        verify: ["Apply button is replaced by a gap-to-course panel linking to a specific level, not the generic my-learning page"]
+      - scenario: "Start Course deep link"
+        steps: ["Click Start Course from the gap-to-course panel"]
+        verify: ["The next param in the outgoing LTE redirect matches the specific level id shown in the panel"]
+    regression_tests:
+      - area: "Existing jobs with no application_policy set (default 'strict')"
+        what_to_check: "Behave identically to today; run supabase/tests/learning_job_eligibility.sql unmodified and confirm it still passes, since Strict + mandatory-gap-fails is exactly today's hardcoded behaviour"
+      - area: "Discovery/search/AI-ranking endpoints"
+        what_to_check: "No query plan or response shape change"
+
+  risks:
+    - id: "R1"
+      description: "Readiness/gap-path HMAC calls add two more synchronous lte round-trips to the apply path, increasing p95 latency"
+      likelihood: "Medium"
+      impact: "Medium"
+      mitigation: "Run readiness + qualification reads in parallel (Promise.all), not serially; cap each call's timeout at the existing 15s and treat timeout as temporarily_unavailable rather than hanging the request."
+    - id: "R2"
+      description: "Qualification data has no confirmed owner/storage today"
+      likelihood: "High"
+      impact: "High"
+      mitigation: "Fail-closed default prevents silent false-positives; implementation of the qualification evaluator is blocked on open question Q1 until a data owner is confirmed - not shipped as a guess."
+    - id: "R3"
+      description: "A bug in the new policy branch silently reverts live jobs to Open when application_policy is missing/null"
+      likelihood: "Low"
+      impact: "High"
+      mitigation: "Column is NOT NULL DEFAULT 'strict' at the DB level - a missing value is structurally impossible once the migration runs, not just an application-layer assumption."
+    - id: "R4"
+      description: "application_eligibility_decisions insert failing silently (e.g. swallowed in a try/catch) would quietly break decision history, the PRD's core durability requirement"
+      likelihood: "Low"
+      impact: "High"
+      mitigation: "An insert failure here is treated as a hard 503, not catch+log - this is a correctness-critical write, not a notification."
+
+  open_questions:
+    - id: "Q1"
+      question: "Where does non-learning qualification data (work authorization, education, experience) live for a learner?"
+      context: "No owner system found in skillpassport or lte schema today."
+      action: "Decide before implementation of the qualification evaluator (fail-closed stub ships without it)"
+      blocks_implementation: true
+    - id: "Q2"
+      question: "D-01...D-14 PRD governance items (default rollout policy, strict-mode gap behaviour, readiness thresholds, 3-attempt cap, no-XP-for-failure, etc.)"
+      context: "This TSD assumes application_policy defaults to 'strict' for all existing jobs (preserves current behaviour) and implements nothing contingent on any other pending decision."
+      action: "Does not block this TSD's scope; blocks any later TSD that depends on a specific D-0x answer"
+      blocks_implementation: false
+    - id: "Q3"
+      question: "Return to SkillPassport link inside LTE after course progress"
+      context: "Confirmed still absent this session (lte/src grep). Out of scope here; PRD's start-course-to-landing-back flow is incomplete without it."
+      action: "Separate follow-up TSD, not required to ship this one"
+      blocks_implementation: false
+    - id: "Q4"
+      question: "Admin requirement-builder publish-time validation (missing course mapping, unmapped capability, unlawful qualification type)"
+      context: "PRD section 8.5 area not detailed in this TSD beyond adding the policy/threshold fields."
+      action: "Scope as a fast-follow TSD once Q1 is resolved, since validation rules depend on where qualification data lives"
+      blocks_implementation: false
+
+  developer_self_review:
+    checklist:
+      - "[ ] The one remaining open question marked blocks_implementation: true (Q1, qualification data ownership) is resolved before starting that specific piece of code. (Q3 from the prior draft, the level_scale ordering field, was resolved this session - see current_analysis and technical_design.)"
+      - "[ ] Every item in out_of_scope is absent from design, state machines, and test cases"
+      - "[ ] Every error code in test assertions also appears in api_contract"
+      - "[ ] No schema change is listed without a migration_file"
+      - "[ ] 'Immediately' and similar time claims name the mechanism that achieves them (temporarily_unavailable's policy-independence names the existing state==='unknown' fail-closed throw as its mechanism)"
+      - "[ ] Every access entry point is covered (learner-ownership check at index.ts:946-948 is unchanged and the only path into eligibility evaluation)"
+      - "[ ] Multi-role user behavior is defined (learner+recruiter: no cross-role interaction)"
+      - "[ ] Data state (decision history) addressed alongside the new gating logic - append-only, survives purge job, survives requirement-version changes"
+      - "[ ] Security operation failures have durable execution or compensating check (decision insert failure is fail-closed 503, not catch+log)"
+      - "[ ] HTTP status codes are correct (403 policy-blocked, 409 readiness-below-threshold, 503 upstream unavailability; no 200 for partial failures)"
+    versioning:
+      current: "v1.0"
+      changelog:
+        - version: "v1.0"
+          changes: >
+            Initial TSD. NEW: opportunities policy/threshold/qualification columns,
+            application_eligibility_decisions table, applied_jobs.eligibility_decision_id, extended
+            learning-eligibility.ts, lte readiness + gap-path endpoints, LearningEligibilityPanel.tsx
+            6-state UI, next-param deep link. UNCHANGED: discovery/search, AI ranking,
+            subscription/quota/duplicate checks, pipeline/interviews/offers, job_application_verifications.

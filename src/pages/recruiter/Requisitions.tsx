@@ -94,6 +94,10 @@ export interface Opportunity {
   requirements: string[];
   learning_requirements?: import('@/features/opportunities/ui/LearningRequirementsEditor').LearningRequirement[];
   learning_requirements_version?: number;
+  // TSD-learner-opportunities-lte-eligibility.yml technical_design.database_changes
+  application_policy?: 'open' | 'advisory' | 'strict';
+  min_readiness_score?: number | null;
+  qualification_requirements?: unknown[];
   responsibilities: string[];
   applications_count: number;
   messages_count: number;
