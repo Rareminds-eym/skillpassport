@@ -66,7 +66,8 @@ interface Props {
   isOpen: boolean
   onClose: () => void
   // For CSV imports the page may return a promise that resolves once the imported learners are visible.
-  onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | Promise<void>
+  // Resolving to false means they did not all appear in time, so the modal does not report success.
+  onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | boolean | Promise<void | boolean>
   seatAvailability?: SeatAvailability | null
 }
 
@@ -949,39 +950,66 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
 
           if (s.status === 'completed' || s.status === 'failed') {
             let errorList: string[] = []
+            const failedRowsByEmail = new Map<string, number>()
             if (s.failed_count > 0) {
               const errResult = await learnerAdmissionService.getBulkErrors(batchId)
               if (!current()) return
               if (errResult.success) {
                 errorList = errResult.data.errors.map((e: BulkUploadError) => `Row ${e.row}: ${e.error}`)
+                for (const e of errResult.data.errors) {
+                  const email = String(e.email || '').trim().toLowerCase()
+                  if (email) failedRowsByEmail.set(email, (failedRowsByEmail.get(email) ?? 0) + 1)
+                }
               }
             }
+            // One learner per email: an email counts as imported while it has more rows than failed rows.
+            // A repeated email in the file fails only its extra row, so the first row's learner is still waited for.
+            const rowsByEmail = new Map<string, number>()
+            for (const row of importable) {
+              const email = String(row.email || '').trim().toLowerCase()
+              if (email) rowsByEmail.set(email, (rowsByEmail.get(email) ?? 0) + 1)
+            }
+            const importedEmails = [...rowsByEmail]
+              .filter(([email, rows]) => rows > (failedRowsByEmail.get(email) ?? 0))
+              .map(([email]) => email)
             setUploadProgress(null)
 
             // Imported accounts reach the learner list through the sync queue, a few at a time.
             // Stay on the loading screen until the page reports they are visible.
+            let allVisible = true
             if (s.success_count > 0) {
               setFinalizingImport(true)
               try {
-                await onSuccess?.({
+                allVisible = (await onSuccess?.({
                   bulk: true,
-                  emails: importable.map(row => String(row.email || '').trim().toLowerCase()).filter(Boolean),
-                  expected: s.success_count,
+                  // Only the learners that were imported: a failed row's email may already be on the list
+                  // (e.g. "Already a member"), which would otherwise count as arrived.
+                  emails: importedEmails,
+                  // Count emails, not rows, so the target matches what the list can show; never above the worker's count.
+                  expected: Math.min(importedEmails.length, s.success_count),
                   partial: s.failed_count > 0,
-                })
+                })) !== false
               } finally {
                 if (current()) setFinalizingImport(false)
               }
               if (!current()) return
             }
             setLoading(false)
+            // This CSV has been processed; clear its preview so the same rows cannot be imported again.
+            setCsvFile(null)
+            setValidatedlearners([])
+            setShowEnhancedPreview(false)
 
-            if (s.success_count > 0 && s.failed_count === 0) {
+            const failedRows = `${s.failed_count} failed:\n${errorList.slice(0, 5).join('\n')}${errorList.length > 5 ? `\n...and ${errorList.length - 5} more` : ''}`
+            if (s.success_count > 0 && !allVisible) {
+              // Not every imported learner is on the list yet, so this is not reported as a success.
+              setError(`${s.success_count} learner${s.success_count > 1 ? 's were' : ' was'} imported but ${s.success_count > 1 ? 'are' : 'is'} still being added to your list. Please check again in a minute.${s.failed_count > 0 ? `\n${failedRows}` : ''}`)
+            } else if (s.success_count > 0 && s.failed_count === 0) {
               setSuccess(`Successfully imported ${s.success_count} learner${s.success_count > 1 ? 's' : ''}!`)
               setTimeout(() => { if (current()) onClose() }, 2000)
             } else if (s.success_count > 0 && s.failed_count > 0) {
               setSuccess(`Imported ${s.success_count} learner${s.success_count > 1 ? 's' : ''} successfully`)
-              setError(`${s.failed_count} failed:\n${errorList.slice(0, 5).join('\n')}${errorList.length > 5 ? `\n...and ${errorList.length - 5} more` : ''}`)
+              setError(failedRows)
             } else {
               setError(`All imports failed. Errors:\n${errorList.slice(0, 10).join('\n')}${errorList.length > 10 ? `\n...and ${errorList.length - 10} more` : ''}`)
             }
@@ -1624,6 +1652,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
                     <input
                       type="file"
                       accept=".csv"
+                      // Lets the admin pick the same (corrected) file again after an import cleared the preview.
+                      onClick={(e) => { e.currentTarget.value = '' }}
                       onChange={handleCSVUpload}
                       className="hidden"
                     />

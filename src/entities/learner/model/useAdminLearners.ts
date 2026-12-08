@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost } from '@/shared/api/apiClient'
 import { useAuthStore } from '@/shared/model/authStore'
 import { calculateEmployabilityScore } from '@/shared/lib/employabilityCalculator'
+import { getLogger } from '@/shared/config/logging'
+
+const logger = getLogger('admin-learners')
 
 // Raw DB row type (minimal)
 interface LearnerRow {
@@ -367,12 +370,17 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const [totalCount, setTotalCount] = useState<number>(0)
+  const fetchRef = useRef<(refreshOptions?: { background?: boolean }) => Promise<UICandidate[] | undefined>>(async () => undefined)
 
   useEffect(() => {
     let isMounted = true
-    const fetchlearners = async () => {
-      setLoading(true)
-      setError(null)
+    // background: refresh without the loading state or error banner, so the current list stays on screen.
+    const fetchlearners = async (refreshOptions?: { background?: boolean }) => {
+      const background = Boolean(refreshOptions?.background)
+      if (!background) {
+        setLoading(true)
+        setError(null)
+      }
       try {
         let schoolId: string | undefined;
         let collegeId: string | undefined;
@@ -499,9 +507,15 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
         
         const mapped = (result.data as LearnerRow[]).map(mapToUICandidate);
         setData(mapped);
+        return mapped; // lets callers check whether newly imported learners have arrived
       } catch (e: any) {
+        // A failed background check keeps the current list; the caller decides whether to try again.
         if (!isMounted) return;
-        
+        if (background) {
+          logger.warn('Background learner list refresh failed', { error: e?.message ?? String(e) });
+          return;
+        }
+
         let errorMessage = 'Failed to load learners';
         if (e?.message?.includes('fetch')) {
           errorMessage = 'Network error: Unable to connect to database. Please check your internet connection.';
@@ -512,9 +526,10 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
         if (loadAll) setData([]);
         setError(errorMessage);
       } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted && !background) setLoading(false);
       }
     }
+    fetchRef.current = fetchlearners
     fetchlearners()
     return () => {
       isMounted = false
@@ -527,7 +542,10 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
     totalPages: Math.ceil(totalCount / pageSize)
   }), [data.length, totalCount, pageSize])
 
-  return { learners: data, loading, error, stats, totalCount }
+  // Runs the fetch of the current search/page; results of a superseded search are ignored.
+  const refetch = useCallback((refreshOptions?: { background?: boolean }) => fetchRef.current(refreshOptions), [])
+
+  return { learners: data, loading, error, stats, totalCount, refetch }
 }
 
 // Export alias for backward compatibility
