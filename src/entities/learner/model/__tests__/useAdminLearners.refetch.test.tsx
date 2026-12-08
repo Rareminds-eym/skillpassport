@@ -1,8 +1,9 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 import {act, renderHook, waitFor} from '@testing-library/react';
-const f = vi.hoisted(() => ({post: vi.fn(), user: {id: 'qa-school-owner', role: 'school_admin', schoolId: 'qa-school'}}));
+const f = vi.hoisted(() => ({post: vi.fn(), warn: vi.fn(), user: {id: 'qa-school-owner', role: 'school_admin', schoolId: 'qa-school'}}));
 vi.mock('@/shared/api/apiClient', () => ({apiPost: f.post}));
 vi.mock('@/shared/model/authStore', () => ({useAuthStore: {getState: () => ({user: f.user})}}));
+vi.mock('@/shared/config/logging', () => ({getLogger: () => ({info: vi.fn(), warn: f.warn, error: vi.fn(), debug: vi.fn()})}));
 import {useAdminLearners} from '../useAdminLearners';
 
 let rows: Array<{id: string; name: string; email: string}>;
@@ -42,4 +43,5 @@ it('keeps the current list and shows no error when a background refetch fails', 
   expect(returned).toBeUndefined();
   expect(result.current.learners).toHaveLength(1);
   expect(result.current.error).toBeNull();
+  expect(f.warn).toHaveBeenCalledWith('Background learner list refresh failed', {error: 'sync in progress'});
 });

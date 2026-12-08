@@ -950,11 +950,13 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
 
           if (s.status === 'completed' || s.status === 'failed') {
             let errorList: string[] = []
+            const failedEmails = new Set<string>()
             if (s.failed_count > 0) {
               const errResult = await learnerAdmissionService.getBulkErrors(batchId)
               if (!current()) return
               if (errResult.success) {
                 errorList = errResult.data.errors.map((e: BulkUploadError) => `Row ${e.row}: ${e.error}`)
+                for (const e of errResult.data.errors) if (e.email) failedEmails.add(e.email.trim().toLowerCase())
               }
             }
             setUploadProgress(null)
@@ -967,7 +969,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
               try {
                 allVisible = (await onSuccess?.({
                   bulk: true,
-                  emails: importable.map(row => String(row.email || '').trim().toLowerCase()).filter(Boolean),
+                  // Only the learners that were imported: a failed row's email may already be on the list
+                  // (e.g. "Already a member"), which would otherwise count as arrived.
+                  emails: importable.map(row => String(row.email || '').trim().toLowerCase()).filter(email => email && !failedEmails.has(email)),
                   expected: s.success_count,
                   partial: s.failed_count > 0,
                 })) !== false
@@ -977,6 +981,10 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
               if (!current()) return
             }
             setLoading(false)
+            // This CSV has been processed; clear its preview so the same rows cannot be imported again.
+            setCsvFile(null)
+            setValidatedlearners([])
+            setShowEnhancedPreview(false)
 
             const failedRows = `${s.failed_count} failed:\n${errorList.slice(0, 5).join('\n')}${errorList.length > 5 ? `\n...and ${errorList.length - 5} more` : ''}`
             if (s.success_count > 0 && !allVisible) {
@@ -1630,6 +1638,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
                     <input
                       type="file"
                       accept=".csv"
+                      // Lets the admin pick the same (corrected) file again after an import cleared the preview.
+                      onClick={(e) => { e.currentTarget.value = '' }}
                       onChange={handleCSVUpload}
                       className="hidden"
                     />

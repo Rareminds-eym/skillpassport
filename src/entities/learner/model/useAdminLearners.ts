@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost } from '@/shared/api/apiClient'
 import { useAuthStore } from '@/shared/model/authStore'
 import { calculateEmployabilityScore } from '@/shared/lib/employabilityCalculator'
+import { getLogger } from '@/shared/config/logging'
+
+const logger = getLogger('admin-learners')
 
 // Raw DB row type (minimal)
 interface LearnerRow {
@@ -507,7 +510,11 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
         return mapped; // lets callers check whether newly imported learners have arrived
       } catch (e: any) {
         // A failed background check keeps the current list; the caller decides whether to try again.
-        if (!isMounted || background) return;
+        if (!isMounted) return;
+        if (background) {
+          logger.warn('Background learner list refresh failed', { error: e?.message ?? String(e) });
+          return;
+        }
 
         let errorMessage = 'Failed to load learners';
         if (e?.message?.includes('fetch')) {
