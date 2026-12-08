@@ -52,6 +52,13 @@ describe('TeacherBulkImport', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows a simple upload hint with the column names instead of the column guide', () => {
+    renderImport();
+    expect(screen.queryByText('Column guide')).toBeNull();
+    expect(screen.getByText(/^firstName, lastName, email, phone, designation, department, qualification, experienceYears, dateOfBirth, subjects$/)).toBeVisible();
+    expect(screen.getByText(/Optional: specialization, employeeId, gender, address, city, state, country, pincode, teacherRole\./)).toBeVisible();
+  });
+
   it('rejects non-CSV files and files missing required columns', async () => {
     renderImport();
     upload('x', 'teachers.xlsx');

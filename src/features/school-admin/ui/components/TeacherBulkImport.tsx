@@ -17,6 +17,10 @@ const card = 'rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6';
 const th = 'whitespace-nowrap px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-gray-600 sm:px-4';
 const td = 'px-3 py-2 text-sm text-gray-700 sm:px-4';
 
+// Column names for the short upload hint (taken from the column definitions so they stay in sync).
+const requiredColumns = TEACHER_CSV_COLUMNS.filter((column) => column.required).map((column) => column.field).join(', ');
+const optionalColumns = TEACHER_CSV_COLUMNS.filter((column) => !column.required).map((column) => column.field).join(', ');
+
 function Alert({ children }: { children: React.ReactNode }) {
   return (
     <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
@@ -55,10 +59,7 @@ const TeacherBulkImport: React.FC = () => {
         <h2 id="teacher-bulk-import-title" className="text-lg font-semibold text-gray-900 sm:text-xl">
           Bulk import teachers
         </h2>
-        <p className="mt-1 text-sm text-gray-600">
-          Add up to {MAX_TEACHER_ROWS} teachers at once from a CSV file. Each teacher gets a login and an email with a
-          temporary password. Documents can be uploaded later from the Teachers list.
-        </p>
+        <p className="mt-1 text-sm text-gray-600">Import multiple teachers at once using a CSV file</p>
       </div>
 
       {state.fileError && <Alert>{state.fileError}</Alert>}
@@ -70,7 +71,7 @@ const TeacherBulkImport: React.FC = () => {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-base font-semibold text-gray-900">Step 1: Download the template</h3>
-              <p className="mt-1 text-sm text-gray-500">Replace the 2 example rows with your teachers. Keep the header row.</p>
+              <p className="mt-1 text-sm text-gray-500">Use the template below to format your teacher list correctly.</p>
             </div>
             <button type="button" className={primaryButton} onClick={() => downloadCsv('teacher-import-template.csv', buildTeacherTemplateCsv())}>
               <Download aria-hidden="true" className="h-4 w-4" />
@@ -78,34 +79,13 @@ const TeacherBulkImport: React.FC = () => {
             </button>
           </div>
 
-          <details className="rounded-lg border border-gray-200 p-3">
-            <summary className="cursor-pointer text-sm font-medium text-indigo-700">Column guide</summary>
-            <div className="mt-3 overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th scope="col" className={th}>Column</th>
-                    <th scope="col" className={th}>Required</th>
-                    <th scope="col" className={th}>Format</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {TEACHER_CSV_COLUMNS.map((column) => (
-                    <tr key={column.field}>
-                      <td className={`${td} font-mono`}>{column.field}</td>
-                      <td className={td}>{column.required ? 'Yes' : 'No'}</td>
-                      <td className={td}>{column.hint}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
-
           <div className="flex flex-col gap-4 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
             <div>
               <h3 className="text-base font-semibold text-gray-900">Step 2: Upload your completed CSV</h3>
-              <p className="mt-1 text-sm text-gray-500">.csv only, up to 1 MB and {MAX_TEACHER_ROWS} rows.</p>
+              <p className="mt-1 text-sm text-gray-500">
+                Required columns: <code className="text-indigo-600">{requiredColumns}</code>. Optional: {optionalColumns}.
+                Max {MAX_TEACHER_ROWS} rows.
+              </p>
             </div>
             <div>
               <label htmlFor={fileInputId} className={`${secondaryButton} cursor-pointer focus-within:ring-2 focus-within:ring-indigo-600`}>
