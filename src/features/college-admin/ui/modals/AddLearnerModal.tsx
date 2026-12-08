@@ -950,15 +950,28 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
 
           if (s.status === 'completed' || s.status === 'failed') {
             let errorList: string[] = []
-            const failedEmails = new Set<string>()
+            const failedRowsByEmail = new Map<string, number>()
             if (s.failed_count > 0) {
               const errResult = await learnerAdmissionService.getBulkErrors(batchId)
               if (!current()) return
               if (errResult.success) {
                 errorList = errResult.data.errors.map((e: BulkUploadError) => `Row ${e.row}: ${e.error}`)
-                for (const e of errResult.data.errors) if (e.email) failedEmails.add(e.email.trim().toLowerCase())
+                for (const e of errResult.data.errors) {
+                  const email = String(e.email || '').trim().toLowerCase()
+                  if (email) failedRowsByEmail.set(email, (failedRowsByEmail.get(email) ?? 0) + 1)
+                }
               }
             }
+            // One learner per email: an email counts as imported while it has more rows than failed rows.
+            // A repeated email in the file fails only its extra row, so the first row's learner is still waited for.
+            const rowsByEmail = new Map<string, number>()
+            for (const row of importable) {
+              const email = String(row.email || '').trim().toLowerCase()
+              if (email) rowsByEmail.set(email, (rowsByEmail.get(email) ?? 0) + 1)
+            }
+            const importedEmails = [...rowsByEmail]
+              .filter(([email, rows]) => rows > (failedRowsByEmail.get(email) ?? 0))
+              .map(([email]) => email)
             setUploadProgress(null)
 
             // Imported accounts reach the learner list through the sync queue, a few at a time.
@@ -971,8 +984,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
                   bulk: true,
                   // Only the learners that were imported: a failed row's email may already be on the list
                   // (e.g. "Already a member"), which would otherwise count as arrived.
-                  emails: importable.map(row => String(row.email || '').trim().toLowerCase()).filter(email => email && !failedEmails.has(email)),
-                  expected: s.success_count,
+                  emails: importedEmails,
+                  // Count emails, not rows, so the target matches what the list can show; never above the worker's count.
+                  expected: Math.min(importedEmails.length, s.success_count),
                   partial: s.failed_count > 0,
                 })) !== false
               } finally {

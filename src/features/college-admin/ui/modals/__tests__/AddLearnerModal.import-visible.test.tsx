@@ -63,6 +63,25 @@ it('waits only for learners that were imported, not for rows that failed as exis
   expect(onSuccess).toHaveBeenCalledWith({ bulk: true, emails: ['ved@example.test'], expected: 1, partial: true });
 });
 
+it('waits once for a learner whose email is repeated in the file, matching the emails the list can show', async () => {
+  f.parse.mockImplementation((_file: File, options: { complete: (result: unknown) => Promise<void> }) => {
+    void options.complete({ errors: [], data: [
+      { name: 'Ved', email: 'ved@example.test', contactnumber: '9876543210' },
+      { name: 'Ved Copy', email: 'Ved@Example.test', contactnumber: '9876543211' },
+      { name: 'Asha', email: 'asha@example.test', contactnumber: '9876543212' },
+    ] });
+  });
+  f.status.mockResolvedValue({ success: true, data: { status: 'completed', total_rows: 3, processed_rows: 3, success_count: 2, failed_count: 1 } });
+  f.errors.mockResolvedValue({ success: true, data: { errors: [{ row: 1, email: 'ved@example.test', error: 'Duplicate email in file' }], total_errors: 1 } });
+  const onSuccess = vi.fn().mockResolvedValue(true);
+  const { container } = render(<AddLearnerModal isOpen onClose={() => {}} onSuccess={onSuccess}/>);
+  fireEvent.change(container.querySelector('input[accept=".csv"]')!, { target: { files: [new File(['fixture'], 'learners.csv', { type: 'text/csv' })] } });
+  await screen.findByRole('cell', { name: 'Asha' });
+  fireEvent.click(screen.getByRole('button', { name: 'Import 3 Valid Learners' }));
+  await screen.findByText('Imported 2 learners successfully');
+  expect(onSuccess).toHaveBeenCalledWith({ bulk: true, emails: ['ved@example.test', 'asha@example.test'], expected: 2, partial: true });
+});
+
 it('clears the processed CSV so the same rows cannot be imported again', async () => {
   await importCsv(vi.fn().mockResolvedValue(false));
   await screen.findByText(/still being added to your list/);
