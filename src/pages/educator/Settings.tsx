@@ -25,6 +25,7 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDocumentUrl, getProfileMediaUrl, storageService, uploadFile, validateFile } from '@/shared/api';
+import { ssoClient } from '@/shared/api/ssoClient';
 // @ts-ignore - JSX file without declaration
 import { SubscriptionSettingsSection } from '@/features/subscription';
 import { apiPost } from '@/shared/api/apiClient';
@@ -489,7 +490,7 @@ const Settings: React.FC = () => {
             : (typeof collegeData.experience_letters_url === 'string'
               ? JSON.parse(collegeData.experience_letters_url)
               : []),
-          resumeUrl: collegeData.resume_url || '',
+          resumeUrl: collegeData.resume_url || collegeData.metadata?.resume_url || '',
           // Load preferences from metadata if exists
           ...collegeData.metadata?.preferences,
         }));
@@ -709,13 +710,22 @@ const Settings: React.FC = () => {
         const updateField = 'resume_url';
 
         // Update database
-        const resumeResp = await apiPost('/educator/actions', {
-          action: 'update-educator-media',
-          userId,
-          table: tableName,
-          field: updateField,
-          value: result.url
-        });
+        // college_lecturers has no resume_url column — store inside metadata like photo_url
+        const resumeResp = isCollegeEducator
+          ? await apiPost('/educator/actions', {
+              action: 'update-educator-metadata',
+              userId,
+              table: 'college_lecturers',
+              key: 'resume_url',
+              value: result.url
+            })
+          : await apiPost('/educator/actions', {
+              action: 'update-educator-media',
+              userId,
+              table: tableName,
+              field: updateField,
+              value: result.url
+            });
         if (!resumeResp?.data) {
           throw new Error('Failed to save document URL to database');
         }
@@ -851,10 +861,38 @@ const Settings: React.FC = () => {
     }
   };
 
-  // View document
-  const viewDocument = (url: string) => {
-    const viewUrl = getDocumentUrl(url, 'inline');
-    window.open(viewUrl, '_blank');
+  // View document — fetch with auth token then open as a local blob URL
+  const viewDocument = async (url: string) => {
+    if (!url) return;
+    try {
+      // External URLs (Google Drive etc.) → open directly, no proxy needed
+      let isExternal = false;
+      try {
+        const parsed = new URL(url);
+        isExternal = parsed.protocol.startsWith('http') &&
+          !parsed.hostname.includes('localhost') &&
+          !parsed.hostname.includes('r2.dev') &&
+          !parsed.hostname.includes('storage-sp.rareminds.in') &&
+          !parsed.hostname.includes('rareminds.in');
+      } catch { /* relative URL — treat as internal */ }
+
+      if (isExternal) {
+        window.open(url, '_blank');
+        return;
+      }
+
+      // Internal R2 — fetch through authenticated proxy, open result as blob
+      const proxyUrl = getDocumentUrl(url, 'inline');
+      const response = await ssoClient.fetch(proxyUrl);
+      if (!response.ok) throw new Error(`Failed to load document (${response.status})`);
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
+    } catch (error) {
+      logger.error('Error viewing document', error as Error);
+      toast.error('Failed to open document. Please try again.');
+    }
   };
 
   // Handle photo removal
@@ -1135,11 +1173,16 @@ const Settings: React.FC = () => {
     setPhotoStatus('loading');
     const fetchSignedUrl = async () => {
       try {
-        const signed = await getProfileMediaUrl(storedRef);
+        // getProfileMediaUrl rejects paths outside uploads/{userId}/ (educator-photos/ prefix fails).
+        // Use the same authenticated fetch → blob URL pattern used for documents instead.
+        const proxyUrl = getDocumentUrl(storedRef, 'inline');
+        const response = await ssoClient.fetch(proxyUrl);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        const blobUrl = URL.createObjectURL(blob);
         if (isMounted) {
-          setResolvedPhotoUrl(signed);
-          // A null signed URL means resolution did not yield a usable image.
-          setPhotoStatus(signed ? 'success' : 'error');
+          setResolvedPhotoUrl(blobUrl);
+          setPhotoStatus('success');
         }
       } catch (error) {
         if (isMounted) {
@@ -1152,7 +1195,11 @@ const Settings: React.FC = () => {
     fetchSignedUrl();
 
     // Cleanup: mark this run stale so a late-resolving fetch won't apply.
-    return () => { isMounted = false; };
+    // Also revoke any blob URL created for the photo to avoid memory leaks.
+    return () => {
+      isMounted = false;
+      setResolvedPhotoUrl(prev => { if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev); return prev; });
+    };
   }, [getPhotoUrl]);
 
   const tabs = [

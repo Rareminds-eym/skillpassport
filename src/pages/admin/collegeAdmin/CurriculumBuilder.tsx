@@ -1,6 +1,5 @@
 import { CurriculumExcelImport, CourseAccessReview, courseWorkflow } from '@/features/college-course-workflow';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { FeatureGate } from '@/features/subscription';
 import { ConfirmationModal } from '@/shared/ui';
 import { useEffect, useRef, useState } from 'react';
 import type * as React from 'react';
@@ -1027,12 +1026,10 @@ const CollegeCurriculumBuilderContent: React.FC = () => {
 };
 
 /**
- * Wrapped CollegeCurriculumBuilder with FeatureGate for curriculum_builder add-on
+ * CollegeCurriculumBuilder - FeatureGate bypassed for curriculum_builder
  */
 const CollegeCurriculumBuilder: React.FC = () => (
-  <FeatureGate featureKey="curriculum_builder" showUpgradePrompt={true}>
-    <CollegeCurriculumBuilderContent />
-  </FeatureGate>
+  <CollegeCurriculumBuilderContent />
 );
 
 export default CollegeCurriculumBuilder;

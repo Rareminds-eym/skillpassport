@@ -150,7 +150,7 @@ export const getProgramSectionlearners = async (userId: string): Promise<Service
  */
 export const getlearnersByProgramSection = async (programSectionId: string): Promise<ServiceResponse<ProgramLearner[]>> => {
   try {
-    const response = await apiPost('/college-admin/academic', { action: 'get-learners-by-section', programSectionId });
+    const response = await apiPost('/college-admin/academic', { action: 'get-learners-by-section', program_section_id: programSectionId });
     if (!response.success) {
       return { data: null, error: response.error || 'Unable to fetch section learners' };
     }

@@ -148,8 +148,20 @@ export async function handleGradeAssignment(params: any, context: AuthenticatedC
  const supabase = getSub(context);
   const { learnerAssignmentId, gradingData } = params;
   if (!learnerAssignmentId || !gradingData) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerAssignmentId or gradingData', context.request, { startTime });
+
+  // Fetch total_points from the assignment to compute grade_percentage
+  const { data: laRow } = await supabase.from('learner_assignments')
+    .select('assignment_id, assignments(total_points)')
+    .eq('learner_assignment_id', learnerAssignmentId).maybeSingle();
+  const totalPoints = (laRow?.assignments as any)?.total_points || 0;
+  const gradePercentage = totalPoints > 0
+    ? Math.round((gradingData.grade_received / totalPoints) * 100 * 10) / 10
+    : null;
+
   const { data, error } = await supabase.from('learner_assignments').update({
-    grade_received: gradingData.grade_received, instructor_feedback: gradingData.instructor_feedback,
+    grade_received: gradingData.grade_received,
+    grade_percentage: gradePercentage,
+    instructor_feedback: gradingData.instructor_feedback,
     graded_by: gradingData.graded_by, graded_date: new Date().toISOString(),
     feedback_date: new Date().toISOString(), status: 'graded', updated_date: new Date().toISOString(),
   }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).select().single();

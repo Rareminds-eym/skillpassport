@@ -191,12 +191,8 @@ const AssignmentFileUpload = React.forwardRef<
   const uploadStagedFiles = async (newAssignmentId: string) => {
     if (stagedFiles.length === 0) return [];
 
-    const user = useAuthStore.getState().user;
-    const token = ssoClient.getAccessToken() || user?.access_token;
-
-    if (!token) {
-      throw new Error('Authentication required. Please log in again.');
-    }
+    // token is not required — uploadFile uses ssoClient.fetch internally which handles auth
+    const token = ssoClient.getAccessToken() || useAuthStore.getState().user?.access_token || '';
 
     const uploadResults: any[] = [];
     const filesToUpload: UploadedFile[] = stagedFiles.map(file => ({
