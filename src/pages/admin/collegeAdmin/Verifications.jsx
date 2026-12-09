@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Badge } from '@/shared/ui/Badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import {
@@ -132,6 +132,19 @@ const CollegeVerifications = () => {
   const [viewMode, setViewMode] = useState('grid');
 
   const user = useUser();
+  const collegeIdPromiseRef = useRef(null);
+
+  const resolveCollegeId = async () => {
+    if (!collegeIdPromiseRef.current) {
+      collegeIdPromiseRef.current = apiPost('/college-admin/verifications', { action: 'resolve-college-id' })
+        .then((res) => res.data?.collegeId || null)
+        .catch((err) => {
+          collegeIdPromiseRef.current = null;
+          throw err;
+        });
+    }
+    return collegeIdPromiseRef.current;
+  };
 
   // Reset to page 1 whenever the search text or status filter changes, so a
   // narrowed result set can't leave the view stranded on a now-nonexistent page.
@@ -145,8 +158,7 @@ const CollegeVerifications = () => {
     try {
       logger.info('Fetching pending trainings using CollegeAdminNotificationService...');
 
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
 
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
@@ -171,8 +183,7 @@ const CollegeVerifications = () => {
     try {
       logger.info('Fetching pending experiences using CollegeAdminNotificationService...');
 
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
 
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
@@ -197,8 +208,7 @@ const CollegeVerifications = () => {
     try {
       logger.info('Fetching pending projects using CollegeAdminNotificationService...');
 
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
 
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
@@ -222,8 +232,7 @@ const CollegeVerifications = () => {
   const fetchPendingCertificates = async () => {
     try {
       logger.info('Fetching pending certificates using CollegeAdminNotificationService...');
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
         setPendingCertificates([]);
@@ -243,8 +252,7 @@ const CollegeVerifications = () => {
   const fetchPendingSkills = async () => {
     try {
       logger.info('Fetching pending skills using CollegeAdminNotificationService...');
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
         setPendingSkills([]);
@@ -264,8 +272,7 @@ const CollegeVerifications = () => {
   const fetchPendingEducation = async () => {
     try {
       logger.info('Fetching pending education using CollegeAdminNotificationService...');
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
         setPendingEducation([]);
