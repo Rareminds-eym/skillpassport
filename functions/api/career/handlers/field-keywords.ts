@@ -2,7 +2,7 @@
  * Generate Field Keywords Handler - domain keywords via the AI worker (RPC cutover).
  *
  * Cut over 2026-09-12: the direct-OpenRouter implementation was replaced by
- * `careerTalentStrategist({ feature: 'keywords' })`. Guards, rate limiting
+ * Intelligent Core's career.keywords action. Guards, rate limiting
  * and the response shape are preserved exactly; the worker returns a typed
  * `string[]` which this adapter rejoins to the legacy comma string.
  *
@@ -12,11 +12,11 @@
 import { apiSuccess, apiError } from '../../../lib/response';
 import { CLOUDFLARE_MODELS } from '../../shared/ai-config';
 import { checkRateLimit } from '../utils/rate-limit';
-import type { CareerRequest } from '@rareminds-eym/ai-protocol';
-import { getAiWorker, rpcErrorToHttpStatus } from '../../ai/lib/aiBinding';
+import { KeywordsInputSchema, KeywordsOutputSchema } from '@rareminds-eym/ai-protocol';
+import { platformInference } from '../../ai/platform/inference';
+import { buildKeywordsMessages } from '../../ai/platform/prompts/keywords-v1';
+import { rpcErrorToHttpStatus } from '../../ai/lib/aiBinding';
 
-type KeywordsRpcRequest = Extract<CareerRequest, { feature: 'keywords' }>;
-import { issueExecutionAssertion } from '../../ai/lib/assertion';
 
 export interface KeywordsPorts {
   checkRateLimit?: (userId: string, env: Record<string, string>) => Promise<boolean>;
@@ -59,6 +59,9 @@ export async function handleGenerateFieldKeywords(
   }
 
   const fieldTrimmed = field.trim();
+  if (!KeywordsInputSchema.safeParse({ field: fieldTrimmed }).success) {
+    return apiError(400, 'VALIDATION_ERROR', 'Field must be between 1 and 256 characters', request);
+  }
 
   try {
     console.log(`[Field Keywords] Generating for: "${fieldTrimmed}"`);
@@ -99,36 +102,9 @@ async function callKeywordsWorker(
   userId: string,
   field: string,
 ): Promise<{ ok: true; keywords: string[] } | { ok: false; code: string; message: string }> {
-  const secret = env.AI_ASSERT_SECRET;
-  if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
-  const worker = getAiWorker(env as unknown as Parameters<typeof getAiWorker>[0]);
-  const assertion = await issueExecutionAssertion(secret, {
-    issuer: 'skillpassport',
-    action: 'careerTalentStrategist.keywords',
-    userId,
-    product: 'skillpassport',
-    entitlements: ['career_ai'],
-  });
-  const request: KeywordsRpcRequest = {
-    contractVersion: '1',
-    requestId: crypto.randomUUID(),
-    operationId: crypto.randomUUID(),
-    executionAssertion: assertion,
-    actor: {
-      actorId: userId,
-      product: 'skillpassport',
-      goals: [],
-      responsibilities: [],
-      permissions: [],
-      capabilities: ['career_ai'],
-      resourceScope: [],
-      relevantContext: [],
-    },
-    feature: 'keywords',
-    input: { field },
-  };
-  const result = await worker.careerTalentStrategist(request);
-  if (result instanceof Response) throw new Error('INTERNAL_ERROR: unexpected stream for keywords');
-  if (!result.ok) return { ok: false, code: result.error.code, message: result.error.message };
-  return { ok: true, keywords: result.data.keywords };
+  const text = await platformInference(env, userId).complete('career.keywords', buildKeywordsMessages(field));
+  const keywords = text.split(/[\n,]/).map(part => part.replace(/^([-*?]\s+|\d+[.)]\s+)/, '').trim()).filter(Boolean).slice(0, 300);
+  const parsed = KeywordsOutputSchema.safeParse({ keywords });
+  if (!parsed.success || !parsed.data.keywords.length) return { ok: false, code: 'INVALID_MODEL_OUTPUT', message: 'Invalid keywords output' };
+  return { ok: true, keywords: parsed.data.keywords };
 }

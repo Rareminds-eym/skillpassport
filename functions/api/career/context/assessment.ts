@@ -6,7 +6,8 @@ import type { AssessmentResults } from '../types';
 
 export async function buildAssessmentContext(
   supabase: SupabaseClient, 
-  learnerId: string
+  learnerId: string,
+  cacheState?: { valid: boolean }
 ): Promise<AssessmentResults> {
   const defaultResult: AssessmentResults = {
     gradingProvenance: { objective: 'unavailable', subjective: 'advisory_unverified' },
@@ -38,6 +39,7 @@ export async function buildAssessmentContext(
       .maybeSingle(); // Use maybeSingle() to return null instead of error when no rows found
 
     if (error || !assessment) {
+      if (error && cacheState) cacheState.valid = false;
       return defaultResult;
     }
 
@@ -50,6 +52,7 @@ export async function buildAssessmentContext(
       const graded = await supabase.from('assessment_grading_receipts').select('id,attempt_id,learner_id,status,objective_scores')
         .eq('id', assessment.grading_receipt_id).eq('attempt_id', assessment.attempt_id).eq('learner_id', learnerId).maybeSingle();
       if (!graded.error) receipt = graded.data;
+      else if (cacheState) cacheState.valid = false;
     }
     const objective = receipt?.status !== 'unavailable' ? receipt?.objective_scores?.aptitude : null;
 
@@ -72,6 +75,7 @@ export async function buildAssessmentContext(
       coursesByType
     };
   } catch (error) {
+    if (cacheState) cacheState.valid = false;
     console.error('Error in buildAssessmentContext:', error);
     return defaultResult;
   }

@@ -138,7 +138,7 @@ describe("ai executions adapter", () => {
       checkEntitlement: async () => true,
     });
     expect(res.status).toBe(200);
-    const call = seen as { operationId: unknown };
-    expect(call.operationId).toBe(`cx-${EXEC}`);
+    const call = seen as { contractVersion: string; action: string; input: { executionId: string } };
+    expect(call).toMatchObject({ contractVersion: 'core/1', action: 'execution.cancel', input: { executionId: EXEC } });
   });
 });

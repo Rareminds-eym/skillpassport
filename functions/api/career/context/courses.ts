@@ -5,7 +5,8 @@ import type { CourseContext, CourseEnrollment, AvailableCourse } from '../types'
 
 export async function buildCourseContext(
   supabase: SupabaseClient,
-  learnerId: string
+  learnerId: string,
+  cacheState?: { valid: boolean }
 ): Promise<CourseContext> {
   const defaultResult: CourseContext = {
     enrolledCourses: [],
@@ -24,6 +25,7 @@ export async function buildCourseContext(
       .order('enrolled_at', { ascending: false });
 
     if (enrollError) {
+      if (cacheState) cacheState.valid = false;
       console.error('Error fetching course enrollments:', enrollError);
     }
 
@@ -43,6 +45,7 @@ export async function buildCourseContext(
     const { data: availableCourses, error: availableError } = await availableQuery;
 
     if (availableError) {
+      if (cacheState) cacheState.valid = false;
       console.error('Error fetching available courses:', availableError);
     }
 
@@ -87,6 +90,7 @@ export async function buildCourseContext(
       completed
     };
   } catch (error) {
+    if (cacheState) cacheState.valid = false;
     console.error('Error in buildCourseContext:', error);
     return defaultResult;
   }

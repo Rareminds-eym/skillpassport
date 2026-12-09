@@ -14,7 +14,7 @@ describe("aiBinding", () => {
   });
 
   it("returns the configured stub untouched (no caching layer)", () => {
-    const stub = { careerTalentStrategist: async () => ({}) } as never;
+    const stub = { intelligentCore: async () => new Response() } as never;
     expect(getAiWorker({ AI_SERVICE: stub } as never)).toBe(stub);
   });
 
@@ -54,7 +54,7 @@ describe("issueExecutionAssertion", () => {
   it("mints v1 three-part tokens deterministically", async () => {
     const claims = {
       issuer: "skillpassport" as const,
-      action: "careerTalentStrategist.chat",
+      action: "intelligentCore.career.chat",
       userId: "u-1",
       product: "skillpassport",
       entitlements: ["career_ai"],
@@ -73,7 +73,7 @@ describe("issueExecutionAssertion", () => {
       secret,
       {
         issuer: "skillpassport",
-        action: "careerTalentStrategist.chat",
+        action: "intelligentCore.career.chat",
         userId: "u-1",
         product: "skillpassport",
         entitlements: ["career_ai"],

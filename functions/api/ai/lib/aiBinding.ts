@@ -1,71 +1,16 @@
 /**
- * AI Worker Binding Helper (cutover-ready, no callers yet).
+ * Request-scoped AI Worker binding shared by platform adapters.
  *
  * Typed access to ai-worker (deployed as `ai-api`) via Cloudflare Service
  * Binding RPC. Mirrors the embedding-worker binding pattern:
  * per-request accessor, CODE-prefixed error mapping, no cached clients.
  *
- * No caller imports this yet. Flipping the first caller (career chat) is a
- * separately gated cutover with dual-run diff and rollback.
+ * Intelligent Core accepts platform-owned prompts under trusted action policies.
  */
 
-import type {
-  AiError,
-  AiResult,
-  CareerRequest,
-  EducatorRequest,
-  ExecutionStatus,
-  KeywordsOutput,
-  ResumeParseOutput,
-  SummarizeVideoOutput,
-  TutorSuggestionsOutput,
-} from "@rareminds-eym/ai-protocol";
+import type { AiError, AiServiceContract } from '@rareminds-eym/ai-protocol';
 
-/**
- * Typed subset of the AiService RPC surface used by SkillPassport.
- * Mirrors `AiServiceContract` overloads one-for-one: specific feature
- * overloads first — a generic `CareerRequest` signature would shadow them
- * and mistype every bounded result.
- */
-export interface AiServiceBinding {
-  careerTalentStrategist(
-    request: Extract<CareerRequest, { feature: "chat" }>,
-  ): Promise<Response>;
-  careerTalentStrategist(
-    request: Extract<CareerRequest, { feature: "resume-parse" }>,
-  ): Promise<AiResult<ResumeParseOutput>>;
-  careerTalentStrategist(
-    request: Extract<CareerRequest, { feature: "keywords" }>,
-  ): Promise<AiResult<KeywordsOutput>>;
-  seniorEducator(
-    request: Extract<EducatorRequest, { feature: "suggest" }>,
-  ): Promise<AiResult<TutorSuggestionsOutput>>;
-  seniorEducator(
-    request: Extract<EducatorRequest, { feature: "tutor-chat" }>,
-  ): Promise<Response>;
-  seniorEducator(
-    request: Extract<EducatorRequest, { feature: "generate-material" }>,
-  ): Promise<Response>;
-  seniorEducator(
-    request: Extract<EducatorRequest, { feature: "summarize-video" }>,
-  ): Promise<AiResult<SummarizeVideoOutput>>;
-  getExecutionStatus(request: {
-    contractVersion: "1";
-    requestId: string;
-    operationId: string;
-    executionAssertion: string;
-    actor: { actorId: string; product: string };
-    input: { executionId: string };
-  }): Promise<AiResult<ExecutionStatus>>;
-  cancelExecution(request: {
-    contractVersion: "1";
-    requestId: string;
-    operationId: string;
-    executionAssertion: string;
-    actor: { actorId: string; product: string };
-    input: { executionId: string };
-  }): Promise<AiResult<ExecutionStatus>>;
-}
+export type AiServiceBinding = Pick<AiServiceContract, 'intelligentCore' | 'getExecutionStatus' | 'cancelExecution'>;
 
 export interface AiServiceEnv {
   /** Service binding to ai-worker (ai-api). Absent until wired per environment. */

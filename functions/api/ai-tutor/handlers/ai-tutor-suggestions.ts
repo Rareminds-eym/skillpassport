@@ -2,7 +2,7 @@
  * AI Tutor Suggestions Handler — RPC cutover.
  *
  * Cut over 2026-09-12: direct OpenRouter call replaced by
- * `seniorEducator({ feature: 'suggest' })`. Lesson/module reads and the
+ * Intelligent Core's facilitator.suggestions action. Lesson/module reads and the
  * static `getDefaultQuestions` fallback stay in Pages; prompt assembly,
  * retry/fallback inside AI call deleted (worker owns strict 3-5 validation).
  * Graceful degradation for missing lesson / short results preserved exactly.
@@ -12,10 +12,9 @@ import { createSupabaseClient } from '../../../lib/supabase';
 import { apiSuccess, apiError } from '../../../lib/response';
 import type { PagesFunction, PagesEnv } from '../../../lib/types';
 import { getAiWorker, rpcErrorToHttpStatus } from '../../ai/lib/aiBinding';
-import { issueExecutionAssertion } from '../../ai/lib/assertion';
-import type { EducatorRequest } from '@rareminds-eym/ai-protocol';
+import { prepareCoreRequest } from '../../ai/lib/core-request';
+import { suggestionsPrompt } from '../utils/suggestions-prompt';
 
-type SuggestRpcRequest = Extract<EducatorRequest, { feature: 'suggest' }>;
 
 /**
  * Default questions to use when AI is unavailable or fails — preserved verbatim.
@@ -65,7 +64,7 @@ export interface TutorSuggestionsPorts {
   >;
 }
 
-export const handleAiTutorSuggestions: PagesFunction<PagesEnv> = async (context, ports?: TutorSuggestionsPorts) => {
+export const handleAiTutorSuggestions = async (context: Parameters<PagesFunction<PagesEnv>>[0], ports?: TutorSuggestionsPorts): Promise<Response> => {
   const { request, env } = context;
   const p = ports ?? {};
 
@@ -203,36 +202,21 @@ async function callSuggestWorker(
   const secret = env.AI_ASSERT_SECRET;
   if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
   const worker = getAiWorker(env as unknown as Parameters<typeof getAiWorker>[0]);
-  const assertion = await issueExecutionAssertion(secret, {
-    issuer: 'skillpassport',
-    action: 'seniorEducator.suggest',
-    userId,
-    product: 'skillpassport',
-    entitlements: ['career_ai'],
-  });
-  const request: SuggestRpcRequest = {
-    contractVersion: '1',
-    requestId: crypto.randomUUID(),
-    operationId: crypto.randomUUID(),
-    executionAssertion: assertion,
-    actor: {
-      actorId: userId,
-      product: 'skillpassport',
-      goals: [],
-      responsibilities: [],
-      permissions: [],
-      capabilities: ['career_ai'],
-      resourceScope: [],
-      relevantContext: [],
-    },
-    feature: 'suggest',
-    input,
-  };
-  const result = await worker.seniorEducator(request);
-  if (result && typeof result === 'object' && 'duplicate' in (result as Record<string, unknown>)) {
-    return { ok: false, code: 'IDEMPOTENCY_CONFLICT', message: 'duplicate execution' };
+  {
+    const request = await prepareCoreRequest(secret, {
+      requestId: crypto.randomUUID(), operationId: crypto.randomUUID(), actor: { actorId: userId, product: 'skillpassport' },
+      action: 'facilitator.suggestions', actionVersion: '1', mode: 'response',
+      input: { sessionId: crypto.randomUUID(), prompt: { id: 'skillpassport.facilitator.suggestions', version: '1',
+        system: 'Generate helpful lesson questions. Return only the requested JSON array.' },
+        message: suggestionsPrompt(input), history: [], evidence: [], outputSchemaId: 'suggestions/1' },
+    }, ['career_ai']);
+    const response = await worker.intelligentCore(request);
+    const body = await response.json() as { data?: { structured?: unknown }; error?: { code?: string; message?: string } };
+    if (!response.ok) return { ok: false, code: body.error?.code ?? 'DEPENDENCY_UNAVAILABLE', message: body.error?.message ?? 'AI unavailable' };
+    const questions = body.data?.structured;
+    if (!Array.isArray(questions) || questions.length < 3 || questions.length > 5 || questions.some(q => typeof q !== 'string' || !q.trim())) {
+      return { ok: false, code: 'INVALID_MODEL_OUTPUT', message: 'Invalid suggestions' };
+    }
+    return { ok: true, questions: questions as string[] };
   }
-  if (result instanceof Response) throw new Error('INTERNAL_ERROR: unexpected stream for suggest');
-  if (!result.ok) return { ok: false, code: result.error.code, message: result.error.message };
-  return { ok: true, questions: (result.data as { questions: string[] }).questions };
 }

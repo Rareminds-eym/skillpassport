@@ -17,9 +17,9 @@ import { createSupabaseAdminClient } from '../../../lib/supabase';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { transcribeVideo } from '../utils/transcription';
 import { generateSRT, generateVTT } from '../utils/subtitle-generation';
-import { getAiWorker } from '../../ai/lib/aiBinding';
-import { issueExecutionAssertion } from '../../ai/lib/assertion';
-import type { EducatorRequest } from '@rareminds-eym/ai-protocol';
+import { SummarizeVideoInputSchema } from '@rareminds-eym/ai-protocol';
+import { platformInference } from '../../ai/platform/inference';
+import { runSummarizeVideo } from '../../ai/platform/video';
 
 interface VideoSummarizerRequestBody {
   videoUrl?: string;
@@ -241,7 +241,6 @@ export const onRequestPost = async (context: AuthenticatedContext) => {
   }
 };
 
-type VideoRpcRequest = Extract<EducatorRequest, { feature: 'summarize-video' }>;
 
 async function callVideoWorker(
   env: Record<string, string>,
@@ -251,35 +250,6 @@ async function callVideoWorker(
   | { ok: true; data: { summary: string; keyPoints: string[]; chapters: unknown[]; topics: string[]; quotes: unknown[]; quiz: unknown[]; flashcards: unknown[] } }
   | { ok: false; code: string; message: string }
 > {
-  const secret = env.AI_ASSERT_SECRET;
-  if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
-  const worker = getAiWorker(env as unknown as Parameters<typeof getAiWorker>[0]);
-  const assertion = await issueExecutionAssertion(secret, {
-    issuer: 'skillpassport',
-    action: 'seniorEducator.summarize-video',
-    userId,
-    product: 'skillpassport',
-    entitlements: ['career_ai'],
-  });
-  const request: VideoRpcRequest = {
-    contractVersion: '1',
-    requestId: crypto.randomUUID(),
-    operationId: crypto.randomUUID(),
-    executionAssertion: assertion,
-    actor: { actorId: userId, product: 'skillpassport', goals: [], responsibilities: [], permissions: [], capabilities: ['career_ai'], resourceScope: [], relevantContext: [] },
-    feature: 'summarize-video',
-    input: {
-      transcript: input.transcript,
-      segments: input.segments as never,
-      enableQuiz: input.enableQuiz,
-      enableFlashcards: input.enableFlashcards,
-    },
-  };
-  const result = await worker.seniorEducator(request);
-  if (result && typeof result === 'object' && 'duplicate' in (result as Record<string, unknown>)) {
-    return { ok: false, code: 'IDEMPOTENCY_CONFLICT', message: 'duplicate execution' };
-  }
-  if (result instanceof Response) throw new Error('INTERNAL_ERROR: unexpected stream for summarize-video');
-  if (!result.ok) return { ok: false, code: result.error.code, message: result.error.message };
-  return { ok: true, data: result.data as never };
+  const data = await runSummarizeVideo(platformInference(env, userId), SummarizeVideoInputSchema.parse(input));
+  return { ok: true, data };
 }

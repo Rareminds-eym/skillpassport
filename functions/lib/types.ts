@@ -19,6 +19,8 @@ import type {
  * Standard environment variables available to all Pages Functions
  */
 export interface PagesEnv {
+  /** Dedicated private context namespace; conversations and AI responses are excluded. */
+  AI_CONTEXT_CACHE?: import('../api/ai/lib/context-cache').ContextCacheBinding;
   /** Sales enquiry recipient and published phone (owner configuration; required for sales enquiries). */
   SALES_ENQUIRY_EMAIL?: string;
   SALES_ENQUIRY_PHONE?: string;

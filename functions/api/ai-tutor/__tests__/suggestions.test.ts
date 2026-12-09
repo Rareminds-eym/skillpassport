@@ -55,6 +55,20 @@ function makeContext(body: unknown, env: Record<string, string> = {}, supabase?:
 const workerQuestions = ["What is a fraction?", "Why does it matter?", "How to add them?"];
 
 describe("tutor suggestions via worker", () => {
+  it('passes its platform-owned prompt through Intelligent Core without the persona API', async () => {
+    const { context, supabase } = makeContext({ lessonId: 'l-1' });
+    let calls = 0;
+    context.env.AI_SERVICE = { intelligentCore: async (request: { input: { message: string }; action: string }) => {
+      calls++;
+      expect(request.action).toBe('facilitator.suggestions');
+      expect(request.input.message).toContain('A fraction is a part.');
+      return Response.json({ success: true, data: { executionId: 'e', text: JSON.stringify(workerQuestions), structured: workerQuestions } });
+    } };
+    const response = await handleAiTutorSuggestions(context, { supabase });
+    expect(response.status).toBe(200);
+    expect((await response.json() as { data: { questions: string[] } }).data.questions).toEqual(workerQuestions);
+    expect(calls).toBe(1);
+  });
   it("returns worker questions on success", async () => {
     let seen: unknown;
     const { context, supabase } = makeContext({ lessonId: "l-1" });

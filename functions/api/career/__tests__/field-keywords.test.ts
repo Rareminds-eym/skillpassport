@@ -86,3 +86,11 @@ describe("field keywords via worker", () => {
     expect(get.status).toBe(405);
   });
 });
+
+it('preserves the domain field limit before generic inference', async () => {
+  let calls = 0;
+  const response = await handleGenerateFieldKeywords(new Request('https://pages.local/api/career/keywords', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ field: 'x'.repeat(257) }),
+  }), {} as never, 'user', { checkRateLimit: async () => true, callWorker: async () => { calls++; return { ok: true, keywords: ['unused'] }; } });
+  expect(response.status).toBe(400); expect(calls).toBe(0);
+});

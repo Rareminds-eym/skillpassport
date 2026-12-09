@@ -5,7 +5,8 @@ import type { CareerProgress } from '../types';
 
 export async function buildCareerProgressContext(
   supabase: SupabaseClient, 
-  learnerId: string
+  learnerId: string,
+  cacheState?: { valid: boolean }
 ): Promise<CareerProgress> {
   const defaultProgress: CareerProgress = {
     appliedJobs: [],
@@ -22,6 +23,7 @@ export async function buildCareerProgressContext(
       supabase.from('learner_course_recommendations').select('course_id, relevance_score, match_reasons, courses(title)').eq('learner_id', learnerId).eq('status', 'active').limit(10)
     ]);
 
+    if ([applications, saved, enrollments, recommendations].some(result => result.error) && cacheState) cacheState.valid = false;
     return {
       appliedJobs: (applications.data || []).map((a: any) => ({
         id: a.opportunities?.id,
@@ -49,6 +51,7 @@ export async function buildCareerProgressContext(
       }))
     };
   } catch (error) {
+    if (cacheState) cacheState.valid = false;
     console.error('Error in buildCareerProgressContext:', error);
     return defaultProgress;
   }

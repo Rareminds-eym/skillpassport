@@ -43,6 +43,22 @@ function basePorts(overrides: Record<string, unknown> = {}) {
 }
 
 describe("career chat via worker", () => {
+  it('uses Intelligent Core by default without an enable flag', async () => {
+    let calls = 0;
+    const response = await handleCareerChat(post({ message: 'hello' }), {
+      AI_ASSERT_SECRET: 'default-core-test-secret-at-least-32-characters',
+      AI_SERVICE: { intelligentCore: async (request: { action: string }) => {
+        calls++; expect(request.action).toBe('career.chat'); return workerSse(['Hello']);
+      } },
+    } as never, USER, basePorts({
+      resolveTurnSession: async () => ({ sessionId: '123e4567-e89b-12d3-a456-426614174000' }),
+      freezeTurnIntent: async (_db: unknown, args: { workerInput: { executionEngine: string } }) => {
+        expect(args.workerInput.executionEngine).toBe('core/1'); return { ok: true };
+      },
+    }) as never);
+    expect(response.status).toBe(200); await response.text(); expect(calls).toBe(1);
+  });
+
   it("streams worker deltas as legacy lines, completes, and persists identically", async () => {
     let workerInput: unknown;
     let saved: unknown;
@@ -223,5 +239,19 @@ describe("stable turns", () => {
     const res = await handleCareerChat(post({ message: "hi", turnId: TURN }), {} as never, USER, ports as never);
     expect(res.status).toBe(409);
     expect(await res.text()).toContain("TURN_STATE_UNKNOWN");
+  });
+});
+
+describe('retired execution recovery', () => {
+  it.each([true, false])('recovers only saved legacy answers (saved=%s), never starting new inference', async saved => {
+    const turnId = '123e4567-e89b-12d3-a456-426614174000'; let inferenceCalls = 0;
+    const response = await handleCareerChat(post({ message: 'hello', turnId }), {} as never, USER, basePorts({
+      claimTurnIntent: async () => ({ created: false, sessionId: 'sess-1', state: 'ready', workerInput: { system: 'frozen legacy prompt', history: [] }, workerInputHash: 'frozen-hash' }),
+      loadConversation: async () => ({ messages: saved ? [{ id: turnId, role: 'assistant', content: 'Saved answer', timestamp: 't' }] : [] }),
+      callWorker: async () => { inferenceCalls++; return workerSse(['Must not run']); },
+    }) as never);
+    expect(inferenceCalls).toBe(0);
+    expect(response.status).toBe(saved ? 200 : 409);
+    const body = await response.text(); expect(body).toContain(saved ? 'Saved answer' : 'TURN_STATE_UNKNOWN');
   });
 });

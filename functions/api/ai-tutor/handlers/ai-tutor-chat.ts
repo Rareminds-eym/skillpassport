@@ -2,8 +2,8 @@
  * AI Tutor Chat Handler — RPC cutover (learner + educator generation).
  *
  * Cut over 2026-09-12: learner chat streaming replaced by
- * `seniorEducator({ feature: 'tutor-chat' })`; educator worksheet/lesson-plan
- * generation replaced by `seniorEducator({ feature: 'generate-material' })`.
+ * Intelligent Core; educator worksheet/lesson-plan
+ * generation uses platform-owned prompts through the same core.
  * Every pre/post step preserved exactly (auth, learner_type override,
  * generation limit, educator block, course context, phase, history tail,
  * persistence, title generation). Single deliberate difference per path:
@@ -23,12 +23,12 @@ import {
 } from '../utils/course-context';
 import { hasReachedLimit, incrementGenerationCount } from '../utils/generation-limit';
 import { createLogger } from '../../../lib/logger';
-import { getAiWorker, rpcErrorToHttpStatus } from '../../ai/lib/aiBinding';
-import { issueExecutionAssertion } from '../../ai/lib/assertion';
-import type { EducatorRequest, TutorCourseContext } from '@rareminds-eym/ai-protocol';
+import { rpcErrorToHttpStatus } from '../../ai/lib/aiBinding';
+import type { TutorCourseContext, TutorChatInput, EducatorMaterialInput } from '@rareminds-eym/ai-protocol';
 
-type TutorChatRpcRequest = Extract<EducatorRequest, { feature: 'tutor-chat' }>;
-type EducatorMaterialRpcRequest = Extract<EducatorRequest, { feature: 'generate-material' }>;
+
+import { platformInference } from '../../ai/platform/inference';
+import { tutorChat, generateMaterial } from '../../ai/platform/teaching';
 
 const logger = createLogger('ai-tutor-chat');
 
@@ -533,42 +533,7 @@ async function callMaterialWorker(
   userId: string,
   input: { conversationId: string; message: string; history: Array<{ role: 'user' | 'assistant'; content: string }>; course: TutorCourseContext; userRole: string; messageCount: number; worksheetConfig?: WorksheetConfig; lessonPlanConfig?: LessonPlanConfig },
 ): Promise<Response> {
-  const secret = env.AI_ASSERT_SECRET;
-  if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
-  const worker = getAiWorker(env as unknown as Parameters<typeof getAiWorker>[0]);
-  const assertion = await issueExecutionAssertion(secret, {
-    issuer: 'skillpassport',
-    action: 'seniorEducator.generate-material',
-    userId,
-    product: 'skillpassport',
-    entitlements: ['career_ai'],
-  });
-  const request: EducatorMaterialRpcRequest = {
-    contractVersion: '1',
-    requestId: crypto.randomUUID(),
-    operationId: crypto.randomUUID(),
-    executionAssertion: assertion,
-    actor: { actorId: userId, product: 'skillpassport', goals: [], responsibilities: [], permissions: [], capabilities: ['career_ai'], resourceScope: [], relevantContext: [] },
-    feature: 'generate-material',
-    input: {
-      conversationId: input.conversationId,
-      message: input.message,
-      history: input.history as EducatorMaterialRpcRequest['input']['history'],
-      course: input.course,
-      userRole: input.userRole,
-      messageCount: input.messageCount,
-      ...(input.worksheetConfig ? { worksheetConfig: input.worksheetConfig as EducatorMaterialRpcRequest['input']['worksheetConfig'] } : {}),
-      ...(input.lessonPlanConfig ? { lessonPlanConfig: input.lessonPlanConfig as EducatorMaterialRpcRequest['input']['lessonPlanConfig'] } : {}),
-    },
-  };
-  const result: unknown = await worker.seniorEducator(request);
-  if (result instanceof Response) return result;
-  if (result && typeof result === 'object' && 'duplicate' in (result as Record<string, unknown>)) {
-    throw new Error(`IDEMPOTENCY_CONFLICT: duplicate execution`);
-  }
-  const failed = result as { ok: boolean; error: { code: string; message: string } };
-  if (!failed.ok) throw new Error(`${failed.error.code}: ${failed.error.message}`);
-  throw new Error('INTERNAL_ERROR: unexpected non-stream for generate-material');
+  return generateMaterial(platformInference(env, userId, input.conversationId), input as EducatorMaterialInput);
 }
 
 async function callTutorChatWorker(
@@ -576,38 +541,5 @@ async function callTutorChatWorker(
   userId: string,
   input: { conversationId: string; message: string; history: Array<{ role: 'user' | 'assistant'; content: string }>; course: TutorCourseContext; userRole: string },
 ): Promise<Response> {
-  const secret = env.AI_ASSERT_SECRET;
-  if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
-  const worker = getAiWorker(env as unknown as Parameters<typeof getAiWorker>[0]);
-  const assertion = await issueExecutionAssertion(secret, {
-    issuer: 'skillpassport',
-    action: 'seniorEducator.tutor-chat',
-    userId,
-    product: 'skillpassport',
-    entitlements: ['career_ai'],
-  });
-  const request: TutorChatRpcRequest = {
-    contractVersion: '1',
-    requestId: crypto.randomUUID(),
-    operationId: crypto.randomUUID(),
-    executionAssertion: assertion,
-    actor: { actorId: userId, product: 'skillpassport', goals: [], responsibilities: [], permissions: [], capabilities: ['career_ai'], resourceScope: [], relevantContext: [] },
-    feature: 'tutor-chat',
-    input: {
-      conversationId: input.conversationId,
-      message: input.message,
-      history: input.history as TutorChatRpcRequest['input']['history'],
-      course: input.course,
-      userRole: input.userRole,
-    },
-  };
-  const result: unknown = await worker.seniorEducator(request);
-  if (result instanceof Response) return result;
-  // Bounded duplicate pointer — treat as error (should not happen with fresh operationId)
-  if (result && typeof result === 'object' && 'duplicate' in (result as Record<string, unknown>)) {
-    throw new Error(`IDEMPOTENCY_CONFLICT: duplicate execution`);
-  }
-  const failed = result as { ok: boolean; error: { code: string; message: string } };
-  if (!failed.ok) throw new Error(`${failed.error.code}: ${failed.error.message}`);
-  throw new Error('INTERNAL_ERROR: unexpected non-stream for tutor-chat');
+  return tutorChat(platformInference(env, userId, input.conversationId), input as TutorChatInput);
 }

@@ -153,3 +153,8 @@ HEAL_MODE = "enabled"
 # Provider credentials belong to the owning workers rather than this Pages app.
 # REALTIME_WORKER is a local RPC option; deployed REALTIME_HUB already handles tickets.
 # FLAGS is optional and unprovisioned above. NODE_ENV is a toolchain value.
+
+# Private AI context caching: bind a dedicated per-environment KV namespace
+# as AI_CONTEXT_CACHE in the release configuration/dashboard. Local pages
+# scripts bind an emulated namespace with --kv AI_CONTEXT_CACHE.
+# Missing namespace safely bypasses caching; context expires after 120 seconds.

@@ -20,7 +20,7 @@ import {
   rpcErrorToHttpStatus,
   type AiServiceEnv,
 } from '../lib/aiBinding';
-import { issueExecutionAssertion } from '../lib/assertion';
+import { prepareCoreControlRequest } from '../lib/core-request';
 
 const EXECUTION_ID_MAX = 128;
 
@@ -46,22 +46,6 @@ async function entitled(
   if (ports.checkEntitlement) return ports.checkEntitlement(userId);
   const supabase = getServiceClient(env as never);
   return hasFeatureEntitlement(supabase, userId, 'career_ai');
-}
-
-async function mint(
-  env: ExecutionEnv,
-  action: 'execution.status' | 'execution.cancel',
-  userId: string,
-): Promise<string> {
-  const secret = env.AI_ASSERT_SECRET;
-  if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
-  return issueExecutionAssertion(secret, {
-    issuer: 'skillpassport',
-    action,
-    userId,
-    product: 'skillpassport',
-    entitlements: ['career_ai'],
-  });
 }
 
 function failure(request: Request, error: unknown): Response {
@@ -95,17 +79,13 @@ async function callWorker(
     // Binding check first: an unwired environment reports 503 even when the
     // secret is also absent (deterministic local-dev diagnosis).
     const worker = getAiWorker(env);
-    const assertion = await mint(env, mode === 'status' ? 'execution.status' : 'execution.cancel', userId);
-    const call =
-      mode === 'status' ? worker.getExecutionStatus : worker.cancelExecution;
-    const result = await call({
-      contractVersion: '1',
-      requestId: crypto.randomUUID(),
-      operationId: `${mode === 'status' ? 'st' : 'cx'}-${executionId}`,
-      executionAssertion: assertion,
+    if (!env.AI_ASSERT_SECRET) throw new Error('AI_ASSERT_SECRET is not configured');
+    const signed = await prepareCoreControlRequest(env.AI_ASSERT_SECRET, {
+      requestId: crypto.randomUUID(), operationId: crypto.randomUUID(),
       actor: { actorId: userId, product: 'skillpassport' },
-      input: { executionId },
+      action: mode === 'status' ? 'execution.status' : 'execution.cancel', input: { executionId },
     });
+    const result = mode === 'status' ? await worker.getExecutionStatus(signed) : await worker.cancelExecution(signed);
     if (!result.ok) return failure(request, new Error(`${result.error.code}: ${result.error.message}`));
     const data = result.data as ExecutionStatus;
     return apiSuccess(data, request);

@@ -5,7 +5,8 @@ import type { LearnerProfile } from '../types';
 
 export async function buildlearnerContext(
   supabase: SupabaseClient, 
-  learnerId: string
+  learnerId: string,
+  cacheState?: { valid: boolean }
 ): Promise<LearnerProfile | null> {
   try {
     let learner: any = null;
@@ -21,6 +22,7 @@ export async function buildlearnerContext(
       learner = learnerByUserId;
       actualLearnerId = learner.id;
     } else {
+      if (error && cacheState) cacheState.valid = false;
       const { data: learnerById, error: error2 } = await supabase
         .from('learners')
         .select('*')
@@ -28,6 +30,7 @@ export async function buildlearnerContext(
         .single();
       
       if (error2 || !learnerById) {
+        if (cacheState) cacheState.valid = false;
         console.error('Error fetching learner:', error || error2);
         return null;
       }
@@ -38,12 +41,13 @@ export async function buildlearnerContext(
     const profile = learner?.profile || {};
 
     // Fetch skills from skills table
-    const { data: skillsData } = await supabase
+    const { data: skillsData, error: skillsError } = await supabase
       .from('skills')
       .select('name, type, level, verified')
       .eq('learner_id', actualLearnerId)
       .eq('enabled', true);
 
+    if (skillsError && cacheState) cacheState.valid = false;
     let technicalSkills = (skillsData || [])
       .filter((s: any) => s.type === 'technical')
       .map((s: any) => ({ name: s.name, level: s.level || 3, type: 'technical', verified: s.verified || false }));
@@ -74,6 +78,7 @@ export async function buildlearnerContext(
       supabase.from('certificates').select('*').eq('learner_id', actualLearnerId).eq('enabled', true)
     ]);
 
+    if ([educationRes, experienceRes, projectsRes, trainingsRes, certificatesRes].some(result => result.error) && cacheState) cacheState.valid = false;
     const education = educationRes.data || profile.education || [];
     const experience = experienceRes.data || profile.experience || [];
     const projects = projectsRes.data || profile.projects || [];
@@ -127,6 +132,7 @@ export async function buildlearnerContext(
       languages: learner?.languages || []
     };
   } catch (error) {
+    if (cacheState) cacheState.valid = false;
     console.error('Error in buildlearnerContext:', error);
     return null;
   }

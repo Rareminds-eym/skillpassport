@@ -1,6 +1,7 @@
-// Rate Limiting for Career API
-// Uses in-memory cache. For distributed production rate limiting,
-// add a KV namespace binding and uncomment the KV path.
+// Early per-instance abuse throttle for the Career API.
+// Authoritative distributed career.chat admission is enforced by the AI
+// Worker's Durable Object at 5 requests per trailing minute. This local
+// counter also includes invalid requests and must not be treated as global.
 
 const RATE_LIMIT = 5;
 const RATE_WINDOW = 60000; // 60 seconds in milliseconds
