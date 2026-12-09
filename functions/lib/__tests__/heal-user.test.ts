@@ -45,14 +45,6 @@ describe('heal-user', () => {
         syncSubscription: async () => ({ subscription: { id: 'sub1', user_id: VALID_UUID, plan_code: 'premium', status: 'active' }, plan: { id: 'plan1', name: 'Premium' } }),
       },
     };
-    // Mock subscription_cache to exist so full parity early-exit triggers already_exists
-    const originalFrom = supabase.from;
-    supabase.from = vi.fn((table: string) => {
-      if (table === 'subscription_cache') {
-        return { select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { id: 'sub1' } }) }) }) }), upsert: async () => ({ error: null }) } as any;
-      }
-      return (originalFrom as any)(table);
-    }) as any;
     const res = await ensureAppUserAndLearner(supabase, env, { sub: VALID_UUID, email: 'a@b.com' });
     expect(res.healed).toBe(false);
     expect(res.reason).toBe('already_exists');
@@ -94,12 +86,6 @@ describe('heal-user', () => {
           return mkChain(upsertCalls > 0 ? { id: 'healed' } : null);
         }
         if (table === 'organizations') {
-          return mkChain(null);
-        }
-        if (table === 'users_shadow') {
-          return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }), insert: async () => { upsertCalls++; return { error: null }; }, upsert: async () => { upsertCalls++; return { error: null }; } } as any;
-        }
-        if (table === 'subscription_cache') {
           return mkChain(null);
         }
         return mkChain(null);

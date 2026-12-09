@@ -20,6 +20,10 @@ export async function ssoSyncSubscription(env: SsoEnv, userId: string): Promise<
   return env.SSO_SERVICE.syncSubscription(userId);
 }
 
+export async function ssoListFeatureKeys(env: SsoEnv): Promise<any> {
+  return env.SSO_SERVICE.listFeatureKeys();
+}
+
 export async function ssoListAddonCatalog(env: SsoEnv, params?: any): Promise<any> {
   return env.SSO_SERVICE.listAddonCatalog(params);
 }
@@ -54,10 +58,6 @@ export async function ssoRecordBundlePurchase(env: SsoEnv, data: any): Promise<a
 
 export async function ssoListRoles(env: SsoEnv): Promise<any> {
   return env.SSO_SERVICE.listRoles();
-}
-
-export async function ssoListFeatureKeys(env: SsoEnv): Promise<any> {
-  return env.SSO_SERVICE.listFeatureKeys();
 }
 
 export async function ssoCreateMembership(env: SsoEnv, data: any): Promise<any> {

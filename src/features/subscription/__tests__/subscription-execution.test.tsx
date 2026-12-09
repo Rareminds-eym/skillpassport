@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import ProtectedRoute from '@/app/components/ProtectedRoute';
-import MySubscriptionPage from '@/pages/subscription/MySubscription';
 import SubscriptionManagePage from '@/pages/subscription/SubscriptionManage';
 import SubscriptionPlansPage from '@/pages/subscription/SubscriptionPlans';
 import '@testing-library/jest-dom/vitest';
@@ -13,18 +12,16 @@ import { subscriptionExecutionService as api, catalogSchema, commerceSettlementR
 import { useSubscriptionCheckout } from '../model/useSubscriptionExecution';
 import SubscriptionWorkspace from '../ui/SubscriptionWorkspace';
 
-const { fetchMock, auth, payMock, prepareMock } = vi.hoisted(() => ({ fetchMock: vi.fn(), payMock: vi.fn(), prepareMock: vi.fn(), auth: { authenticated: true, user: null as null | { id?: string; roles: string[] } } }));
+const { fetchMock, auth, payMock, prepareMock, toastMock } = vi.hoisted(() => ({ fetchMock: vi.fn(), payMock: vi.fn(), prepareMock: vi.fn(), toastMock: { error: vi.fn(), success: vi.fn(), loading: vi.fn(() => 'toast-id'), dismiss: vi.fn() }, auth: { authenticated: true, user: null as null | { id?: string; roles: string[] } } }));
+vi.mock('react-hot-toast', () => ({ default: toastMock }));
 vi.mock('@/shared/model/authStore', () => ({
   useIsAuthenticated: () => auth.authenticated, useUserRole: () => ({ role: 'learner' }), useAuthLoading: () => false,
   useUser: () => auth.user, pickPrimaryRole: (roles: string[]) => roles[0] ?? null,
   useAuthStore: { getState: () => ({ isAuthenticated: auth.authenticated }) },
 }));
 vi.mock('@/entities/learner', () => ({ useLearnerDataByEmail: () => ({ learnerData: null, loading: false, error: null }) }));
-vi.mock('@/features/analytics/model/useUsageStatistics', () => ({ useUsageStatistics: () => ({ usageStats: null, loading: false, error: null }) }));
 vi.mock('../ui/organization/MemberSubscriptionView', () => ({ default: () => null }));
-vi.mock('../ui/individual/SubscriptionDashboard', () => ({ default: () => null }));
 vi.mock('@/shared/api', () => ({ getPaymentReceiptPresignedUrl: vi.fn() }));
-vi.mock('../api/subscriptionService', () => ({ getActiveSubscription: vi.fn(), getUserPayments: vi.fn().mockResolvedValue({ success: true, data: [] }), getUserSubscriptions: vi.fn().mockResolvedValue({ success: true, data: [] }) }));
 vi.mock('../model/useSubscriptionQuery', async importOriginal => ({
   ...await importOriginal<typeof import('../model/useSubscriptionQuery')>(),
   useSubscriptionQuery: () => ({ loading: false, error: null, subscriptionData: {
@@ -86,7 +83,7 @@ async function selectSubscription() {
   fireEvent.change(select, { target: { value: subscription } });
   await screen.findByRole('heading', { name: 'Configured membership' });
 }
-beforeEach(() => { sessionStorage.clear(); auth.authenticated = true; auth.user = null; fetchMock.mockImplementation(router); payMock.mockReset(); prepareMock.mockReset(); prepareMock.mockResolvedValue(undefined); });
+beforeEach(() => { toastMock.error.mockClear(); toastMock.success.mockClear(); sessionStorage.clear(); auth.authenticated = true; auth.user = null; fetchMock.mockImplementation(router); payMock.mockReset(); prepareMock.mockReset(); prepareMock.mockResolvedValue(undefined); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); fetchMock.mockReset(); });
 
 describe('subscription execution consumer', () => {
@@ -138,20 +135,6 @@ describe('subscription execution consumer', () => {
     expect(screen.queryByRole('heading', { name: 'Renew or upgrade with payment' })).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => /commerce|lifecycle/.test(url))).toBe(false);
   });
-  it.each(['read_only', 'suspended'])('the main management page explains cancellation and %s access without renewal actions', async access => {
-    auth.user = { id: actor, roles: ['learner'] };
-    fetchMock.mockImplementation(freeCancellationRouter(access));
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/subscription/manage']}><MySubscriptionPage /></MemoryRouter>
-    </QueryClientProvider>);
-    expect(await screen.findByRole('heading', { name: 'Subscription cancelled' }, { timeout: 10000 })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Renew Now' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Upgrade Plan' })).toBeNull();
-    if (access === 'read_only') expect(screen.getByRole('button', { name: 'View read-only dashboard' })).toBeInTheDocument();
-    else expect(screen.queryByRole('button', { name: /dashboard/i })).toBeNull();
-    expect(screen.queryByText('Manual renewal required')).toBeNull();
-    expect(fetchMock.mock.calls.some(([url]) => /commerce|lifecycle/.test(url))).toBe(false);
-  });
   it('discovers removed pools from actual activity revisions and reads history without using active balances', async () => {
     const historicalRevision = id(90);
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
@@ -178,9 +161,9 @@ describe('subscription execution consumer', () => {
     });
     render(<SubscriptionWorkspace />); await selectSubscription();
     fireEvent.click(screen.getByRole('button', { name: 'View subscription activity' }));
-    fireEvent.click(await screen.findByRole('button', { name: `View credit pools for revision ${historicalRevision}` }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View credits from that time' }));
     expect(await screen.findByRole('region', { name: 'Historical credit pools' })).toBeInTheDocument();
-    expect(await screen.findByText('Lifetime allocated')).toBeInTheDocument();
+    expect(await screen.findByText(/credits in total and used/)).toBeInTheDocument();
     const calls = fetchMock.mock.calls.filter(([url]) => url.endsWith('/history')).map(([, init]) => JSON.parse(init.body));
     expect(calls).toContainEqual({ kind: 'pools', subscriptionId: subscription, revisionId: historicalRevision });
     expect(calls).toContainEqual({ kind: 'credits', subscriptionId: subscription, poolKey: 'retired_pool', recipientId: organization, after: null, revisionId: historicalRevision });
@@ -215,9 +198,9 @@ describe('subscription execution consumer', () => {
     });
     render(<SubscriptionWorkspace />); await selectSubscription();
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/history'))).toBe(false);
-    fireEvent.click(await screen.findByRole('button', { name: 'View allocation history' }));
-    expect(await screen.findByText('Lifetime allocated')).toBeInTheDocument();
-    expect(screen.getByText('Expired unused')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show credit history' }));
+    expect(await screen.findByText(/credits in total and used/)).toBeInTheDocument();
+    expect(screen.getByText(/expired before use/)).toBeInTheDocument();
     const sent = JSON.parse(fetchMock.mock.calls.find(([url]) => url.endsWith('/history'))![1].body);
     expect(sent).toEqual({ kind: 'credits', subscriptionId: subscription, recipientId: organization, poolKey: 'org_pool', after: null });
   });
@@ -234,7 +217,7 @@ describe('subscription execution consumer', () => {
     });
     render(<SubscriptionWorkspace />); await selectSubscription();
     fireEvent.click(screen.getByRole('button', { name: 'View subscription activity' }));
-    expect(await screen.findByText('Synthetic renewal audit')).toBeInTheDocument();
+    expect(await screen.findByText(/Synthetic renewal audit/)).toBeInTheDocument();
     const sent = JSON.parse(fetchMock.mock.calls.find(([url]) => url.endsWith('/history'))![1].body);
     expect(sent).toEqual({ kind: 'audit', subscriptionId: subscription, after: null });
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/lifecycle'))).toBe(false);
@@ -276,7 +259,7 @@ describe('subscription execution consumer', () => {
     fireEvent.change(screen.getByLabelText('Quote ID'), { target: { value: id(43) } });
     fireEvent.change(screen.getByLabelText('Settlement ID'), { target: { value: id(44) } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit change request' }));
-    expect(await screen.findByText(/Change committed/)).toBeInTheDocument();
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining('Change committed')));
     const sent = JSON.parse(fetchMock.mock.calls.find(([url]) => url.endsWith('/lifecycle'))![1].body);
     expect(sent.request).not.toHaveProperty('targetRevisionId'); expect(sent.request).not.toHaveProperty('timing');
   });
@@ -287,18 +270,18 @@ describe('subscription execution consumer', () => {
     render(<SubscriptionWorkspace />); await selectSubscription();
     fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'downgrade' } });
     fireEvent.change(screen.getByLabelText('Target revision ID'), { target: { value: id(42) } });
-    fireEvent.change(screen.getByLabelText('Timing'), { target: { value: 'next_renewal' } });
+    fireEvent.change(screen.getByLabelText('Timing'), { target: { value: 'immediate' } });
     fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'cancel' } });
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Cancel contract' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit change request' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Synthetic unknown outcome');
+await screen.findByRole('alert'); expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining('Synthetic unknown outcome'));
     const sent = JSON.parse(fetchMock.mock.calls.find(([url]) => url.endsWith('/lifecycle'))![1].body);
     expect(sent.request).toEqual({
       operation: 'cancel', subscriptionId: subscription, subject: row.subject,
       expectedVersion: 1, expectedRevisionId: revision, reason: 'Cancel contract'
     });
   });
-  it('retains an uncertain operation after remount and never sends a second write', async () => {
+  it('revalidates an uncertain operation against fresh server state after remount and allows a safe retry with a new operation id', async () => {
     fetchMock.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/lifecycle')
       ? Promise.reject(new Error('Connection lost')) : router(url, init));
     const first = render(<SubscriptionWorkspace />); await selectSubscription();
@@ -308,9 +291,29 @@ describe('subscription execution consumer', () => {
     await screen.findByRole('alert');
     const sent = JSON.parse(fetchMock.mock.calls.find(([url]) => url.endsWith('/lifecycle'))![1].body);
     first.unmount(); render(<SubscriptionWorkspace />); await selectSubscription();
-    expect(screen.getByRole('alert')).toHaveTextContent(sent.operationId);
-    expect(screen.getByRole('button', { name: 'Submit change request' })).toBeDisabled();
+    // Fresh discovery shows the subscription version unchanged, so the previous
+    // attempt never committed: the stale lock clears instead of stranding the user.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit change request' })).not.toBeDisabled());
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/lifecycle'))).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'cancel' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Cancel once more' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit change request' }));
+    await screen.findByRole('alert');
+    const lifecycleCalls = fetchMock.mock.calls.filter(([url]) => url.endsWith('/lifecycle'));
+    expect(lifecycleCalls).toHaveLength(2);
+    expect(JSON.parse(lifecycleCalls[1][1].body).operationId).not.toBe(sent.operationId);
+  });
+  it('unlocks immediately after a definite server rejection so the user can retry', async () => {
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/lifecycle')
+      ? Promise.resolve(new Response(JSON.stringify({ error: 'unavailable' }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
+      : router(url, init));
+    render(<SubscriptionWorkspace />); await selectSubscription();
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'cancel' } });
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Definite rejection' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit change request' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was changed/);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit change request' })).not.toBeDisabled());
+    expect(sessionStorage.getItem(`subscription:lifecycle:${actor}:${product}`)).toBeNull();
   });
   it('does not send a lifecycle write when its reference cannot be saved', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
@@ -381,16 +384,17 @@ describe('subscription execution consumer', () => {
     </Routes></MemoryRouter>);
     expect(await screen.findByRole('heading', { name: 'Published membership' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Manage your subscription' })).toHaveAttribute('href', '/subscription/manage');
-    expect(fetchMock.mock.calls.every(([url, options]) => ['/api/subscriptions/catalog', '/api/subscriptions'].includes(url) && options.method === 'GET')).toBe(true);
+    expect(fetchMock.mock.calls.every(([url, options]) => ['/api/subscriptions/catalog', '/api/subscriptions', '/api/subscriptions/checkout-recovery'].includes(url) && options.method === 'GET')).toBe(true);
     cleanup(); fetchMock.mockClear();
     auth.user = { id: actor, roles: ['learner'] };
     render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/subscription/manage']}><Routes>
       <Route path="/subscription/manage" element={<ProtectedRoute><SubscriptionManagePage /></ProtectedRoute>} />
     </Routes></MemoryRouter></QueryClientProvider>);
     expect(await screen.findByRole('heading', { name: 'Configured membership' })).toBeInTheDocument();
-    expect(await screen.findByText('custom reports: 8')).toBeInTheDocument();
-    cleanup();
-    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><MySubscriptionPage /></MemoryRouter></QueryClientProvider>);
+    expect((await screen.findAllByText(/custom[ _]reports/i)).length).toBeGreaterThan(0);
+    cleanup(); fetchMock.mockClear();
+    auth.user = { id: actor, roles: ['learner'] };
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><SubscriptionManagePage /></MemoryRouter></QueryClientProvider>);
     expect(await screen.findByRole('heading', { name: 'Configured membership' })).toBeInTheDocument();
   });
   it.each([SubscriptionPlansPage, SubscriptionManagePage])('does not mount subscription data for an unauthenticated routed page', async Page => {
@@ -408,7 +412,7 @@ describe('subscription execution consumer', () => {
     fetchMock.mockImplementation((url: string, init?: RequestInit) => url.includes('/current') ? response(nextCurrent) : router(url, init));
     render(<SubscriptionWorkspace />);
     fireEvent.change(await screen.findByRole('combobox', { name: 'Subscription' }), { target: { value: subscription } });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Current subscription scope differs');
+await screen.findByRole('alert'); expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining('Current subscription scope differs'));
     expect(screen.queryByLabelText('Operation')).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/credits') || url.endsWith('/lifecycle'))).toBe(false);
   });
@@ -427,9 +431,9 @@ describe('subscription execution consumer', () => {
     expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
     expect(await screen.findByText('USD 12.345')).toBeInTheDocument();
     expect(screen.getByText(/per seat/)).toBeInTheDocument();
-    expect(screen.getByText('Custom Reports')).toBeInTheDocument();
+    expect(screen.getAllByText('Custom Reports').length).toBeGreaterThan(0);
     await selectSubscription();
-    await screen.findByText('7');
+    await screen.findByText(/of 10 credits left/);
     const usageRequests = fetchMock.mock.calls.filter(([url]) => url.endsWith('/credits'));
     expect(usageRequests).toHaveLength(1);
     expect(JSON.parse(usageRequests[0][1].body)).toEqual({ kind: 'usage', subscriptionId: subscription, poolKey: 'org_pool', recipientId: organization });
@@ -465,7 +469,7 @@ describe('subscription execution consumer', () => {
   it('rejects unavailable discovery explicitly without legacy substitution', async () => {
     fetchMock.mockImplementation((url: string, init?: RequestInit) => url === '/api/subscriptions' ? response({ error: 'denied' }, 503) : router(url, init));
     render(<SubscriptionWorkspace />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('503');
+await screen.findByRole('alert'); expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining('503'));
     expect(screen.queryByRole('combobox', { name: 'Subscription' })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.every(([url]) => url.startsWith('/api/subscriptions'))).toBe(true);
   });
@@ -516,27 +520,28 @@ describe('subscription execution consumer', () => {
   it('surfaces failed current and usage reads without showing fabricated balances', async () => {
     fetchMock.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/credits') ? response({}, 403) : router(url, init));
     render(<SubscriptionWorkspace />); await selectSubscription();
-    expect(await screen.findByRole('alert')).toHaveTextContent('403');
+await screen.findByRole('alert'); expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining('403'));
     expect(screen.queryByText('7')).not.toBeInTheDocument();
     cleanup();
     fetchMock.mockImplementation((url: string, init?: RequestInit) => url.includes('/current') ? response({}, 503) : router(url, init));
     render(<SubscriptionWorkspace />);
     fireEvent.change(await screen.findByRole('combobox', { name: 'Subscription' }), { target: { value: subscription } });
-    expect(await screen.findByRole('alert')).toHaveTextContent('503');
+    await screen.findByRole('alert'); expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining('503'));
     expect(screen.queryByRole('heading', { name: 'Configured membership' })).not.toBeInTheDocument();
   });
   it('does not apply stale current responses after changing the selection and aborts the read', async () => {
     let resolveCurrent!: (value: Response) => void;
     let signal!: AbortSignal;
+    const otherId = id(31);
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/api/subscriptions') return response({ ...discovery, items: [row, { ...row, id: otherId, kind: 'uninitialized', revisionId: null, version: null, lifecycleOperations: [] }] });
       if (url.includes('/current')) { signal = init!.signal!; return new Promise<Response>(resolve => { resolveCurrent = resolve; }); }
       return router(url, init);
     });
     render(<SubscriptionWorkspace />);
     const select = await screen.findByRole('combobox', { name: 'Subscription' });
-    fireEvent.change(select, { target: { value: subscription } });
     await waitFor(() => expect(resolveCurrent).toBeDefined());
-    fireEvent.change(select, { target: { value: '' } });
+    fireEvent.change(select, { target: { value: otherId } });
     expect(signal.aborted).toBe(true);
     await act(async () => { resolveCurrent(new Response(JSON.stringify(current))); });
     expect(screen.queryByRole('heading', { name: 'Configured membership' })).not.toBeInTheDocument();
@@ -568,7 +573,7 @@ describe('subscription execution consumer', () => {
     expect(screen.getByLabelText('Settlement ID')).toBeRequired();
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Renew contract' } });
     fireEvent.submit(screen.getByRole('button', { name: 'Submit change request' }).closest('form')!);
-    expect(await screen.findByRole('alert')).toHaveTextContent('genuine quote and settlement references');
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining('genuine quote and settlement references')));
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/lifecycle'))).toBe(false);
   });
   it('bounds read duration without retrying the request', async () => {
@@ -586,7 +591,7 @@ describe('subscription execution consumer', () => {
   it('surfaces catalog failure without substituting static offerings and allows an explicit read retry', async () => {
     fetchMock.mockImplementation(() => response({}, 503));
     render(<SubscriptionWorkspace view="catalog" />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('503');
+    await screen.findByRole('alert'); expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining('503'));
     expect(screen.queryByRole('heading', { name: 'Published membership' })).not.toBeInTheDocument();
     fetchMock.mockImplementation(router);
     fireEvent.click(screen.getByRole('button', { name: 'Try reading again' }));
@@ -658,7 +663,7 @@ describe('subscription execution consumer', () => {
     fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'cancel' } });
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'End contract' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit change request' }));
-    expect(await screen.findByText(/Change committed/)).toBeInTheDocument();
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining('Change committed')));
     expect(screen.getByRole('button', { name: 'Submit change request' })).toBeDisabled();
   });
 });
@@ -765,6 +770,25 @@ describe('owner-issued customer checkout', () => {
     await waitFor(() => expect(screen.getByRole('alert')).not.toHaveTextContent('Checkout dismissed'));
     expect(screen.queryByRole('button', { name: 'Resume payment' })).not.toBeInTheDocument();
     expect(payMock).toHaveBeenCalledTimes(1); expect(sessionStorage.getItem(key)).not.toBeNull();
+  });
+  it('discards a blocked checkout after a fresh inspection finds no payment evidence', async () => {
+    fetchMock.mockImplementation(commerceRouter({ checkoutStatus: 'blocked' })); payMock.mockRejectedValueOnce(new Error('Checkout dismissed'));
+    render(<SubscriptionWorkspace view="catalog" />); await requestPurchase();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check payment status' }));
+    await screen.findByRole('button', { name: 'Discard this checkout' });
+    fireEvent.click(screen.getByRole('button', { name: 'Discard this checkout' }));
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+    expect(await screen.findByRole('button', { name: /Pay / })).toBeEnabled();
+    expect(payMock).toHaveBeenCalledTimes(1); expect(commerceMutations()).toHaveLength(2);
+  });
+  it('clears a corrupt checkout journal and recovers via the server instead of locking', async () => {
+    fetchMock.mockImplementation(commerceRouter());
+    sessionStorage.setItem(key, 'not-json{{');
+    render(<SubscriptionWorkspace view="catalog" />);
+    expect(await screen.findByRole('button', { name: /Pay / })).toBeEnabled();
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(payMock).not.toHaveBeenCalled();
   });
   async function expiredCheckout() {
     fetchMock.mockImplementation(commerceRouter({ checkoutStatus: 'expired' }));

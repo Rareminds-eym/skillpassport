@@ -6,6 +6,8 @@ import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getServiceUserSubscription } from '../../shared/lib/subscription-access';
+import type { PagesEnv } from '../../lib/types';
 
 const logger = createLogger('analytics-data');
 
@@ -416,10 +418,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const userId = user.id;
         if(params.userId&&params.userId!==user.id)return apiError(403,'FORBIDDEN','Subscription access is restricted to your own account',context.request);
 
-        const { data } = await supabase
-          .from('subscription_cache').select('*')
-          .eq('user_id', userId).in('status', ['active', 'pending'])
-          .order('created_at', { ascending: false }).limit(1).maybeSingle();
+        const data = await getServiceUserSubscription(context.env as unknown as PagesEnv, userId);
 
         return apiSuccess(data, context.request, { startTime });
       }

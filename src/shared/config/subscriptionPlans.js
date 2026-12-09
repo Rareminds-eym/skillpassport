@@ -86,7 +86,6 @@ export const PLAN_HIERARCHY_LEVELS = {
   'university_starter': 1,
   'university_professional': 2,
   'university_enterprise': 3,
-  'hybrid': 4,
 };
 
 /**

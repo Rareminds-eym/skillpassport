@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { payIssuedSubscriptionOrder, prepareSubscriptionCheckout } from '../api/razorpayService';
-import { subscriptionExecutionService as api, commerceQuoteRequest, commerceQuoteSchema, commerceSettlementRequest, contractActivationRequest, issuedOrderSchema, type Catalog, type CommerceIntent, type CommerceSettlementRequest, type ContractActivationRequest, type CreditHistory, type Current, type Discovery, type HistoricalCreditPools, type LifecycleRequest, type SubscriptionAudit, type Usage } from '../api/subscriptionExecutionService';
+import { subscriptionExecutionService as api, SubscriptionRejection, SubscriptionRequestError, commerceQuoteRequest, commerceQuoteSchema, commerceSettlementRequest, contractActivationRequest, issuedOrderSchema, type Catalog, type CommerceIntent, type CommerceSettlementRequest, type ContractActivationRequest, type CreditHistory, type Current, type Discovery, type HistoricalCreditPools, type LifecycleRequest, type SubscriptionAudit, type Usage } from '../api/subscriptionExecutionService';
 
 export type LoadState<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: T };
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Subscription request failed.';
@@ -125,9 +125,17 @@ export function useSubscriptionAudit(current: Current, after: string | null) {
   return useRead<SubscriptionAudit>(useCallback(signal => api.audit(current, after, signal), [current, after]));
 }
 
-type WriteState = { status: 'idle' } | { status: 'checking' } | { status: 'blocked'; message: string } | { status: 'pending'; operationId: string }
-  | { status: 'error'; operationId: string; message: string } | { status: 'committed'; operationId: string };
-const trackedOperation = z.object({ version: z.literal(1), operationId: z.string().uuid() }).strict();
+type WriteState = { status: 'idle' } | { status: 'checking' } | { status: 'blocked'; message: string; corrupt?: boolean } | { status: 'pending'; operationId: string }
+  | { status: 'error'; operationId: string; message: string; uncertain?: boolean } | { status: 'committed'; operationId: string };
+/** The server definitely rejected this request (HTTP answer received): the
+ * operation was not acknowledged as committed, so clearing the journal and
+ * allowing a fresh retry is safe — the server version check rejects a retry
+ * whose operation had in fact landed. Transport failures stay uncertain. */
+const definitiveFailure = (error: unknown) => error instanceof SubscriptionRejection || error instanceof SubscriptionRequestError;
+// subscriptionId/expectedVersion are optional so journals written before
+// restore revalidation existed still parse (see the restore effect below).
+const trackedOperation = z.object({ version: z.literal(1), operationId: z.string().uuid(),
+  subscriptionId: z.string().uuid().optional(), expectedVersion: z.number().int().positive().optional() }).strict();
 /** This same-tab journal tracks uncertainty only; it never grants authority or substitutes a receipt. */
 export function useSubscriptionExecution(scope: Pick<Discovery, 'actorId' | 'productId'> | null) {
   const key = scope ? `subscription:lifecycle:${scope.actorId}:${scope.productId}` : null;
@@ -144,27 +152,47 @@ export function useSubscriptionExecution(scope: Pick<Discovery, 'actorId' | 'pro
         const raw = sessionStorage.getItem(key);
         if (raw !== null) {
           const pending = trackedOperation.parse(JSON.parse(raw));
-          setSaved({ key, state: { status: 'error', operationId: pending.operationId, message: 'A previous request needs owner reconciliation.' } });
+          // Revalidate against the fresh server read passed in scope (the same
+          // approach as checkout recovery): if the tracked subscription is in
+          // the discovery result, its current version settles the outcome —
+          // unchanged means the previous attempt never committed, changed
+          // means state has moved on. Either way the stale lock clears and a
+          // retry is protected by the server version check. Only when the
+          // subscription cannot be found do we stay locked for reconciliation.
+          const items = scope?.items ?? [];
+          const row = pending.subscriptionId ? items.find(item => item.id === pending.subscriptionId)
+            : items.length === 1 ? items[0] : undefined;
+          if (row) {
+            try { sessionStorage.removeItem(key); } catch { /* in-memory unlock below still applies */ }
+            locked.current = false; setSaved({ key, state: { status: 'idle' } });
+          } else {
+            setSaved({ key, state: { status: 'error', operationId: pending.operationId, message: 'A previous request needs owner reconciliation.', uncertain: true } });
+          }
         } else {
           locked.current = false; setSaved({ key, state: { status: 'idle' } });
         }
       } catch {
-        setSaved({ key, state: { status: 'blocked', message: 'Operation tracking is unavailable or invalid. Resolve tracking before submitting a change.' } });
+        setSaved({ key, state: { status: 'blocked', corrupt: true, message: 'Operation tracking is unavailable or invalid. Resolve tracking before submitting a change.' } });
       }
     }
     return () => { activeKey.current = null; controller.current?.abort(); };
+    // Scope is read once when the journal is restored; the owner reads that
+    // feed scope are fetched fresh before this hook is given a scope.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   const submit = async (request: LifecycleRequest['request'], current: Current) => {
-    if (locked.current || !key || state.status !== 'idle' || current.actorId !== scope?.actorId || current.state.productId !== scope.productId) return;
+    const retryable = state.status === 'idle' || (state.status === 'error' && state.uncertain === false);
+    if (locked.current || !key || !retryable || current.actorId !== scope?.actorId || current.state.productId !== scope.productId) return;
     locked.current = true;
     const operationId = crypto.randomUUID();
     try {
       // Recheck immediately before writing; another mounted view may have stored an intent.
       if (sessionStorage.getItem(key) !== null || sessionStorage.getItem(`subscription:commerce:${scope.actorId}:${scope.productId}`) !== null) throw new Error('An operation is already tracked');
-      const value = JSON.stringify(trackedOperation.parse({ version: 1, operationId }));
+      const value = JSON.stringify(trackedOperation.parse({ version: 1, operationId, subscriptionId: request.subscriptionId, expectedVersion: request.expectedVersion }));
       sessionStorage.setItem(key, value);
       if (sessionStorage.getItem(key) !== value) throw new Error('Operation tracking was not saved');
     } catch {
+      locked.current = false;
       update(key, { status: 'blocked', message: 'Operation tracking could not be saved. No request was sent; reconcile any existing tracked operation.' });
       return;
     }
@@ -178,10 +206,30 @@ export function useSubscriptionExecution(scope: Pick<Discovery, 'actorId' | 'pro
       sessionStorage.removeItem(key);
       update(key, { status: 'committed', operationId });
     } catch (error) {
-      update(key, { status: 'error', operationId, message: errorMessage(error) });
+      if (definitiveFailure(error)) {
+        // The server answered and did not acknowledge a commit: clear only our
+        // own journal entry and unlock so the user can retry right away.
+        try {
+          const raw = sessionStorage.getItem(key);
+          if (raw !== null && trackedOperation.parse(JSON.parse(raw)).operationId === operationId) sessionStorage.removeItem(key);
+        } catch { /* in-memory unlock below still applies */ }
+        locked.current = false;
+        update(key, { status: 'error', operationId, message: errorMessage(error), uncertain: false });
+      } else {
+        update(key, { status: 'error', operationId, message: errorMessage(error), uncertain: true });
+      }
     }
   };
-  return { state, submit };
+  // Exit for the blocked (corrupt/unavailable tracking) state only: a valid
+  // tracked operation still requires owner reconciliation and is not cleared.
+  const resetTracking = () => {
+    if (!key || state.status !== 'blocked' || !state.corrupt) return;
+    try { sessionStorage.removeItem(key); } catch { /* storage unavailable: in-memory reset still applies */ }
+    locked.current = false;
+    update(key, { status: 'idle' });
+  };
+  const canSubmit = state.status === 'idle' || (state.status === 'error' && state.uncertain === false);
+  return { state, submit, resetTracking, canSubmit };
 }
 
 const checkoutJournal = z.object({
@@ -213,19 +261,53 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
   const update = (next: CheckoutState) => { if (active.current === key) setSaved({ key, state: next }); };
   useEffect(() => {
     active.current = key; busy.current = false;
-    try {
-      const raw = sessionStorage.getItem(key);
-      if (raw === null) setSaved({ key, state: { status: 'idle' } });
-      else {
-        const journal = checkoutJournal.parse(JSON.parse(raw));
-        // Older records cannot prove whether an order request was sent. Keep their lock.
-        const restored: CheckoutState = journal.phase === 'quote'
-          ? journal.quote ? { status: 'quoted', journal }
-            : { status: 'error', message: 'The quote request was interrupted before payment started.', journal }
-          : { status: 'error', message: 'Your previous checkout was interrupted. Check its payment status before continuing.', journal };
-        setSaved({ key, state: restored });
-      }
-    } catch { setSaved({ key, state: { status: 'error', message: 'Checkout tracking is invalid or unavailable. No payment can start.' } }); }
+    controller.current = new AbortController();
+    const hydrate = async () => {
+      const fromRecovery = (recovery: Extract<Awaited<ReturnType<typeof api.recovery>>, { pending: true }>) => checkoutJournal.parse({
+        version: 1, quoteOperationId: recovery.quoteOperationId,
+        orderOperationId: recovery.orderOperationId ?? crypto.randomUUID(),
+        settlementOperationId: recovery.settlementOperationId ?? crypto.randomUUID(),
+        phase: recovery.phase, intent: recovery.intent, quote: recovery.quote,
+        ...(recovery.order ? { order: recovery.order } : {}),
+        ...(recovery.paymentId ? { paymentId: recovery.paymentId } : {}),
+        ...(recovery.settlementRequest ? { settlementRequest: recovery.settlementRequest } : {}),
+      });
+      const stateFor = (journal: CheckoutJournal): CheckoutState => journal.phase === 'quote' && journal.quote
+        ? { status: 'quoted', journal }
+        : { status: 'error', message: journal.phase === 'quote'
+          ? 'The quote request was interrupted before payment started.'
+          : 'Your previous checkout was interrupted. Check its payment status before continuing.', journal };
+      try {
+        const raw = sessionStorage.getItem(key);
+        if (raw !== null) {
+          try {
+            const journal = checkoutJournal.parse(JSON.parse(raw));
+            const restored: CheckoutState = stateFor(journal);
+            if (restored.status !== 'error') { if (active.current === key) setSaved({ key, state: restored }); return; }
+            // Error journals are revalidated against the server: settled/abandoned
+            // checkouts clear automatically instead of showing stale banners forever.
+            const recovery = await api.recovery(controller.current.signal).catch(() => null);
+            if (active.current !== key) return;
+            if (recovery?.pending && recovery.quoteOperationId === journal.quoteOperationId) { setSaved({ key, state: restored }); return; }
+            if (recovery === null) { setSaved({ key, state: restored }); return; } // server unreachable: keep the lock
+            sessionStorage.removeItem(key);
+            if (!recovery?.pending) { setSaved({ key, state: { status: 'idle' } }); return; }
+            const serverJournal = fromRecovery(recovery);
+            store(serverJournal, null);
+            setSaved({ key, state: stateFor(serverJournal) });
+            return;
+          } catch { sessionStorage.removeItem(key); /* corrupt journal: fall through to server recovery */ }
+        }
+        // Server-side recovery: the operations log is authoritative across tabs/devices
+        // and storage clears. Any failure here leaves the buyer idle (never locked out).
+        const recovery = await api.recovery(controller.current.signal).catch(() => null);
+        if (!recovery?.pending || active.current !== key) { if (active.current === key) setSaved({ key, state: { status: 'idle' } }); return; }
+        const journal = fromRecovery(recovery);
+        store(journal, null);
+        setSaved({ key, state: stateFor(journal) });
+      } catch { if (active.current === key) setSaved({ key, state: { status: 'idle' } }); }
+    };
+    void hydrate();
     return () => { active.current = null; controller.current?.abort(); };
   }, [key]);
   const store = (journal: CheckoutJournal, previous: CheckoutJournal | null) => {
@@ -456,7 +538,14 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
   const stopCheckout = () => {
     if (state.status === 'pending' && (state.stage === 'sdk' || state.stage === 'checkout')) controller.current?.abort();
   };
-  return { state, quote, purchase, pay, checkPayment, restartExpiredCheckout, resumePayment, discardCheckout, reconcileSettlement, cancelQuote, stopCheckout };
+  // Only for the unrecoverable parse-failure state, which carries no journal
+  // to inspect or discard: clearing the corrupt local record is the exit.
+  const resetCheckout = () => {
+    if (busy.current || state.status !== 'error' || state.journal) return;
+    try { sessionStorage.removeItem(key); } catch { /* storage unavailable: in-memory reset still applies */ }
+    update({ status: 'idle' });
+  };
+  return { state, quote, purchase, pay, checkPayment, restartExpiredCheckout, resumePayment, discardCheckout, reconcileSettlement, cancelQuote, stopCheckout, resetCheckout };
 }
 
 const activationJournal = z.object({

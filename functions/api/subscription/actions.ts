@@ -3,6 +3,8 @@ import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { authorizeSeatOrganization } from '../../lib/seat-access';
+import { getServiceSubscriptionOrg } from '../../shared/lib/subscription-access';
+import type { PagesEnv } from '../../lib/types';
 
 export const onRequest = async (context: any) => {
   if (context.request.method === 'POST') return onRequestPost(context);
@@ -250,35 +252,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     }
 
     try {
+      const env = context.env as PagesEnv;
       if (!subId) {
-        const { data: primarySub, error: subError } = await supabase
-          .from('subscription_cache')
-          .select('id')
-          .eq('organization_id', organizationId)
-          .in('status', ['active', 'pending'])
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (subError) return apiDbError(subError, context.request);
-        subId = primarySub?.id;
-      } else {
-        const { data: validSub, error: subError } = await supabase
-          .from('subscription_cache')
-          .select('id')
-          .eq('id', subId)
-          .eq('organization_id', organizationId)
-          .maybeSingle();
-        if (subError) return apiDbError(subError, context.request);
-        if (!validSub) {
-          return apiError(400, 'VALIDATION_ERROR', `Subscription ${subId} does not belong to organization ${organizationId}`, context.request);
-        }
+        return apiError(400, 'VALIDATION_ERROR', 'organizationSubscriptionId is required to create a license pool', context.request);
+      }
+      const resolved = await getServiceSubscriptionOrg(env, subId);
+      if (!resolved || resolved.organizationId !== organizationId) {
+        return apiError(400, 'VALIDATION_ERROR', `Subscription ${subId} does not belong to organization ${organizationId}`, context.request);
       }
     } catch (err) {
       return apiError(500, 'SERVER_ERROR', err instanceof Error ? err.message : 'Subscription resolution failed', context.request);
-    }
-
-    if (!subId) {
-      return apiError(400, 'VALIDATION_ERROR', `No active or pending subscription found for organization ${organizationId}`, context.request);
     }
 
     const { data, error } = await supabase

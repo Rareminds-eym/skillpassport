@@ -10,8 +10,7 @@ INSERT INTO public.programs (id,name,code,degree_level,status,metadata)
 VALUES ('9ed508fd-3c2d-5e69-b43b-1032d7f859e1','B.Tech in Chemical Engineering','BTECH-ENV-CHEM-DEMO','Undergraduate','active','{"demo": true, "seedPackage": "arjun_environmental_engineering", "syntheticIdentity": true}'::jsonb) ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.users (id,email,"organizationId","firstName","lastName",role,"isActive",metadata)
 VALUES ('77feba55-cc92-5f00-9ff6-49df5ec581b3','arjun.srinivasan27@example.com',NULL,'Arjun','Srinivasan','learner',true,'{"demo": true, "seedPackage": "arjun_environmental_engineering", "syntheticIdentity": true}'::jsonb) ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.users_shadow (id,email,created_at,updated_at)
-VALUES ('77feba55-cc92-5f00-9ff6-49df5ec581b3','arjun.srinivasan27@example.com',now(),now()) ON CONFLICT (id) DO NOTHING;
+-- Legacy shadow-cache mirror retired (WS3 slice 22): identity/subscription authority is SSO + Gen2 projections.
 
 INSERT INTO public.learners (id,user_id,email,name,learner_type,college_id,college_school_name,program_id,course_name,branch_field,grade,semester,section,roll_number,approval_status,bio,metadata)
 VALUES (coalesce((SELECT id FROM public.learners WHERE user_id='77feba55-cc92-5f00-9ff6-49df5ec581b3' AND email='arjun.srinivasan27@example.com'),'77feba55-cc92-5f00-9ff6-49df5ec581b3'::uuid),'77feba55-cc92-5f00-9ff6-49df5ec581b3','arjun.srinivasan27@example.com','Arjun Srinivasan','college_student',NULL,'Kaveri Institute of Engineering','9ed508fd-3c2d-5e69-b43b-1032d7f859e1','B.Tech in Chemical Engineering','B.Tech in Chemical Engineering','UG',5,'A','KEI24EC027','approved',

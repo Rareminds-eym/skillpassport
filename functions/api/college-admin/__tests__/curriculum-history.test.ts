@@ -7,7 +7,7 @@ vi.mock('../../../lib/supabase', () => ({ getServiceClient: () => ({ from: (tabl
   const chain = { select: () => chain, eq: (...args: unknown[]) => { if (table === 'college_curriculums') mocks.eq(...args); return chain; }, maybeSingle: async () => ({ data: mocks.actor, error: null }), order: mocks.order };
   return chain;
 } }) }));
-vi.mock('../../../lib/entitlements', () => ({ hasFeatureEntitlement: async () => true }));
+vi.mock('../../../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: async () => ({}) }));
 beforeEach(() => { vi.clearAllMocks(); mocks.actor = { role: 'college_admin', isActive: true, organizationId: 'own-college' }; mocks.order.mockResolvedValue({ data: [], error: null }); });
 async function send() {
   return await onRequestPost({ request: new Request('https://example.test/api/college-admin/curriculum-changes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'get-all-curriculum-changes', faculty_history: true, college_id: 'other-college' }) }), env: {} } as never) as Response;

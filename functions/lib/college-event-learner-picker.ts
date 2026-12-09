@@ -7,7 +7,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { apiDbError, apiError, apiSuccess } from './response';
-import { resolveAdminOrganizationId } from './hybrid-features';
+import { resolveAdminOrganizationId } from './admin-gate';
 import { isValidUUID } from './validation';
 import { sanitizeFilterValue, sanitizeLearnerSearch, toSpecializationPattern } from './learner-search';
 

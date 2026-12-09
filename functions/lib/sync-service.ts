@@ -18,7 +18,6 @@ import {
   UserEmailVerifiedSchema,
   type MembershipPayloadData
 } from './sync-schemas';
-import { syncPlanCache, syncUserShadow } from './sync-shadow';
 import { matchSchoolClass, type SchoolClassSeats } from '../../src/shared/lib/schoolClassPlacement';
 import type { PagesEnv } from './types';
 
@@ -345,9 +344,7 @@ export class SyncService {
       .eq('id', parsed.id);
     if (orgError) return fail('DB_ERROR', orgError.message, true);
 
-    // Best-effort — subscription_cache is just a read shadow, not authoritative.
-    await this.db.from('subscription_cache').delete().eq('organization_id', parsed.id);
-
+    // SSO is authoritative; no shadow subscription copy is maintained.
     return ok();
   }
 
@@ -868,85 +865,15 @@ export class SyncService {
       ? parsed.is_organization_subscription === 'true'
       : (parsed.is_organization_subscription ?? false);
 
-    // New org subs must have explicit capacity; keep 1 only for individual
+    // SSO is authoritative; the SP shadow subscription copy is retired. Keep the
+    // schema + org-capacity validation so malformed events still fail explicitly.
     if (isOrgSub && parsed.seat_count === undefined) {
       return fail('VALIDATION_ERROR', 'seat_count is required for organization subscriptions', false);
     }
-
-    const { data: existing } = await this.db.from('subscription_cache')
-      .select('seat_count, assigned_seats, auth_updated_at, is_organization_subscription, organization_id')
-      .eq('id', parsed.id)
-      .maybeSingle() as { data: { seat_count: number; assigned_seats: number; auth_updated_at: string | null; is_organization_subscription: boolean; organization_id: string | null } | null };
-
-    // Stale-event guard: reject if incoming is older than existing
-    const incomingTs = parsed.updated_at ? new Date(parsed.updated_at).getTime() : 0;
-    const existingTs = existing?.auth_updated_at ? new Date(existing.auth_updated_at as string).getTime() : 0;
-    if (existing && incomingTs && existingTs && incomingTs < existingTs) {
-      return ok();
-    }
-
-    const subPayload: Record<string, unknown> = {
-      id: parsed.id,
-      user_id: parsed.user_id,
-      organization_id: parsed.organization_id ?? existing?.organization_id ?? null,
-      plan_id: parsed.plan_id ?? null,
-      plan_code: parsed.plan_code,
-      plan_name: parsed.plan_type ?? null,
-      plan_type: parsed.plan_type ?? null,
-      plan_amount: parsed.plan_amount ?? 0,
-      billing_cycle: parsed.billing_cycle ?? null,
-      status: parsed.status ?? 'pending',
-      features: Array.isArray(parsed.features)
-        ? parsed.features
-        : typeof parsed.features === 'string'
-          ? safeParseJSON(parsed.features, [])
-          : [],
-      subscription_start_date: parsed.subscription_start_date ?? null,
-      subscription_end_date: parsed.subscription_end_date ?? null,
-      is_organization_subscription: isOrgSub,
-      seat_count: parsed.seat_count ?? (existing ? (existing.seat_count as number) : (isOrgSub ? undefined as unknown as number : 1)),
-      assigned_seats: parsed.assigned_seats ?? (existing ? (existing.assigned_seats as number) : 0),
-      product_id: parsed.product_id ?? null,
-      auth_updated_at: parsed.updated_at ?? new Date().toISOString(),
-      ...(parsed.plan_revision_id === undefined ? {} : {
-        plan_revision_id: parsed.plan_revision_id,
-        lifecycle_state: parsed.lifecycle_state,
-        lifecycle_policy: parsed.lifecycle_policy,
-        lifecycle_activated_at: parsed.lifecycle_activated_at,
-      }),
-    };
-
-    // Guard for org create with no capacity: already failed above, but double-check
-    if (isOrgSub && subPayload.seat_count === undefined) {
-      return fail('VALIDATION_ERROR', 'seat_count is required for organization subscriptions', false);
-    }
-    if (!isOrgSub && subPayload.seat_count === undefined) subPayload.seat_count = 1;
-
-    // Preserve assigned_seats locally maintained if incoming is stale/missing
-    if (existing && parsed.assigned_seats === undefined) {
-      subPayload.assigned_seats = existing.assigned_seats;
-    }
-
-    // Self-heal: subscription_cache.user_id has an FK -> users_shadow(id).
-    // The generic user.created sync only writes public.users, never
-    // users_shadow (that table is otherwise populated only by the
-    // purchase/payment flows via syncUserShadow). Any subscription-creating
-    // path that doesn't go through a purchase flow (e.g. admin-provisioned
-    // hybrid org creation) would violate that FK without this. Mirrors the
-    // same self-heal already done in heal-user.ts.
-    const { data: existingUser } = await this.db.from('users')
-      .select('email')
-      .eq('id', parsed.user_id)
-      .maybeSingle();
-    await syncUserShadow(this.db, parsed.user_id, existingUser?.email as string | undefined);
-
-    const { error } = await this.db.from('subscription_cache').upsert(subPayload, { onConflict: 'id' });
-    if (error) return fail('DB_ERROR', error.message, true);
     return ok();
   }
 
-  /** A queue event is a reference, never a cached authorization snapshot.
-   * Read the current canonical row so delayed publication events cannot undo a retirement. */
+  /** Validate the canonical reference; no plans_cache copy is maintained. */
   async syncPlanUpdated(data: unknown): Promise<SyncResult> {
     const reference = z.object({ id: z.string().uuid() }).strict().safeParse(data);
     if (!reference.success) return fail('VALIDATION_ERROR', 'Exact plan reference required', false);
@@ -958,7 +885,6 @@ export class SyncService {
       .parse(await this.env.SSO_SERVICE.syncPlans());
     const matches = current.plans.filter(plan => plan.id === reference.data.id);
     if (matches.length !== 1) return fail('NOT_FOUND', 'Canonical plan does not resolve exactly once', false);
-    await syncPlanCache(this.db, matches[0]);
     return ok();
   }
 
@@ -967,74 +893,8 @@ export class SyncService {
     try { parsed = SubscriptionUpdatedSchema.parse(data); }
     catch (err) { return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid subscription updated data', false); }
 
-    const { data: existing } = await this.db.from('subscription_cache')
-      .select('seat_count, assigned_seats, auth_updated_at')
-      .eq('id', parsed.id)
-      .maybeSingle() as { data: { seat_count: number; assigned_seats: number; auth_updated_at: string | null } | null };
-
-    // Stale-event guard
-    const incomingTs = parsed.updated_at ? new Date(parsed.updated_at).getTime() : 0;
-    const existingTs = existing?.auth_updated_at ? new Date(existing.auth_updated_at as string).getTime() : 0;
-    if (existing && incomingTs && existingTs && incomingTs < existingTs) {
-      return ok();
-    }
-
-    const subPayload: Record<string, unknown> = {};
-
-    if (parsed.user_id !== undefined) subPayload.user_id = parsed.user_id;
-    if (parsed.organization_id !== undefined) subPayload.organization_id = parsed.organization_id;
-    if (parsed.plan_id !== undefined) subPayload.plan_id = parsed.plan_id;
-    if (parsed.plan_code !== undefined) subPayload.plan_code = parsed.plan_code;
-    if (parsed.plan_type !== undefined) {
-      subPayload.plan_type = parsed.plan_type;
-      subPayload.plan_name = parsed.plan_type;
-    }
-    if (parsed.plan_amount !== undefined) subPayload.plan_amount = parsed.plan_amount;
-    if (parsed.billing_cycle !== undefined) subPayload.billing_cycle = parsed.billing_cycle;
-    if (parsed.status !== undefined) subPayload.status = parsed.status;
-    if (parsed.features !== undefined) {
-      subPayload.features = Array.isArray(parsed.features)
-        ? parsed.features
-        : typeof parsed.features === 'string'
-          ? safeParseJSON(parsed.features, [])
-          : [];
-    }
-    if (parsed.subscription_start_date !== undefined) subPayload.subscription_start_date = parsed.subscription_start_date;
-    if (parsed.subscription_end_date !== undefined) subPayload.subscription_end_date = parsed.subscription_end_date;
-    if (parsed.is_organization_subscription !== undefined) {
-      subPayload.is_organization_subscription =
-        typeof parsed.is_organization_subscription === 'string'
-          ? parsed.is_organization_subscription === 'true'
-          : parsed.is_organization_subscription;
-    }
-    if (parsed.seat_count !== undefined) subPayload.seat_count = parsed.seat_count;
-    else if (existing) {
-      // Preserve existing capacity when omitted (do not fallback to 1)
-    }
-    if (parsed.assigned_seats !== undefined) subPayload.assigned_seats = parsed.assigned_seats;
-    else if (existing) {
-      // Preserve locally maintained assigned_seats
-    }
-    if (parsed.product_id !== undefined) subPayload.product_id = parsed.product_id;
-    if (parsed.plan_revision_id !== undefined) {
-      subPayload.plan_revision_id = parsed.plan_revision_id;
-      subPayload.lifecycle_state = parsed.lifecycle_state;
-      subPayload.lifecycle_policy = parsed.lifecycle_policy;
-      subPayload.lifecycle_activated_at = parsed.lifecycle_activated_at;
-    }
-
-    subPayload.auth_updated_at = parsed.updated_at ?? new Date().toISOString();
-
-    // Nothing to update except timestamp and existing values preserved
-    if (Object.keys(subPayload).length === 1 && subPayload.auth_updated_at) {
-      // Still need to check if we should update timestamp when stale
-      return ok();
-    }
-
-    const { error } = await this.db.from('subscription_cache')
-      .update(subPayload)
-      .eq('id', parsed.id);
-    if (error) return fail('DB_ERROR', error.message, true);
+    // SSO is authoritative; no shadow subscription copy is maintained.
+    void parsed;
     return ok();
   }
 
@@ -1042,11 +902,9 @@ export class SyncService {
     let parsed: z.infer<typeof SubscriptionCancelledSchema>;
     try { parsed = SubscriptionCancelledSchema.parse(data); }
     catch (err) { return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid subscription cancelled data', false); }
-    const status = eventType === 'subscription.cancelled' ? 'cancelled' : 'expired';
-    const { error } = await this.db.from('subscription_cache')
-      .update({ status, auth_updated_at: new Date().toISOString() })
-      .eq('id', parsed.id);
-    if (error) return fail('DB_ERROR', error.message, true);
+    void eventType;
+    void parsed;
+    // SSO is authoritative; no shadow subscription copy is maintained.
     return ok();
   }
 }

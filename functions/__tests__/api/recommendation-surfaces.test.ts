@@ -1,7 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SKILLPASSPORT_PRODUCT_ID } from '../../lib/subscription-config';
 const f=vi.hoisted(()=>({user:{id:'11111111-1111-4111-8111-111111111111',roles:['learner']},tables:{} as Record<string,any[]>,writes:[] as any[],skillError:false,entitled:true}));
-vi.mock('../../lib/entitlements',()=>({hasFeatureEntitlement:async()=>f.entitled}));
 vi.mock('../../lib/subscriptions/publication',()=>({readApplicationPlanProjection:async()=>({projection:{bundle:{draft:{purchaseMode:'paid',audiences:['learner','recruiter'],features:[{key:'opportunity_access',type:'enum',enabled:f.entitled,value:'matched_opportunities'}]}}}})}));
 vi.mock('../../lib/subscriptions/catalog-inventory',()=>({catalogInventoryDatabase:()=>({})}));
 vi.mock('../../lib/auth',()=>({withAuth:(handler:any)=>handler,getContextUser:()=>f.user}));

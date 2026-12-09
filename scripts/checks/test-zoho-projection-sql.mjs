@@ -9,7 +9,7 @@ const read=path=>readFileSync(new URL(path,root),'utf8');
 const genericDto=process.argv[3];
 if(genericDto&&!/^[A-Za-z0-9+/=]{1,16384}$/.test(genericDto))throw new Error('Invalid synthetic generic DTO');
 function docker(args,input){
- const result=spawnSync('docker',['exec',...(input?['-i']:[]),container,...args],{input,encoding:'utf8',timeout:120000,maxBuffer:2_000_000});
+ const result=spawnSync('docker',['exec',...(input?['-i']:[]),...(((args||[]).includes('supabase_admin'))?['-e','PGPASSWORD='+(process.env.PGPASSWORD||'postgres')]:[]),container,...args],{input,encoding:'utf8',timeout:120000,maxBuffer:2_000_000});
  if(result.error||result.status!==0)throw new Error(result.error?.message||result.stderr||'Projection fixture failed');
  return result.stdout;
 }
@@ -68,6 +68,44 @@ try{
   read('supabase/migrations/20270204000000_zoho_projection_view_privacy.sql'),
   read('supabase/migrations/20270213000000_zoho_candidate_projection_readiness.sql'),
   read('supabase/migrations/20270216000000_zoho_generic_identity_sync_guard.sql'),
+  `CREATE TABLE public.subscription_capacity_snapshots(subscription_id uuid PRIMARY KEY,organization_id uuid,user_id uuid,status text,is_organization_subscription boolean,seat_count integer,assigned_seats integer,plan_id uuid,plan_revision_id uuid,product_id uuid,subscription_start_date timestamptz,subscription_end_date timestamptz,billing_cycle text,lifecycle_version integer,synced_at timestamptz);`,
+  `DO $$ BEGIN IF to_regprocedure('public.validate_cached_seat_capacity()') IS NULL THEN CREATE FUNCTION public.validate_cached_seat_capacity() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$; END IF; END $$;`,
+  // Erasure fences are created by 20270217 (phase 2); stub them for the slice-22 apply shape here.
+  `CREATE TABLE public.zoho_candidate_source_erasure(source_org_id text NOT NULL,external_id text NOT NULL,target_id uuid NOT NULL,suppressed boolean NOT NULL DEFAULT true,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(source_org_id,external_id,target_id));
+  CREATE TABLE public.zoho_candidate_erased_operations(operation_id uuid PRIMARY KEY,target_id uuid NOT NULL,request_id uuid NOT NULL,created_at timestamptz NOT NULL DEFAULT now());`,
+  // WS3 slice 22: Zoho projection versions; drops shadow tables. (Slice 21 seat/preflight
+  // rewires are covered by test-zoho-job-publisher-sql.mjs; its license tables are absent here.)
+  read('supabase/migrations/20261208182607_zoho_shadow_projection_retirement.sql'),
+  // Phase-1 ready() predates the before_administration split and checks for dropped shadow
+  // tables; install slice-22's ready body under the ready() name for this chain.
+  (read('supabase/migrations/20261208182607_zoho_shadow_projection_retirement.sql').match(/CREATE OR REPLACE FUNCTION public\.zoho_candidate_projection_ready_before_administration\(\)[\s\S]*?\n\$function\$/)[0].replace('zoho_candidate_projection_ready_before_administration','zoho_candidate_projection_ready') + ';\nREVOKE ALL ON FUNCTION public.zoho_candidate_projection_ready() FROM PUBLIC,anon,authenticated; GRANT EXECUTE ON FUNCTION public.zoho_candidate_projection_ready() TO service_role;'),
+  // Fixture-chain zoho_check_candidate_projection predates the delegating live form; align it
+  // (and create before_erasure, which this chain only gains in the phase-2 administration migration).
+  `CREATE OR REPLACE FUNCTION public.zoho_check_candidate_projection_before_erasure(p_operation uuid, p_source_hash text, p_projection_hash text, p_receipt uuid)
+ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public'
+AS $function$
+BEGIN
+  IF EXISTS(SELECT 1 FROM public.zoho_candidate_projections WHERE operation_id=p_operation AND private_profile) THEN
+    PERFORM public.zoho_assert_private_projection_boundary();
+  END IF;
+  RETURN EXISTS(SELECT 1 FROM public.zoho_candidate_projections r
+    JOIN public.users u ON u.id=r.user_id AND u."isActive" IS TRUE
+    JOIN public.learners l ON l.id=r.learner_id AND l.user_id=u.id AND l.is_deleted IS FALSE
+    WHERE r.operation_id=p_operation AND r.source_hash=p_source_hash AND r.projection_hash=p_projection_hash AND r.receipt_id=p_receipt
+      AND r.postcondition_hash=public.zoho_candidate_projection_fingerprint(r.user_id,r.learner_id,r.subscription_ids,r.plan_ids)
+      AND EXISTS(SELECT 1 FROM public.zoho_projection_versions s WHERE s.entity_kind='subscription' AND s.entity_id=ANY(r.subscription_ids) AND s.payload->>'user_id'=r.user_id::text
+        AND s.payload->>'status' IN ('active','grace_period') AND (s.payload->>'subscription_end_date' IS NULL OR (s.payload->>'subscription_end_date')::timestamptz>now())));
+END;
+$function$;
+`,
+  `CREATE OR REPLACE FUNCTION public.zoho_check_candidate_projection(p_operation uuid, p_source_hash text, p_projection_hash text, p_receipt uuid)
+ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public'
+AS $function$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.zoho_candidate_erased_operations WHERE operation_id=p_operation) THEN RETURN false; END IF;
+ RETURN public.zoho_check_candidate_projection_before_erasure(p_operation,p_source_hash,p_projection_hash,p_receipt);
+END; $function$;`,
+  `REVOKE ALL ON FUNCTION public.zoho_check_candidate_projection(uuid,text,text,uuid) FROM PUBLIC,anon,authenticated; GRANT EXECUTE ON FUNCTION public.zoho_check_candidate_projection(uuid,text,text,uuid) TO service_role;`,
+  (read('supabase/migrations/20270312000000_zoho_projection_server_boundary.sql').match(/CREATE FUNCTION public\.zoho_private_boundary_safe_routine\([\s\S]*?\$safe\$;/)?.[0].replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION')||''),
   read('functions/__tests__/sql/zoho-candidate-projection.sql').split('DO $$')[0],
   read('functions/__tests__/sql/zoho-private-boundary-preflight.sql'),
   read('functions/__tests__/sql/zoho-candidate-projection.sql'),
@@ -85,18 +123,15 @@ try{
   // The real generic handler supplies this synthetic DTO in the contract test.
   docker(psql,`DO $$ DECLARE d jsonb:=convert_from(decode('${genericDto}','base64'),'UTF8')::jsonb; BEGIN
    ASSERT d->>'id'='10000000-0000-4000-8000-000000000008' AND d->>'user_id'='10000000-0000-4000-8000-000000000006';
-   UPDATE public.subscription_cache c SET plan_id=r.plan_id,plan_code=r.plan_code,plan_type=r.plan_type,plan_name=r.plan_name,
-    plan_amount=r.plan_amount,billing_cycle=r.billing_cycle,status=r.status,features=r.features,
-    subscription_start_date=r.subscription_start_date,subscription_end_date=r.subscription_end_date,
-    organization_id=r.organization_id,is_organization_subscription=r.is_organization_subscription,
-    seat_count=r.seat_count,assigned_seats=r.assigned_seats,product_id=r.product_id,auth_updated_at=r.auth_updated_at
-    FROM jsonb_populate_record(NULL::public.subscription_cache,d) r WHERE c.id=r.id AND c.user_id=r.user_id;
+   UPDATE public.zoho_projection_versions SET payload=((payload||d)-ARRAY['updated_at','synced_at','created_at','seat_count','assigned_seats','organization_type','receipt_url'])
+   WHERE entity_kind='subscription' AND entity_id='10000000-0000-4000-8000-000000000008' AND payload->>'user_id'='10000000-0000-4000-8000-000000000006';
   END $$;`);
  }
  docker(psql,(genericDto?"SELECT set_config('zoho.real_generic','true',false);\n":'')+read('functions/__tests__/sql/zoho-projection-compatibility.sql'));
  docker(psql,read('functions/__tests__/sql/zoho-private-readers.sql'));
  docker(psql,read('functions/__tests__/sql/zoho-projection-readiness.sql'));
  docker(psql,candidateAdministrationTables(read));
+ docker(psql,'DROP TABLE public.zoho_candidate_source_erasure; DROP TABLE public.zoho_candidate_erased_operations; DROP FUNCTION IF EXISTS public.zoho_check_candidate_projection_before_erasure(uuid,text,text,uuid); DROP FUNCTION IF EXISTS public.zoho_private_boundary_safe_routine(oid);');
  const administrationMigration=read('supabase/migrations/20270217040000_zoho_candidate_context_privacy.sql').trim();
  if(!administrationMigration.startsWith('BEGIN;')||!administrationMigration.endsWith('COMMIT;'))throw new Error('Administration transaction envelope missing');
  // Deployed local schemas also use a text role column without the historical
@@ -113,6 +148,16 @@ try{
  for(const textRole of [false,true])docker(psql,['BEGIN;',
   ...(textRole?['ALTER TABLE public.users ALTER COLUMN role TYPE text USING role::text; DROP TYPE public.user_role;']:[]),
   administrationMigration.slice('BEGIN;'.length,-'COMMIT;'.length),
+  // 20270217 redefines zoho_apply_candidate_projection against retired shadows; re-apply slice 22.
+  read('supabase/migrations/20261208182607_zoho_shadow_projection_retirement.sql').replace(/^[\s\S]*?\bBEGIN;/,'').replace(/COMMIT;\s*$/,''),
+  `CREATE OR REPLACE FUNCTION public.zoho_check_candidate_projection(p_operation uuid, p_source_hash text, p_projection_hash text, p_receipt uuid)
+ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public'
+AS $function$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.zoho_candidate_erased_operations WHERE operation_id=p_operation) THEN RETURN false; END IF;
+ RETURN public.zoho_check_candidate_projection_before_erasure(p_operation,p_source_hash,p_projection_hash,p_receipt);
+END; $function$;`,
+  `REVOKE ALL ON FUNCTION public.zoho_check_candidate_projection(uuid,text,text,uuid) FROM PUBLIC,anon,authenticated; GRANT EXECUTE ON FUNCTION public.zoho_check_candidate_projection(uuid,text,text,uuid) TO service_role;`,
+  (read('supabase/migrations/20270312000000_zoho_projection_server_boundary.sql').match(/CREATE FUNCTION public\.zoho_private_boundary_safe_routine\([\s\S]*?\$safe\$;/)?.[0].replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION')||''),
   read('functions/__tests__/sql/zoho-candidate-context-privacy.sql'),
   read('supabase/migrations/20270218020000_zoho_operator_history.sql').trim().slice('BEGIN;'.length,-'COMMIT;'.length),
   read('supabase/seed/dev/20270218020000_seed_zoho_operator_history.sql').trim().slice('BEGIN;'.length,-'COMMIT;'.length),
@@ -120,6 +165,7 @@ try{
   read('supabase/migrations/20270218030000_zoho_administration_order.sql').trim().slice('BEGIN;'.length,-'COMMIT;'.length),
   'SELECT public.fixture_install_pg_net();',
   read('functions/__tests__/sql/zoho-administration-order.sql'),'CREATE EXTENSION IF NOT EXISTS pg_graphql;\nGRANT SELECT ON public.users TO service_role;\nCREATE VIEW public.fixture_candidate_identity_reader AS SELECT id,email FROM public.users;\nGRANT SELECT ON public.fixture_candidate_identity_reader TO anon;\nGRANT SELECT(email) ON public.users TO authenticated;\nCREATE FUNCTION public.fixture_candidate_identity_count() RETURNS bigint LANGUAGE sql SECURITY DEFINER\n   SET search_path=pg_catalog,public AS $$ SELECT count(*) FROM public.users $$;\nGRANT EXECUTE ON FUNCTION public.fixture_candidate_identity_count() TO PUBLIC;\n',
+  'DROP FUNCTION IF EXISTS public.zoho_private_boundary_safe_routine(oid);',
   read('supabase/migrations/20270312000000_zoho_projection_server_boundary.sql').trim().slice('BEGIN;'.length,-'COMMIT;'.length),
   read('supabase/migrations/20270313153045_zoho_projection_pg_net_compatibility.sql').trim().slice('BEGIN;'.length,-'COMMIT;'.length),
   read('functions/__tests__/sql/zoho-server-identity-boundary.sql'),'ROLLBACK;'].join('\n'));

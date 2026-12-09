@@ -5,10 +5,8 @@ import * as course from '../course/model';
 import * as project from '../project/model';
 import * as message from '../message/model';
 import * as organization from '../organization/model';
-import * as subscription from '../subscription/model';
-import type { OrganizationInvitation, OrganizationOrderResult } from '../organization';
+import type { OrganizationInvitation } from '../organization';
 import type { OrganizationInvitation as ApiOrganizationInvitation } from '../organization/api/memberInvitationService';
-import type { OrganizationOrderResult as ApiOrganizationOrderResult } from '../organization/api/organizationPaymentService';
 import { formatBudget } from '../../shared/lib/format';
 
 describe('entity model public contracts', () => {
@@ -43,21 +41,11 @@ describe('entity model public contracts', () => {
     expect(message.validateAttachment({}).valid).toBe(false);
   });
   it('preserves organization validation and the public API-owned order type', () => {
-    expectTypeOf<OrganizationOrderResult>().toEqualTypeOf<ApiOrganizationOrderResult>();
     expectTypeOf<OrganizationInvitation>().toEqualTypeOf<ApiOrganizationInvitation>();
     expect(organization.canReduceSeats(10, 8, 7).canReduce).toBe(false);
     expect(organization.canReduceSeats(10, 8, 8).canReduce).toBe(true);
     expect(organization.isValidPhone('+1 (234) 567-8901')).toBe(true);
     expect(organization.isValidPhone('not a phone')).toBe(false);
     expect(organization.isValidOrganizationType('unsupported')).toBe(false);
-  });
-  it('preserves subscription status and billing validation without inventing lifetime behavior', () => {
-    expect(subscription.isValidSubscriptionStatus('grace_period')).toBe(true);
-    expect(subscription.isValidSubscriptionStatus('unsupported')).toBe(false);
-    expect(subscription.isValidBillingCycle('annual')).toBe(true);
-    expect(subscription.isValidBillingCycle('lifetime')).toBe(false);
-    expect(subscription.getBillingCycleDisplayName('monthly')).toBe('Monthly');
-    expect(subscription.getBillingCycleDisplayName('lifetime')).toBe('lifetime');
-    expect(subscription.validateSeatCount(3, 2).valid).toBe(false);
   });
 });

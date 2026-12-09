@@ -71,7 +71,9 @@ export function subscriptionConsumerEndpoint(method: 'GET' | 'POST',
             organizationId: organizationId.data ?? null, productId: reference.parse(SKILLPASSPORT_PRODUCT_ID), roles: roles.data });
         } catch (error) {
           if (error instanceof SubscriptionReadDenied) return subscriptionFailure(403);
-          return unavailable(error instanceof SubscriptionReadFailure ? error.stage : 'handler');
+          const stage = error instanceof SubscriptionReadFailure ? error.stage : 'handler';
+          createLogger('subscription-read', context.env.ENVIRONMENT).error('subscription_unavailable', error instanceof Error ? error : undefined, { stage, status: 503 });
+          return unavailable(stage);
         }
       })(context.request);
       const result = new Response(response.body, response);

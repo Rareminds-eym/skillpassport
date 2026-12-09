@@ -26,9 +26,6 @@ const OrganizationSubscriptionPage = lazy(() =>
 const BulkPurchasePage = lazy(() =>
   import("@/pages/subscription/BulkPurchasePage")
 );
-const OrganizationPaymentPage = lazy(() =>
-  import("@/pages/subscription/OrganizationPaymentPage")
-);
 const MemberSubscriptionPage = lazy(() =>
   import("@/pages/subscription/MemberSubscriptionPage")
 );
@@ -393,7 +390,6 @@ export const collegeAdminRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="subscription/organization" element={<OrganizationSubscriptionPage />} />
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
-    <Route path="subscription/organization-payment" element={<OrganizationPaymentPage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/college-admin/dashboard" replace />} />
   </Route>
@@ -452,7 +448,6 @@ export const schoolAdminRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="subscription/organization" element={<OrganizationSubscriptionPage />} />
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
-    <Route path="subscription/organization-payment" element={<OrganizationPaymentPage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/school-admin/dashboard" replace />} />
   </Route>
@@ -521,7 +516,6 @@ export const universityAdminRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="subscription/organization" element={<OrganizationSubscriptionPage />} />
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
-    <Route path="subscription/organization-payment" element={<OrganizationPaymentPage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/university-admin/dashboard" replace />} />
   </Route>

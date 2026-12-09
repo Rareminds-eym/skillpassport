@@ -130,13 +130,25 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
           return apiSuccess({ ignored: true, reason: 'missing_notes_data' }, request);
         }
 
-        // Validate plan exists
+        // Validate plan exists against the live Gen2 projection, not the shadow cache.
         const supabase = getServiceClient(env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string });
-        const { data: validPlan, error: planError } = await supabase
-          .from('plans_cache')
-          .select('id, plan_code, name, is_active, base_features')
-          .eq('id', planId)
-          .maybeSingle();
+        const { data: projections, error: planError } = await supabase
+          .from('subscription_plan_projections')
+          .select('plan_id, projection')
+          .eq('product_id', '912d5049-e195-46e9-a319-49e3502bf7e7')
+          .eq('plan_id', planId)
+          .order('staged_at', { ascending: false })
+          .limit(5);
+        const validRow = (projections ?? []).find((row: { projection?: { bundle?: { draft?: { plan?: { id?: string }; name?: string; purchaseMode?: string } } } }) => {
+          const draft = row.projection?.bundle?.draft;
+          return draft && draft.plan?.id === planId && draft.purchaseMode === 'self_service';
+        });
+        const validPlan = validRow ? {
+          id: planId,
+          plan_code: validRow.projection.bundle.draft.plan.code ?? null,
+          name: validRow.projection.bundle.draft.name ?? null,
+          base_features: [],
+        } : null;
 
         if (planError || !validPlan) {
           logger.error('Invalid plan ID', planError || new Error('Plan not found'), { planId });

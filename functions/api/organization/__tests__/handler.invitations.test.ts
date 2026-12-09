@@ -179,6 +179,11 @@ describe('double accept (AC25)', () => {
 });
 
 describe('resendInvitation', () => {
+  beforeEach(() => {
+    // Resend now requires organization admin (the session user administers ORG).
+    fake.seed('organization_members', [{ user_id: SESSION_USER.sub, organization_id: ORG, role: 'admin', status: 'active' }]);
+  });
+
   it('refuses legacy educator invitations with 410 and mints no token', async () => {
     fake.seed(INVITATIONS, [pending({ invitee_role: 'school_educator' })]);
     const res = await call({ action: 'resendInvitation', invitationId: 'inv-1' });

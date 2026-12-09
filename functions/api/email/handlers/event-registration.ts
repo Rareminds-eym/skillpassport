@@ -4,12 +4,14 @@
  * POST /api/email/event-otp - Send OTP verification email
  */
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Env } from '../../../lib/types';
 import type { EventConfirmationRequest, EventOTPRequest } from '../types';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { apiLogger } from '../../../lib/logger';
 import { sendEmail } from '../../../lib/email-service';
 import { APP_URL } from '../types';
+import { getPreRegistrationByOrderId } from '../services/database';
 import {
   generateUserConfirmationHtml,
   generateAdminNotificationHtml,
@@ -26,12 +28,39 @@ import {
  */
 export async function handleEventConfirmation(
   body: EventConfirmationRequest,
-  env: Env
+  env: Env,
+  supabase?: SupabaseClient
 ): Promise<Response> {
-  const { name, email, phone, amount, orderId, campaign } = body;
+  const { orderId, campaign } = body;
 
+  if (!orderId) {
+    return apiError(400, 'VALIDATION_ERROR', 'Missing required field: orderId');
+  }
+  if (!supabase) {
+    return apiError(500, 'INTERNAL_ERROR', 'Database connection failed');
+  }
+
+  // Confirmation terms are derived from the server-side registration and
+  // its payment state — never from client-supplied name/email/amount, so
+  // anyone can no longer mint convincing payment confirmations at will.
+  const { data: registration, error: lookupError } = await getPreRegistrationByOrderId(supabase, orderId);
+  if (lookupError) {
+    apiLogger.error('Event confirmation registration lookup failed', lookupError as Error);
+    return apiError(500, 'INTERNAL_ERROR', 'Failed to verify registration');
+  }
+  if (!registration) {
+    return apiError(404, 'NOT_FOUND', 'Registration not found for this order');
+  }
+  if ((registration.payment_status || '').toLowerCase() !== 'completed') {
+    return apiError(409, 'PAYMENT_NOT_COMPLETED', 'Payment is not completed for this order');
+  }
+
+  const name = registration.full_name || body.name;
+  const email = registration.email;
+  const phone = registration.phone || body.phone || '';
+  const amount = registration.amount ?? body.amount;
   if (!name || !email || !phone || !amount) {
-    return apiError(400, 'VALIDATION_ERROR', 'Missing required fields: name, email, phone, amount');
+    return apiError(400, 'VALIDATION_ERROR', 'Registration is missing confirmation details');
   }
 
   // Validate required env vars first (fail-fast)

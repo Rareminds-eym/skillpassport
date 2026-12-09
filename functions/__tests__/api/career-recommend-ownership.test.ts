@@ -53,7 +53,6 @@ vi.mock('../../api/embedding/services/textBuilder', () => ({ buildLearnerRecomme
 vi.mock('../../api/embedding/services/embeddingWorkerClient', () => ({ callEmbeddingWorker: fixture.embed }));
 vi.mock('../../api/embedding/services/databaseUpdater', () => ({ updateEmbedding: fixture.persist }));
 vi.mock('../../api/embedding/handlers/generateEmbedding', () => ({}));
-vi.mock('../../lib/entitlements', () => ({ hasFeatureEntitlement: fixture.entitled }));
 vi.mock('../../shared/lib/subscription-access', async () => ({
   ...await vi.importActual('../../shared/lib/subscription-access'), requireSubscriptionAccess: fixture.matchingAccess,
 }));

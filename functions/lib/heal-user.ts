@@ -1,14 +1,13 @@
 /**
  * Heal-user — self-heal app DB (skillpassport 54321) from SSO DB (54331) on cache-miss
- * Full parity: users/learners/organizations/organization_members/subscription_cache/users_shadow
+ * Full parity: users/learners/organizations/organization_members
  * Sources: role from membership_roles, org from organizations, subscription from SSO, user_metadata for names/program
- * Idempotent, fail-soft (never throws), respects FK order org→users→learners/organization_members→subscription_cache.
+ * Idempotent, fail-soft (never throws), respects FK order org→users→learners/organization_members.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createLogger } from './logger';
 import { withResilience } from './resilience';
-import { syncPlanCache, syncSubscriptionCache, syncUserShadow } from './sync-shadow';
 import { isValidUUID } from './validation';
 
 export interface HealEnv {
@@ -101,7 +100,6 @@ export async function ensureAppUserAndLearner(
         },
         { onConflict: 'id' },
       );
-      await syncUserShadow(supabase, userId, currentEmail);
       log.warn('heal blocked user: isActive set false, learner not created', { userId, requestId });
       log.info('heal_metric', { requestId, metric: 'heal_cache_miss_total', status: 'blocked', userId, durationMs: Date.now() - start } as any);
       return { healed: false, reason: 'user_blocked' };
@@ -116,12 +114,9 @@ export async function ensureAppUserAndLearner(
       .eq('user_id', userId)
       .limit(1)
       .maybeSingle();
-    // Early-exit only if all core entities exist and subscription cache also exists (full parity, avoids stale)
+    // Early-exit only if all core entities exist (subscription state is read live from SSO).
     if (existingLearner && existingUser && existingMember) {
-      const { data: subCache } = await supabase.from('subscription_cache').select('id').eq('user_id', userId).limit(1).maybeSingle();
-      if (subCache) {
-        return { healed: false, reason: 'already_exists' };
-      }
+      return { healed: false, reason: 'already_exists' };
     }
 
     const membershipRes = await withResilience('heal:getUserMemberships', () =>
@@ -230,7 +225,6 @@ export async function ensureAppUserAndLearner(
       } else {
         log.info('heal: users upserted', { requestId, userId, role });
       }
-      await syncUserShadow(supabase, userId, ssoEmail);
     }
 
     // 3) organization_members — capped to 3 orgs (M3), per-org role (M4)
@@ -311,12 +305,9 @@ export async function ensureAppUserAndLearner(
       }
     }
 
-    // 5) subscription_cache — always sync if exists
+    // Subscription state is read live from SSO; no shadow subscription copy is maintained.
     if (subscription) {
-      if (plan) await syncPlanCache(supabase, plan);
-      await syncUserShadow(supabase, userId, ssoEmail);
-      await syncSubscriptionCache(supabase, subscription as Record<string, unknown>, plan as Record<string, unknown> | null);
-      log.info('heal: subscription_cache synced', { requestId, userId, plan_code: (subscription as any).plan_code });
+      log.info('heal: SSO subscription observed', { requestId, userId, plan_code: (subscription as any).plan_code });
     }
 
     const durationMs = Date.now() - start;

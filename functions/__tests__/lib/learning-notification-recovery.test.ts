@@ -1,7 +1,7 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const f=vi.hoisted(()=>({decisions:vi.fn(),entitled:vi.fn()}));
 vi.mock('../../lib/learning-eligibility',()=>({learningDecisions:f.decisions}));
-vi.mock('../../lib/entitlements',()=>({hasFeatureEntitlement:f.entitled}));
+vi.mock('../../shared/lib/subscription-access',()=>({hasServiceFeatureEntitlement:f.entitled}));
 import {dispatchLearningJobNotifications} from '../../lib/learning-job-notifications';
 beforeEach(()=>{vi.clearAllMocks();f.entitled.mockResolvedValue(true);f.decisions.mockResolvedValue([{learning_eligibility:{state:'eligible'}}]);});
 function fixture(pages:any[][],infinite=false){

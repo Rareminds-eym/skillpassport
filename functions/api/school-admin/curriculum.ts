@@ -1,18 +1,22 @@
-import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
+import type { AuthenticatedPagesContext as AuthenticatedContext, PagesEnv } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { SchoolCurriculumError, schoolCurriculumActions, schoolCurriculumAction, resolveCurriculumSchool } from '../../lib/school-curriculum';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
   const supabase = getServiceClient(context.env);
 
   // Feature Gate: Lock Curriculum Builder
-  const isEntitled = await hasFeatureEntitlement(supabase, user.id, 'curriculum_builder');
-  if (!isEntitled) {
-    return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder requires an active plan or Curriculum Builder add-on.', context.request);
+  const orgId = (user as { org_id?: string }).org_id;
+  const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request, actorId: user.id,
+    subject: orgId ? { kind: 'organization', id: orgId } : { kind: 'user', id: user.id },
+    mode: 'read', feature: { key: 'curriculum_builder' } });
+  if (access instanceof Response) {
+    if (access.status === 403) return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder requires an active plan or Curriculum Builder add-on.', context.request);
+    return access;
   }
   let body: any;
   try {

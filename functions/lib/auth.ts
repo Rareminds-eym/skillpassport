@@ -1,11 +1,9 @@
 /// <reference types="@cloudflare/workers-types" />
-import { HYBRID_PLAN_ID } from './subscription-config';
 import type { VerifiedAuthUser as SSOAuthUser, VerifiedAuthContext } from "@rareminds-eym/auth-core";
 import { createAuth } from "@rareminds-eym/auth-core";
 import { createSsoGateway } from "@rareminds-eym/sso-gateway";
 import { APPROVED_ORIGINS } from "./app-origins";
-import { hasAnyFeature, type FeatureRequirement } from "./entitlements";
-import { requireAdminRequestFeature } from './admin-feature-request';
+import { requireAdminRequestFeature } from './admin-gate';
 import { ADMIN_ROLES } from "./roleCategories";
 import { getServiceClient } from "./supabase";
 import type { PagesEnv } from "./types";
@@ -121,8 +119,9 @@ export function withAuth(handler: (context: any) => Response | Promise<Response>
           const { ensureAppUserAndLearner } = await import('./heal-user');
           const svc = getSvc(env as any);
           const { data: u } = await (svc as any).from('users').select('id').eq('id', authedContext.user.sub).maybeSingle();
-          const { data: subCache } = await (svc as any).from('subscription_cache').select('id').eq('user_id', authedContext.user.sub).limit(1).maybeSingle();
-          if (!u || !subCache) {
+          const { getServiceUserSubscription: getSub2 } = await import('../shared/lib/subscription-access');
+          const sub = await getSub2(env as any, authedContext.user.sub);
+          if (!u || !sub) {
             await ensureAppUserAndLearner(svc as any, env as any, { sub: authedContext.user.sub, email: authedContext.user.email }, crypto.randomUUID());
           }
         })().catch(() => {});
@@ -133,8 +132,7 @@ export function withAuth(handler: (context: any) => Response | Promise<Response>
       }
 
       if (/^\/api\/(college-admin|school-admin|university-admin)(\/|$)/.test(new URL(context.request.url).pathname)) {
-        const featureDenied = await requireAdminRequestFeature(getServiceClient(env as unknown as PagesEnv), context.request, authedContext.user,
-          HYBRID_PLAN_ID);
+        const featureDenied = await requireAdminRequestFeature(env as unknown as PagesEnv, context.request, authedContext.user);
         if (featureDenied) return featureDenied;
       }
 
@@ -308,28 +306,5 @@ export function requireProduct(
 export function requireAdmin(handler: AuthHandler) {
   return requireRole([...ADMIN_ROLES], handler);
 }
-
-async function entitlementCheck(context: any, keys: readonly FeatureRequirement[]): Promise<boolean> {
-  const supabase = getServiceClient(context.env as unknown as PagesEnv);
-  const userId = getContextUser(context).id;
-  return hasAnyFeature(supabase, userId, keys);
-}
-
-export const requireFeatureAccess = (
-  featureKey: FeatureRequirement | FeatureRequirement[],
-  handler: (context: any) => Promise<Response> | Response
-) => {
-  const keys = Array.isArray(featureKey) ? featureKey : [featureKey];
-  return async (context: any) => {
-    const ok = await entitlementCheck(context, keys);
-    if (!ok) {
-      return new Response(JSON.stringify({ error: "Forbidden: feature not available" }), {
-        status: 403,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-    return handler(context);
-  };
-};
 
 export { getServiceClient };

@@ -19,9 +19,10 @@
  *   - This hook SHALL NOT be the sole gate for protected functionality
  *     (bug §9.2/§9.3, requirement E9.3).
  *
- * The client-side `entitlementService.hasFeatureAccess(...)` call below is also
- * advisory/UX: it informs the prompt the user sees, not the access decision the
- * server makes.
+ * The Gen2 discovery/current grant read below is also advisory/UX: it informs
+ * the prompt the user sees, not the access decision the server makes. Purchased
+ * legacy add-on entitlements (subscriptionStore sync check) still grant access
+ * for features bought as add-ons, exactly as before.
  *
  * KNOWN GAP (tracked, not introduced here): the server guard is implemented
  * (task 24.1) but applying it to LIVE handlers is deferred (task 24.2) until the
@@ -30,7 +31,7 @@
  */
 
 import addOnCatalogService from '../api/addOnCatalogService';
-import entitlementService from '../api/entitlementService';
+import { subscriptionExecutionService } from '../api/subscriptionExecutionService';
 import { createFeatureAccessErrorLog, logError } from '@/shared/lib/error-logging';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -121,14 +122,15 @@ export function useFeatureGate(featureKey) {
       let source = null;
 
       if (userId) {
-        const result = await entitlementService.hasFeatureAccess(userId, featureKey);
+        const discovery = await subscriptionExecutionService.discover();
         if (sequence !== requestSequence.current) return;
-
-        if (result.success) {
-          access = result.data.hasAccess;
-          source = result.data.accessSource;
-        } else {
-          throw new Error(result.error || 'Unable to check feature access');
+        const row = discovery.items.find(item => item.kind === 'initialized') ?? null;
+        if (row) {
+          const current = await subscriptionExecutionService.current(row, discovery);
+          if (sequence !== requestSequence.current) return;
+          const grant = (current.features || []).find(g => g.key === featureKey);
+          access = grant?.enabled === true;
+          source = access ? 'plan' : null;
         }
       }
 
@@ -235,6 +237,7 @@ export function useMultipleFeatureGates(featureKeys) {
 
       setIsLoading(true);
       const newResults = {};
+      let grants = null;
 
       for (const featureKey of featureKeys) {
         if (hasAddOnAccessSync && hasAddOnAccessSync(featureKey)) {
@@ -247,12 +250,15 @@ export function useMultipleFeatureGates(featureKeys) {
         }
 
         if (userId) {
-          const result = await entitlementService.hasFeatureAccess(userId, featureKey);
-          if (result.success) {
-            newResults[featureKey] = result.data;
-          } else {
-            newResults[featureKey] = { hasAccess: false, accessSource: null };
+          if (grants === null) {
+            const discovery = await subscriptionExecutionService.discover();
+            const row = discovery.items.find(item => item.kind === 'initialized') ?? null;
+            grants = row ? (await subscriptionExecutionService.current(row, discovery)).features || [] : [];
           }
+          const grant = grants.find(g => g.key === featureKey);
+          newResults[featureKey] = grant?.enabled === true
+            ? { hasAccess: true, accessSource: 'plan' }
+            : { hasAccess: false, accessSource: null };
         } else {
           newResults[featureKey] = { hasAccess: false, accessSource: null };
         }

@@ -3,7 +3,7 @@ import { onRequestPost } from '../curriculum';
 const m=vi.hoisted(()=>({from:vi.fn(),eq:vi.fn(),rows:[] as unknown[],error:null as unknown}));
 vi.mock('../../../lib/auth',()=>({withAuth:(h:unknown)=>h,getContextUser:()=>({id:'admin'})}));
 vi.mock('../../../lib/supabase',()=>({getServiceClient:()=>({from:m.from})}));
-vi.mock('../../../lib/entitlements',()=>({hasFeatureEntitlement:vi.fn()}));
+vi.mock('../../../shared/lib/subscription-access',()=>({requireSubscriptionAccess:async()=>({})}));
 beforeEach(()=>{vi.clearAllMocks();m.rows=[];m.error=null;m.from.mockImplementation(()=>{const chain:any={select:()=>chain,eq:(...args:unknown[])=>{m.eq(...args);return chain;},then:(resolve:any)=>Promise.resolve({data:m.rows,error:m.error}).then(resolve)};return chain;});});
 async function load(){return await onRequestPost({request:new Request('https://test/api/college-admin/curriculum',{method:'POST',body:JSON.stringify({action:'get-courses',program_id:'program',semester:1})}),env:{}} as never) as Response;}
 const mapping={id:'mapping',offering_type:'core',course:{id:'college-course',course_code:'CSE102',course_name:'Mathematics',credits:4,course_type:'theory'}};

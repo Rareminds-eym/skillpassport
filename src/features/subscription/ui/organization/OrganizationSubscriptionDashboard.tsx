@@ -7,8 +7,6 @@
 
 import { CreditCard, LayoutDashboard, Mail, Settings, Users } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
-import HybridPlanCard, { type HybridCatalogTerms } from './HybridPlanCard';
-import { usePublishedCatalog } from '../../model/useSubscriptionExecution';
 import BillingDashboard from './BillingDashboard';
 import InvitationManager from './InvitationManager';
 import LicensePoolManager from './LicensePoolManager';
@@ -141,10 +139,6 @@ function OrganizationSubscriptionDashboard(props: OrganizationSubscriptionDashbo
   } = props;
 
   const [activeTab, setActiveTab] = useState<TabId>('overview');
-  // Sales-led published offers with owner card copy (e.g. Hybrid), already filtered to this organization's audience.
-  const [catalog] = usePublishedCatalog();
-  const salesOffers = catalog.status === 'ready'
-    ? catalog.data.plans.filter((plan): plan is HybridCatalogTerms => plan.purchaseMode === 'contact_sales' && plan.presentation.copy !== null) : [];
 
   const totalSeats = subscriptions
     .filter((s) => s.status === 'active' || s.status === 'grace_period')
@@ -176,7 +170,6 @@ function OrganizationSubscriptionDashboard(props: OrganizationSubscriptionDashbo
               onBrowsePlans={onBrowsePlans}
               isLoading={isLoading}
             />
-            {salesOffers.map(plan => <HybridPlanCard key={plan.revisionId} plan={plan} compact organizationName={organizationName} contactEmail={organizationDetails?.email} contactPhone={organizationDetails?.phone} />)}
           </div>
         );
       case 'pools':

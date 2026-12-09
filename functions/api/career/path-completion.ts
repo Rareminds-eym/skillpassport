@@ -3,9 +3,9 @@ import { Stream } from 'openai/streaming';
 import { careerPathRequestSchema, careerPathCompletionSchema, careerPathChunkSchema, MAX_CAREER_REQUEST_BYTES } from '../../../shared/career-path';
 import { withAuth } from '../../lib/auth';
 import { getCorsHeaders } from '../../lib/cors';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+import type { PagesEnv } from '../../lib/types';
 import { apiError } from '../../lib/response';
-import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedPagesContext } from '../../lib/types';
 import { CAREER_PATH_COMPLETION_PROFILES, API_CONFIG } from '../shared/ai-config';
 import { checkRateLimit } from './utils/rate-limit';
@@ -76,12 +76,12 @@ export const onRequestPost = withAuth(async (context: AuthenticatedPagesContext)
   const actorId = context.data?.user?.sub;
   if (!actorId) return apiError(401, 'UNAUTHORIZED', 'Authentication required', request);
 
-  try {
-    if (!await hasFeatureEntitlement(getServiceClient(env), actorId, 'career_ai')) {
+  const careerAccess = await requireSubscriptionAccess({ env: env as PagesEnv, request, actorId, subject: { kind: 'user', id: actorId }, mode: 'read', feature: { key: 'career_ai' } });
+  if (careerAccess instanceof Response) {
+    if (careerAccess.status === 403) {
       return apiError(403, 'FEATURE_ACCESS_DENIED', 'Career AI requires an active subscription or Career AI add-on.', request);
     }
-  } catch {
-    return apiError(503, 'ENTITLEMENT_UNAVAILABLE', 'Unable to verify Career AI access', request);
+    return careerAccess;
   }
 
   let input: unknown;

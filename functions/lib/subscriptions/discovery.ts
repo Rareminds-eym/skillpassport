@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, creditTermsView, featureTermsView, learningPresentationFields, learningPresentationMatchesFeatures, salesStartingPriceMatchesOffer, salesStartingPriceSchema } from '../../../shared/contracts/subscription-catalog';
-import { checkPromoEligibility, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, type PromoOfferSnapshot } from '../../api/payments/lib/promoCode';
+import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, type PromoOfferSnapshot } from '../../api/payments/lib/promoCode';
 import { getServiceClient } from '../supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from './catalog-inventory';
 import { subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
@@ -177,10 +177,13 @@ async function findEligiblePromoOffer(
     // a fixed promotional price (this code locks the plan to an exact amount, e.g. "â‚¹399",
     // regardless of its live base price), or the original plain additive top-up on top of
     // whatever the plan's live price currently is. A zero/no-op adjustment means "apply nothing".
-    const priceAdjustmentMinor = eligibility.fixedPriceMinor != null
-      ? eligibility.fixedPriceMinor - price.amountMinor
-      : Math.round(eligibility.priceAdjustment * 10 ** price.minorUnit);
-    if (!Number.isSafeInteger(priceAdjustmentMinor) || price.amountMinor + priceAdjustmentMinor < 1 || priceAdjustmentMinor > 1_000_000) return null;
+    const priceAdjustmentMinor = computePromoPriceAdjustmentMinor({
+      fixedPriceMinor: eligibility.fixedPriceMinor,
+      priceAdjustment: eligibility.priceAdjustment,
+      baseAmountMinor: price.amountMinor,
+      minorUnit: price.minorUnit,
+    });
+    if (priceAdjustmentMinor === null) return null;
     return {
       planId: eligiblePlan.plan.id, priceAdjustmentMinor,
       revisionId: eligiblePlan.revisionId, revisionNumber: eligiblePlan.revisionNumber, priceId: price.id,

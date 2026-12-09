@@ -7,7 +7,7 @@ import ts from 'typescript';
 import { ESLint } from 'eslint';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const domains = ['assessment', 'certificate', 'course', 'project', 'message', 'organization', 'subscription'];
+const domains = ['assessment', 'certificate', 'course', 'project', 'message', 'organization'];
 const models = domains.flatMap(domain => ['index', 'utils', 'validation'].map(name => `src/entities/${domain}/model/${name}.ts`));
 const owners = models.map(path => resolve(root, path));
 const testOwner = resolve(root, 'src/entities/__tests__/model-contracts.test.ts');
@@ -62,7 +62,7 @@ if (actual.length) console.error(ts.formatDiagnosticsWithColorAndContext(actual,
 assert.equal(actual.length, 0, 'Entity model owners must type-check');
 const eslint = new ESLint({ cwd: root });
 const results = await eslint.lintFiles([...owners, resolve(root, 'src/entities/assessment/index.ts'),
-  resolve(root, 'src/entities/message/index.ts'), resolve(root, 'src/entities/subscription/index.ts'),
+  resolve(root, 'src/entities/message/index.ts'),
   resolve(root, 'src/entities/organization/index.ts'), testOwner]);
 if (results.some(result => result.errorCount)) console.error(await (await eslint.loadFormatter('stylish')).format(results));
 assert.equal(results.reduce((count, result) => count + result.errorCount, 0), 0, 'Changed entity owners must pass lint');

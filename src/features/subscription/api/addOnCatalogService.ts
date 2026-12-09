@@ -10,7 +10,7 @@ class AddOnCatalogService {
   async getAddOns(filters = {} as any) {
     try {
       const result = await apiGet<{ success: boolean; data: any; error: string | null }>(
-        '/payments/get-available-addons'
+        '/subscriptions/addons'
       );
       
       let filteredData = result.data || [];
@@ -30,7 +30,7 @@ class AddOnCatalogService {
     try {
       if (!featureKey) return { success: false, error: 'Feature key is required' };
       const result = await apiGet<{ success: boolean; data: any; error: string | null }>(
-        `/payments/get-addon-by-feature-key?featureKey=${featureKey}`
+        `/subscriptions/addons?featureKey=${featureKey}`
       );
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {
@@ -44,7 +44,7 @@ class AddOnCatalogService {
 
   async getBundles(role?: string) {
     try {
-      let url = '/payments/addon-catalog?action=getBundles';
+      let url = '/subscriptions/addons?action=getBundles';
       if (role) url += `&role=${role}`;
       const result = await apiGet<{ success: boolean; data: any; error: string | null }>(url);
       return { success: result.success ?? true, data: result.data, error: result.error };
@@ -57,7 +57,7 @@ class AddOnCatalogService {
     try {
       if (!bundleId) return { success: false, error: 'Bundle ID is required' };
       const result = await apiGet<{ success: boolean; data: any; error: string | null }>(
-        `/payments/addon-catalog?action=calculateBundleSavings&bundleId=${bundleId}`
+        `/subscriptions/addons?action=calculateBundleSavings&bundleId=${bundleId}`
       );
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {

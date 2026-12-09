@@ -4,9 +4,7 @@ import { Header } from "@/widgets/admin-navigation";
 import Sidebar from '@/features/admin/ui/Sidebar';
 import AICounsellingFAB from "@/features/admin/ui/AICounsellingFAB";
 import { useAdminNavFeatures } from '@/features/admin/model/useAdminNavFeatures';
-import { matchAdminNavFeature } from '@/features/admin/model/adminNavFeatureMatcher';
 import { useUserRole } from '@/shared/model/authStore';
-import { AdminFeatureLockedState } from '@/features/subscription/ui/shared/AdminFeatureLockedState';
 import { AdminRouteErrorBoundary } from './AdminRouteErrorBoundary';
 
 const AdminLayout = () => {
@@ -26,18 +24,7 @@ const AdminLayout = () => {
         return null;
     }, [role, location.pathname]);
 
-    const { navFeatures, isHybrid: isHybridOrg, features, ready, loading } = useAdminNavFeatures(effectiveRole);
-    const grantedFeatureKeys = useMemo(() => new Set(features), [features]);
-
-    // Check if the current route is gated and not included in this organization's hybrid plan
-    const lockedFeature = useMemo(() => {
-        if (!isHybridOrg || !ready) return null;
-        const matched = matchAdminNavFeature(location.pathname, navFeatures);
-        if (matched && !grantedFeatureKeys.has(matched.key)) {
-            return matched;
-        }
-        return null;
-    }, [isHybridOrg, ready, navFeatures, grantedFeatureKeys, location.pathname]);
+    const { ready, loading } = useAdminNavFeatures(effectiveRole);
 
     useEffect(() => {
         setShowMobileMenu(false);
@@ -94,8 +81,6 @@ const AdminLayout = () => {
                                     <span className="text-xs text-gray-400">Verifying access...</span>
                                 </div>
                             </div>
-                        ) : lockedFeature ? (
-                            <AdminFeatureLockedState key={lockedFeature.key} feature={lockedFeature} role={effectiveRole} />
                         ) : (
                             <AdminRouteErrorBoundary key={location.pathname}>
                                 <Outlet />

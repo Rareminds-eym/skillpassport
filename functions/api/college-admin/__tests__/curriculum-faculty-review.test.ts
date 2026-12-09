@@ -4,7 +4,7 @@ import { onRequestPost } from '../curriculum-changes';
 const mocks=vi.hoisted(() => ({ rpc:vi.fn(),role:'college_admin' }));
 vi.mock('../../../lib/college-course-notifications',()=>({publishCollegeCourseNotifications:vi.fn()}));
 vi.mock('../../../lib/auth',() => ({ withAuth:(handler:unknown) => handler,getContextUser:() => ({ id:'admin' }) }));
-vi.mock('../../../lib/entitlements',() => ({ hasFeatureEntitlement:async() => true }));
+vi.mock('../../../shared/lib/subscription-access', () => ({ requireSubscriptionAccess:async() => ({}) }));
 vi.mock('../../../lib/supabase',() => ({ getServiceClient:() => ({ rpc:mocks.rpc,from:(table:string) => {
  const chain={ select:() => chain,eq:() => chain,maybeSingle:async() => ({ data:table==='users' ? { role:mocks.role,isActive:true } : { pending_changes:[{ id:'proposal',source:'faculty_course' }] },error:null }) };
  return chain;
