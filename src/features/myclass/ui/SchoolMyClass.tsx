@@ -186,8 +186,11 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
     today.setHours(0, 0, 0, 0);
     return assignmentsHook.assignments.filter(a => {
       if (!a.available_from) return true;
-      const availableFromStr = a.available_from.replace('Z', '').replace('+00:00', '').replace('T', ' ');
-      const availableDate = new Date(availableFromStr);
+      const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(a.available_from);
+      const availableDate = match
+        ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+        : new Date(a.available_from);
+      if (Number.isNaN(availableDate.getTime())) return true;
       availableDate.setHours(0, 0, 0, 0);
       return availableDate <= today;
     });
@@ -306,7 +309,7 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
             <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>
           )}
           {hasClassAssigned && activeTab === 'overview' && (
-            overviewHook.loading ? <OverviewSkeletonLoader /> : (
+            (overviewHook.loading || assignmentsHook.loading) ? <OverviewSkeletonLoader /> : (
               <OverviewTab
                 stats={{
                   total: visibleAssignments.length,
@@ -346,7 +349,7 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
                     { label: "Classmates", value: `${classmatesHook.classmates.length} learners` }
                   ]
                 }}
-                loading={overviewHook.loading}
+                loading={overviewHook.loading || assignmentsHook.loading}
               />
             )
           )}

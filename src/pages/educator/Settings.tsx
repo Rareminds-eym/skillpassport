@@ -862,10 +862,12 @@ const Settings: React.FC = () => {
     }
   };
 
-  // View document — fetch with auth token then open as a local blob URL
+  // View document — fetch with auth token then trigger download
   const viewDocument = async (url: string) => {
     if (!url) return;
-    openFile(url, url.split('/').pop() || 'document', (msg) => toast.error(msg));
+    openFile(url, url.split('/').pop() || 'document', (msg) => {
+      setDocumentErrors((prev) => ({ ...prev, download: msg }));
+    });
   };
 
   // Handle photo removal

@@ -193,8 +193,9 @@ export async function handleGradeAssignment(params: any, context: AuthenticatedC
     instructor_feedback: gradingData.instructor_feedback,
     graded_by: gradedBy, graded_date: new Date().toISOString(),
     feedback_date: new Date().toISOString(), status: 'graded', updated_date: new Date().toISOString(),
-  }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).select().single();
+  }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).in('status', ['submitted', 'graded']).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
+  if (!data) return apiError(409, 'CONFLICT', 'Learner assignment status changed and could not be graded', context.request, { startTime });
   return apiSuccess(data, context.request, { startTime });
 }
 
