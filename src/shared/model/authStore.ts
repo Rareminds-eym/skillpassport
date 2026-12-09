@@ -223,6 +223,18 @@ export const useAuthStore = create<AuthState>()(
         });
 
         clearUserContext();
+
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            for (const key of Object.keys(sessionStorage)) {
+              if (key.startsWith('sp:notif-seen:')) {
+                sessionStorage.removeItem(key);
+              }
+            }
+          }
+        } catch {
+          // Ignore storage access errors during logout
+        }
       },
 
       updateUser: (userData) => {

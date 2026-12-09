@@ -61,7 +61,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
   const { newNotificationIds, showNewNotificationToast } = useNewNotificationToast(
     notifications,
     loading,
-    `learner:${String(userIdToUse || 'default')}`,
+    `learner:${String(user?.id || 'default')}`,
   );
 
 
