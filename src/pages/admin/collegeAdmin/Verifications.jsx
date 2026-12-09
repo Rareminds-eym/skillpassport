@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Badge } from '@/shared/ui/Badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import {
@@ -20,6 +20,7 @@ import {
   Award,
   Zap,
   FileText,
+  GraduationCap,
   Menu
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -31,7 +32,9 @@ import {
   ExperienceDetailsModal,
   ProjectDetailsModal,
   CertificateDetailsModal,
-  SkillDetailsModal
+  SkillDetailsModal,
+  EducationDetailsModal,
+  EducationCard
 } from '@/features/school-admin';
 import { getLogger } from '@/shared/config/logging';
 
@@ -104,17 +107,20 @@ const CollegeVerifications = () => {
   const [pendingProjects, setPendingProjects] = useState([]);
   const [pendingCertificates, setPendingCertificates] = useState([]);
   const [pendingSkills, setPendingSkills] = useState([]);
+  const [pendingEducation, setPendingEducation] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedTraining, setSelectedTraining] = useState(null);
   const [selectedExperience, setSelectedExperience] = useState(null);
   const [selectedProject, setSelectedProject] = useState(null);
   const [selectedCertificate, setSelectedCertificate] = useState(null);
   const [selectedSkill, setSelectedSkill] = useState(null);
+  const [selectedEducation, setSelectedEducation] = useState(null);
   const [showTrainingModal, setShowTrainingModal] = useState(false);
   const [showExperienceModal, setShowExperienceModal] = useState(false);
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [showCertificateModal, setShowCertificateModal] = useState(false);
   const [showSkillModal, setShowSkillModal] = useState(false);
+  const [showEducationModal, setShowEducationModal] = useState(false);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -126,6 +132,19 @@ const CollegeVerifications = () => {
   const [viewMode, setViewMode] = useState('grid');
 
   const user = useUser();
+  const collegeIdPromiseRef = useRef(null);
+
+  const resolveCollegeId = async () => {
+    if (!collegeIdPromiseRef.current) {
+      collegeIdPromiseRef.current = apiPost('/college-admin/verifications', { action: 'resolve-college-id' })
+        .then((res) => res.data?.collegeId || null)
+        .catch((err) => {
+          collegeIdPromiseRef.current = null;
+          throw err;
+        });
+    }
+    return collegeIdPromiseRef.current;
+  };
 
   // Reset to page 1 whenever the search text or status filter changes, so a
   // narrowed result set can't leave the view stranded on a now-nonexistent page.
@@ -139,8 +158,7 @@ const CollegeVerifications = () => {
     try {
       logger.info('Fetching pending trainings using CollegeAdminNotificationService...');
 
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
 
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
@@ -165,8 +183,7 @@ const CollegeVerifications = () => {
     try {
       logger.info('Fetching pending experiences using CollegeAdminNotificationService...');
 
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
 
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
@@ -191,8 +208,7 @@ const CollegeVerifications = () => {
     try {
       logger.info('Fetching pending projects using CollegeAdminNotificationService...');
 
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
 
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
@@ -216,8 +232,7 @@ const CollegeVerifications = () => {
   const fetchPendingCertificates = async () => {
     try {
       logger.info('Fetching pending certificates using CollegeAdminNotificationService...');
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
         setPendingCertificates([]);
@@ -237,8 +252,7 @@ const CollegeVerifications = () => {
   const fetchPendingSkills = async () => {
     try {
       logger.info('Fetching pending skills using CollegeAdminNotificationService...');
-      const response = await apiPost('/college-admin/verifications', { action: 'resolve-college-id' });
-      const collegeId = response.data?.collegeId;
+      const collegeId = await resolveCollegeId();
       if (!collegeId) {
         logger.warn('No college ID found - showing empty list');
         setPendingSkills([]);
@@ -254,6 +268,24 @@ const CollegeVerifications = () => {
     }
   };
 
+  // Fetch pending education for college admin
+  const fetchPendingEducation = async () => {
+    try {
+      logger.info('Fetching pending education using CollegeAdminNotificationService...');
+      const collegeId = await resolveCollegeId();
+      if (!collegeId) {
+        logger.warn('No college ID found - showing empty list');
+        setPendingEducation([]);
+        return;
+      }
+      const education = await CollegeAdminNotificationService.getPendingEducation(collegeId);
+      setPendingEducation(education || []);
+    } catch (error) {
+      logger.error('Error in fetchPendingEducation:', error);
+      toast.error("Failed to fetch pending education");
+    }
+  };
+
   // Initial data fetch
   useEffect(() => {
     const fetchData = async () => {
@@ -263,7 +295,8 @@ const CollegeVerifications = () => {
         fetchPendingExperiences(),
         fetchPendingProjects(),
         fetchPendingCertificates(),
-        fetchPendingSkills()
+        fetchPendingSkills(),
+        fetchPendingEducation()
       ]);
       setLoading(false);
     };
@@ -323,6 +356,16 @@ const CollegeVerifications = () => {
       setShowSkillModal(true);
     } else if (action === 'approved' || action === 'rejected') {
       await fetchPendingSkills();
+    }
+  };
+
+  // Handle education actions
+  const handleEducationAction = async (action, education) => {
+    if (action === 'view') {
+      setSelectedEducation(education);
+      setShowEducationModal(true);
+    } else if (action === 'approved' || action === 'rejected') {
+      await fetchPendingEducation();
     }
   };
 
@@ -425,6 +468,16 @@ const CollegeVerifications = () => {
   const filteredCertificates = getFilteredCertificates();
   const filteredSkills = getFilteredSkills();
 
+  const filteredEducation = pendingEducation.filter((edu) => {
+    const matchesSearch =
+      (edu.degree || edu.level || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (edu.learner_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (edu.learner_email || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (edu.university || edu.school_name || '').toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesStatus = statusFilter === 'all' || edu.approval_status === statusFilter;
+    return matchesSearch && matchesStatus;
+  });
+
   // Pending-only counts for the KPI cards and tab badges, in case the backend
   // ever returns non-pending rows too (same defensive pattern as School Admin,
   // see SESSION_HANDOFF.md section 19).
@@ -433,12 +486,14 @@ const CollegeVerifications = () => {
   const pendingProjectsCount = pendingProjects.filter((p) => (p.approval_status || 'pending') === 'pending').length;
   const pendingCertificatesCount = pendingCertificates.filter((c) => (c.approval_status || 'pending') === 'pending').length;
   const pendingSkillsCount = pendingSkills.filter((s) => (s.approval_status || 'pending') === 'pending').length;
+  const pendingEducationCount = pendingEducation.filter((e) => (e.approval_status || 'pending') === 'pending').length;
 
   const currentTrainings = getCurrentPageData(filteredTrainings);
   const currentExperiences = getCurrentPageData(filteredExperiences);
   const currentProjects = getCurrentPageData(filteredProjects);
   const currentCertificates = getCurrentPageData(filteredCertificates);
   const currentSkills = getCurrentPageData(filteredSkills);
+  const currentEducation = getCurrentPageData(filteredEducation);
 
   // Shared bits for a clean, modern look across all five tabs ---------------
   // (ported from School Admin Verifications.tsx — see SESSION_HANDOFF.md)
@@ -842,12 +897,14 @@ const CollegeVerifications = () => {
     { value: 'certificates', label: 'Certificate', icon: Award, count: pendingCertificatesCount },
     { value: 'skills', label: 'Skills', icon: Zap, count: pendingSkillsCount },
     { value: 'projects', label: 'Project', icon: Building2, count: pendingProjectsCount },
+    { value: 'education', label: 'Education', icon: GraduationCap, count: pendingEducationCount },
   ], [
     pendingTrainingsCount,
     pendingExperiencesCount,
     pendingCertificatesCount,
     pendingSkillsCount,
     pendingProjectsCount,
+    pendingEducationCount,
   ]);
 
   const MobileTabMenu = ({ activeTab, onTabChange }) => {
@@ -891,7 +948,7 @@ const CollegeVerifications = () => {
   };
 
   const totalPending =
-    pendingTrainingsCount + pendingExperiencesCount + pendingCertificatesCount + pendingSkillsCount + pendingProjectsCount;
+    pendingTrainingsCount + pendingExperiencesCount + pendingCertificatesCount + pendingSkillsCount + pendingProjectsCount + pendingEducationCount;
 
   const statCards = [
     { label: 'Pending Trainings', value: pendingTrainingsCount, icon: BookOpen, iconBg: 'bg-blue-50', iconColor: 'text-blue-600' },
@@ -899,6 +956,7 @@ const CollegeVerifications = () => {
     { label: 'Pending Projects', value: pendingProjectsCount, icon: FileText, iconBg: 'bg-purple-50', iconColor: 'text-purple-600' },
     { label: 'Pending Certificates', value: pendingCertificatesCount, icon: Award, iconBg: 'bg-violet-50', iconColor: 'text-violet-600' },
     { label: 'Pending Skills', value: pendingSkillsCount, icon: Zap, iconBg: 'bg-teal-50', iconColor: 'text-teal-600' },
+    { label: 'Pending Education', value: pendingEducationCount, icon: GraduationCap, iconBg: 'bg-indigo-50', iconColor: 'text-indigo-600' },
   ];
 
   if (loading) {
@@ -955,7 +1013,7 @@ const CollegeVerifications = () => {
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-6">
           {/* Desktop tabs */}
-          <TabsList className="hidden lg:grid lg:grid-cols-5 w-full gap-0 bg-transparent p-0 rounded-none">
+          <TabsList className="hidden lg:grid lg:grid-cols-6 w-full gap-0 bg-transparent p-0 rounded-none">
             <TabsTrigger
               value="trainings"
               className="group flex items-center justify-center gap-2 !bg-transparent !shadow-none !rounded-none border-b-2 border-transparent px-0.5 pb-3 text-sm font-medium text-gray-500 transition-colors hover:text-gray-700 data-[state=active]:border-blue-600 data-[state=active]:!text-blue-600"
@@ -1004,6 +1062,16 @@ const CollegeVerifications = () => {
               Project
               <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-500 group-data-[state=active]:bg-blue-50 group-data-[state=active]:text-blue-600">
                 {pendingProjectsCount}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="education"
+              className="group flex items-center justify-center gap-2 !bg-transparent !shadow-none !rounded-none border-b-2 border-transparent px-0.5 pb-3 text-sm font-medium text-gray-500 transition-colors hover:text-gray-700 data-[state=active]:border-blue-600 data-[state=active]:!text-blue-600"
+            >
+              <GraduationCap className="w-4 h-4" />
+              Education
+              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-500 group-data-[state=active]:bg-blue-50 group-data-[state=active]:text-blue-600">
+                {pendingEducationCount}
               </span>
             </TabsTrigger>
           </TabsList>
@@ -1218,6 +1286,52 @@ const CollegeVerifications = () => {
               </>
             )}
           </TabsContent>
+
+          {/* Education Verification Tab */}
+          <TabsContent value="education" className="space-y-6">
+            <FilterBar
+              placeholder="Search education, learners, or institutions..."
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
+            />
+
+            {filteredEducation.length === 0 ? (
+              <EmptyState
+                icon={GraduationCap}
+                title={searchQuery || statusFilter !== 'all' ? 'No education records found' : 'No Pending Education Verifications'}
+                description={
+                  searchQuery || statusFilter !== 'all'
+                    ? 'Try adjusting your search or filter criteria'
+                    : 'All education submissions have been reviewed. New submissions will appear here.'
+                }
+              />
+            ) : (
+              <>
+                <div className={viewMode === 'grid'
+                  ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6"
+                  : "space-y-4"
+                }>
+                  {currentEducation.map((education) => (
+                    <EducationCard
+                      key={education.id}
+                      education={education}
+                      onView={(item) => handleEducationAction('view', item)}
+                      formatSubmissionDate={formatSubmissionDate}
+                    />
+                  ))}
+                </div>
+                <PaginationControls
+                  totalPages={getTotalPages(filteredEducation)}
+                  currentPage={currentPage}
+                  onPageChange={handlePageChange}
+                />
+              </>
+            )}
+          </TabsContent>
         </Tabs>
 
         {/* Training Details Modal */}
@@ -1283,6 +1397,20 @@ const CollegeVerifications = () => {
           }}
           onAction={handleSkillAction}
           currentUserId={user?.id}
+        />
+
+        {/* Education Details Modal */}
+        <EducationDetailsModal
+          key={selectedEducation?.id ?? 'none'}
+          education={selectedEducation}
+          isOpen={showEducationModal}
+          onClose={() => {
+            setShowEducationModal(false);
+            setSelectedEducation(null);
+          }}
+          onAction={handleEducationAction}
+          currentUserId={user?.id}
+          approvalAuthority="college_admin"
         />
       </div>
     </div>

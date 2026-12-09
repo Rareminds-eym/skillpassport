@@ -344,29 +344,90 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Education Approvals ──
       case 'get-pending-education': {
-        const { school_id } = params;
-        if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('education').select('*, learner:learners!education_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
-        if (error) return apiDbError(error, context.request, { startTime });
-        const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
-        const results = filterAndFlattenBySchool(validatedData, school_id);
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        const callerSchoolId = isSchoolAdmin ? await resolveCallerSchoolId(supabase, user) : null;
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
+        const baseSelect = '*, learner:learners!education_learner_id_fkey!inner(id, name, email, school_id, university_college_id)';
+        const [pendingRes, reviewedRes] = await Promise.all([
+          supabase
+            .from('education')
+            .select(baseSelect)
+            .eq('learner.school_id', callerSchoolId)
+            .eq('approval_status', 'pending')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('education')
+            .select(baseSelect)
+            .eq('learner.school_id', callerSchoolId)
+            .neq('approval_status', 'pending')
+            .order('updated_at', { ascending: false })
+            .limit(200),
+        ]);
+        if (pendingRes.error) return apiDbError(pendingRes.error, context.request, { startTime });
+        if (reviewedRes.error) return apiDbError(reviewedRes.error, context.request, { startTime });
+        const combined = [...(pendingRes.data || []), ...(reviewedRes.data || [])];
+        const validatedData = combined.filter(isRecordWithLearner);
+        const results = filterAndFlattenBySchool(validatedData, callerSchoolId);
         return apiSuccess(results, context.request, { startTime });
       }
 
       case 'approve-education': {
-        const { education_id, approver_id, notes } = params;
+        const { education_id, notes } = params;
         if (!education_id) return apiError(400, 'VALIDATION_ERROR', 'Missing education_id', context.request, { startTime });
-        const { error } = await supabase.from('education').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', education_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        const callerSchoolId = isSchoolAdmin ? await resolveCallerSchoolId(supabase, user) : null;
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
+        const { data: existing, error: fetchErr } = await supabase
+          .from('education')
+          .select('id, learner_id, learner:learners!education_learner_id_fkey(school_id)')
+          .eq('id', education_id)
+          .maybeSingle();
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Education record not found', context.request, { startTime });
+
+        const learner = Array.isArray((existing as any).learner) ? (existing as any).learner[0] : (existing as any).learner;
+        if (learner?.school_id !== callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'Education record does not belong to your school', context.request, { startTime });
+        }
+
+        const { error } = await supabase.from('education').update({ approval_status: 'approved', approved_by: user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', education_id).eq('learner_id', (existing as any).learner_id).eq('approval_status', 'pending').select().single();
+        if (error) return handleApprovalDbError(error, 'education', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Education approved', education_id }, context.request, { startTime });
       }
 
       case 'reject-education': {
-        const { education_id, rejector_id, notes } = params;
+        const { education_id, notes } = params;
         if (!education_id) return apiError(400, 'VALIDATION_ERROR', 'Missing education_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
-        const { error } = await supabase.from('education').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', education_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        const callerSchoolId = isSchoolAdmin ? await resolveCallerSchoolId(supabase, user) : null;
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
+        const { data: existing, error: fetchErr } = await supabase
+          .from('education')
+          .select('id, learner_id, learner:learners!education_learner_id_fkey(school_id)')
+          .eq('id', education_id)
+          .maybeSingle();
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Education record not found', context.request, { startTime });
+
+        const learner = Array.isArray((existing as any).learner) ? (existing as any).learner[0] : (existing as any).learner;
+        if (learner?.school_id !== callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'Education record does not belong to your school', context.request, { startTime });
+        }
+
+        const { error } = await supabase.from('education').update({ approval_status: 'rejected', rejected_by: user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', education_id).eq('learner_id', (existing as any).learner_id).eq('approval_status', 'pending').select().single();
+        if (error) return handleApprovalDbError(error, 'education', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Education rejected', education_id, reason: notes }, context.request, { startTime });
       }
 
