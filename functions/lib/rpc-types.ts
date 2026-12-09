@@ -15,6 +15,8 @@ export interface SsoWorkerRpc {
   registerSubscriptionCommerceEntryContract(accessToken: string, productId: string, contract: unknown): Promise<unknown>;
   listSubscriptionExecutions(accessToken: string, productId: string, cursor: string | null): Promise<unknown>;
   getPendingCommerceCheckout(accessToken: string, productId: string): Promise<unknown>;
+  recoverCapturedCommercePayment(accessToken: string, productId: string, input: unknown): Promise<unknown>;
+  refundCapturedCommercePayment(accessToken: string, productId: string, input: unknown): Promise<unknown>;
   getServiceFeatureEntitlement(userId: string, productId: string, featureKey: string, acceptedValues?: readonly string[] | null): Promise<unknown>;
   getServiceNumericLimit(userId: string, productId: string, featureKey: string): Promise<unknown>;
   getServiceSubscriptionOrg(subscriptionId: string): Promise<unknown>;
