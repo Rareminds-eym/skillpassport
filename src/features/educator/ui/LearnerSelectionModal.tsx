@@ -65,9 +65,8 @@ const LearnerSelectionModal: React.FC<LearnerSelectionModalProps> = ({
             setClassNames(names);
             // Build classId → {grade, section} map so learners can be enriched
             const map: Record<string, { grade: string; section: string }> = {};
-            classIds.forEach((id, idx) => {
-                const cls = data[idx];
-                if (cls) map[id] = { grade: cls.grade ? String(cls.grade) : '', section: cls.section || '' };
+            data.forEach(cls => {
+                if (cls.id) map[cls.id] = { grade: cls.grade ? String(cls.grade) : '', section: cls.section || '' };
             });
             setClassDataMap(map);
         } catch (error) {

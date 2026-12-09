@@ -26,6 +26,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDocumentUrl, getProfileMediaUrl, storageService, uploadFile, validateFile } from '@/shared/api';
 import { ssoClient } from '@/shared/api/ssoClient';
+import { openFile } from '@/shared/lib/openFile';
 // @ts-ignore - JSX file without declaration
 import { SubscriptionSettingsSection } from '@/features/subscription';
 import { apiPost } from '@/shared/api/apiClient';
@@ -864,35 +865,7 @@ const Settings: React.FC = () => {
   // View document — fetch with auth token then open as a local blob URL
   const viewDocument = async (url: string) => {
     if (!url) return;
-    try {
-      // External URLs (Google Drive etc.) → open directly, no proxy needed
-      let isExternal = false;
-      try {
-        const parsed = new URL(url);
-        isExternal = parsed.protocol.startsWith('http') &&
-          !parsed.hostname.includes('localhost') &&
-          !parsed.hostname.includes('r2.dev') &&
-          !parsed.hostname.includes('storage-sp.rareminds.in') &&
-          !parsed.hostname.includes('rareminds.in');
-      } catch { /* relative URL — treat as internal */ }
-
-      if (isExternal) {
-        window.open(url, '_blank');
-        return;
-      }
-
-      // Internal R2 — fetch through authenticated proxy, open result as blob
-      const proxyUrl = getDocumentUrl(url, 'inline');
-      const response = await ssoClient.fetch(proxyUrl);
-      if (!response.ok) throw new Error(`Failed to load document (${response.status})`);
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, '_blank');
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-    } catch (error) {
-      logger.error('Error viewing document', error as Error);
-      toast.error('Failed to open document. Please try again.');
-    }
+    openFile(url, url.split('/').pop() || 'document', (msg) => toast.error(msg));
   };
 
   // Handle photo removal

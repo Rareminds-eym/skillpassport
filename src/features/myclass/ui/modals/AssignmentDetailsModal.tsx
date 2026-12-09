@@ -1,7 +1,6 @@
 import React from 'react';
 import { X, Loader2, AlertCircle, Paperclip, FileText, CheckCircle2, Upload } from 'lucide-react';
-import { getDocumentUrl } from '@/shared/api';
-import { ssoClient } from '@/shared/api/ssoClient';
+import { openFile } from '@/shared/lib/openFile';
 
 interface AssignmentDetailsModalProps {
   isOpen: boolean;
@@ -27,21 +26,6 @@ const AssignmentDetailsModal: React.FC<AssignmentDetailsModalProps> = ({
   getStatusBadge
 }) => {
   if (!isOpen) return null;
-
-  const openFile = async (fileUrl: string) => {
-    if (!fileUrl) return;
-    try {
-      const proxyUrl = getDocumentUrl(fileUrl, 'inline');
-      const response = await ssoClient.fetch(proxyUrl);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, '_blank');
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-    } catch (err) {
-      console.error('Failed to open file:', err);
-    }
-  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">

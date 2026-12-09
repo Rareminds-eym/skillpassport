@@ -1,5 +1,5 @@
 import { ssoClient } from '@/shared/api/ssoClient';
-import { getDocumentUrl } from '@/shared/api';
+import { openFile as openInstructionFile } from '@/shared/lib/openFile';
 import { useAuthStore } from '@/shared/model/authStore';
 import { GradingModal, LearnerSelectionModal } from '@/features/educator';
 import {
@@ -30,22 +30,6 @@ import { apiPost } from '@/shared/api/apiClient';
 
 
 const logger = getLogger('EducatorAssessments');
-
-// Open an R2 file using authenticated fetch → blob URL (avoids 401 on bare document-access links)
-const openInstructionFile = async (fileUrl: string) => {
-  if (!fileUrl) return;
-  try {
-    const proxyUrl = getDocumentUrl(fileUrl, 'inline');
-    const response = await ssoClient.fetch(proxyUrl);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const blob = await response.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    window.open(blobUrl, '_blank');
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-  } catch (err) {
-    console.error('Failed to open file:', err);
-  }
-};
 
 import { useUser, useIsAuthenticated } from '@/shared/model/authStore';
 import {

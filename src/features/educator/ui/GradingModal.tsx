@@ -3,9 +3,8 @@ import { useAuthStore } from '@/shared/model/authStore';
 import { useEffect, useState, useMemo } from 'react'
 import { getAssignmentLearners, gradeAssignment } from '@/features/educator';
 import { getApiUrl } from '@/shared/api/apiUtils';
-import { getDocumentUrl } from '@/shared/api';
-import { ssoClient } from '@/shared/api/ssoClient';
 import { getLogger } from '@/shared/config/logging';
+import { openFile } from '@/shared/lib/openFile';
 import {
     ChatBubbleBottomCenterTextIcon,
     XMarkIcon,
@@ -16,33 +15,6 @@ import {
 import NotificationModal from '@/shared/ui/NotificationModal';
 
 const logger = getLogger('GradingModal');
-
-// Helper function to open file using authenticated fetch → blob URL
-const openFile = async (fileUrl: string, _fileName: string = 'file') => {
-  try {
-    // External URLs → open directly
-    try {
-      const parsed = new URL(fileUrl);
-      const isExternal = parsed.protocol.startsWith('http') &&
-        !parsed.hostname.includes('localhost') &&
-        !parsed.hostname.includes('r2.dev') &&
-        !parsed.hostname.includes('storage-sp.rareminds.in') &&
-        !parsed.hostname.includes('rareminds.in');
-      if (isExternal) { window.open(fileUrl, '_blank'); return; }
-    } catch { /* relative URL — treat as internal */ }
-
-    // Internal R2 — fetch with auth token, open as blob
-    const proxyUrl = getDocumentUrl(fileUrl, 'inline');
-    const response = await ssoClient.fetch(proxyUrl);
-    if (!response.ok) throw new Error(`Failed to load file (${response.status})`);
-    const blob = await response.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    window.open(blobUrl, '_blank');
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
-  } catch (err) {
-    console.error('Failed to open file:', err);
-  }
-};
 
 interface Learner {
     learner_assignment_id: string;
