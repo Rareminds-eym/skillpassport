@@ -349,9 +349,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!callerSchoolId) {
           return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
         }
-        if (params.school_id && params.school_id !== callerSchoolId) {
-          return apiError(403, 'FORBIDDEN', 'Forbidden school scope', context.request, { startTime });
-        }
 
         const baseSelect = '*, learner:learners!education_learner_id_fkey!inner(id, name, email, school_id, university_college_id)';
         const [pendingRes, reviewedRes] = await Promise.all([
@@ -366,7 +363,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .select(baseSelect)
             .eq('learner.school_id', callerSchoolId)
             .neq('approval_status', 'pending')
-            .order('created_at', { ascending: false })
+            .order('updated_at', { ascending: false })
             .limit(200),
         ]);
         if (pendingRes.error) return apiDbError(pendingRes.error, context.request, { startTime });
