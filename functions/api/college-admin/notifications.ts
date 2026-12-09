@@ -10,8 +10,11 @@ import { getServiceClient } from '../../lib/supabase';
 
 async function resolveCallerCollegeId(
   supabase: ReturnType<typeof getServiceClient>,
-  user: { id: string; email?: string | null }
+  user: { id: string; email?: string | null; role?: string | null; roles?: string[] | null }
 ): Promise<string | null> {
+  const isCollegeAdmin = user.roles?.includes('college_admin') || user.role === 'college_admin';
+  if (!isCollegeAdmin) return null;
+
   const resolved = await resolveUserOrganization(supabase, {
     userId: user.id,
     email: user.email ?? undefined,
@@ -616,15 +619,27 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(403, 'FORBIDDEN', 'Forbidden college scope', context.request, { startTime });
         }
 
-        const { data, error } = await supabase
-          .from('education')
-          .select('*, learner:learners!education_learner_id_fkey!inner(id, name, email, school_id, university_college_id, college_id)')
-          .or(`university_college_id.eq.${callerCollegeId},college_id.eq.${callerCollegeId}`, { referencedTable: 'learner' })
-          .order('created_at', { ascending: false })
-          .limit(200);
-        if (error) return apiDbError(error, context.request, { startTime });
+        const baseSelect = '*, learner:learners!education_learner_id_fkey!inner(id, name, email, school_id, university_college_id, college_id)';
+        const [pendingRes, reviewedRes] = await Promise.all([
+          supabase
+            .from('education')
+            .select(baseSelect)
+            .or(`university_college_id.eq.${callerCollegeId},college_id.eq.${callerCollegeId}`, { referencedTable: 'learner' })
+            .eq('approval_status', 'pending')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('education')
+            .select(baseSelect)
+            .or(`university_college_id.eq.${callerCollegeId},college_id.eq.${callerCollegeId}`, { referencedTable: 'learner' })
+            .neq('approval_status', 'pending')
+            .order('created_at', { ascending: false })
+            .limit(200),
+        ]);
+        if (pendingRes.error) return apiDbError(pendingRes.error, context.request, { startTime });
+        if (reviewedRes.error) return apiDbError(reviewedRes.error, context.request, { startTime });
 
-        const results = (data || []).map((e: any) => {
+        const combined = [...(pendingRes.data || []), ...(reviewedRes.data || [])];
+        const results = combined.map((e: any) => {
           const l = Array.isArray(e.learner) ? e.learner[0] : e.learner;
           const { learner: _learner, ...rest } = e;
           return {
@@ -650,7 +665,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: existing, error: fetchErr } = await supabase
           .from('education')
-          .select('id, learner:learners!education_learner_id_fkey(university_college_id, college_id)')
+          .select('id, learner_id, learner:learners!education_learner_id_fkey(university_college_id, college_id)')
           .eq('id', education_id)
           .maybeSingle();
         if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
@@ -671,6 +686,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             updated_at: new Date().toISOString(),
           })
           .eq('id', education_id)
+          .eq('learner_id', (existing as any).learner_id)
           .eq('approval_status', 'pending')
           .select()
           .single();
@@ -690,7 +706,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: existing, error: fetchErr } = await supabase
           .from('education')
-          .select('id, learner:learners!education_learner_id_fkey(university_college_id, college_id)')
+          .select('id, learner_id, learner:learners!education_learner_id_fkey(university_college_id, college_id)')
           .eq('id', education_id)
           .maybeSingle();
         if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
@@ -711,6 +727,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             updated_at: new Date().toISOString(),
           })
           .eq('id', education_id)
+          .eq('learner_id', (existing as any).learner_id)
           .eq('approval_status', 'pending')
           .select()
           .single();

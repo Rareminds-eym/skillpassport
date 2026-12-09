@@ -1438,6 +1438,7 @@ const Verifications: React.FC = () => {
           }}
           onAction={handleEducationAction}
           currentUserId={user?.id}
+          approvalAuthority="school_admin"
         />
       </div>
     </div>
