@@ -94,8 +94,17 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         switch (type) {
             case 'curriculum_change_submitted':
             case 'training_submitted':
+            case 'training_approval':
             case 'experience_submitted':
+            case 'experience_approval':
             case 'project_submitted':
+            case 'project_approval':
+            case 'submission_approval':
+            case 'technical_skill_approval':
+            case 'soft_skill_approval':
+            case 'skill_approval':
+            case 'education_approval':
+            case 'certificate_approval':
                 return <ClockIcon className={`${base} text-amber-500`} />
             case 'training_approved':
             case 'experience_approved':
@@ -153,16 +162,30 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         await remove(id);
     }
 
+    const LEARNER_PROFILE_APPROVAL_TYPES = [
+        'training_submitted',
+        'training_approval',
+        'experience_submitted',
+        'experience_approval',
+        'project_submitted',
+        'project_approval',
+        'submission_approval',
+        'technical_skill_approval',
+        'soft_skill_approval',
+        'skill_approval',
+        'education_approval',
+        'certificate_approval',
+    ];
+
     const FILTER_TYPES: Record<Exclude<FilterKey, 'all' | 'unread'>, string[]> = {
         approvals: [
             'curriculum_change_submitted',
-            'training_submitted',
-            'experience_submitted',
-            'project_submitted',
+            ...LEARNER_PROFILE_APPROVAL_TYPES,
             'approval_required',
             'verification_required',
         ],
         learners: [
+            ...LEARNER_PROFILE_APPROVAL_TYPES,
             'learner_enrolled',
             'learner_achievement',
             'assignment_submitted',

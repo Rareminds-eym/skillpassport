@@ -61,3 +61,103 @@ it('renders educator intervention reply notifications under Learners and marks r
   expect(mocks.markRead).toHaveBeenCalledWith('notif-resp-1');
   expect(mocks.onClose).toHaveBeenCalledOnce();
 });
+
+it('shows all learner profile *_approval notifications under both Approvals and Learners tabs', () => {
+  const now = new Date().toISOString();
+  mocks.items = [
+    {
+      id: 'notif-exp',
+      recipient_id: 'admin-1',
+      type: 'experience_approval',
+      title: 'New experience Submission',
+      message: 'Learner john submitted experience "dvxc" at "dcxv"',
+      read: false,
+      created_at: now,
+    },
+    {
+      id: 'notif-trn',
+      recipient_id: 'admin-1',
+      type: 'training_approval',
+      title: 'New Training Submission',
+      message: 'Learner submitted training "dvxc" at "dvxc"',
+      read: false,
+      created_at: now,
+    },
+    {
+      id: 'notif-prj',
+      recipient_id: 'admin-1',
+      type: 'project_approval',
+      title: 'New project Submission',
+      message: 'Learner john submitted project "Portfolio"',
+      read: false,
+      created_at: now,
+    },
+    {
+      id: 'notif-soft',
+      recipient_id: 'admin-1',
+      type: 'soft_skill_approval',
+      title: 'New Soft Skill Submission',
+      message: 'Learner john submitted soft skill "Communication"',
+      read: false,
+      created_at: now,
+    },
+    {
+      id: 'notif-tech',
+      recipient_id: 'admin-1',
+      type: 'technical_skill_approval',
+      title: 'New Technical Skill Submission',
+      message: 'Learner john submitted technical skill "TypeScript"',
+      read: false,
+      created_at: now,
+    },
+    {
+      id: 'notif-edu',
+      recipient_id: 'admin-1',
+      type: 'education_approval',
+      title: 'New Education Submission',
+      message: 'Learner john submitted education "B.Tech" at "ABC University"',
+      read: false,
+      created_at: now,
+    },
+    {
+      id: 'notif-cert',
+      recipient_id: 'admin-1',
+      type: 'certificate_approval',
+      title: 'New Certificate Submission',
+      message: 'Learner john submitted certificate "AWS Cloud" from "Amazon"',
+      read: false,
+      created_at: now,
+    },
+  ];
+
+  render(
+    <MemoryRouter>
+      <NotificationPanel isOpen onClose={mocks.onClose} userId="admin-1" />
+    </MemoryRouter>,
+  );
+
+  const expectedTitles = [
+    'New experience Submission',
+    'New Training Submission',
+    'New project Submission',
+    'New Soft Skill Submission',
+    'New Technical Skill Submission',
+    'New Education Submission',
+    'New Certificate Submission',
+  ];
+
+  fireEvent.click(screen.getByRole('button', { name: /Approvals/i }));
+  for (const title of expectedTitles) {
+    expect(screen.getByText(title)).toBeInTheDocument();
+  }
+
+  fireEvent.click(screen.getByRole('button', { name: /Learners/i }));
+  for (const title of expectedTitles) {
+    expect(screen.getByText(title)).toBeInTheDocument();
+  }
+
+  fireEvent.click(screen.getByRole('button', { name: /System/i }));
+  for (const title of expectedTitles) {
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+  }
+});
