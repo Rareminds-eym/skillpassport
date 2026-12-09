@@ -1,4 +1,3 @@
-import { useAdminNavFeatures, type AdminNavFeature } from '@/features/admin/model/useAdminNavFeatures';
 import { useUser, useUserRole } from '@/shared/model/authStore';
 import {
   AcademicCapIcon,
@@ -20,7 +19,6 @@ import {
   FolderIcon,
   FolderOpenIcon,
   HomeIcon,
-  LockClosedIcon,
   ShieldCheckIcon,
   SparklesIcon,
   UserGroupIcon,
@@ -921,15 +919,11 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
                         )}
                       />
                       <span className="flex-1 text-left">{item.name}</span>
-                      {isPlanLocked ? (
-                        <span className="inline-flex items-center text-slate-400 group-hover:text-amber-600 transition-colors" title="Plan upgrade required">
-                          <LockClosedIcon className="h-4 w-4 text-slate-400 group-hover:text-amber-500 transition-colors" />
-                        </span>
-                      ) : isStaticallyDisabled ? (
+                      {isStaticallyDisabled && (
                         <span className="text-[10px] uppercase font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">
                           Soon
                         </span>
-                      ) : null}
+                      )}
                     </button>
                   );
                 })}
