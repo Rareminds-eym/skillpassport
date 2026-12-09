@@ -338,26 +338,35 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'get-learner-data': {
         /**
-         * Fetch learner type and college/school name for certificate generation
-         * Used to determine which certificate template to use (learner vs educator)
+         * Fetch learner type, educator type, college/school name, and course initiative for certificate generation
+         * Used to determine which certificate template to use (learner vs educator vs 100k initiative)
          * 
-         * Request: { action: 'get-learner-data', learnerId: 'uuid' }
-         * Response: { success: true, data: { learner_type: string, college_school_name: string } }
+         * Request: { action: 'get-learner-data', learnerId: 'uuid', courseId: 'uuid' }
+         * Response: { 
+         *   success: true, 
+         *   data: { 
+         *     learner_type: string, 
+         *     educator_type: string | null, // From event_registrations metadata or learner_type
+         *     college_school_name: string,
+         *     event_code: string | null, // From course metadata or event_registrations
+         *     event_id: string | null // e.g. EVT-RM-EDU100-2026-002, EVT-RM-LRN100-2026-001
+         *   } 
+         * }
          */
-        const { learnerId } = params;
+        const { learnerId, courseId } = params;
         if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
 
         try {
-          // Query learners table for learner_type and college_school_name
+          // Query learners table for learner_type and college_school_name (match id or user_id)
           const { data: learnerData, error: learnerError } = await supabase
             .from('learners')
-            .select('learner_type, college_school_name')
-            .eq('id', learnerId)
+            .select('id, user_id, email, learner_type, college_school_name')
+            .or(`id.eq.${learnerId},user_id.eq.${learnerId}`)
             .maybeSingle();
 
-          // Handle database errors (excluding not found)
+          // Handle learner database errors (excluding not found)
           if (learnerError && learnerError.code !== 'PGRST116') {
-            console.error('[user/actions] get-learner-data: Database error', {
+            console.error('[user/actions] get-learner-data: Learner database error', {
               error: learnerError.message,
               code: learnerError.code,
               learnerId
@@ -365,16 +374,131 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             return apiDbError(learnerError, context.request, { startTime });
           }
 
-          // Return learner data (or nulls if not found)
+          // Query course metadata for initiative (e.g., '100k_learners', '100k_educators')
+          let eventCode: string | null = null;
+
+          if (courseId) {
+            const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(courseId);
+            const courseQuery = isUuid
+              ? supabase.from('courses').select('metadata').eq('course_id', courseId).maybeSingle()
+              : supabase.from('courses').select('metadata').eq('code', courseId).maybeSingle();
+
+            const { data: courseData, error: courseError } = await courseQuery;
+
+            // Handle course database errors (excluding not found)
+            if (courseError && courseError.code !== 'PGRST116') {
+              console.error('[user/actions] get-learner-data: Course database error', {
+                error: courseError.message,
+                code: courseError.code,
+                courseId
+              });
+              // Don't fail the request - just log and continue with null event_code
+            } else if (courseData?.metadata) {
+              // Extract initiative from course metadata
+              eventCode = (courseData.metadata as any)?.initiative || null;
+            }
+          }
+
+          // STRICT: When courseId is provided for a standard course (no initiative / eventCode),
+          // this is strictly a normal course. DO NOT query event_registrations or fall back to educator/initiative personas!
+          if (courseId && !eventCode) {
+            return apiSuccess({
+              learner_type: 'learner',
+              educator_type: null,
+              profile_title: null,
+              profile_description: null,
+              college_school_name: learnerData?.college_school_name || null,
+              event_code: null,
+              event_id: null
+            }, context.request, { startTime });
+          }
+
+          // Query event_registrations to extract educator_type, learner_type, or event_id/event_code
+          let educatorType: string | null = null;
+          let regLearnerType: string | null = null;
+          let profileTitle: string | null = null;
+          let profileDescription: string | null = null;
+          let eventId: string | null = null;
+          let matchedInstitutionName: string | null = null;
+
+          const isUuidLearnerId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(learnerId);
+          const userGuid = learnerData?.user_id || (isUuidLearnerId ? learnerId : null);
+          const userEmail = learnerData?.email || null;
+
+          try {
+            const regConditions: string[] = [];
+            if (userGuid) regConditions.push(`user_id.eq.${userGuid}`);
+            if (userEmail) regConditions.push(`email.eq.${userEmail}`);
+
+            if (regConditions.length > 0) {
+              const { data: regList, error: regError } = await supabase
+                .from('event_registrations')
+                .select('event_id, metadata, role_type, institution_name')
+                .or(regConditions.join(','))
+                .order('created_at', { ascending: false });
+
+              if (!regError && regList && regList.length > 0) {
+                // Find matching registration: when courseId is provided, ONLY match registrations
+                // for the course's specific event/initiative. A standard course (eventCode === null)
+                // must never adopt an eventCode or discovery persona from an unrelated event registration.
+                const matchedReg = eventCode
+                  ? regList.find((r: any) =>
+                    r.metadata?.event_code === eventCode ||
+                    (eventCode === '100k_educators' && (r.event_id === 'EVT-RM-EDU100-2026-002' || r.event_id?.includes('EDU100') || r.role_type === 'educator')) ||
+                    (eventCode === '100k_learners' && (r.event_id === 'EVT-RM-LRN100-2026-001' || r.event_id?.includes('LRN100')))
+                  )
+                  : (!courseId ? regList[0] : null);
+
+                if (matchedReg) {
+                  eventId = matchedReg.event_id || null;
+                  matchedInstitutionName = matchedReg.institution_name || null;
+                  const regMeta = (matchedReg.metadata as any) || {};
+                  const eventData = regMeta.event_data || {};
+                  educatorType = eventData.educator_type || regMeta.educator_type || (matchedReg as any).role_details?.educator_type || null;
+                  regLearnerType = eventData.learner_type || regMeta.learner_type || null;
+                  profileTitle = eventData.profile_title || regMeta.profile_title || null;
+                  profileDescription = eventData.profile_description || eventData.description || regMeta.profile_description || regMeta.description || null;
+                  // Only infer eventCode from registration if no courseId was specified in the request
+                  if (!courseId) {
+                    if (regMeta?.event_code) {
+                      eventCode = regMeta.event_code;
+                    } else if (matchedReg.event_id === 'EVT-RM-EDU100-2026-002') {
+                      eventCode = '100k_educators';
+                    } else if (matchedReg.event_id === 'EVT-RM-LRN100-2026-001') {
+                      eventCode = '100k_learners';
+                    }
+                  }
+                }
+              }
+            }
+          } catch (regErr: any) {
+            console.warn('[user/actions] get-learner-data: event_registrations query error', regErr?.message || regErr);
+          }
+
+          // If this is an educator initiative course, ensure educator_type is resolved
+          const rawLearnerType = learnerData?.learner_type || null;
+          const isEducatorRole = rawLearnerType && (rawLearnerType.toLowerCase() === 'educator' || rawLearnerType.toLowerCase() === 'teacher');
+          if (eventCode === '100k_educators' && !educatorType && isEducatorRole) {
+            educatorType = rawLearnerType;
+          }
+          const resolvedLearnerType = regLearnerType || (eventCode === '100k_educators' ? 'educator' : rawLearnerType) || 'learner';
+
+          // Return learner data with event_code and metadata types
           return apiSuccess({
-            learner_type: learnerData?.learner_type || null,
-            college_school_name: learnerData?.college_school_name || null
+            learner_type: resolvedLearnerType,
+            educator_type: educatorType,
+            profile_title: profileTitle,
+            profile_description: profileDescription,
+            college_school_name: learnerData?.college_school_name || matchedInstitutionName || null,
+            event_code: eventCode,
+            event_id: eventId
           }, context.request, { startTime });
 
         } catch (error: any) {
           console.error('[user/actions] get-learner-data: Exception', {
             error: error?.message || error,
-            learnerId
+            learnerId,
+            courseId
           });
           return apiError(500, 'INTERNAL_ERROR', 'Failed to fetch learner data', context.request, { startTime });
         }
@@ -423,15 +547,60 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'update-learner-college': {
-        const { learnerId, collegeName } = params;
+        const { learnerId, collegeName, educatorType, learnerType, eventId, eventCode } = params;
         if (!learnerId || !collegeName) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request, { startTime });
 
         const { error: learnerError } = await supabase
           .from('learners')
           .update({ college_school_name: collegeName })
-          .eq('id', learnerId);
+          .or(`id.eq.${learnerId},user_id.eq.${learnerId}`);
 
         if (learnerError) return apiDbError(learnerError, context.request, { startTime });
+
+        // If educatorType or learnerType is passed, also sync event_registrations metadata
+        if (educatorType || learnerType) {
+          try {
+            const { data: lData } = await supabase
+              .from('learners')
+              .select('user_id, email')
+              .or(`id.eq.${learnerId},user_id.eq.${learnerId}`)
+              .maybeSingle();
+
+            const uId = lData?.user_id;
+            const uEmail = lData?.email;
+
+            if (uId || uEmail) {
+              const conds: string[] = [];
+              if (uId) conds.push(`user_id.eq.${uId}`);
+              if (uEmail) conds.push(`email.eq.${uEmail}`);
+
+              const { data: regList } = await supabase
+                .from('event_registrations')
+                .select('id, event_id, metadata')
+                .or(conds.join(','))
+                .order('created_at', { ascending: false });
+
+              if (regList && regList.length > 0) {
+                const targetReg = regList[0];
+                const curMeta = (targetReg.metadata as any) || {};
+                const curEventData = curMeta.event_data || {};
+                const updatedEventData = {
+                  ...curEventData,
+                  ...(educatorType ? { educator_type: educatorType } : {}),
+                  ...(learnerType ? { learner_type: learnerType } : {})
+                };
+                const updatedMeta = {
+                  ...curMeta,
+                  event_code: eventCode || curMeta.event_code || (targetReg.event_id === 'EVT-RM-EDU100-2026-002' ? '100k_educators' : targetReg.event_id === 'EVT-RM-LRN100-2026-001' ? '100k_learners' : undefined),
+                  event_data: updatedEventData
+                };
+                await supabase.from('event_registrations').update({ metadata: updatedMeta, institution_name: collegeName }).eq('id', targetReg.id);
+              }
+            }
+          } catch (syncErr: any) {
+            console.warn('[user/actions] update-learner-college: sync to event_registrations warning', syncErr?.message || syncErr);
+          }
+        }
 
         return apiSuccess({ success: true }, context.request, { startTime });
       }

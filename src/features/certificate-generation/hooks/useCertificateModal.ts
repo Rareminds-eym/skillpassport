@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback } from 'react';
 import toast from 'react-hot-toast';
-import { 
-  fetchLearnerName, 
+import {
+  fetchLearnerName,
   generateCertificateWithNameUpdate,
   type User,
   type CertificateGenerationParams,
@@ -75,24 +75,24 @@ interface UseCertificateModalReturn {
  */
 function validateName(name: string): string | null {
   const trimmedName = name.trim();
-  
+
   if (!trimmedName) {
     return 'Please enter your full name';
   }
-  
+
   if (trimmedName.length < 2) {
     return 'Name must be at least 2 characters';
   }
-  
+
   if (trimmedName.length > 100) {
     return 'Name must be less than 100 characters';
   }
-  
+
   // Check if name contains at least one letter
   if (!/[a-zA-Z]/.test(trimmedName)) {
     return 'Name must contain at least one letter';
   }
-  
+
   // Security: Reject names with HTML/script tags or suspicious patterns
   const suspiciousPatterns = [
     /<script/i,
@@ -104,11 +104,11 @@ function validateName(name: string): string | null {
     /<img/i,
     /<svg/i,
   ];
-  
+
   if (suspiciousPatterns.some(pattern => pattern.test(trimmedName))) {
     return 'Name contains invalid characters';
   }
-  
+
   return null;
 }
 
@@ -138,11 +138,11 @@ function callSafeOnError(
 /**
  * Custom hook for managing certificate generation modal state and logic
  */
-export const useCertificateModal = ({ 
+export const useCertificateModal = ({
   userId,
   userEmail,
-  onSuccess, 
-  onError 
+  onSuccess,
+  onError
 }: UseCertificateModalOptions = {}): UseCertificateModalReturn => {
   const [showModal, setShowModal] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -154,22 +154,22 @@ export const useCertificateModal = ({
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [validationError, setValidationError] = useState('');
-  
+
   // Store abort functions for cleanup
   const abortFetchRef = useRef<(() => void) | null>(null);
   const abortGenerateRef = useRef<(() => void) | null>(null);
-  
+
   // Store latest callbacks in refs to avoid stale closures
   const onSuccessRef = useRef(onSuccess);
   const onErrorRef = useRef(onError);
-  
+
   // Update refs when callbacks change
   // This ensures we always call the latest version without recreating dependent functions
   onSuccessRef.current = onSuccess;
   onErrorRef.current = onError;
 
   // Construct user object from primitives for backward compatibility with service layer
-  const user: User | undefined = userId || userEmail 
+  const user: User | undefined = userId || userEmail
     ? { id: userId, email: userEmail }
     : undefined;
 
@@ -196,7 +196,7 @@ export const useCertificateModal = ({
     if (abortFetchRef.current) {
       abortFetchRef.current();
     }
-    
+
     // Create abort controller for this fetch operation
     const abortController = new AbortController();
     abortFetchRef.current = () => abortController.abort();
@@ -206,64 +206,74 @@ export const useCertificateModal = ({
     setShowConfirmation(false);
     setValidationError('');
     setIsLoadingName(true);
-    
+
     try {
       // Fetch learner data (name, type, college) from backend API
       const learnerId = data.learnerId;
-      
+
       // Fetch learner info from API instead of direct database query
       try {
         const response = await apiPost<{
           success: boolean;
-          data?: { learner_type: string | null; college_school_name: string | null };
+          data?: {
+            learner_type: string | null;
+            educator_type?: string | null;
+            college_school_name: string | null;
+            event_code?: string | null;
+            event_id?: string | null;
+          };
           error?: string;
         }>('/user/actions', {
           action: 'get-learner-data',
-          learnerId: learnerId
+          learnerId: learnerId,
+          courseId: data.courseId
         });
 
         if (response.success && response.data) {
           // Set learner type and college name
-          const fetchedLearnerType = response.data.learner_type?.trim().toLowerCase() || 'learner';
-          const fetchedCollegeName = response.data.college_school_name || '';
-          
+          // STRICT ROUTING: ONLY treat as educator if the event_code is '100k_educators' or event_id is 'EVT-RM-EDU100-2026-002'
+          const is100kEducatorEvent = response.data.event_code === '100k_educators' || response.data.event_id === 'EVT-RM-EDU100-2026-002';
+          const fetchedLearnerType = is100kEducatorEvent ? 'educator' : 'learner';
+          const fetchedCollegeName = is100kEducatorEvent ? (response.data.college_school_name || '') : '';
+
           setLearnerType(fetchedLearnerType);
           setCollegeName(fetchedCollegeName);
-          
-          logger.info('Fetched learner data for certificate modal', { 
+
+          logger.info('Fetched learner data for certificate modal', {
             rawLearnerType: response.data.learner_type,
-            fetchedLearnerType, 
+            fetchedLearnerType,
             collegeName: fetchedCollegeName,
-            willShowCollegeField: fetchedLearnerType === 'educator' || fetchedLearnerType === 'teacher'
+            eventCode: response.data.event_code,
+            willShowCollegeField: is100kEducatorEvent
           });
         } else {
-          logger.warn('Could not fetch learner data from API', { 
+          logger.warn('Could not fetch learner data from API', {
             error: response.error,
-            learnerId 
+            learnerId
           });
           // Set defaults
           setLearnerType('learner');
           setCollegeName('');
         }
       } catch (error) {
-        logger.warn('Error fetching learner data from API', { 
+        logger.warn('Error fetching learner data from API', {
           error: error instanceof Error ? error.message : String(error),
-          learnerId 
+          learnerId
         });
         // Set defaults
         setLearnerType('learner');
         setCollegeName('');
       }
-      
+
       // Fetch name from database if not provided
       const nameToUse = data.prefillName || (await fetchLearnerName(user, abortController.signal));
-      
+
       // Check if aborted
       if (abortController.signal.aborted) {
         setIsLoadingName(false);
         return;
       }
-      
+
       setFullName(nameToUse);
       setIsLoadingName(false);
       setShowModal(true);
@@ -278,7 +288,7 @@ export const useCertificateModal = ({
         'Error fetching learner name in openModal',
         error instanceof Error ? error : new Error(String(error))
       );
-      
+
       setFullName('');
       setIsLoadingName(false);
       setShowModal(true);
@@ -295,13 +305,13 @@ export const useCertificateModal = ({
       abortFetchRef.current();
       abortFetchRef.current = null;
     }
-    
+
     // Abort any pending certificate generation
     if (abortGenerateRef.current) {
       abortGenerateRef.current();
       abortGenerateRef.current = null;
     }
-    
+
     setShowModal(false);
     setShowConfirmation(false);
     setPendingData(null);
@@ -336,7 +346,7 @@ export const useCertificateModal = ({
     if (!validateAndSet(fullName)) {
       return;
     }
-    
+
     // NEW: For educators, validate college name as well
     const isEducator = learnerType === 'educator' || learnerType === 'teacher';
     if (isEducator && !collegeName.trim()) {
@@ -344,7 +354,7 @@ export const useCertificateModal = ({
       toast.error('Please enter your college/institution name');
       return;
     }
-    
+
     setShowConfirmation(true);
   }, [fullName, learnerType, collegeName, validateAndSet]);
 
@@ -361,7 +371,7 @@ export const useCertificateModal = ({
    */
   const generateCertificate = useCallback(async (): Promise<void> => {
     const trimmedName = fullName.trim();
-    
+
     if (!validateAndSet(trimmedName)) {
       return;
     }
@@ -369,7 +379,7 @@ export const useCertificateModal = ({
     // NEW: For educators, validate college name
     const isEducator = learnerType === 'educator' || learnerType === 'teacher';
     const trimmedCollegeName = collegeName.trim();
-    
+
     if (isEducator && !trimmedCollegeName) {
       setValidationError('Please enter your college/institution name');
       toast.error('Please enter your college/institution name');
@@ -385,12 +395,12 @@ export const useCertificateModal = ({
     if (abortGenerateRef.current) {
       abortGenerateRef.current();
     }
-    
+
     // Create abort controller for this generation operation
     // Declare at top level to ensure it's accessible in finally block
     const abortController = new AbortController();
     abortGenerateRef.current = () => abortController.abort();
-    
+
     // Track whether we've started the async operation
     let asyncOperationStarted = false;
 
@@ -426,8 +436,8 @@ export const useCertificateModal = ({
       // Delegate to features layer for business logic
       // This will: 1) Update name in DB, 2) Update college name in DB, 3) Generate certificate
       const result = await generateCertificateWithNameUpdate(
-        user, 
-        params, 
+        user,
+        params,
         abortController.signal
       );
 
@@ -440,7 +450,7 @@ export const useCertificateModal = ({
       if (result.success && result.nameUpdateFailed) {
         toast.error('Warning: Your name was not saved. The certificate will still be generated.');
       }
-      
+
       // Show warning if college name update failed but certificate generation succeeded
       if (result.success && result.collegeNameUpdateFailed) {
         toast.error('Warning: College name was not saved. The certificate will still be generated.');
@@ -449,10 +459,10 @@ export const useCertificateModal = ({
       // Handle success
       if (result.success) {
         logger.info('Certificate generated successfully', { credentialId: result.credentialId });
-        
+
         setGeneratedUrl(result.certificateUrl);
         toast.success('Certificate generated successfully!');
-        
+
         // Handle onSuccess callback - await if it returns a promise
         if (onSuccessRef.current) {
           try {
@@ -471,22 +481,22 @@ export const useCertificateModal = ({
             );
           }
         }
-        
+
         return;
       }
-      
+
       // Handle error response
       const errorObj = new Error(result.error);
       logger.error('Certificate generation failed', errorObj);
       toast.error(result.error);
-      
+
       callSafeOnError(onErrorRef.current, errorObj, logger);
-      
+
     } catch (error) {
       const errorObj = error instanceof Error ? error : new Error(String(error));
       logger.error('Error generating certificate', errorObj);
       toast.error(error instanceof Error ? error.message : 'An error occurred while generating the certificate');
-      
+
       callSafeOnError(onErrorRef.current, errorObj, logger);
     } finally {
       // Only reset isGenerating if we actually started the operation and it wasn't aborted
@@ -502,7 +512,7 @@ export const useCertificateModal = ({
    */
   const downloadGeneratedCertificate = useCallback(async (): Promise<void> => {
     if (!generatedUrl || !pendingData?.courseName) return;
-    
+
     try {
       await downloadCertificate(generatedUrl, pendingData.courseName);
       toast.success('Certificate downloaded successfully!');
@@ -525,11 +535,11 @@ export const useCertificateModal = ({
     generatedUrl,
     showConfirmation,
     validationError,
-    
+
     // Setters
     setFullName: handleNameChange,
     setCollegeName: handleCollegeNameChange, // NEW: expose college name setter
-    
+
     // Actions
     openModal,
     closeModal,

@@ -967,20 +967,46 @@ const CoursePlayer = () => {
       const courseName = course?.title || 'Course';
       const educatorName = course?.educator_name || enrollment?.educator_name || 'Skill Ecosystem Platform';
 
-      // Fetch learner_type from database to determine certificate template
-      console.log('📋 Fetching learner type from database...');
-      let learnerData = null;
+      // Fetch learner and event data from database to determine certificate template
+      console.log('📋 Fetching learner data and event initiative...');
+      let learnerType = 'learner';
+      let educatorType = undefined;
+      let profileTitle = undefined;
+      let profileDescription = undefined;
+      let collegeName = null;
+      let eventCode = undefined;
+
       try {
-        const profile = await apiGet('/learners/profile');
-        learnerData = profile?.learner || null;
-      } catch (learnerError) {
-        console.warn('Could not fetch learner type, using default:', learnerError);
+        const response = await apiPost('/user/actions', {
+          action: 'get-learner-data',
+          learnerId: user.id,
+          courseId: courseId
+        });
+        if (response?.success && response?.data) {
+          learnerType = response.data.learner_type || 'learner';
+          educatorType = response.data.educator_type || undefined;
+          profileTitle = response.data.profile_title || undefined;
+          profileDescription = response.data.profile_description || undefined;
+          collegeName = response.data.college_school_name || null;
+          eventCode = response.data.event_code || undefined;
+        }
+      } catch (err) {
+        console.warn('Could not fetch get-learner-data, falling back:', err);
       }
 
-      const learnerType = learnerData?.learner_type || 'learner';
-      const collegeName = learnerData?.college_school_name || learnerData?.school_name || null;
-      
-      console.log('👤 Learner type:', learnerType);
+      if (!collegeName) {
+        try {
+          const profile = await apiGet('/learners/profile');
+          collegeName = profile?.learner?.college_school_name || profile?.learner?.school_name || null;
+          if (!learnerType || learnerType === 'learner') {
+            learnerType = profile?.learner?.learner_type || 'learner';
+          }
+        } catch (profileErr) {
+          console.warn('Could not fetch profile fallback:', profileErr);
+        }
+      }
+
+      console.log('👤 Learner type:', learnerType, 'Educator type:', educatorType, 'Event code:', eventCode);
       console.log('🏫 College/School:', collegeName);
 
       console.log('📜 Generating certificate...');
@@ -994,7 +1020,11 @@ const CoursePlayer = () => {
         'course', // courseType
         null, // issuedOnDate
         learnerType, // Pass learner type for template selection
-        collegeName // Pass college/school name for educator certificates
+        collegeName, // Pass college/school name for educator certificates
+        eventCode,
+        educatorType,
+        profileTitle,
+        profileDescription
       );
 
       if (certResult.success) {
