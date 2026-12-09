@@ -3,6 +3,7 @@ import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
+import { ADMIN_ROLES } from '../../lib/roleCategories';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
@@ -16,6 +17,24 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action field', context.request);
 
   const startTime = Date.now();
+
+  // PII reads and course writes are administrator-only; curriculum/catalog
+  // reads stay available to the educator/learner surfaces that use them.
+  const roles: readonly string[] = user.roles ?? [];
+  const isAdminUser = roles.some((role: string) =>
+    (ADMIN_ROLES as readonly string[]).includes(role) || role === 'super_admin' || role === 'rm_admin');
+  const ADMIN_ONLY_ACTIONS = new Set([
+    'list-assessment-results', 'list-learners-by-ids', 'list-digital-portfolios', 'list-organizations-by-type',
+  ]);
+  if (action === 'upsert-course' && !roles.includes('university_admin')) {
+    return apiError(403, 'FORBIDDEN', 'Only university administrators can manage courses', context.request, { startTime });
+  }
+  if (ADMIN_ONLY_ACTIONS.has(action) && !isAdminUser) {
+    return apiError(403, 'FORBIDDEN', 'Administrator access required', context.request, { startTime });
+  }
+  if (action === 'get-user-by-id' && params.userId !== user.id && !isAdminUser) {
+    return apiError(403, 'FORBIDDEN', 'You can only read your own user record', context.request, { startTime });
+  }
 
   try {
     switch (action) {

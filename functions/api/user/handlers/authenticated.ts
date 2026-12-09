@@ -1,6 +1,5 @@
-import { HYBRID_PLAN_ID } from '../../../lib/subscription-config';
 import { resolveAdmissionsScope, type AdmissionsActor } from '../../../lib/admissions-scope';
-import { requireAdminRequestFeature } from '../../../lib/admin-feature-request';
+import { requireAdminRequestFeature } from '../../../lib/admin-gate';
 /**
  * Authenticated handlers (Admin creates users)
  * - Create learner (admin adds learner)
@@ -75,13 +74,16 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
   } catch {
     return apiError(403, 'FORBIDDEN', 'Unable to authorize the enrollment organization', request);
   }
+  const gateHeaders = new Headers({ 'Content-Type': 'application/json' });
+  const authorization = request.headers.get('Authorization');
+  if (authorization) gateHeaders.set('Authorization', authorization);
   const gateRequest = new Request(new URL('/api/college-admin/admissions', request.url), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: gateHeaders,
     body: JSON.stringify({ action: 'create-application' }),
   });
-  const denied = await requireAdminRequestFeature(supabaseAdmin, gateRequest, {
+  const denied = await requireAdminRequestFeature(env, gateRequest, {
     sub: actor.id, roles: actor.roles, org_id: scope.organizationId,
-  }, HYBRID_PLAN_ID);
+  });
   if (denied) return denied;
   const userId = actor.id;
   const institutionType = scope.type;
@@ -420,11 +422,14 @@ export async function handleUpdateLearnerDocuments(request: Request, env: PagesE
     let scope;
     try { scope = await resolveAdmissionsScope(supabaseAdmin, actor); }
     catch { return apiError(403, 'FORBIDDEN', 'Unable to authorize the enrollment organization', request); }
+    const gateHeaders = new Headers({ 'Content-Type': 'application/json' });
+    const authorization = request.headers.get('Authorization');
+    if (authorization) gateHeaders.set('Authorization', authorization);
     const gateRequest = new Request(new URL('/api/college-admin/admissions', request.url), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: gateHeaders,
       body: JSON.stringify({ action: 'create-application' }),
     });
-    const denied = await requireAdminRequestFeature(supabaseAdmin, gateRequest, { ...actor, sub: actor.id }, HYBRID_PLAN_ID);
+    const denied = await requireAdminRequestFeature(env, gateRequest, { ...actor, sub: actor.id, org_id: scope.organizationId });
     if (denied) return denied;
     const { data: existingLearner, error: fetchError } = await supabaseAdmin
       .from('learners').select('id, documents')

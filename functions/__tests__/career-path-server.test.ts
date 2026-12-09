@@ -1,13 +1,13 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedPagesContext } from '../lib/types';
-const io = vi.hoisted(() => ({ entitled: vi.fn(), limit: vi.fn(), provider: vi.fn(), guarded: new WeakSet<object>() }));
+const io = vi.hoisted(() => ({ access: vi.fn(), limit: vi.fn(), provider: vi.fn(), guarded: new WeakSet<object>() }));
 vi.mock('../lib/auth', () => ({ withAuth: (handler: (context: AuthenticatedPagesContext) => Promise<Response>) => {
   io.guarded.add(handler);
   return handler;
 } }));
 vi.mock('../lib/supabase', () => ({ getServiceClient: () => ({}) }));
-vi.mock('../lib/entitlements', () => ({ hasFeatureEntitlement: io.entitled }));
+vi.mock('../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: io.access }));
 vi.mock('../api/career/utils/rate-limit', () => ({ checkRateLimit: io.limit }));
 import { onRequestPost } from '../api/career/path-completion';
 
@@ -24,7 +24,7 @@ function context(input: unknown = body, configured = true): AuthenticatedPagesCo
   };
 }
 beforeEach(() => {
-  vi.clearAllMocks(); io.entitled.mockResolvedValue(true); io.limit.mockResolvedValue(true);
+  vi.clearAllMocks(); io.access.mockResolvedValue({ current: {} }); io.limit.mockResolvedValue(true);
   io.provider.mockImplementation(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Synthetic completion' } }] }),
     { headers: { 'content-type': 'application/json', 'set-cookie': 'synthetic-upstream-cookie=1' } }));
   vi.stubGlobal('fetch', io.provider);
@@ -38,7 +38,7 @@ describe('server-only Career AI completion', () => {
   it.each([['career-path', 1500], ['responsibilities', 300], ['industry-demand', 200]])('keeps the existing model and %s budget on the server', async (operation, maxTokens) => {
     const response = await onRequestPost(context({ ...body, operation }));
     expect(response.status).toBe(200);
-    expect(io.entitled).toHaveBeenCalledWith(expect.anything(), actor, 'career_ai');
+    expect(io.access).toHaveBeenCalledWith(expect.objectContaining({ actorId: actor, feature: { key: 'career_ai' } }));
     expect(io.limit).toHaveBeenCalledWith(actor);
     expect(io.provider).toHaveBeenCalledTimes(1);
     const [url, options] = io.provider.mock.calls[0];
@@ -53,15 +53,15 @@ describe('server-only Career AI completion', () => {
     const ctx = context();
     Reflect.deleteProperty(ctx.data, 'user');
     expect((await onRequestPost(ctx)).status).toBe(401);
-    expect(io.entitled).not.toHaveBeenCalled(); expect(io.provider).not.toHaveBeenCalled();
+    expect(io.access).not.toHaveBeenCalled(); expect(io.provider).not.toHaveBeenCalled();
   });
   it('denies missing entitlement before rate and provider access', async () => {
-    io.entitled.mockResolvedValue(false);
+    io.access.mockResolvedValue(new Response(JSON.stringify({ error: 'denied' }), { status: 403 }));
     expect((await onRequestPost(context())).status).toBe(403);
     expect(io.limit).not.toHaveBeenCalled(); expect(io.provider).not.toHaveBeenCalled();
   });
   it('surfaces entitlement lookup failure without a provider request', async () => {
-    io.entitled.mockRejectedValue(new Error('synthetic-private-database-error'));
+    io.access.mockResolvedValue(new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 }));
     const response = await onRequestPost(context());
     expect(response.status).toBeGreaterThanOrEqual(500);
     expect(await response.text()).not.toContain('synthetic-private'); expect(io.provider).not.toHaveBeenCalled();

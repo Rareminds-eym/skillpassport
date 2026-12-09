@@ -216,18 +216,4 @@ describe('organization-sponsored learner fallback',()=>{
   expect(mocks.rpc).not.toHaveBeenCalled();
  });
 
- it('authorizes admin-granted Hybrid organization learners when org subscription lifecycle is uninitialized',async()=>{
-  mocks.discover.mockImplementation(async(_token,_product,cursor)=>({schemaVersion:1,actorId:owner,productId:product,
-   items:cursor===null?[{id:subscription,subject:orgState.subject,productId:product,kind:'uninitialized'}]:[],nextCursor:cursor===null?subscription:null}));
-  mocks.subCacheRow={id:subscription,plan_id:HYBRID_PLAN_ID,product_id:product,status:'active',billing_cycle:'annual',
-   subscription_start_date:new Date(Date.now()-86400000).toISOString(),subscription_end_date:new Date(Date.now()+86400000).toISOString(),
-   lifecycle_state:null,plan_revision_id:null};
-  const response=await startHandler(ctx({gradeLevel:'college',streamId:'bca'},owner,orgId));
-  expect(response.status).toBe(201);
-  expect(mocks.rpc).toHaveBeenCalledWith('start_subscription_assessment',expect.objectContaining({
-   p_owner:owner,
-   p_authorization:expect.objectContaining({actorId:owner,subject:orgState.subject,subscriptionId:subscription,revisionId:HYBRID_PLAN_ID,actionKey:'assessment.start'}),
-   p_quota:null,
-  }));
- });
 });

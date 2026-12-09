@@ -14,6 +14,14 @@ export interface SsoWorkerRpc {
   executeSubscriptionCommerce(accessToken: string, productId: string, operationId: string, request: unknown): Promise<unknown>;
   registerSubscriptionCommerceEntryContract(accessToken: string, productId: string, contract: unknown): Promise<unknown>;
   listSubscriptionExecutions(accessToken: string, productId: string, cursor: string | null): Promise<unknown>;
+  getPendingCommerceCheckout(accessToken: string, productId: string): Promise<unknown>;
+  recoverCapturedCommercePayment(accessToken: string, productId: string, input: unknown): Promise<unknown>;
+  refundCapturedCommercePayment(accessToken: string, productId: string, input: unknown): Promise<unknown>;
+  getServiceFeatureEntitlement(userId: string, productId: string, featureKey: string, acceptedValues?: readonly string[] | null): Promise<unknown>;
+  getServiceNumericLimit(userId: string, productId: string, featureKey: string): Promise<unknown>;
+  getServiceSubscriptionOrg(subscriptionId: string): Promise<unknown>;
+  getServiceSubscriptionCapacity(subscriptionId: string): Promise<unknown>;
+  getServiceUserSubscription(userId: string, productId: string): Promise<unknown>;
   listPublishedCatalogForAdministration(accessToken: string, productId: string,
     features: readonly { key: string; type: string; options?: readonly string[] }[], cursor: string | null): Promise<unknown>;
   listPublishedSubscriptionPlans(accessToken: string, productId: string,
@@ -39,8 +47,6 @@ export interface SsoWorkerRpc {
   makeSubscriptionCatalogAvailable(accessToken: string, productId: string, request: unknown,
     features: readonly { id: string; key: string; type: string; options?: readonly string[] }[]): Promise<unknown>;
   retireLegacySubscriptionCatalog(accessToken: string, productId: string, request: unknown): Promise<unknown>;
-  adoptHybridCatalogOffer(accessToken: string, productId: string, request: unknown,
-    features: readonly { id: string; key: string; type: string; options?: readonly string[] }[]): Promise<unknown>;
   getUserById(userId: string): Promise<{ id: string; email: string; is_email_verified: boolean; is_blocked: boolean; user_metadata: Record<string, unknown> | null; created_at: string; last_login_at: string | null } | null>;
   getOrganizationById(orgId: string): Promise<{ id: string; name: string; slug: string | null; metadata: Record<string, unknown> | null; created_at: string } | null>;
   getUserMemberships(userId: string): Promise<{ memberships: { id: string; org_id: string; role: string; roles?: string[]; status: string }[] }>;

@@ -97,34 +97,6 @@ describe('resolveAssessmentSubscriptionAccess', () => {
     expect(mocks.from).not.toHaveBeenCalled();
   });
 
-  it('authorizes active admin-granted Hybrid organization subscriptions when org lifecycle is uninitialized', async () => {
-    const subId = 'b0000000-0000-4000-8000-000000000001';
-    mocks.subCacheRow = {
-      id: subId,
-      plan_id: HYBRID_PLAN_ID,
-      product_id: null,
-      status: 'active',
-      billing_cycle: 'annual',
-      subscription_start_date: new Date(Date.now() - 86400000).toISOString(),
-      subscription_end_date: new Date(Date.now() + 86400000).toISOString(),
-      lifecycle_state: null,
-      plan_revision_id: null,
-    };
-    mocks.requireSubscriptionAccess
-      .mockResolvedValueOnce(jsonError(403, 'SUBSCRIPTION_REQUIRED'))
-      .mockResolvedValueOnce(jsonError(409, 'SUBSCRIPTION_SETUP_REQUIRED'));
-
-    const res = await resolveAssessmentSubscriptionAccess({ env, request, actorId, orgId, mode: 'write' });
-    expect(res).toEqual({
-      hybrid: {
-        subscriptionId: subId,
-        productId: SKILLPASSPORT_PRODUCT_ID,
-        organizationId: orgId,
-        validUntil: expect.any(Number),
-      },
-    });
-  });
-
   it('keeps 409 SUBSCRIPTION_SETUP_REQUIRED for non-Hybrid or expired Hybrid subscriptions', async () => {
     const setupErr = jsonError(409, 'SUBSCRIPTION_SETUP_REQUIRED');
     mocks.subCacheRow = {

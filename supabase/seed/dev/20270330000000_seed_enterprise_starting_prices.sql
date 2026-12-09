@@ -5,8 +5,6 @@ BEGIN;
 DO $seed$
 DECLARE
   target record;
-  current_config jsonb;
-  next_config jsonb;
   prior_projection public.subscription_plan_projections%ROWTYPE;
   next_bundle jsonb;
 BEGIN
@@ -14,17 +12,11 @@ BEGIN
     AS item(plan_id uuid, prior_id uuid, next_id uuid, credit_id uuid, revision_number bigint, starting_price jsonb)
     ORDER BY plan_id
   LOOP
-    SELECT entity_config INTO STRICT current_config FROM public.plans_cache
-    WHERE id = target.plan_id AND is_active FOR UPDATE;
+    -- Legacy catalog-mirror baseline retired (WS3 slice 22); projection baseline below is authoritative.
     SELECT * INTO STRICT prior_projection FROM public.subscription_plan_projections
     WHERE plan_id = target.plan_id AND revision_id = target.prior_id
       AND projection#>>'{bundle,draft,purchaseMode}' = 'contact_sales'
       AND projection#>'{bundle,draft,prices}' = '[]'::jsonb;
-    next_config := jsonb_set(current_config, '{subscription_presentation,salesStartingPrice}', target.starting_price);
-    IF current_config#>>'{subscription_presentation,priceLabel}' IS DISTINCT FROM 'starting_at'
-      OR (current_config#>'{subscription_presentation,salesStartingPrice}' IS NOT NULL AND current_config IS DISTINCT FROM next_config) THEN
-      RAISE EXCEPTION 'Enterprise cached plan seed baseline differs for %', target.plan_id;
-    END IF;
     next_bundle := prior_projection.projection->'bundle';
     next_bundle := next_bundle || jsonb_build_object(
       'draft', next_bundle->'draft' || jsonb_build_object('id', target.next_id, 'revisionNumber', target.revision_number),
@@ -33,8 +25,6 @@ BEGIN
     PERFORM public.stage_subscription_plan_projection(
       jsonb_set(prior_projection.projection, '{bundle}', next_bundle),
       prior_projection.product_id, prior_projection.staged_by);
-    UPDATE public.plans_cache SET entity_config = next_config WHERE id = target.plan_id
-      AND entity_config IS DISTINCT FROM next_config;
   END LOOP;
 END
 $seed$;

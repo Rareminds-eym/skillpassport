@@ -13,8 +13,6 @@
     "src/entities/message/model/utils.ts": "bd01f9cd0d0bd25582e1bc1033071bf19a16448c623837285825a37622384bdd",
     "src/entities/message/model/validation.ts": "bf91b044c7071e374eace9de070ec2afc61987454607931133893e01566233c4",
     "src/entities/organization/model/index.ts": "d42a38cd7ca565d71a9e7573a3f29eb293a691e75fa2782386ee5e1c67edb60a",
-    "src/entities/organization/model/utils.ts": "05b08d68c3bdc3b2a24dc74bfa8ec03f8c258aae82c7adaa4c735f583ee815ff",
-    "src/entities/subscription/model/utils.ts": "285a22ffe46bb5f693568b820032fb15bfcabe6b55443bd1b9c26c3d37d6c465",
-    "src/entities/subscription/model/validation.ts": "9d2cdf0d252d0ec7086814c7017d7bb9dc14676cc36bb1fe9713a945c72fab61"
+    "src/entities/organization/model/utils.ts": "05b08d68c3bdc3b2a24dc74bfa8ec03f8c258aae82c7adaa4c735f583ee815ff"
   }
 }

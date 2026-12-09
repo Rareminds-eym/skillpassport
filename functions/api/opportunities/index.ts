@@ -663,7 +663,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // getNumericLimit is the bounded hot-path resolver; fail-closed at this
         // call site: an unresolvable plan/entitlement (null result, or a
         // disabled feature) denies the posting rather than allowing it unchecked.
-        const entitlement = await getNumericLimit(supabase, organizationId, 'active_job_posts');
+        const entitlement = await getNumericLimit(context.env as PagesEnv, supabase, organizationId, user.id, 'active_job_posts');
         if (!entitlement || !entitlement.enabled) {
           return apiError(
             402,
@@ -765,7 +765,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (becomesVisible && existing.data.organization_id) {
         // getNumericLimit hot-path resolver; fail-closed: an unresolvable or
         // disabled entitlement denies the publish rather than allowing it.
-        const entitlement = await getNumericLimit(supabase, existing.data.organization_id, 'active_job_posts');
+        const entitlement = await getNumericLimit(context.env as PagesEnv, supabase, existing.data.organization_id, user.id, 'active_job_posts');
         if (!entitlement || !entitlement.enabled) {
           return apiError(
             402,

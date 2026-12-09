@@ -22,10 +22,8 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.users
     WHERE (id = fixture_user AND email <> fixture_email)
        OR (lower(email) = fixture_email AND id <> fixture_user))
-    OR EXISTS (SELECT 1 FROM public.users_shadow
-      WHERE (id = fixture_user AND email <> fixture_email)
-         OR (lower(email) = fixture_email AND id <> fixture_user)) THEN
-    RAISE EXCEPTION 'Recruiter fixture user/shadow ID or email collision; nothing changed';
+    THEN
+    RAISE EXCEPTION 'Recruiter fixture user ID or email collision; nothing changed';
   END IF;
   IF EXISTS (SELECT 1 FROM public.organizations
     WHERE id = fixture_org AND (name <> 'Dev Recruiter Test Company'
@@ -55,8 +53,7 @@ BEGIN
   ON CONFLICT (id) DO UPDATE SET is_active = true, verification_status = 'approved',
     approval_status = 'approved', account_status = 'active',
     metadata = COALESCE(organizations.metadata, '{}'::jsonb) || EXCLUDED.metadata;
-  INSERT INTO public.users_shadow (id, email) VALUES (fixture_user, fixture_email)
-  ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, updated_at = now();
+  -- Legacy identity mirror retired (WS3 slice 22); public.users below is the only identity row.
   INSERT INTO public.users
     (id, email, "firstName", "lastName", role, "organizationId", "isActive", metadata)
   VALUES (fixture_user, fixture_email, 'Dev', 'Recruiter', 'recruiter', fixture_org, true,

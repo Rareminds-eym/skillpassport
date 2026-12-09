@@ -1011,10 +1011,16 @@ const UnifiedSignup = () => {
         // A plan chosen before signup is preselected in the published catalog by its revision only;
         // the owner quote, not a client-carried plan object, sets the price.
         // Redirect to subscription plans page to choose a plan
-        const { getActiveSubscription } = await import('@/features/subscription/api/subscriptionService');
-        const coverage = await getActiveSubscription();
+        const { subscriptionExecutionService } = await import('@/features/subscription/api/subscriptionExecutionService');
+        let hasCoverage = true;
+        try {
+          const discovery = await subscriptionExecutionService.discover();
+          hasCoverage = discovery.items.length > 0;
+        } catch {
+          hasCoverage = true;
+        }
         // On verification failure the protected route shows Retry; never delete a completed account.
-        if (!coverage.success || coverage.data) {
+        if (hasCoverage) {
           // This branch bypasses the referralCode-bearing navigate() below, so when a
           // referral code is present, stash it for SubscriptionProtectedRoute's own
           // subscription-required fallback redirect (the next hop after this one) to

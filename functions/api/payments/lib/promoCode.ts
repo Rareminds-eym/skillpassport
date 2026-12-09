@@ -56,6 +56,28 @@ export interface PromoAcceptedRedemptionResult extends PromoRedemptionResult {
   offer: PromoOfferSnapshot;
 }
 
+/**
+ * The single server-side promo delta derivation (fixed promotional price or
+ * plain additive adjustment), bounded exactly as the SSO quote owner bounds
+ * it: safe-integer, result must stay positive, and the adjustment itself is
+ * capped at 1,000,000 minor units. Returns null when no valid adjustment
+ * can be derived — callers treat that as "no discount", never a guess.
+ */
+export function computePromoPriceAdjustmentMinor(input: {
+  fixedPriceMinor?: number | null;
+  priceAdjustment?: number;
+  baseAmountMinor: number;
+  minorUnit: number;
+}): number | null {
+  const adjustmentMinor = input.fixedPriceMinor != null
+    ? input.fixedPriceMinor - input.baseAmountMinor
+    : Math.round((input.priceAdjustment ?? 0) * 10 ** input.minorUnit);
+  if (!Number.isSafeInteger(adjustmentMinor)
+    || input.baseAmountMinor + adjustmentMinor < 1
+    || adjustmentMinor > 1_000_000) return null;
+  return adjustmentMinor;
+}
+
 const normalizePromoCode = (code: unknown): string => String(code || '').trim().toUpperCase();
 
 // Which plan a DIDAC promo code makes eligible (and thus price-adjusted) for

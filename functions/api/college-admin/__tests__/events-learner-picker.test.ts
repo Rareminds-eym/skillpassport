@@ -21,7 +21,8 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../lib/auth', () => ({ withAuth: (h: unknown) => h, getContextUser: () => m.user }));
-vi.mock('../../../lib/hybrid-features', () => ({
+vi.mock('../../../lib/admin-gate', async original => ({
+  ...(await original<object>()),
   resolveAdminOrganizationId: vi.fn(async () => {
     if (m.scopeError) throw new Error('ambiguous');
     return m.scope;
@@ -54,8 +55,8 @@ vi.mock('../../../lib/supabase', () => ({
 }));
 
 import { onRequestPost } from '../events';
-import { resolveAdminOrganizationId } from '../../../lib/hybrid-features';
-import { resolveAdminFeaturePolicy } from '../../../lib/admin-feature-request';
+import { resolveAdminOrganizationId } from '../../../lib/admin-gate';
+import { resolveAdminFeaturePolicy } from '../../../lib/admin-gate';
 
 async function post(body: Record<string, unknown>) {
   const response = await onRequestPost({

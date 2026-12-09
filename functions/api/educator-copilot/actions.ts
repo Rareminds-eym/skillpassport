@@ -1,10 +1,12 @@
-import { EducatorAccessError, authorizeEducatorAssignment, authorizeLearnerAssignment, learnerAssignmentActions, authorizeEducatorLearnerRead, resolveEducatorProfile } from '../../lib/educator-data-access';
+import { EducatorAccessError, authorizeEducatorAssignment, authorizeLearnerAssignment, learnerAssignmentActions, authorizeEducatorLearnerRead, resolveEducatorLearners, resolveEducatorProfile } from '../../lib/educator-data-access';
 import { readAllRows } from '../../lib/read-all-rows';
 import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+import type { PagesEnv } from '../../lib/types';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
@@ -20,6 +22,22 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action, ...params } = body;
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
+
+  // Owner decision (2026-12-09): only the AI-chat context action is entitlement-gated
+  // (educator_ai). Dashboard/assignment/lesson-plan data actions on this endpoint stay
+  // available to any authorized educator, as before.
+  if (action === 'buildEducatorContext') {
+    if (params.educatorId !== undefined && params.educatorId !== user.id)
+      return apiError(403, 'FORBIDDEN', 'Educator context is limited to your own profile.', context.request);
+    const orgId = (user as { org_id?: string }).org_id;
+    const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request, actorId: user.id,
+      subject: orgId ? { kind: 'organization', id: orgId } : { kind: 'user', id: user.id },
+      mode: 'read', feature: { key: 'educator_ai' } });
+    if (access instanceof Response) {
+      if (access.status === 403) return apiError(403, 'FEATURE_ACCESS_DENIED', 'Educator AI requires an active plan with educator_ai.', context.request);
+      return access;
+    }
+  }
 
   const startTime = Date.now();
 
@@ -84,6 +102,108 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         params.educatorId = scope.isAdmin ? null : ownStaff?.id;
         if (!scope.isAdmin && !ownStaff) return apiSuccess([], context.request);
       }
+    }
+    // Teacher management and the alternate (lp*) lesson-plan actions are
+    // school-scoped exactly like the guarded lesson actions above: tenancy
+    // is derived from the authenticated account, never request schoolId.
+    const teacherActions = ['getTeachers', 'getTeacherById', 'createTeacher', 'updateTeacher', 'bulkImportTeachers',
+      'deleteTeacher', 'getTeacherPerformance', 'getTeacherWorkload', 'getTeacherTimetable', 'searchTeachers', 'getTeacherStatistics'];
+    const lpActions = ['lpGetLessonPlans', 'lpGetEducatorLessonPlans', 'lpCreateLessonPlan', 'lpUpdateLessonPlan', 'lpDeleteLessonPlan', 'lpGetLessonPlanById'];
+    if (teacherActions.includes(action) || lpActions.includes(action)) {
+      const scope = await resolveCurriculumSchool(supabase, user);
+      params.schoolId = scope.schoolId;
+      const staff = await supabase.from('school_educators').select('id,user_id,account_status')
+        .eq('school_id', scope.schoolId);
+      if (staff.error) throw staff.error;
+      const ownStaff = staff.data?.find(item => item.user_id === user.id && item.account_status === 'active');
+      if (['createTeacher', 'updateTeacher', 'bulkImportTeachers', 'deleteTeacher'].includes(action) && !scope.isAdmin) {
+        return apiError(403, 'FORBIDDEN', 'Only school administrators can manage teachers.', context.request);
+      }
+      if (['getTeacherById', 'getTeacherPerformance', 'getTeacherWorkload', 'getTeacherTimetable'].includes(action)) {
+        const teacher = await supabase.from('school_educators').select('id,school_id').eq('id', params.teacherId).maybeSingle();
+        if (teacher.error) throw teacher.error;
+        if (!teacher.data || teacher.data.school_id !== scope.schoolId) {
+          return apiError(404, 'NOT_FOUND', 'Teacher not found in your school.', context.request);
+        }
+      }
+      if (action === 'createTeacher' && params.teacherData && typeof params.teacherData === 'object') {
+        params.teacherData = { ...params.teacherData, school_id: scope.schoolId };
+      }
+      if (action === 'bulkImportTeachers' && Array.isArray(params.teachers)) {
+        params.teachers = params.teachers.map((teacher: Record<string, unknown>) => ({ ...teacher, school_id: scope.schoolId }));
+      }
+      if (action === 'updateTeacher' && params.updates && typeof params.updates === 'object') {
+        const updates = { ...params.updates };
+        delete updates.school_id;
+        params.updates = updates;
+      }
+      if (lpActions.includes(action)) {
+        if (action === 'lpGetEducatorLessonPlans') {
+          if (params.educatorId && !staff.data?.some(item => item.id === params.educatorId)) {
+            return apiError(404, 'NOT_FOUND', 'Educator not found in your school.', context.request);
+          }
+          if (!scope.isAdmin && params.educatorId !== ownStaff?.id) {
+            return apiError(403, 'FORBIDDEN', 'You can only view your own lesson plans.', context.request);
+          }
+          if (!params.educatorId && ownStaff) params.educatorId = ownStaff.id;
+        }
+        if (action === 'lpCreateLessonPlan') {
+          if (!scope.isAdmin && !ownStaff) {
+            return apiError(403, 'FORBIDDEN', 'An active educator account is required.', context.request);
+          }
+          if (params.lessonPlan && typeof params.lessonPlan === 'object') {
+            const lessonPlan = { ...params.lessonPlan };
+            if (lessonPlan.educator_id && !staff.data?.some(item => item.id === lessonPlan.educator_id)) {
+              return apiError(400, 'VALIDATION_ERROR', 'Select an educator in your school.', context.request);
+            }
+            if (!scope.isAdmin && ownStaff) lessonPlan.educator_id = ownStaff.id;
+            params.lessonPlan = lessonPlan;
+          }
+        }
+        if (['lpUpdateLessonPlan', 'lpDeleteLessonPlan', 'lpGetLessonPlanById'].includes(action)) {
+          const plan = await supabase.from('lesson_plans').select('id,educator_id,class_id').eq('id', params.id).maybeSingle();
+          if (plan.error) throw plan.error;
+          if (!plan.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+          const planRow = plan.data;
+          let inSchool = false;
+          if (planRow.class_id) {
+            const schoolClass = await supabase.from('school_classes').select('id').eq('id', planRow.class_id).eq('school_id', scope.schoolId).maybeSingle();
+            if (schoolClass.error) throw schoolClass.error;
+            inSchool = !!schoolClass.data;
+          } else {
+            inSchool = staff.data?.some(item => item.id === planRow.educator_id) ?? false;
+          }
+          if (!inSchool) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+          if (!scope.isAdmin && action !== 'lpGetLessonPlanById' && planRow.educator_id !== ownStaff?.id) {
+            return apiError(403, 'FORBIDDEN', 'You can only manage your own lesson plans.', context.request);
+          }
+        }
+        if (action === 'lpUpdateLessonPlan' && params.updates && typeof params.updates === 'object') {
+          const updates = { ...params.updates };
+          delete updates.educator_id;
+          params.updates = updates;
+        }
+      }
+    }
+    if (action === 'saveMentorNote') {
+      const scope = await resolveEducatorLearners(supabase, context);
+      const learner = scope.learners.find(item => item.id === params.learner_id || item.user_id === params.learner_id);
+      if (!learner) throw new EducatorAccessError('Learner data is outside the educator scope');
+      params.learner_id = learner.id;
+      params.school_educator_id = scope.college ? null : scope.row.id;
+      params.college_lecturer_id = scope.college ? scope.row.id : null;
+    }
+    if (action === 'getLearners' || action === 'educatorGetLearners') {
+      await authorizeEducatorLearnerRead(supabase, context, params, 'get-educator-learners');
+    }
+    if (action === 'getLearnerById') {
+      await authorizeEducatorLearnerRead(supabase, context, params, 'fetch-learner-projects');
+    }
+    if (action === 'getMentorNotes') {
+      const profile = await resolveEducatorProfile(supabase, context);
+      if (!profile.row) throw new EducatorAccessError('Academic educator membership is required');
+      params.authorizedMentorId = profile.row.id;
+      params.authorizedMentorCollege = profile.college;
     }
     switch (action) {
 
@@ -355,30 +475,33 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'getLearners': {
-        const { data, error } = await supabase.from('learners').select('id, name').order('name', { ascending: true });
+        const { data, error } = await supabase.from('learners').select('id, name').in('id', params.authorizedLearnerIds).order('name', { ascending: true });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'getMentorNotes': {
-        const { data, error } = await supabase.from('mentor_notes').select(`id, learner_id, feedback, action_points, quick_notes, note_date, learners(name)`).order('note_date', { ascending: false });
+        const mentorQuery = supabase.from('mentor_notes').select(`id, learner_id, feedback, action_points, quick_notes, note_date, learners(name)`);
+        const scopedQuery = params.authorizedMentorCollege
+          ? mentorQuery.eq('college_lecturer_id', params.authorizedMentorId)
+          : mentorQuery.eq('school_educator_id', params.authorizedMentorId);
+        const { data, error } = await scopedQuery.order('note_date', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       // ==================== EDUCATOR DATA SERVICE ====================
       case 'educatorGetLearners': {
-        const { universityId } = params;
-        let query = supabase.from('learners').select('id, universityId, profile').order('profile->updatedAt', { ascending: false });
-        if (universityId) query = query.eq('universityId', universityId);
-        const { data, error } = await query;
+        const { data, error } = await supabase.from('learners').select('id, universityId, profile')
+          .in('id', params.authorizedLearnerIds).order('profile->updatedAt', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data || [], context.request, { startTime });
       }
 
       case 'getLearnerById': {
         const { learnerId } = params;
-        const { data, error } = await supabase.from('learners').select('id, universityId, profile').eq('id', learnerId).single();
+        const { data, error } = await supabase.from('learners').select('id, universityId, profile')
+          .eq('id', learnerId).in('id', params.authorizedLearnerIds).single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }

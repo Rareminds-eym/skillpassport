@@ -36,6 +36,9 @@
 .usage > div { display: flex; align-items: baseline; gap: 10px; }
 .usage strong { font-family: Georgia, serif; font-size: 2.5rem; font-weight: 400; }
 .usage small { color: var(--muted); overflow-wrap: anywhere; }
+.usageEmptyTitle { font-size: 1.05rem; font-weight: 600; color: var(--ink); margin: 0 0 6px; }
+.usageBar { height: .65rem; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 10px 0; }
+.usageBar span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), #0f766e); border-radius: 999px; transition: width .4s ease; }
 .pagination { display: flex; gap: 12px; margin: 20px 0; }
 @media (max-width: 600px) { .plan, .pool, .current, .actions { padding: 18px; } .dates { grid-template-columns: 1fr; } .dates dd { margin-bottom: 10px; } }
 .badge { align-self: flex-start; background: var(--accent); color: white; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 4px 10px; border-radius: 3px; margin: 0 0 12px; }
@@ -178,3 +181,24 @@
 .cardFeatures { display: flex; flex-direction: column; }
 .cardFeatures > button { margin-top: auto; }
 .managementPage p { font-size: 1rem; line-height: 1.6; font-weight: 400; }
+
+.planCardTop { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.statusChip { background: #e5f2eb; color: #14713e; padding: 4px 12px; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.remainingPill { background: var(--ink); color: #fff; padding: 6px 14px; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+.planPrice { font-family: Georgia, 'Times New Roman', serif; font-size: 2rem; font-weight: 400; margin: 4px 0 10px; color: var(--ink); }
+.planPrice span { font-size: .95rem; color: var(--muted); }
+.progressHead { display: flex; justify-content: space-between; font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-top: 14px; }
+.progressTrack { height: 8px; border-radius: 999px; background: #e8eeec; overflow: hidden; margin: 6px 0 4px; }
+.progressFill { height: 100%; background: var(--ink); border-radius: 999px; }
+.featuresHead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 18px; }
+.featuresHead span { color: var(--muted); font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.showMore { width: 100%; background: #f2f5f4 !important; color: var(--ink) !important; border: 1px solid var(--line) !important; margin-top: 10px; }
+.autoRenewRow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin-top: 14px; background: #f7f9f8; }
+.autoRenewNote { margin-left: auto; color: var(--muted); font-size: .85rem; }
+.payLabel { font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+.payChip { background: #eef1f0; color: var(--muted); padding: 4px 12px; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.invoiceBtn { width: 100%; background: #f2f5f4 !important; color: var(--muted) !important; border: 1px solid var(--line) !important; margin-top: 14px; }
+.quickBtn { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 12px 16px; border-radius: 10px; font-weight: 600; text-decoration: none; margin-top: 10px; border: 1px solid var(--line); color: var(--ink); background: #f7f9f8; }
+.quickBtnPrimary { background: var(--ink); color: #fff; border-color: var(--ink); }
+.quickBtnAccent { background: #e8910c; color: #fff; border-color: #e8910c; }
+.quickBtnLight { background: #f2f5f4; }

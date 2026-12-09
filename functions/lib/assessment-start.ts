@@ -1,7 +1,6 @@
 import {getServiceClient,getAuthToken} from './supabase';
 import {z} from 'zod';
 import type {AuthenticatedPagesContext} from './types';
-import {HYBRID_PLAN_ID} from './subscription-config';
 import {resolveAssessmentSubscriptionAccess} from './assessment-subscription';
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const grades = ['middle','highschool','higher_secondary','after10','after12','college'];
@@ -83,17 +82,6 @@ export async function createOwnedAttempt(context:AuthenticatedPagesContext,body:
   const access=await resolveAssessmentSubscriptionAccess({env:context.env,request:context.request,actorId:owner,
     orgId:context.data.user.org_id??null,mode:'write',actionKey:retake?'assessment.retake':'assessment.start'});
   if(access instanceof Response)return access;
-  if('hybrid' in access){
-    if(retake)return startJson({error:'Retake requires an individual subscription'},403);
-    try{
-      const operationId=body.operationId??crypto.randomUUID();
-      return await executeStartAssessmentRpc(context,owner,body,learnerContext,reuse,operationId,{
-        actorId:owner,subject:{kind:'organization',id:access.hybrid.organizationId},
-        subscriptionId:access.hybrid.subscriptionId,productId:access.hybrid.productId,revisionId:HYBRID_PLAN_ID,
-        version:1,actionKey:'assessment.start',validUntil:access.hybrid.validUntil,
-      },null,null);
-    }catch{return startJson({error:'Assessment start unavailable'},503);}
-  }
   if(!('binding' in access))return startJson({error:'Assessment subscription configuration unavailable'},503);
   try{
     const operationId=body.operationId??crypto.randomUUID();

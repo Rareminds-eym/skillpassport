@@ -5,7 +5,10 @@ vi.mock('../lib/supabase', () => ({ createSupabaseAdminClient: () => ({ from: ()
   const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { id: 'org', organization_type: f.type }, error: null }) };
   return q;
 } }) }));
-vi.mock('../lib/admin-feature-request', () => ({ requireAdminRequestFeature: f.gate }));
+vi.mock('../lib/admin-gate', () => ({
+  requireAdminRequestFeature: f.gate,
+  resolveAdminOrganizationId: vi.fn(async () => 'org'),
+}));
 import { handleCreateLearner } from '../api/user/handlers/authenticated';
 const actor = { id: 'verified-admin', org_id: 'org', roles: ['college_admin'] };
 const body = { userEmail: 'spoofed@example.test', collegeId: 'org', learner: { name: 'Learner', email: 'learner@example.test', contactNumber: '1234567890', rollNumber: '12', district: 'District' } };

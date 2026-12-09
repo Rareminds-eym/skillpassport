@@ -137,7 +137,7 @@ export class OrganizationBillingService {
       let payments: any[] = [];
       try {
         const origin = window.location.origin;
-        const res = await ssoClient.fetch(`${origin}/api/payments/get-user-payments?organization_id=${organizationId}&limit=20`, {
+        const res = await ssoClient.fetch(`${origin}/api/subscriptions/payments?organization_id=${organizationId}&limit=20`, {
           headers: { 'Content-Type': 'application/json' },
         });
         if (res.ok) {
@@ -258,7 +258,7 @@ export class OrganizationBillingService {
       let transaction: any = null;
       try {
         const origin = window.location.origin;
-        const res = await ssoClient.fetch(`${origin}/api/payments/get-user-payments?transaction_id=${transactionId}`, {
+        const res = await ssoClient.fetch(`${origin}/api/subscriptions/payments?transaction_id=${transactionId}`, {
           headers: { 'Content-Type': 'application/json' },
         });
         if (res.ok) {
@@ -328,7 +328,7 @@ export class OrganizationBillingService {
       let transactions: any[] = [];
       try {
         const origin = window.location.origin;
-        const res = await ssoClient.fetch(`${origin}/api/payments/get-user-payments?organization_id=${organizationId}&status=success&limit=${limit}`, {
+        const res = await ssoClient.fetch(`${origin}/api/subscriptions/payments?organization_id=${organizationId}&status=success&limit=${limit}`, {
           headers: { 'Content-Type': 'application/json' },
         });
         if (res.ok) {
@@ -369,24 +369,6 @@ export class OrganizationBillingService {
     }
   }
 
-  async downloadInvoice(invoiceId: string): Promise<Blob> {
-    try {
-      const origin = window.location.origin;
-      const response = await ssoClient.fetch(`${origin}/api/payments/org-billing/invoice/${invoiceId}/download`, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || `Failed to download invoice: ${response.status}`);
-      }
-      return await response.blob();
-    } catch (error) {
-      logger.error('Error downloading invoice', error as Error);
-      throw error;
-    }
-  }
-
   async projectMonthlyCost(organizationId: string, organizationType: 'school' | 'college' | 'university'): Promise<CostProjection> {
     try {
       const subscriptionsRes = await apiGet<any[]>(`/organization?action=getSubscriptions&orgId=${encodeURIComponent(organizationId)}&orgType=${organizationType}`);
@@ -397,7 +379,7 @@ export class OrganizationBillingService {
       let addonCost = 0;
       try {
         const origin = window.location.origin;
-        const res = await ssoClient.fetch(`${origin}/api/payments/get-user-payments?organization_id=${organizationId}&limit=50`, {
+        const res = await ssoClient.fetch(`${origin}/api/subscriptions/payments?organization_id=${organizationId}&limit=50`, {
           headers: { 'Content-Type': 'application/json' },
         });
         if (res.ok) {

@@ -28,12 +28,6 @@ const PuterDemo = lazy(() => import("@/pages/puter/PuterDemo"));
 const SubscriptionPlans = lazy(() =>
   import("@/pages/subscription/SubscriptionPlans")
 );
-const PaymentSuccess = lazy(() =>
-  import("@/features/subscription/ui/shared/PaymentSuccess")
-);
-const PaymentFailure = lazy(() =>
-  import("@/features/subscription/ui/shared/PaymentFailure")
-);
 const SubscriptionManage = lazy(() =>
   import("@/pages/subscription/SubscriptionManage")
 );
@@ -49,9 +43,6 @@ const BulkPurchasePage = lazy(() =>
 );
 const MemberSubscriptionPage = lazy(() =>
   import("@/pages/subscription/MemberSubscriptionPage")
-);
-const OrganizationPaymentPage = lazy(() =>
-  import("@/pages/subscription/OrganizationPaymentPage")
 );
 const AcceptInvitationPage = lazy(() =>
   import("@/pages/subscription/AcceptInvitationPage")
@@ -190,8 +181,8 @@ export const publicRoutes = [
 
     {/* Legacy /subscription/payment route redirects to canonical plans page */}
     <Route path="/subscription/payment" element={<Navigate to="/subscription/plans" replace />} />
-    <Route path="/subscription/payment/success" element={<PaymentSuccess />} />
-    <Route path="/subscription/payment/failure" element={<PaymentFailure />} />
+    <Route path="/subscription/payment/success" element={<Navigate to="/subscription/manage" replace />} />
+    <Route path="/subscription/payment/failure" element={<Navigate to="/subscription/manage" replace />} />
     <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
     <Route path="/invitation/accept" element={<AcceptInvitationPage />} />
     <Route path="/invitation/signup" element={<InvitationSignup />} />

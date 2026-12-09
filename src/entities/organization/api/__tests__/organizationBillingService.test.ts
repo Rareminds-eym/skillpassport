@@ -83,7 +83,7 @@ describe('OrganizationBillingService', () => {
         if (url.includes('action=getSubscriptions')) {
           return createMockResponse({ data: mockSubscriptions });
         }
-        if (url.includes('get-user-payments')) {
+        if (url.includes('/api/subscriptions/payments')) {
           return createMockResponse({ transactions: mockPayments });
         }
         return createMockResponse({ data: [] });
@@ -304,32 +304,6 @@ describe('OrganizationBillingService', () => {
       const result = await service.getInvoiceHistory('org-123');
 
       expect(result).toHaveLength(0);
-    });
-  });
-
-  describe('downloadInvoice', () => {
-    it('should download invoice as PDF blob', async () => {
-      const mockBlob = new Blob(['PDF content'], { type: 'application/pdf' });
-
-      vi.mocked(ssoClient.fetch).mockResolvedValue(createMockResponse(mockBlob));
-
-      const result = await service.downloadInvoice('inv-001');
-
-      expect(result).toBeDefined();
-    });
-
-    it('should throw error when not authenticated', async () => {
-      vi.mocked(ssoClient.fetch).mockResolvedValue(createMockResponse({ error: 'Not authenticated' }, 401, false));
-
-      await expect(service.downloadInvoice('inv-001'))
-        .rejects.toThrow('Not authenticated');
-    });
-
-    it('should throw error on API failure', async () => {
-      vi.mocked(ssoClient.fetch).mockResolvedValue(createMockResponse({ error: 'Invoice not found' }, 404, false));
-
-      await expect(service.downloadInvoice('invalid-inv'))
-        .rejects.toThrow('Invoice not found');
     });
   });
 

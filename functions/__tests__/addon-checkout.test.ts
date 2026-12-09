@@ -5,11 +5,11 @@ import {
   type AddonEnvironment,
   type AddonOffer,
 } from '../api/payments/lib/addon-checkout';
-import { handleCreateAddonOrder } from '../api/payments/handlers/create-addon-order';
+import { handleCreateAddonOrder } from '../lib/subscriptions/addon-handlers/create-addon-order';
 import {
   handleReconcileAddonPayment,
   handleVerifyAddonPayment,
-} from '../api/payments/handlers/verify-addon-payment';
+} from '../lib/subscriptions/addon-handlers/verify-addon-payment';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), user: vi.fn() }));
 vi.mock('../lib/supabase', () => ({
   getServiceClient: () => ({ rpc: mocks.rpc }),

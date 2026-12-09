@@ -61,7 +61,7 @@ suite('opt-in canonical SSO → existing auth-sync → Pages → independent SQL
     'projections',(SELECT count(*) FROM public.zoho_candidate_projections WHERE operation_id='${reference.operationId}'::uuid),
     'learners',(SELECT count(*) FROM public.learners l JOIN public.zoho_candidate_projections p ON p.learner_id=l.id WHERE p.operation_id='${reference.operationId}'::uuid),
     'private',(SELECT bool_and(private_profile) FROM public.zoho_candidate_projections WHERE operation_id='${reference.operationId}'::uuid),
-    'plans',(SELECT jsonb_agg(s.plan_code) FROM public.subscription_cache s JOIN public.zoho_candidate_projections p ON s.id=ANY(p.subscription_ids) WHERE p.operation_id='${reference.operationId}'::uuid)
+    'plans',(SELECT jsonb_agg(s.payload->>'plan_code') FROM public.zoho_projection_versions s JOIN public.zoho_candidate_projections p ON s.entity_kind='subscription' AND s.entity_id=ANY(p.subscription_ids) WHERE p.operation_id='${reference.operationId}'::uuid)
   )::text;`);
   };
 

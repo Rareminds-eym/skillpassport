@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedPagesContext } from '../lib/types';
-const mocks = vi.hoisted(() => ({ client: vi.fn() }));
+const mocks = vi.hoisted(() => ({ client: vi.fn(), subscriptionAccess: vi.fn() }));
 vi.mock('../lib/supabase', () => ({ getServiceClient: mocks.client }));
+vi.mock('../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: mocks.subscriptionAccess }));
 vi.mock('../lib/auth', async importOriginal => ({ ...await importOriginal<typeof import('../lib/auth')>(), withAuth: (handler: unknown) => handler }));
 import { onRequestPost } from '../api/educator/actions';
 import { onRequestPost as copilotPost } from '../api/educator-copilot/actions';
@@ -92,6 +93,7 @@ async function request(action: string, params: Row = {}, roles = ['school_educat
   return copilot ? copilotPost(context) : onRequestPost(context);
 }
 beforeEach(() => {
+  mocks.subscriptionAccess.mockResolvedValue({ current: {}, bundle: {} });
   writes = []; failing = null; pageCap = 1000; failOnRead = null; reads = {};
   tables = {
     school_educators: [{ id: 'profile', user_id: 'actor', school_id: 'school-a', email: 'actor@example.invalid' }, { id: 'foreign-profile', user_id: 'foreign', school_id: 'school-b', email: 'foreign@example.invalid' }],
@@ -672,4 +674,94 @@ it('preserves authorized submission files in the parallel educator learner detai
   const result = JSON.stringify(await response.json());
   expect(result).toContain('own-submission-file');
   expect(result).not.toContain('foreign-submission-file');
+});
+
+describe('educator_ai gate on buildEducatorContext only', () => {
+  it('denies AI-chat context with FEATURE_ACCESS_DENIED when educator_ai is not granted', async () => {
+    mocks.subscriptionAccess.mockResolvedValue(new Response(JSON.stringify({ error: { code: 'FEATURE_ACCESS_DENIED' } }), { status: 403 }));
+    const response = await request('buildEducatorContext', { educatorId: 'actor' }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(403);
+    expect((await response.json()).error.code).toBe('FEATURE_ACCESS_DENIED');
+    expect(mocks.subscriptionAccess).toHaveBeenCalledWith(expect.objectContaining({
+      actorId: 'actor', subject: { kind: 'organization', id: 'school-a' }, feature: { key: 'educator_ai' },
+    }));
+  });
+
+  it('allows AI-chat context when educator_ai is granted', async () => {
+    const response = await request('buildEducatorContext', { educatorId: 'actor' }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(200);
+  });
+
+  it('denies context for another educator before the entitlement check', async () => {
+    mocks.subscriptionAccess.mockClear();
+    const response = await request('buildEducatorContext', { educatorId: 'foreign' }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(403);
+    expect((await response.json()).error.code).toBe('FORBIDDEN');
+    expect(mocks.subscriptionAccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('copilot teacher and alternate lesson-plan school scope', () => {
+  it('getTeachers ignores a foreign schoolId parameter', async () => {
+    const response = await request('getTeachers', { schoolId: 'school-b' }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(200);
+    const data = (await response.json()).data as Array<{ id: string; school_id: string }>;
+    expect(data.map(row => row.id)).not.toContain('foreign-profile');
+    expect(data.every(row => row.school_id === 'school-a')).toBe(true);
+  });
+
+  it('createTeacher by a non-admin educator is denied without writes', async () => {
+    const response = await request('createTeacher', { teacherData: { first_name: 'New', school_id: 'school-b' } }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(403);
+    expect(writes).toEqual([]);
+  });
+
+  it('createTeacher by a school admin forces the caller school', async () => {
+    tables.organizations[0].admin_id = 'actor';
+    const response = await request('createTeacher', { teacherData: { first_name: 'New', school_id: 'school-b' } }, ['school_admin'], 'school-a', true);
+    expect(response.status).toBe(200);
+    expect(tables.school_educators.at(-1)).toMatchObject({ first_name: 'New', school_id: 'school-a' });
+  });
+
+  it('lpDeleteLessonPlan denies a foreign-school plan and allows the owner', async () => {
+    tables.school_educators[0].account_status = 'active';
+    tables.lesson_plans = [
+      { id: 'own-plan', educator_id: 'profile', class_id: 'assigned' },
+      { id: 'foreign-plan', educator_id: 'foreign-profile', class_id: 'foreign-class' },
+    ];
+    expect((await request('lpDeleteLessonPlan', { id: 'foreign-plan' }, ['school_educator'], 'school-a', true)).status).toBe(404);
+    expect(writes).toEqual([]);
+    expect((await request('lpDeleteLessonPlan', { id: 'own-plan' }, ['school_educator'], 'school-a', true)).status).toBe(200);
+    expect(tables.lesson_plans.map(row => row.id)).toEqual(['foreign-plan']);
+  });
+
+  it('lpCreateLessonPlan rejects a foreign educator_id', async () => {
+    tables.school_educators[0].account_status = 'active';
+    const response = await request('lpCreateLessonPlan', { lessonPlan: { educator_id: 'foreign-profile', title: 'X' } }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(400);
+    expect(writes).toEqual([]);
+  });
+
+  it('getLearners returns only the authorized assigned cohort', async () => {
+    const response = await request('getLearners', {}, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(200);
+    const data = (await response.json()).data as Array<{ id: string }>;
+    expect(data.map(row => row.id)).toEqual(['learner-record']);
+  });
+
+  it('saveMentorNote overrides spoofed mentor identity with the session profile', async () => {
+    tables.mentor_notes = [];
+    const response = await request('saveMentorNote', {
+      learner_id: 'learner-record', school_educator_id: 'foreign-profile', college_lecturer_id: 'spoofed',
+    }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(200);
+    expect(tables.mentor_notes[0]).toMatchObject({ learner_id: 'learner-record', school_educator_id: 'profile', college_lecturer_id: null });
+  });
+
+  it('saveMentorNote rejects a learner outside the educator scope', async () => {
+    tables.mentor_notes = [];
+    const response = await request('saveMentorNote', { learner_id: 'foreign' }, ['school_educator'], 'school-a', true);
+    expect(response.status).toBe(403);
+    expect(writes).toEqual([]);
+  });
 });

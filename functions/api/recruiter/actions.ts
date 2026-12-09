@@ -646,7 +646,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // an unresolvable plan or a disabled feature blocks publishing, and a
         // counting DB error is a 500 — never a silent over-quota insert.
         const { getNumericLimit } = await import('../../shared/lib/entitlement-service');
-        const quota = await getNumericLimit(supabase, orgId, 'active_job_posts');
+        const quota = await getNumericLimit(context.env as PagesEnv, supabase, orgId, user.id, 'active_job_posts');
         if (!quota) {
           return apiError(402, 'QUOTA_EXCEEDED', 'Active job post limit is not configured for your plan. Please contact support.', context.request);
         }
@@ -745,7 +745,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const becomesVisible = !currentlyVisible && (sanitizedUpdates.status === 'open' || sanitizedUpdates.is_active === true);
       if (becomesVisible && existing.organization_id) {
         const { getNumericLimit } = await import('../../shared/lib/entitlement-service');
-        const quota = await getNumericLimit(supabase, existing.organization_id, 'active_job_posts');
+        const quota = await getNumericLimit(context.env as PagesEnv, supabase, existing.organization_id, user.id, 'active_job_posts');
         if (!quota) {
           return apiError(402, 'QUOTA_EXCEEDED', 'Active job post limit is not configured for your plan. Please contact support.', context.request);
         }
@@ -918,7 +918,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // with every inserted open row; rows beyond the budget are recorded as
       // failures instead of silently exceeding.
       const { getNumericLimit } = await import('../../shared/lib/entitlement-service');
-      const quota = await getNumericLimit(supabase, organizationId, 'active_job_posts');
+      const quota = await getNumericLimit(context.env as PagesEnv, supabase, organizationId, user.id, 'active_job_posts');
       const { count: preExistingOpen, error: quotaCountErr } = await supabase
         .from('opportunities')
         .select('id', { count: 'exact', head: true })
@@ -1092,7 +1092,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // 500 and NEVER proceeds.
       if (requestedStatus === 'open') {
         const { getNumericLimit } = await import('../../shared/lib/entitlement-service');
-        const quota = await getNumericLimit(supabase, organizationId, 'active_job_posts');
+        const quota = await getNumericLimit(context.env as PagesEnv, supabase, organizationId, user.id, 'active_job_posts');
         if (!quota) {
           return apiError(402, 'QUOTA_EXCEEDED', 'Active job post limit is not configured for your plan. Please contact support.', context.request);
         }
@@ -1216,7 +1216,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const becomesVisible = !currentlyVisible && (sanitizedUpdates.status === 'open' || sanitizedUpdates.is_active === true);
       if (becomesVisible && existing.organization_id) {
         const { getNumericLimit } = await import('../../shared/lib/entitlement-service');
-        const quota = await getNumericLimit(supabase, existing.organization_id, 'active_job_posts');
+        const quota = await getNumericLimit(context.env as PagesEnv, supabase, existing.organization_id, user.id, 'active_job_posts');
         if (!quota) {
           return apiError(402, 'QUOTA_EXCEEDED', 'Active job post limit is not configured for your plan. Please contact support.', context.request);
         }

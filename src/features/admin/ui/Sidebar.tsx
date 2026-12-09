@@ -70,17 +70,6 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
     if (location.pathname.startsWith('/university-admin')) return 'university_admin';
     return null;
   }, [role, location.pathname]);
-  const { navFeatures, isHybrid: isHybridOrg, features, ready } = useAdminNavFeatures(effectiveRole);
-  const grantedFeatureKeys = useMemo(() => new Set(features), [features]);
-  const lockedNavPaths = useMemo(() => {
-    if (!isHybridOrg || !ready) return new Set<string>();
-    return new Set(
-      navFeatures
-        .filter((f: AdminNavFeature) => !grantedFeatureKeys.has(f.key))
-        .map((f: AdminNavFeature) => f.nav_path)
-    );
-  }, [isHybridOrg, ready, navFeatures, grantedFeatureKeys]);
-  const isFeatureLocked = (path: string) => Boolean(isHybridOrg && ready && lockedNavPaths.has(path));
 
   // Initialize all groups as open by default
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
@@ -904,7 +893,6 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
                   const isActive = isExactMatch || (isParentMatch && !hasMoreSpecificMatch);
 
                   const isStaticallyDisabled = !!item.disabled;
-                  const isPlanLocked = !isStaticallyDisabled && isFeatureLocked(item.path);
 
                   return (
                     <button
@@ -912,21 +900,13 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
                       key={item.name}
                       onClick={() => !isStaticallyDisabled && handleNavigation(item.name, item.path)}
                       disabled={isStaticallyDisabled}
-                      title={
-                        isPlanLocked
-                          ? (ready ? "Not included in your plan • Click to view module details" : "Unable to verify feature access yet")
-                          : isStaticallyDisabled
-                            ? "Coming Soon"
-                            : undefined
-                      }
+                      title={isStaticallyDisabled ? "Coming Soon" : undefined}
                       className={classNames(
                         isStaticallyDisabled
                           ? "text-gray-400 bg-gray-50 cursor-not-allowed opacity-60"
                           : isActive
                             ? "bg-indigo-50 text-indigo-700 border-l-2 border-indigo-500 font-medium"
-                            : isPlanLocked
-                              ? "text-slate-600 hover:bg-slate-50 hover:text-indigo-600"
-                              : "text-gray-600 hover:bg-gray-50 hover:text-indigo-600",
+                            : "text-gray-600 hover:bg-gray-50 hover:text-indigo-600",
                         "group w-full flex items-center gap-3 px-3 py-2 text-sm rounded-md transition-all duration-200"
                       )}
                     >

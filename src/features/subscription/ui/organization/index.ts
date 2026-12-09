@@ -40,8 +40,6 @@ export { default as AssignToPoolModal } from './AssignToPoolModal';
 export { default as PoolAssignmentsModal } from './PoolAssignmentsModal';
 
 // Bulk purchase wizard
-export { default as BulkPurchaseWizard } from './BulkPurchaseWizard';
-export type { PurchaseData } from './BulkPurchaseWizard';
 
 // Member subscription view components
 export { default as MemberSubscriptionView } from './MemberSubscriptionView';

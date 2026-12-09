@@ -2,11 +2,12 @@ import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../li
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
 import { getContextUser } from '../../lib/auth';
-import { apiError, apiSuccess } from '../../lib/response';
+import { apiDbError, apiError, apiSuccess } from '../../lib/response';
+import { ROLE_CATEGORIES } from '../../lib/roleCategories';
 import { getServiceClient } from '../../lib/supabase';
 import { createLogger } from '../../lib/logger';
 import { authorizeSeatOrganization, seatRpcError } from '../../lib/seat-access';
-import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+import { requireSubscriptionAccess, getServiceSubscriptionOrg, refreshSubscriptionCapacitySnapshot } from '../../shared/lib/subscription-access';
 import { subscriptionActionAuthorization } from '../../lib/subscriptions/action';
 
 const logger = createLogger('organization-handler');
@@ -28,13 +29,10 @@ async function requireOrganizationWrite(context: AuthenticatedContext, organizat
 
 /** Commercial mutations resolve the organization from the retained subscription. */
 async function requireSubscriptionOrganizationWrite(context: AuthenticatedContext, subscriptionId: string) {
-  const supabase = getSupabase(context);
-  const result = await supabase.from('subscription_cache').select('organization_id')
-    .eq('id', subscriptionId).maybeSingle();
-  if (result.error) return seatRpcError(result.error, context.request);
-  if (!result.data) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
-  const denied = await authorizeSeatOrganization(supabase, getUserId(context), result.data.organization_id, context.request, true);
-  return denied || requireOrganizationWrite(context, result.data.organization_id);
+  const resolved = await getServiceSubscriptionOrg(context.env as PagesEnv, subscriptionId);
+  if (!resolved) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
+  const denied = await authorizeSeatOrganization(getSupabase(context), getUserId(context), resolved.organizationId, context.request, true);
+  return denied || requireOrganizationWrite(context, resolved.organizationId);
 }
 
 type OrganizationType = 'school' | 'college' | 'university';
@@ -76,6 +74,36 @@ function isAdmin(role: string): boolean {
   return role === 'owner' || role === 'admin';
 }
 
+/** Platform/system admins may administer any organization profile. */
+function isPlatformAdmin(context: AuthenticatedContext): boolean {
+  const roles = getContextUser(context).roles ?? [];
+  return roles.some((role: string) => (ROLE_CATEGORIES.system as readonly string[]).includes(role));
+}
+
+/**
+ * Requires the caller to administer the organization: platform admin, the
+ * organization's recorded admin, or an owner/admin member. When the org row
+ * does not exist yet (local-org creation right after SSO signup), the
+ * caller's own organization claim is accepted instead. Returns an error
+ * response, or null when authorized.
+ */
+async function requireOrganizationAdmin(context: AuthenticatedContext, organizationId: unknown): Promise<Response | null> {
+  if (!organizationId || typeof organizationId !== 'string') {
+    return apiError(400, 'VALIDATION_ERROR', 'organizationId is required', context.request);
+  }
+  if (isPlatformAdmin(context)) return null;
+  const supabase = getSupabase(context);
+  const userId = getUserId(context);
+  const membership = await verifyOrgMembership(supabase, userId, organizationId);
+  if (membership && isAdmin(membership.role)) return null;
+  const { data: org, error } = await supabase.from('organizations').select('admin_id').eq('id', organizationId).maybeSingle();
+  if (error) return apiDbError(error, context.request);
+  if (org?.admin_id === userId) return null;
+  const orgClaim = (getContextUser(context) as { org_id?: string }).org_id;
+  if (!org && orgClaim && orgClaim === organizationId) return null;
+  return apiError(403, 'FORBIDDEN', 'Organization administrator access required', context.request);
+}
+
 // ============================================================================
 // License Pools
 // ============================================================================
@@ -96,18 +124,28 @@ async function createPool(context: AuthenticatedContext, body: any) {
     return apiError(403, 'FORBIDDEN', 'Insufficient permissions. Admin role required.', context.request);
   }
 
-  const { data: subscription } = await supabase
-    .from('subscription_cache')
-    .select('seat_count, assigned_seats')
-    .eq('id', organizationSubscriptionId)
-    .eq('organization_id', organizationId)
-    .eq('is_organization_subscription', true)
-    .single();
+  const refreshed = await refreshSubscriptionCapacitySnapshot(context.env as PagesEnv, organizationSubscriptionId);
+  if (!refreshed) return apiError(503, 'SUBSCRIPTION_UNAVAILABLE', 'Unable to verify subscription capacity.', context.request);
+  const resolvedSub = await getServiceSubscriptionOrg(context.env as PagesEnv, organizationSubscriptionId);
+  const subscription = resolvedSub && resolvedSub.organizationId === organizationId
+    ? { seat_count: resolvedSub.seatCount ?? 0 } : null;
 
   if (!Number.isInteger(allocatedSeats) || allocatedSeats < 1) return apiError(400, 'VALIDATION_ERROR', 'Allocated seats must be a positive integer', context.request);
   const availableSeats = subscription ? subscription.seat_count : 0;
   if (!subscription || availableSeats < allocatedSeats) {
     return apiError(400, 'VALIDATION_ERROR', 'Insufficient available seats in subscription', context.request);
+  }
+  // Capacity is subscription-wide: seats already allocated to other pools
+  // of the same subscription count against the new pool.
+  const { data: existingPools, error: poolsError } = await supabase
+    .from('license_pools')
+    .select('allocated_seats')
+    .eq('organization_subscription_id', organizationSubscriptionId)
+    .eq('is_active', true);
+  if (poolsError) throw poolsError;
+  const alreadyAllocated = (existingPools ?? []).reduce((sum: number, pool: { allocated_seats?: number }) => sum + (Number(pool.allocated_seats) || 0), 0);
+  if (alreadyAllocated + allocatedSeats > availableSeats) {
+    return apiError(400, 'VALIDATION_ERROR', 'Allocated seats exceed subscription capacity', context.request);
   }
   const accessDenied = await requireOrganizationWrite(context, organizationId);
   if (accessDenied) return accessDenied;
@@ -170,6 +208,22 @@ async function updatePoolAllocation(context: AuthenticatedContext, body: any) {
   if (newAllocation < pool.assigned_seats) {
     return apiError(400, 'VALIDATION_ERROR', `Cannot reduce allocation below assigned seats (${pool.assigned_seats})`, context.request);
   }
+  const refreshed = await refreshSubscriptionCapacitySnapshot(context.env as PagesEnv, pool.organization_subscription_id);
+  if (!refreshed) return apiError(503, 'SUBSCRIPTION_UNAVAILABLE', 'Unable to verify subscription capacity.', context.request);
+  const resolvedSub = await getServiceSubscriptionOrg(context.env as PagesEnv, pool.organization_subscription_id);
+  if (!resolvedSub) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
+  const subscription = { seat_count: resolvedSub.seatCount ?? 0 };
+  const { data: otherPools, error: poolsError } = await supabase
+    .from('license_pools')
+    .select('allocated_seats')
+    .eq('organization_subscription_id', pool.organization_subscription_id)
+    .eq('is_active', true)
+    .neq('id', poolId);
+  if (poolsError) throw poolsError;
+  const othersAllocated = (otherPools ?? []).reduce((sum: number, other: { allocated_seats?: number }) => sum + (Number(other.allocated_seats) || 0), 0);
+  if (othersAllocated + newAllocation > Number(subscription.seat_count)) {
+    return apiError(400, 'VALIDATION_ERROR', 'Allocated seats exceed subscription capacity', context.request);
+  }
 
   const { data, error } = await supabase.from('license_pools').update({ allocated_seats: newAllocation, updated_at: new Date().toISOString() }).eq('id', poolId).select().single();
   if (error) throw error;
@@ -195,11 +249,9 @@ async function mutateLicense(context: AuthenticatedContext, body: Record<string,
   if (!resource.data) return apiError(404, 'NOT_FOUND', 'License or pool not found', context.request);
   let organizationId = resource.data.organization_id;
   if (operation !== 'assign') {
-    const subscription = await supabase.from('subscription_cache').select('organization_id')
-      .eq('id', resource.data.organization_subscription_id).maybeSingle();
-    if (subscription.error) return seatRpcError(subscription.error, context.request);
-    if (!subscription.data) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
-    organizationId = subscription.data.organization_id;
+    const resolved = await getServiceSubscriptionOrg(context.env as PagesEnv, resource.data.organization_subscription_id);
+    if (!resolved) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
+    organizationId = resolved.organizationId;
   }
   const denied = await authorizeSeatOrganization(supabase, getUserId(context), organizationId, context.request, true);
   if (denied) return denied;
@@ -218,6 +270,8 @@ async function mutateLicense(context: AuthenticatedContext, body: Record<string,
   }
   // Existing owner repeats membership checks under its locks and performs the
   // assignment/counter changes atomically. This guard does not reserve capacity.
+  const refreshed = await refreshSubscriptionCapacitySnapshot(context.env as PagesEnv, resource.data.organization_subscription_id);
+  if (!refreshed) return apiError(503, 'SUBSCRIPTION_UNAVAILABLE', 'Unable to verify subscription capacity.', context.request);
   const { data, error } = await supabase.rpc(includedLearner ? 'manage_subscription_learner_license' : 'manage_organization_license', {
     p_operation: operation, p_actor: getUserId(context), p_pool: body.poolId || null,
     p_target: operation === 'transfer' ? body.toUserId : body.userId || null,
@@ -333,6 +387,8 @@ async function resendInvitation(context: AuthenticatedContext, body: any) {
 
   const { data: invitation, error } = await supabase.from('organization_invitations').select('*').eq('id', invitationId).single();
   if (error || !invitation) return apiError(404, 'NOT_FOUND', 'Invitation not found', context.request);
+  const denied = await requireOrganizationAdmin(context, invitation.organization_id);
+  if (denied) return denied;
   if (invitation.status !== 'pending') return apiError(400, 'VALIDATION_ERROR', 'Can only resend pending invitations', context.request);
   if (isEducatorInvitation(invitation)) return educatorInviteRetired(context);
 
@@ -347,6 +403,12 @@ async function cancelInvitation(context: AuthenticatedContext, body: any) {
   const supabase = getSupabase(context);
   const user = getUserId(context);
   const { invitationId } = body;
+
+  const { data: invitation, error: loadError } = await supabase.from('organization_invitations').select('organization_id').eq('id', invitationId).maybeSingle();
+  if (loadError) throw loadError;
+  if (!invitation) return apiError(404, 'NOT_FOUND', 'Invitation not found', context.request);
+  const denied = await requireOrganizationAdmin(context, invitation.organization_id);
+  if (denied) return denied;
 
   const { error } = await supabase.from('organization_invitations').update({ status: 'cancelled', cancelled_at: new Date().toISOString(), cancelled_by: user, updated_at: new Date().toISOString() }).eq('id', invitationId).eq('status', 'pending');
   if (error) throw error;
@@ -506,6 +568,9 @@ async function getInvitationStats(context: AuthenticatedContext) {
   const orgId = url.searchParams.get('orgId');
   if (!orgId) return apiError(400, 'VALIDATION_ERROR', 'orgId is required', context.request);
 
+  const membership = await verifyOrgMembership(supabase, getUserId(context), orgId);
+  if (!membership) return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
+
   const { data, error } = await supabase.from('organization_invitations').select('status').eq('organization_id', orgId);
   if (error) throw error;
 
@@ -541,6 +606,9 @@ async function searchOrganizationsHandler(context: AuthenticatedContext) {
 }
 
 async function expireOldInvitations(context: AuthenticatedContext) {
+  if (!isPlatformAdmin(context)) {
+    return apiError(403, 'FORBIDDEN', 'Platform administrator access required', context.request);
+  }
   const supabase = getSupabase(context);
   const { data, error } = await supabase.from('organization_invitations').update({ status: 'expired', updated_at: new Date().toISOString() }).eq('status', 'pending').lt('expires_at', new Date().toISOString()).select();
   if (error) throw error;
@@ -680,7 +748,20 @@ async function updateOrganizationHandler(context: AuthenticatedContext, body: an
   // Exclude 'action' and 'id' from updates - these are routing/identifier fields, not data columns
   const { id, action, ...updates } = body;
 
-  if (updates.metadata && typeof updates.metadata === 'object' && !Array.isArray(updates.metadata)) {
+  if (!id || typeof id !== 'string') {
+    return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
+  }
+  const denied = await requireOrganizationAdmin(context, id);
+  if (denied) return denied;
+
+  // Ownership/audit fields are never client-writable through profile updates.
+  const safeUpdates: Record<string, any> = { ...updates };
+  delete safeUpdates.admin_id;
+  delete safeUpdates.created_by;
+  delete safeUpdates.created_at;
+  delete safeUpdates.deleted_at;
+
+  if (safeUpdates.metadata && typeof safeUpdates.metadata === 'object' && !Array.isArray(safeUpdates.metadata)) {
     const { data: existingOrg, error: existingError } = await supabase
       .from('organizations')
       .select('metadata')
@@ -689,13 +770,13 @@ async function updateOrganizationHandler(context: AuthenticatedContext, body: an
 
     if (existingError) throw existingError;
 
-    updates.metadata = {
+    safeUpdates.metadata = {
       ...((existingOrg?.metadata as Record<string, unknown>) || {}),
-      ...updates.metadata,
+      ...safeUpdates.metadata,
     };
   }
 
-  const { data, error } = await supabase.from('organizations').update({ ...updates, updated_at: new Date().toISOString() }).eq('id', id).select().single();
+  const { data, error } = await supabase.from('organizations').update({ ...safeUpdates, updated_at: new Date().toISOString() }).eq('id', id).select().single();
   if (error) throw error;
   return apiSuccess(data, context.request);
 }
@@ -703,6 +784,11 @@ async function updateOrganizationHandler(context: AuthenticatedContext, body: an
 async function deleteOrganizationHandler(context: AuthenticatedContext, body: any) {
   const supabase = getSupabase(context);
   const { id } = body;
+  if (!id || typeof id !== 'string') {
+    return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
+  }
+  const denied = await requireOrganizationAdmin(context, id);
+  if (denied) return denied;
   const { error } = await supabase.from('organizations').delete().eq('id', id);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
@@ -712,6 +798,12 @@ async function createLocalOrganizationHandler(context: AuthenticatedContext, bod
   const supabase = getSupabase(context);
   const userId = getUserId(context);
   const { p_organization_id, p_organization_name, p_recruitment_enabled, p_max_recruiters } = body;
+
+  const denied = await requireOrganizationAdmin(context, p_organization_id);
+  if (denied) return denied;
+  if (p_max_recruiters !== undefined && (!Number.isSafeInteger(p_max_recruiters) || p_max_recruiters <= 0)) {
+    return apiError(400, 'VALIDATION_ERROR', 'p_max_recruiters must be a positive integer', context.request);
+  }
 
   console.log('[createLocalOrganizationHandler] Calling create_local_organization with:', {
     p_organization_id,
@@ -741,6 +833,8 @@ async function createLocalOrganizationHandler(context: AuthenticatedContext, bod
 async function createOrganizationRecruitmentSettingsHandler(context: AuthenticatedContext, body: any) {
   const supabase = getSupabase(context);
   const { p_organization_id, p_industry, p_company_size, p_admin_name, p_phone, p_email, p_address } = body;
+  const denied = await requireOrganizationAdmin(context, p_organization_id);
+  if (denied) return denied;
   const { data, error } = await supabase.rpc('create_organization_recruitment_settings', {
     p_organization_id,
     p_industry,
@@ -787,6 +881,9 @@ async function getOrganizationByAdminIdHandler(context: AuthenticatedContext) {
   
   if (!adminId) {
     return apiError(400, 'VALIDATION_ERROR', 'adminId is required', context.request);
+  }
+  if (adminId !== getUserId(context) && !isPlatformAdmin(context)) {
+    return apiError(403, 'FORBIDDEN', 'You can only look up your own organizations', context.request);
   }
 
   try {
@@ -867,6 +964,17 @@ async function getOrganizationsHandler(context: AuthenticatedContext) {
   const searchTerm = url.searchParams.get('searchTerm');
 
   let query = supabase.from('organizations').select('*').order('name');
+  if (!isPlatformAdmin(context)) {
+    // Non-platform callers only ever see organizations they administer or
+    // belong to via their organization claim — never the full registry.
+    const callerId = getUserId(context);
+    const orgClaim = (getContextUser(context) as { org_id?: string }).org_id;
+    if (orgClaim && /^[0-9a-fA-F-]{36}$/.test(orgClaim) && /^[0-9a-fA-F-]{36}$/.test(callerId)) {
+      query = query.or(`admin_id.eq.${callerId},id.eq.${orgClaim}`);
+    } else {
+      query = query.eq('admin_id', callerId);
+    }
+  }
   if (orgType) query = query.eq('organization_type', orgType);
   if (adminId) query = query.eq('admin_id', adminId);
   if (isActive !== null) query = query.eq('is_active', isActive === 'true');
@@ -904,6 +1012,9 @@ async function getMemberCountsHandler(context: AuthenticatedContext) {
   const orgType = url.searchParams.get('orgType') as OrganizationType | null;
   if (!orgId || !orgType) return apiError(400, 'VALIDATION_ERROR', 'orgId and orgType are required', context.request);
 
+  const membership = await verifyOrgMembership(supabase, getUserId(context), orgId);
+  if (!membership) return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
+
   let learnerQuery = supabase.from('learners').select('id', { count: 'exact', head: true });
   if (orgType === 'school') learnerQuery = learnerQuery.eq('school_id', orgId);
   else if (orgType === 'college') learnerQuery = learnerQuery.eq('college_id', orgId);
@@ -933,6 +1044,9 @@ async function getLearners(context: AuthenticatedContext) {
   const offset = parseInt(url.searchParams.get('offset') || '0');
   if (!orgId || !orgType) return apiError(400, 'VALIDATION_ERROR', 'orgId and orgType are required', context.request);
 
+  const membership = await verifyOrgMembership(supabase, getUserId(context), orgId);
+  if (!membership) return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
+
   let query = supabase.from('learners').select('*', { count: 'exact' });
   if (orgType === 'school') query = query.eq('school_id', orgId);
   else if (orgType === 'college') query = query.eq('college_id', orgId);
@@ -954,6 +1068,9 @@ async function getEducators(context: AuthenticatedContext) {
   const limit = parseInt(url.searchParams.get('limit') || '100');
   const offset = parseInt(url.searchParams.get('offset') || '0');
   if (!orgId || !orgType) return apiError(400, 'VALIDATION_ERROR', 'orgId and orgType are required', context.request);
+
+  const membership = await verifyOrgMembership(supabase, getUserId(context), orgId);
+  if (!membership) return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
 
   if (orgType === 'school') {
     let query = supabase.from('school_educators').select('*', { count: 'exact' }).eq('school_id', orgId);
@@ -986,15 +1103,12 @@ async function getLicensedMembers(context: AuthenticatedContext) {
     return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
   }
 
-  const [poolsRes, orgSubsRes] = await Promise.all([
-    supabase.from('license_pools').select('id, pool_name').eq('organization_id', orgId),
-    supabase.from('subscription_cache').select('id').eq('organization_id', orgId),
-  ]);
+  const poolsRes = await supabase.from('license_pools').select('id, pool_name').eq('organization_id', orgId);
   if (poolsRes.error) throw poolsRes.error;
-  if (orgSubsRes.error) throw orgSubsRes.error;
-
-  const pools = poolsRes.data;
-  const orgSubs = orgSubsRes.data;
+  const orgAccess = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request,
+    actorId: getUserId(context), subject: { kind: 'organization', id: orgId }, mode: 'read' });
+  if (orgAccess instanceof Response && orgAccess.status === 503) throw new Error('Subscription owner unavailable');
+  const orgSubs = orgAccess instanceof Response ? [] : [{ id: (orgAccess as { current: { state: { id: string } } }).current.state.id }];
 
   const poolMap = Object.fromEntries((pools || []).map((p: { id: string; pool_name: string }) => [p.id, p.pool_name]));
   const poolIds = Object.keys(poolMap).filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id));
@@ -1047,13 +1161,11 @@ async function getSubscriptions(context: AuthenticatedContext) {
   const subId = url.searchParams.get('subId');
 
   if (subId) {
-    const { data, error } = await supabase.from('subscription_cache').select('*').eq('id', subId).single();
-    if (error) throw error;
-    if (!data) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
-    const denied = await authorizeSeatOrganization(supabase, user.id, data.organization_id, context.request);
+    const resolved = await getServiceSubscriptionOrg(context.env as PagesEnv, subId);
+    if (!resolved) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
+    const denied = await authorizeSeatOrganization(supabase, user.id, resolved.organizationId, context.request);
     if (denied) return denied;
-    const [enriched] = await enrichAssignedSeats(supabase, data ? [data] : []);
-    return apiSuccess(enriched || data, context.request);
+    return apiSuccess({ id: subId, organization_id: resolved.organizationId, seat_count: resolved.seatCount }, context.request);
   }
 
   const orgId = url.searchParams.get('orgId');
@@ -1065,13 +1177,16 @@ async function getSubscriptions(context: AuthenticatedContext) {
     return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
   }
 
-  // 1. Direct match by organization_id
-  const { data: subs } = await supabase
-    .from('subscription_cache')
-    .select('*')
-    .eq('organization_id', orgId)
-    .in('status', ['active', 'pending', 'grace_period'])
-    .order('created_at', { ascending: false });
+  // Live Gen2 read for the organization's subscription (no shadow fallback).
+  const orgAccess = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request,
+    actorId: getUserId(context), subject: { kind: 'organization', id: orgId }, mode: 'read' });
+  if (orgAccess instanceof Response) {
+    if (orgAccess.status === 503) throw new Error('Subscription owner unavailable');
+    return apiSuccess([], context.request);
+  }
+  const resolvedId = orgAccess.current.state.id;
+  const subs = [{ id: resolvedId, organization_id: orgId, status: orgAccess.current.state.status,
+    plan_id: orgAccess.current.state.planId, plan_revision_id: orgAccess.current.state.revisionId }];
 
   // NOTE: No broad fallback across all organizations — an unscoped fallback here would
   // leak other organizations' subscriptions to any authenticated user.
@@ -1085,11 +1200,18 @@ async function getPlansCache(context: AuthenticatedContext) {
   const url = new URL(context.request.url);
   const planId = url.searchParams.get('planId');
 
-  let query = supabase.from('plans_cache').select('*');
-  if (planId) query = query.eq('id', planId).single();
+  let query = supabase.from('subscription_plan_projections').select('plan_id, projection')
+    .eq('product_id', '912d5049-e195-46e9-a319-49e3502bf7e7')
+    .order('staged_at', { ascending: false }).limit(50);
+  if (planId) query = query.eq('plan_id', planId);
   const { data, error } = await query;
   if (error) throw error;
-  return apiSuccess(data, context.request);
+  const rows = (data ?? []).map((r: { plan_id: string; projection: { bundle?: { draft?: { plan?: { code?: string }; name?: string } } } }) => ({
+    id: r.plan_id,
+    plan_code: r.projection?.bundle?.draft?.plan?.code ?? null,
+    name: r.projection?.bundle?.draft?.name ?? null,
+  }));
+  return apiSuccess(planId ? (rows[0] ?? null) : rows, context.request);
 }
 
 // ============================================================================
@@ -1101,18 +1223,69 @@ async function getUserEntitlementsHandler(context: AuthenticatedContext) {
   const url = new URL(context.request.url);
   const userId = url.searchParams.get('userId');
   if (!userId) return apiError(400, 'VALIDATION_ERROR', 'userId is required', context.request);
+  if (userId !== getUserId(context) && !isPlatformAdmin(context)) {
+    return apiError(403, 'FORBIDDEN', 'You can only read your own entitlements', context.request);
+  }
 
   const { data, error } = await supabase.from('user_entitlements').select('*').eq('user_id', userId).eq('is_active', true);
   if (error) throw error;
   return apiSuccess(data || [], context.request);
 }
 
+/** Resolve the organization that owns a subscription (for grant target checks). */
+async function subscriptionOrganizationId(context: AuthenticatedContext, organizationSubscriptionId: unknown): Promise<string | Response> {
+  const resolved = await getServiceSubscriptionOrg(context.env as PagesEnv, String(organizationSubscriptionId));
+  if (!resolved) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
+  return resolved.organizationId;
+}
+
+/**
+ * Grants may only target catalog features and active members of the
+ * subscription's organization — never arbitrary users or invented keys.
+ */
+async function assertGrantTargets(
+  supabase: SupabaseClient,
+  organizationId: string,
+  userIds: string[],
+  featureKeys: string[],
+  request: Request,
+): Promise<Response | null> {
+  for (const featureKey of featureKeys) {
+    const { data: feature, error: featureError } = await supabase.from('features').select('id').eq('feature_key', featureKey).maybeSingle();
+    if (featureError) throw featureError;
+    if (!feature) return apiError(400, 'VALIDATION_ERROR', `Unknown feature: ${featureKey}`, request);
+  }
+  const { data: members, error: memberError } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('status', 'active')
+    .in('user_id', userIds);
+  if (memberError) throw memberError;
+  const memberIds = new Set((members ?? []).map((member: { user_id: string }) => member.user_id));
+  if (userIds.some((userId) => !memberIds.has(userId))) {
+    return apiError(403, 'FORBIDDEN', 'All target users must be active members of this organization', request);
+  }
+  return null;
+}
+
 async function grantEntitlement(context: AuthenticatedContext, body: any) {
   const supabase = getSupabase(context);
-  const { userId, featureKey, organizationSubscriptionId, grantedBy, expiresAt } = body;
+  const { userId, featureKey, organizationSubscriptionId, expiresAt } = body;
   const denied = await requireSubscriptionOrganizationWrite(context, organizationSubscriptionId);
   if (denied) return denied;
-  const { data, error } = await supabase.from('user_entitlements').insert({ user_id: userId, feature_key: featureKey, is_active: true, granted_by_organization: true, organization_subscription_id: organizationSubscriptionId, granted_by: grantedBy, expires_at: expiresAt }).select().single();
+  if (!userId || typeof userId !== 'string' || !featureKey || typeof featureKey !== 'string') {
+    return apiError(400, 'VALIDATION_ERROR', 'userId and featureKey are required', context.request);
+  }
+  if (expiresAt !== undefined && expiresAt !== null
+    && (typeof expiresAt !== 'string' || Number.isNaN(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now())) {
+    return apiError(400, 'VALIDATION_ERROR', 'expiresAt must be a future date', context.request);
+  }
+  const organizationId = await subscriptionOrganizationId(context, organizationSubscriptionId);
+  if (organizationId instanceof Response) return organizationId;
+  const invalidTarget = await assertGrantTargets(supabase, organizationId, [userId], [featureKey], context.request);
+  if (invalidTarget) return invalidTarget;
+  const { data, error } = await supabase.from('user_entitlements').insert({ user_id: userId, feature_key: featureKey, is_active: true, granted_by_organization: true, organization_subscription_id: organizationSubscriptionId, granted_by: getUserId(context), expires_at: expiresAt ?? null }).select().single();
   if (error) throw error;
   return apiSuccess(data, context.request);
 }
@@ -1129,9 +1302,18 @@ async function revokeEntitlements(context: AuthenticatedContext, body: any) {
 
 async function bulkGrantEntitlements(context: AuthenticatedContext, body: any) {
   const supabase = getSupabase(context);
-  const { userIds, featureKeys, organizationSubscriptionId, grantedBy } = body;
+  const { userIds, featureKeys, organizationSubscriptionId } = body;
   const denied = await requireSubscriptionOrganizationWrite(context, organizationSubscriptionId);
   if (denied) return denied;
+  const isStringList = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.length > 0);
+  if (!isStringList(userIds) || !isStringList(featureKeys)) {
+    return apiError(400, 'VALIDATION_ERROR', 'userIds and featureKeys must be non-empty string arrays', context.request);
+  }
+  const organizationId = await subscriptionOrganizationId(context, organizationSubscriptionId);
+  if (organizationId instanceof Response) return organizationId;
+  const invalidTarget = await assertGrantTargets(supabase, organizationId, userIds, featureKeys, context.request);
+  if (invalidTarget) return invalidTarget;
 
   const records = userIds.flatMap((userId: string) =>
     featureKeys.map((featureKey: string) => ({
@@ -1140,7 +1322,7 @@ async function bulkGrantEntitlements(context: AuthenticatedContext, body: any) {
       is_active: true,
       granted_by_organization: true,
       organization_subscription_id: organizationSubscriptionId,
-      granted_by: grantedBy,
+      granted_by: getUserId(context),
     }))
   );
 
@@ -1167,10 +1349,9 @@ async function getOrganizationEntitlementStatsHandler(context: AuthenticatedCont
   const url = new URL(context.request.url);
   const subId = url.searchParams.get('subscriptionId');
   if (!subId) return apiError(400, 'VALIDATION_ERROR', 'subscriptionId is required', context.request);
-  const { data: subscription, error } = await supabase.from('subscription_cache').select('organization_id').eq('id', subId).maybeSingle();
-  if (error) throw error;
-  if (!subscription) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
-  const denied = await authorizeSeatOrganization(supabase, getUserId(context), subscription.organization_id, context.request);
+  const resolved = await getServiceSubscriptionOrg(context.env as PagesEnv, subId);
+  if (!resolved) return apiError(404, 'NOT_FOUND', 'Subscription not found', context.request);
+  const denied = await authorizeSeatOrganization(supabase, getUserId(context), resolved.organizationId, context.request);
   if (denied) return denied;
 
   const { data: entitlements } = await supabase.from('user_entitlements').select('user_id, feature_key').eq('organization_subscription_id', subId).eq('granted_by_organization', true).eq('is_active', true);

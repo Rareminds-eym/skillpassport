@@ -25,8 +25,6 @@ import type { PagesFunction, PagesEnv } from '../../lib/types';
 import { apiSuccess, apiError } from '../../lib/response';
 import { handleCorsPreflightRequest } from '../../lib/cors';
 import { withAuth, getContextUser } from '../../lib/auth';
-import { getServiceClient } from '../../lib/supabase';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
 import { privateRecommendations } from '../../lib/job-recommendations';
 import { requireSubscriptionAccess, MATCHED_OPPORTUNITY_ACCESS } from '../../shared/lib/subscription-access';
 import { getAPIKeys } from '../shared/ai-config';
@@ -87,10 +85,12 @@ export const onRequest: PagesFunction = async (context) => {
       // Feature Gate: Lock Career AI endpoints
       const AI_PATHS = ['/chat', '/career-ai-chat', '/', '/analyze-assessment', '/generate-field-keywords', '/parse-resume'];
       if (AI_PATHS.includes(path)) {
-        const supabase = getServiceClient(env as any);
-        const isEntitled = await hasFeatureEntitlement(supabase, userId, 'career_ai');
-        if (!isEntitled) {
-          return apiError(403, 'FEATURE_ACCESS_DENIED', 'Career AI requires an active subscription or Career AI add-on.', request);
+        const careerAccess = await requireSubscriptionAccess({ env: authContext.env as PagesEnv, request, actorId: userId, subject: { kind: 'user', id: userId }, mode: 'read', feature: { key: 'career_ai' } });
+        if (careerAccess instanceof Response) {
+          if (careerAccess.status === 403) {
+            return apiError(403, 'FEATURE_ACCESS_DENIED', 'Career AI requires an active subscription or Career AI add-on.', request);
+          }
+          return careerAccess;
         }
       }
 

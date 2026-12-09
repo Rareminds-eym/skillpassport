@@ -1,8 +1,8 @@
 import { requireSelfServePlan } from './salesPlan';
 import { completePlanSelection } from '../../../shared/lib/org-subscription';
-import { ssoFulfillSubscriptionPayment, ssoGetSubscriptionPaymentFulfillment, ssoRecordTransaction, ssoRecordBundlePurchase, ssoCreateSubscription, ssoSyncSubscription } from '../../../lib/sso-client';
+import { ssoFulfillSubscriptionPayment, ssoGetSubscriptionPaymentFulfillment, ssoRecordTransaction, ssoRecordBundlePurchase, ssoCreateSubscription } from '../../../lib/sso-client';
 import { getServiceClient } from '../../../lib/supabase';
-import { syncUserShadow, syncSubscriptionCache } from '../../../lib/sync-shadow';
+import { getServiceUserSubscription } from '../../../shared/lib/subscription-access';
 import type { PagesEnv } from '../../../lib/types';
 
 export type FulfillmentEnv = PagesEnv;
@@ -202,17 +202,7 @@ export async function fulfillOrgSubscription(
     }
   }
 
-  // Sync shadow
-  try {
-    await syncUserShadow(supabase, payload.user_id, payload.user_email || '');
-    const syncData = await ssoSyncSubscription(ssoEnv, payload.user_id);
-    if (syncData.subscription) {
-      await syncSubscriptionCache(supabase, syncData.subscription, syncData.plan);
-    }
-  } catch (syncError) {
-    console.error('[FulfillmentCore] Shadow sync failed:', syncError);
-  }
-
+  // SSO is authoritative; no shadow subscription copy is maintained.
   return { success: true, subscription, already_fulfilled: duplicateCaught };
 }
 
@@ -328,7 +318,7 @@ export async function fulfillLearnerSubscription(
     catalogPlan = await requireSelfServePlan(supabase, payload);
     fulfillment = await ssoFulfillSubscriptionPayment(sso, {
       user_id: payload.user_id, plan_id: catalogPlan.id,
-      organization_id: catalogPlan.business_type === 'b2b' ? payload.org_id : undefined,
+      organization_id: payload.org_id ? payload.org_id : undefined,
       organization_type: payload.organization_type,
       razorpay_order_id: payload.razorpay_order_id, razorpay_payment_id: payload.razorpay_payment_id,
       razorpay_signature: payload.razorpay_signature, amount: payload.amount, currency: payload.currency || 'INR',
@@ -336,16 +326,12 @@ export async function fulfillLearnerSubscription(
       payment_method: payload.payment_method,
     });
   }
-  // Sync the authoritative result, including on replay. No second activation,
-  // transaction insertion, receipt or email is performed for this payment.
-  try {
-    await syncUserShadow(supabase, payload.user_id, payload.user_email || '');
-    await syncSubscriptionCache(supabase, fulfillment.subscription, catalogPlan);
-  } catch (syncError) {
-    console.error('[FulfillmentCore] Shadow sync failed:', syncError);
-  }
+  // No shadow subscription copy is maintained; SSO remains authoritative.
   if (fulfillment.subscription.razorpay_payment_id === payload.razorpay_payment_id) {
-    await completePlanSelection(supabase, payload.user_id, String(fulfillment.subscription.plan_id));
+    await completePlanSelection(supabase, payload.user_id, String(fulfillment.subscription.plan_id), async () => {
+      const row = await getServiceUserSubscription(env, payload.user_id);
+      return !!row && String(row.plan_id) === String(fulfillment.subscription.plan_id);
+    });
   }
   return { success: true, subscription: fulfillment.subscription,
     isUpgrade: fulfillment.is_upgrade, already_fulfilled: fulfillment.already_fulfilled };

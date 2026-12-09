@@ -38,11 +38,7 @@ BEGIN
     ('f8182d23-28f3-5d54-b610-dc82f2470d4d'::uuid,'shivaganesh2046@gmail.com',v_org_id,'Shivaganesh','',NULL,'learner',true,'{"role":"learner","lastName":"","firstName":"Shivaganesh","contact_number":""}'::jsonb,NOW(),NOW())
   ON CONFLICT (id) DO NOTHING;
 
-  -- 2. Insert user shadow record
-  INSERT INTO public.users_shadow (id,email,created_at,updated_at)
-  VALUES
-    ('f8182d23-28f3-5d54-b610-dc82f2470d4d'::uuid,'shivaganesh2046@gmail.com',NOW(),NOW())
-  ON CONFLICT (id) DO NOTHING;
+  -- 2. Legacy identity mirror retired (WS3 slice 22); public.users above is the only identity row.
 
   -- 3. Insert organization membership
   INSERT INTO public.organization_members

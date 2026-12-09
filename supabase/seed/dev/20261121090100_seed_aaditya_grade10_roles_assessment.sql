@@ -462,16 +462,6 @@ BEGIN
  WHERE id='ebef6f55-97ce-5d80-b453-4566ac838d33';
 END $pm$;
 
--- OPTIONAL EXISTING LOCAL SUBSCRIPTION CACHE GRANT (SSO GRANT REQUIRED FIRST)
--- LOCAL DEMO ONLY. Apply sso-worker's matching 14 seed first.
--- Mirrors that exact SSO grant into Aaditya's existing subscription cache.
-
-
-UPDATE public.subscription_cache
-SET features=coalesce(features,'[]'::jsonb)||'["ai_job_matching"]'::jsonb,
-    synced_at=now(), auth_updated_at=now()
-WHERE id='9df777e6-f9fd-54c4-bd74-a9d970913e2a'
-  AND user_id='6d1c48f6-b3a9-57fb-998c-6a7255713e0c'
-  AND plan_code='premium' AND status='active' AND subscription_end_date>now()
-  AND NOT coalesce(features,'[]'::jsonb) @> '["ai_job_matching"]'::jsonb;
+-- The ai_job_matching grant comes from the matching SSO-side seed (applied first);
+-- no local subscription mirror exists (WS3 slice 22).
 COMMIT;

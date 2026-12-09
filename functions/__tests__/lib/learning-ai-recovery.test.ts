@@ -1,7 +1,7 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const f=vi.hoisted(()=>({request:vi.fn(),entitled:vi.fn()}));
 vi.mock('../../lib/learning-eligibility',async()=>{const actual=await vi.importActual<any>('../../lib/learning-eligibility');return {...actual,learningServiceRequest:f.request};});
-vi.mock('../../lib/entitlements',()=>({hasFeatureEntitlement:f.entitled}));
+vi.mock('../../shared/lib/subscription-access',()=>({hasServiceFeatureEntitlement:f.entitled}));
 import {evaluateIndependentEvidence,dispatchIndependentEvaluations} from '../../lib/learning-ai-equivalency';
 const item={id:'request',learner_id:'learner',version:1,level_id:'level',fingerprint:'fp',evidence_content:'Actual work'};
 function database(claimError?:any){const rpc=vi.fn(async(name:string)=>name==='claim_learning_ai_equivalency'?{data:claimError?null:{...item,version:2},error:claimError}:name==='due_learning_ai_equivalencies'?{data:[item],error:null}:{data:{...item,status:'approved'},error:null});return {rpc,from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{user_id:'owner'},error:null})})})})} as any;}
