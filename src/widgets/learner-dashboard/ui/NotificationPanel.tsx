@@ -16,6 +16,7 @@ import {
   useNotifications,
   NotificationType,
   assignmentNotificationTarget,
+  useNewNotificationToast,
 } from '@/features/notifications';
 
 import { useNavigate } from "react-router-dom";
@@ -57,11 +58,11 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
 
 
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>("all");
-
-  // Track new notifications for animation
-  const [newNotificationIds, setNewNotificationIds] = useState<Set<string>>(new Set());
-  const [showNewNotificationToast, setShowNewNotificationToast] = useState(false);
-  const prevIdsRef = useRef<Set<string>>(new Set());
+  const { newNotificationIds, showNewNotificationToast } = useNewNotificationToast(
+    notifications,
+    loading,
+    `learner:${String(userIdToUse || 'default')}`,
+  );
 
 
   // Close when clicking outside
@@ -80,26 +81,6 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, [isOpen, onClose]);
-
-  // Detect new notifications and animate them
-  useEffect(() => {
-    const currentIds = new Set(notifications.map((n) => n.id));
-    const prevIds = prevIdsRef.current;
-
-    const newIds = [...currentIds].filter((id) => !prevIds.has(id));
-    if (newIds.length > 0) {
-      setNewNotificationIds(new Set(newIds));
-      setShowNewNotificationToast(true);
-
-      const t1 = setTimeout(() => setShowNewNotificationToast(false), 3000);
-      const t2 = setTimeout(() => setNewNotificationIds(new Set()), 3000);
-
-      prevIdsRef.current = currentIds;
-      return () => { clearTimeout(t1); clearTimeout(t2); };
-    }
-
-    prevIdsRef.current = currentIds;
-  }, [notifications]);
 
   const handleNotificationClick = (notification: (typeof notifications)[number]) => {
     // Mark as read

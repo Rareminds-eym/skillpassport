@@ -3,7 +3,7 @@ import {cleanup,fireEvent,render,screen} from '@testing-library/react';
 const f=vi.hoisted(()=>({navigate:vi.fn(),read:vi.fn(),close:vi.fn(),items:[] as any[]}));
 vi.mock('react-router-dom',()=>({useNavigate:()=>f.navigate}));
 vi.mock('@/shared/model/authStore',()=>({useUser:()=>({id:'owner'})}));
-vi.mock('@/features/notifications',async()=>({assignmentNotificationTarget:(await import('@/features/notifications/model/assignmentNotificationTarget')).assignmentNotificationTarget,useNotifications:()=>({items:f.items,markRead:f.read,markAllRead:vi.fn(),remove:vi.fn(),loadMore:vi.fn(),unreadCount:1,hasMore:false,loading:false,error:null})}));
+vi.mock('@/features/notifications',async()=>({assignmentNotificationTarget:(await import('@/features/notifications/model/assignmentNotificationTarget')).assignmentNotificationTarget,useNewNotificationToast:(await import('@/features/notifications/model/useNewNotificationToast')).useNewNotificationToast,useNotifications:()=>({items:f.items,markRead:f.read,markAllRead:vi.fn(),remove:vi.fn(),loadMore:vi.fn(),unreadCount:1,hasMore:false,loading:false,error:null})}));
 import NotificationPanel from '../NotificationPanel';
 beforeEach(()=>{vi.clearAllMocks();f.items=[{id:'alert',type:'new_opportunity',title:'Matching opening',message:'Your evaluated learning qualifies',read:false,created_at:new Date().toISOString(),opportunity_id:'11111111-1111-4111-8111-111111111111',learning_requirements_version:2}];});
 afterEach(cleanup);

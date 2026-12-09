@@ -29,7 +29,16 @@ BEGIN
 
     status_changed := (
         (OLD.approval_status = 'pending' AND NEW.approval_status IS DISTINCT FROM 'pending')
-        OR (COALESCE(OLD.has_pending_edit, FALSE) IS TRUE AND COALESCE(NEW.has_pending_edit, FALSE) IS FALSE)
+        OR (
+            COALESCE(OLD.has_pending_edit, FALSE) IS TRUE
+            AND COALESCE(NEW.has_pending_edit, FALSE) IS FALSE
+            AND (
+                NEW.approval_status IS DISTINCT FROM OLD.approval_status
+                OR NEW.approved_at IS DISTINCT FROM OLD.approved_at
+                OR NEW.rejected_at IS DISTINCT FROM OLD.rejected_at
+                OR NEW.approval_notes IS DISTINCT FROM OLD.approval_notes
+            )
+        )
     );
 
     IF NOT status_changed THEN
