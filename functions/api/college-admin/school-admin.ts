@@ -346,7 +346,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-pending-education': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('education').select('*, learner:learners!education_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('education').select('*, learner:learners!education_learner_id_fkey(*)').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         const results = filterAndFlattenBySchool(validatedData, school_id);

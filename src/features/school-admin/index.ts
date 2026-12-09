@@ -6,6 +6,8 @@ export {
   ProjectDetailsModal,
   CertificateDetailsModal,
   SkillDetailsModal,
+  EducationDetailsModal,
+  EducationCard,
   PendingTrainings,
   DocumentViewerModal
 } from './ui';
@@ -52,6 +54,7 @@ export type {
   ExperienceDetailsModalProps,
   ProjectDetailsModalProps,
   SkillDetailsModalProps,
+  EducationDetailsModalProps,
   // Other domain types
   AdmissionApplication,
   LearnerProfile,

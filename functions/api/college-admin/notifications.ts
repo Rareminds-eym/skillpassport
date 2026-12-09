@@ -593,6 +593,79 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiSuccess({ success: true, message: 'Skill rejected', skill_id }, context.request, { startTime });
       }
 
+      // ── Education Approvals ──
+      case 'get-pending-education': {
+        const { college_id } = params;
+        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+
+        const { data, error } = await supabase
+          .from('education')
+          .select('*, learner:learners!education_learner_id_fkey(*)')
+          .order('created_at', { ascending: false });
+        if (error) return apiDbError(error, context.request, { startTime });
+
+        const filtered = (data || []).filter((e: any) => {
+          const l = Array.isArray(e.learner) ? e.learner[0] : e.learner;
+          return l?.university_college_id === college_id || l?.college_id === college_id;
+        });
+
+        const results = filtered.map((e: any) => {
+          const l = Array.isArray(e.learner) ? e.learner[0] : e.learner;
+          return {
+            ...e,
+            learner_name: l?.name || '',
+            learner_email: l?.email || '',
+            learner_school_id: l?.school_id || null,
+            learner_college_id: l?.university_college_id || l?.college_id || null,
+          };
+        });
+
+        return apiSuccess(results, context.request, { startTime });
+      }
+
+      case 'approve-education': {
+        const { education_id, approver_id, notes } = params;
+        if (!education_id) return apiError(400, 'VALIDATION_ERROR', 'Missing education_id', context.request, { startTime });
+
+        const { error } = await supabase
+          .from('education')
+          .update({
+            approval_status: 'approved',
+            approved_by: approver_id || user.id,
+            approved_at: new Date().toISOString(),
+            approval_notes: notes || null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', education_id)
+          .eq('approval_status', 'pending')
+          .select()
+          .single();
+        if (error) return handleApprovalDbError(error, 'education', context.request, { startTime });
+        return apiSuccess({ success: true, message: 'Education approved', education_id }, context.request, { startTime });
+      }
+
+      case 'reject-education': {
+        const { education_id, rejector_id, notes } = params;
+        if (!education_id) return apiError(400, 'VALIDATION_ERROR', 'Missing education_id', context.request, { startTime });
+        if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason (notes) is required', context.request, { startTime });
+
+        const { error } = await supabase
+          .from('education')
+          .update({
+            approval_status: 'rejected',
+            rejected_by: rejector_id || user.id,
+            rejected_at: new Date().toISOString(),
+            approval_notes: notes,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', education_id)
+          .eq('approval_status', 'pending')
+          .select()
+          .single();
+        if (error) return handleApprovalDbError(error, 'education', context.request, { startTime });
+        return apiSuccess({ success: true, message: 'Education rejected', education_id }, context.request, { startTime });
+      }
+
       default:
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
     }
