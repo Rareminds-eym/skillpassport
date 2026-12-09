@@ -98,7 +98,7 @@ const AdmissionNoteModal: FC<AdmissionNoteModalProps> = ({
           const schoolEducatorRes = await apiPost<{ data?: { id: string; school_id: string } }>('/learner-profile/actions', { action: 'fetch-school-educator-by-user', userId: user.id });
           if (schoolEducatorRes?.data) {
             userType = 'school_educator';
-            educatorId = schoolEducatorRes.data.id;
+            educatorId = user.id; // use auth UUID (user.id), not school_educators.id (table PK)
             organizationId = schoolEducatorRes.data.school_id;
           }
         } catch (err) {
@@ -109,9 +109,10 @@ const AdmissionNoteModal: FC<AdmissionNoteModalProps> = ({
         if (!userType) {
           // Check if user is a college lecturer
           try {
-            const lecturerRes = await apiPost<{ data?: { id: string; collegeId: string; designation: string } }>('/learner-profile/actions', { action: 'fetch-user-college-lecturer', userId: user.id });
+            const lecturerRes = await apiPost<{ data?: { id: string; user_id: string; collegeId: string; designation: string } }>('/learner-profile/actions', { action: 'fetch-user-college-lecturer', userId: user.id });
             if (lecturerRes?.data) {
-              educatorId = lecturerRes.data.id;
+              // Use user_id (auth UUID) not id (college_lecturers PK) so it matches conversations.educator_id FK
+              educatorId = lecturerRes.data.user_id || lecturerRes.data.id;
               organizationId = lecturerRes.data.collegeId;
               const adminDesignations = ['principal', 'dean', 'hod', 'admin', 'director'];
               const isAdmin = lecturerRes.data?.designation &&
@@ -133,8 +134,8 @@ const AdmissionNoteModal: FC<AdmissionNoteModalProps> = ({
         throw new Error('Could not determine educator ID');
       }
 
-      // Pass learner.id (learners PK) — server handler resolves user_id internally
-      const conversationLearnerId = learner.id;
+      // conversations.learner_id FK references users.id (i.e. learner.user_id), not learners.id
+      const conversationLearnerId = learner.user_id || learner.id;
       if (!conversationLearnerId) {
         throw new Error('Learner id is required for messaging');
       }

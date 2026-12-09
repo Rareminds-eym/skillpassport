@@ -3,6 +3,8 @@ import { useAuthStore } from '@/shared/model/authStore';
 import { useEffect, useState, useMemo } from 'react'
 import { getAssignmentLearners, gradeAssignment } from '@/features/educator';
 import { getApiUrl } from '@/shared/api/apiUtils';
+import { getDocumentUrl } from '@/shared/api';
+import { ssoClient } from '@/shared/api/ssoClient';
 import { getLogger } from '@/shared/config/logging';
 import {
     ChatBubbleBottomCenterTextIcon,
@@ -15,36 +17,31 @@ import NotificationModal from '@/shared/ui/NotificationModal';
 
 const logger = getLogger('GradingModal');
 
-// Helper function to extract file key from R2 URL
-const extractFileKey = (fileUrl: string): string | null => {
-  if (fileUrl.includes('.r2.dev/')) {
-    const urlParts = fileUrl.split('.r2.dev/');
-    if (urlParts.length > 1) {
-      return urlParts[1];
-    }
-  }
-  return null;
-};
+// Helper function to open file using authenticated fetch → blob URL
+const openFile = async (fileUrl: string, _fileName: string = 'file') => {
+  try {
+    // External URLs → open directly
+    try {
+      const parsed = new URL(fileUrl);
+      const isExternal = parsed.protocol.startsWith('http') &&
+        !parsed.hostname.includes('localhost') &&
+        !parsed.hostname.includes('r2.dev') &&
+        !parsed.hostname.includes('storage-sp.rareminds.in') &&
+        !parsed.hostname.includes('rareminds.in');
+      if (isExternal) { window.open(fileUrl, '_blank'); return; }
+    } catch { /* relative URL — treat as internal */ }
 
-// Helper function to generate accessible file URL
-const getAccessibleFileUrl = (fileUrl: string) => {
-  const storageApiUrl = getApiUrl('storage');
-  
-  // Extract file key and use key parameter for better reliability
-  const fileKey = extractFileKey(fileUrl);
-  
-  if (fileKey) {
-    return `${storageApiUrl}/document-access?key=${encodeURIComponent(fileKey)}&mode=inline`;
-  } else {
-    // Fallback to url parameter
-    return `${storageApiUrl}/document-access?url=${encodeURIComponent(fileUrl)}&mode=inline`;
+    // Internal R2 — fetch with auth token, open as blob
+    const proxyUrl = getDocumentUrl(fileUrl, 'inline');
+    const response = await ssoClient.fetch(proxyUrl);
+    if (!response.ok) throw new Error(`Failed to load file (${response.status})`);
+    const blob = await response.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    window.open(blobUrl, '_blank');
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
+  } catch (err) {
+    console.error('Failed to open file:', err);
   }
-};
-
-// Helper function to open file with error handling
-const openFile = (fileUrl: string, fileName: string = 'file') => {
-  const accessibleUrl = getAccessibleFileUrl(fileUrl);
-  window.open(accessibleUrl, '_blank');
 };
 
 interface Learner {
@@ -391,6 +388,15 @@ const GradingModal = ({ isOpen, onClose, assignment, onGradeSubmitted }: Grading
 
                                         {/* Grading Form */}
                                         <div>
+                                            {(selectedLearner.status === 'todo' || selectedLearner.status === 'in-progress') ? (
+                                                <div className="flex items-center gap-3 p-4 bg-amber-50 rounded-lg border border-amber-200">
+                                                    <svg className="w-5 h-5 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                                    </svg>
+                                                    <p className="text-sm text-amber-800 font-medium">Waiting for Learner Submissions</p>
+                                                </div>
+                                            ) : (
+                                            <>
                                             <label className="block text-sm font-semibold text-gray-900 mb-2">
                                                 Grade (out of {assignment.totalPoints})
                                             </label>
@@ -409,18 +415,9 @@ const GradingModal = ({ isOpen, onClose, assignment, onGradeSubmitted }: Grading
                                                     <p className="text-sm text-gray-600">
                                                         Percentage: {((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100).toFixed(1)}%
                                                     </p>
-                                                    {/* <div className={`px-3 py-1 rounded-full text-sm font-medium ${((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 90 ? 'bg-emerald-100 text-emerald-700' :
-                                                        ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 80 ? 'bg-blue-100 text-blue-700' :
-                                                            ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 70 ? 'bg-yellow-100 text-yellow-700' :
-                                                                ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 60 ? 'bg-orange-100 text-orange-700' :
-                                                                    'bg-red-100 text-red-700'
-                                                        }`}>
-                                                        {((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 90 ? 'A' :
-                                                            ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 80 ? 'B' :
-                                                                ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 70 ? 'C' :
-                                                                    ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 60 ? 'D' : 'F'}
-                                                    </div> */}
                                                 </div>
+                                            )}
+                                            </>
                                             )}
                                         </div>
 
@@ -472,7 +469,7 @@ const GradingModal = ({ isOpen, onClose, assignment, onGradeSubmitted }: Grading
                                         </button>
                                         <button
                                             onClick={handleGradeSubmit}
-                                            disabled={submitting || !gradeData.grade_received}
+                                            disabled={submitting || !gradeData.grade_received || selectedLearner.status === 'todo' || selectedLearner.status === 'in-progress'}
                                             className="flex-1 px-4 py-2.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed font-medium"
                                         >
                                             {submitting ? 'Submitting...' : selectedLearner.status === 'graded' ? 'Update Grade' : 'Submit Grade'}
@@ -692,6 +689,15 @@ const GradingModal = ({ isOpen, onClose, assignment, onGradeSubmitted }: Grading
 
                                         {/* Grading Form */}
                                         <div>
+                                            {(selectedLearner.status === 'todo' || selectedLearner.status === 'in-progress') ? (
+                                                <div className="flex items-center gap-3 p-3 bg-amber-50 rounded-lg border border-amber-200">
+                                                    <svg className="w-5 h-5 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                                    </svg>
+                                                    <p className="text-xs text-amber-800 font-medium">Waiting for Learners Submissions.</p>
+                                                </div>
+                                            ) : (
+                                            <>
                                             <label className="block text-sm font-semibold text-gray-900 mb-2">
                                                 Grade (out of {assignment.totalPoints})
                                             </label>
@@ -710,18 +716,9 @@ const GradingModal = ({ isOpen, onClose, assignment, onGradeSubmitted }: Grading
                                                     <p className="text-xs text-gray-600">
                                                         {((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100).toFixed(1)}%
                                                     </p>
-                                                    {/* <div className={`px-2 py-0.5 rounded-full text-xs font-medium ${((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 90 ? 'bg-emerald-100 text-emerald-700' :
-                                                        ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 80 ? 'bg-blue-100 text-blue-700' :
-                                                            ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 70 ? 'bg-yellow-100 text-yellow-700' :
-                                                                ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 60 ? 'bg-orange-100 text-orange-700' :
-                                                                    'bg-red-100 text-red-700'
-                                                        }`}>
-                                                        {((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 90 ? 'A' :
-                                                            ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 80 ? 'B' :
-                                                                ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 70 ? 'C' :
-                                                                    ((parseFloat(gradeData.grade_received) / assignment.totalPoints) * 100) >= 60 ? 'D' : 'F'}
-                                                    </div> */}
                                                 </div>
+                                            )}
+                                            </>
                                             )}
                                         </div>
 
@@ -774,7 +771,7 @@ const GradingModal = ({ isOpen, onClose, assignment, onGradeSubmitted }: Grading
                                         </button>
                                         <button
                                             onClick={handleGradeSubmit}
-                                            disabled={submitting || !gradeData.grade_received}
+                                            disabled={submitting || !gradeData.grade_received || selectedLearner.status === 'todo' || selectedLearner.status === 'in-progress'}
                                             className="flex-1 px-4 py-2.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed font-medium text-sm"
                                         >
                                             {submitting ? 'Saving...' : selectedLearner.status === 'graded' ? 'Update' : 'Submit'}

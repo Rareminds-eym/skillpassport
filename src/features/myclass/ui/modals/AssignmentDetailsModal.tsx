@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Loader2, AlertCircle, Paperclip, FileText, CheckCircle2, Upload } from 'lucide-react';
-import { getApiUrl } from '@/shared/api/apiUtils';
+import { getDocumentUrl } from '@/shared/api';
+import { ssoClient } from '@/shared/api/ssoClient';
 
 interface AssignmentDetailsModalProps {
   isOpen: boolean;
@@ -27,12 +28,19 @@ const AssignmentDetailsModal: React.FC<AssignmentDetailsModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const openFile = (fileUrl: string) => {
-    const storageApiUrl = getApiUrl('storage');
-    const accessibleUrl = fileUrl.includes('/document-access')
-      ? fileUrl
-      : `${storageApiUrl}/document-access?url=${encodeURIComponent(fileUrl)}&mode=inline`;
-    window.open(accessibleUrl, '_blank');
+  const openFile = async (fileUrl: string) => {
+    if (!fileUrl) return;
+    try {
+      const proxyUrl = getDocumentUrl(fileUrl, 'inline');
+      const response = await ssoClient.fetch(proxyUrl);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
+    } catch (err) {
+      console.error('Failed to open file:', err);
+    }
   };
 
   return (
