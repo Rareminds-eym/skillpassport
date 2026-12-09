@@ -84,7 +84,7 @@ export async function handleFetchClassesByIds(params: any, context: Authenticate
   const supabase = getSub(context);
   const { ids } = params;
   if (!ids?.length) return apiError(400, 'VALIDATION_ERROR', 'Missing ids', context.request, { startTime });
-  const { data, error } = await supabase.from('school_classes').select('name, grade, section').in('id', ids).in('id', params.authorizedSchoolClassIds);
+  const { data, error } = await supabase.from('school_classes').select('id, name, grade, section').in('id', ids).in('id', params.authorizedSchoolClassIds);
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data || [], context.request, { startTime });
 }

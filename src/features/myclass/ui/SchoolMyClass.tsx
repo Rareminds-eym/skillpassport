@@ -136,6 +136,9 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
   useEffect(() => {
     if (classId && learnerId) {
       overviewHook.fetchData();
+      // Also load assignments on overview so Upcoming Assignments is populated immediately
+      assignmentsHook.fetchData();
+      setLoadedTabs(prev => new Set(prev).add('assignments'));
     }
   }, [classId, learnerId]);
 
@@ -176,11 +179,28 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
   }, [activeTab]);
 
   // Computed Values
+
+  // Filter assignments by available_from — same logic as CollegeMyClass
+  const visibleAssignments = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return assignmentsHook.assignments.filter(a => {
+      if (!a.available_from) return true;
+      const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(a.available_from);
+      const availableDate = match
+        ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+        : new Date(a.available_from);
+      if (Number.isNaN(availableDate.getTime())) return true;
+      availableDate.setHours(0, 0, 0, 0);
+      return availableDate <= today;
+    });
+  }, [assignmentsHook.assignments]);
+
   const upcomingAssignments = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    return assignmentsHook.assignments
+    return visibleAssignments
       .filter(a => {
         if (a.status === 'graded') return false;
         const dueDay = parseAsLocalDate(a.due_date);
@@ -193,14 +213,14 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
         return dueDayA.getTime() - dueDayB.getTime();
       })
       .slice(0, 5);
-  }, [assignmentsHook.assignments]);
+  }, [visibleAssignments]);
 
   const paginatedAssignments = useMemo(() => {
     const startIndex = (currentPage - 1) * itemsPerPage;
-    return assignmentsHook.assignments.slice(startIndex, startIndex + itemsPerPage);
-  }, [assignmentsHook.assignments, currentPage]);
+    return visibleAssignments.slice(startIndex, startIndex + itemsPerPage);
+  }, [visibleAssignments, currentPage]);
 
-  const totalPages = Math.ceil(assignmentsHook.assignments.length / itemsPerPage);
+  const totalPages = Math.ceil(visibleAssignments.length / itemsPerPage);
 
   // Event Handlers
   const handleUploadClick = (assignment: any) => {
@@ -289,9 +309,19 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
             <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>
           )}
           {hasClassAssigned && activeTab === 'overview' && (
-            overviewHook.loading ? <OverviewSkeletonLoader /> : (
+            (overviewHook.loading || assignmentsHook.loading) ? <OverviewSkeletonLoader /> : (
               <OverviewTab
-                stats={overviewHook.stats}
+                stats={{
+                  total: visibleAssignments.length,
+                  todo: visibleAssignments.filter(a => a.status === 'todo').length,
+                  inProgress: visibleAssignments.filter(a => a.status === 'in-progress').length,
+                  submitted: visibleAssignments.filter(a => a.status === 'submitted').length,
+                  graded: visibleAssignments.filter(a => a.status === 'graded').length,
+                  averageGrade: (() => {
+                    const graded = visibleAssignments.filter(a => a.grade_percentage != null);
+                    return graded.length > 0 ? Math.round(graded.reduce((s, a) => s + (a.grade_percentage || 0), 0) / graded.length) : 0;
+                  })()
+                }}
                 upcomingAssignments={upcomingAssignments.map(a => ({
                   id: a.assignment_id || '',
                   title: a.title,
@@ -319,7 +349,7 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
                     { label: "Classmates", value: `${classmatesHook.classmates.length} learners` }
                   ]
                 }}
-                loading={overviewHook.loading}
+                loading={overviewHook.loading || assignmentsHook.loading}
               />
             )
           )}
@@ -327,14 +357,14 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
           {activeTab === 'assignments' && (
             !loadedTabs.has('assignments') || assignmentsHook.loading ? <AssignmentsSkeletonLoader /> : (
               <AssignmentsTab
-                assignments={assignmentsHook.assignments}
+                assignments={visibleAssignments}
                 paginatedAssignments={paginatedAssignments}
                 currentPage={currentPage}
                 totalPages={totalPages}
                 itemsPerPage={itemsPerPage}
                 loading={assignmentsHook.loading}
                 onStatusChange={(assignmentId, learnerAssignmentId, newStatus) => {
-                  const assignment = assignmentsHook.assignments.find(a => a.assignment_id === assignmentId);
+                  const assignment = visibleAssignments.find(a => a.assignment_id === assignmentId);
                   if (assignment) {
                     handleStatusChange(assignmentId, learnerAssignmentId, newStatus, assignment);
                   }

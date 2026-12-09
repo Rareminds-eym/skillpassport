@@ -1,4 +1,5 @@
 import { ssoClient } from '@/shared/api/ssoClient';
+import { openFile as openInstructionFile } from '@/shared/lib/openFile';
 import { useAuthStore } from '@/shared/model/authStore';
 import { GradingModal, LearnerSelectionModal } from '@/features/educator';
 import {
@@ -243,7 +244,7 @@ const Assessments = () => {
         courseCode: '',
         totalPoints: 100,
         assignmentType: 'project',
-        status: 'Draft',
+        status: 'Active',
         skillTags: [] as string[],
         assignedTo: [] as string[],
         deadline: '',
@@ -513,14 +514,10 @@ const Assessments = () => {
                 }
             }
 
-            // Get token for file uploads
+            // token is passed to uploadInstructionFile but storageApiService.uploadFile
+            // ignores it (void token) and uses ssoClient.fetch internally for auth.
             const authUser = useAuthStore.getState().user;
-            const token = ssoClient.getAccessToken() || authUser?.access_token;
-
-            if (!token) {
-                showNotificationModal('error', 'Authentication Error', 'Authentication required. Please log in again.');
-                return;
-            }
+            const token = ssoClient.getAccessToken() || authUser?.access_token || '';
 
             const baseAssignmentData = {
                 title: newTask.title,
@@ -649,7 +646,7 @@ const Assessments = () => {
             courseCode: '',
             totalPoints: 100,
             assignmentType: 'project',
-            status: 'Draft',
+            status: 'Active',
             skillTags: [] as string[],
             assignedTo: [] as string[],
             deadline: '',
@@ -882,7 +879,6 @@ const Assessments = () => {
                     >
                         <option value="All">All Status</option>
                         <option value="Active">Active</option>
-                        <option value="Draft">Draft</option>
                         <option value="Closed">Closed</option>
                     </select>
 
@@ -892,7 +888,7 @@ const Assessments = () => {
                         className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                     >
                         <option value="All">All Skills</option>
-                        {SKILL_AREAS.map((skill: string) => (
+                        {Array.from(new Set(tasks.flatMap(t => t.skillTags))).sort().map((skill: string) => (
                             <option key={skill} value={skill}>{skill}</option>
                         ))}
                     </select>
@@ -1291,6 +1287,7 @@ const Assessments = () => {
                                         type="text"
                                         value={customSkill}
                                         onChange={(e) => setCustomSkill(e.target.value)}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCustomSkill(); } }}
                                         placeholder="Add custom skill"
                                         className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm"
                                     />
@@ -1521,17 +1518,14 @@ const Assessments = () => {
                                                         </div>
                                                     </div>
                                                     {file.file_url && (
-                                                        <a
-                                                            href={file.file_url.includes('/document-access') 
-                                                              ? file.file_url 
-                                                              : `${getApiUrl('storage')}/document-access?url=${encodeURIComponent(file.file_url)}&mode=inline`}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openInstructionFile(file.file_url)}
                                                             className="p-1 hover:bg-blue-200 rounded transition-colors"
                                                             title="View/Download file"
                                                         >
                                                             <DocumentArrowUpIcon className="h-4 w-4 text-blue-600" />
-                                                        </a>
+                                                        </button>
                                                     )}
                                                 </div>
                                             ))}

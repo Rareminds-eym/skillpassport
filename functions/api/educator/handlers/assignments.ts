@@ -148,12 +148,54 @@ export async function handleGradeAssignment(params: any, context: AuthenticatedC
  const supabase = getSub(context);
   const { learnerAssignmentId, gradingData } = params;
   if (!learnerAssignmentId || !gradingData) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerAssignmentId or gradingData', context.request, { startTime });
+
+  const gradedBy = context.data.user?.sub;
+  if (!gradedBy) return apiError(401, 'UNAUTHORIZED', 'Authenticated educator identity is required', context.request, { startTime });
+
+  // Scope lookup to the authorized assignment and learner set, and enforce gradable status
+  const { data: laRow, error: laError } = await supabase.from('learner_assignments')
+    .select('assignment_id, status, assignments(total_points)')
+    .eq('learner_assignment_id', learnerAssignmentId)
+    .eq('assignment_id', params.assignmentId)
+    .in('learner_id', params.authorizedLearnerUserIds)
+    .eq('is_deleted', false)
+    .maybeSingle();
+  if (laError) return apiDbError(laError, context.request, { startTime });
+  if (!laRow) return apiError(404, 'NOT_FOUND', 'Learner assignment not found', context.request, { startTime });
+  if (!['submitted', 'graded'].includes(laRow.status)) {
+    return apiError(400, 'VALIDATION_ERROR', 'Only submitted or graded assignments can be graded', context.request, { startTime });
+  }
+
+  let totalPoints = (laRow.assignments as any)?.total_points;
+  if (totalPoints == null) {
+    const { data: assignmentRow, error: assignmentError } = await supabase.from('assignments')
+      .select('total_points')
+      .eq('assignment_id', params.assignmentId)
+      .eq('is_deleted', false)
+      .maybeSingle();
+    if (assignmentError) return apiDbError(assignmentError, context.request, { startTime });
+    if (!assignmentRow) return apiError(404, 'NOT_FOUND', 'Assignment not found', context.request, { startTime });
+    totalPoints = assignmentRow.total_points;
+  }
+
+  if (typeof totalPoints !== 'number' || !Number.isFinite(totalPoints) || totalPoints <= 0) {
+    return apiError(400, 'VALIDATION_ERROR', 'Assignment total_points must be a positive number', context.request, { startTime });
+  }
+  if (typeof gradingData.grade_received !== 'number' || !Number.isFinite(gradingData.grade_received) || gradingData.grade_received < 0 || gradingData.grade_received > totalPoints) {
+    return apiError(400, 'VALIDATION_ERROR', 'Grade is outside assignment points', context.request, { startTime });
+  }
+
+  const gradePercentage = Math.round((gradingData.grade_received / totalPoints) * 100 * 10) / 10;
+
   const { data, error } = await supabase.from('learner_assignments').update({
-    grade_received: gradingData.grade_received, instructor_feedback: gradingData.instructor_feedback,
-    graded_by: gradingData.graded_by, graded_date: new Date().toISOString(),
+    grade_received: gradingData.grade_received,
+    grade_percentage: gradePercentage,
+    instructor_feedback: gradingData.instructor_feedback,
+    graded_by: gradedBy, graded_date: new Date().toISOString(),
     feedback_date: new Date().toISOString(), status: 'graded', updated_date: new Date().toISOString(),
-  }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).select().single();
+  }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).in('status', ['submitted', 'graded']).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
+  if (!data) return apiError(409, 'CONFLICT', 'Learner assignment status changed and could not be graded', context.request, { startTime });
   return apiSuccess(data, context.request, { startTime });
 }
 
