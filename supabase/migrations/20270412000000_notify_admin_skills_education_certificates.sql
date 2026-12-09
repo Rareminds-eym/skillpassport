@@ -120,23 +120,27 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    INSERT INTO public.notifications (
-        id,
-        recipient_id,
-        type,
-        title,
-        message,
-        read,
-        created_at
-    ) VALUES (
-        gen_random_uuid(),
-        admin_id,
-        notif_type,
-        notif_title,
-        notif_message,
-        FALSE,
-        NOW()
-    );
+    BEGIN
+        INSERT INTO public.notifications (
+            id,
+            recipient_id,
+            type,
+            title,
+            message,
+            read,
+            created_at
+        ) VALUES (
+            gen_random_uuid(),
+            admin_id,
+            notif_type,
+            notif_title,
+            notif_message,
+            FALSE,
+            NOW()
+        );
+    EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'notify_admin_profile_submission failed (%): %', notif_type, SQLERRM;
+    END;
 
     RETURN NEW;
 END;

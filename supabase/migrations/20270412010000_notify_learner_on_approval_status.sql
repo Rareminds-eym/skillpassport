@@ -147,23 +147,27 @@ BEGIN
         END IF;
     END IF;
 
-    INSERT INTO public.notifications (
-        id,
-        recipient_id,
-        type,
-        title,
-        message,
-        read,
-        created_at
-    ) VALUES (
-        gen_random_uuid(),
-        learner_record.user_id,
-        notification_type,
-        notification_title,
-        notification_message,
-        FALSE,
-        NOW()
-    );
+    BEGIN
+        INSERT INTO public.notifications (
+            id,
+            recipient_id,
+            type,
+            title,
+            message,
+            read,
+            created_at
+        ) VALUES (
+            gen_random_uuid(),
+            learner_record.user_id,
+            notification_type,
+            notification_title,
+            notification_message,
+            FALSE,
+            NOW()
+        );
+    EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'notify_learner_on_approval_status_change failed (%): %', notification_type, SQLERRM;
+    END;
 
     RETURN NEW;
 END;

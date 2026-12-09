@@ -51,7 +51,7 @@ describe('useNewNotificationToast', () => {
     expect(result.current.newNotificationIds.size).toBe(0);
   });
 
-  it('shows toast when a new unread notification arrives after initial load and clears after 3s', () => {
+  it('still clears toast after 3s even if notifications array changes within 3s (e.g. markRead or poll)', () => {
     const initial = [{ id: 'n-1', read: true, created_at: '2026-12-08T10:00:00.000Z' }];
 
     const { result, rerender } = renderHook(
@@ -59,18 +59,65 @@ describe('useNewNotificationToast', () => {
       { initialProps: { list: initial, loading: false } },
     );
 
-    expect(result.current.showNewNotificationToast).toBe(false);
-
     rerender({
       list: [{ id: 'n-2', read: false, created_at: '2026-12-08T10:05:00.000Z' }, ...initial],
       loading: false,
     });
+    expect(result.current.showNewNotificationToast).toBe(true);
+
+    // Simulate markRead or poll replacing the array reference 1s later
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    rerender({
+      list: [{ id: 'n-2', read: true, created_at: '2026-12-08T10:05:00.000Z' }, ...initial],
+      loading: false,
+    });
+    expect(result.current.showNewNotificationToast).toBe(true);
+
+    // Remaining 2s elapse -> toast and highlights must clear
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(result.current.showNewNotificationToast).toBe(false);
+    expect(result.current.newNotificationIds.size).toBe(0);
+  });
+
+  it('reloads seen-id cache when scopeKey changes', () => {
+    const userAItems = [{ id: 'n-a', read: false, created_at: '2026-12-08T10:00:00.000Z' }];
+    const userBItems = [{ id: 'n-b', read: false, created_at: '2026-12-08T10:00:00.000Z' }];
+
+    const { result, rerender } = renderHook(
+      ({ list, scope }) => useNewNotificationToast(list, false, scope),
+      { initialProps: { list: userAItems, scope: 'learner:a@example.com' } },
+    );
 
     expect(result.current.showNewNotificationToast).toBe(true);
-    expect(result.current.newNotificationIds.has('n-2')).toBe(true);
 
     act(() => {
       vi.advanceTimersByTime(3000);
+    });
+    expect(result.current.showNewNotificationToast).toBe(false);
+
+    // Switch to user B -> must reload user B's seen cache and show toast for user B's unseen item
+    rerender({ list: userBItems, scope: 'learner:b@example.com' });
+    expect(result.current.showNewNotificationToast).toBe(true);
+    expect(result.current.newNotificationIds.has('n-b')).toBe(true);
+  });
+
+  it('does not show toast for older unread items appended via loadMore pagination', () => {
+    const initial = [{ id: 'n-new', read: true, created_at: '2026-12-08T10:00:00.000Z' }];
+
+    const { result, rerender } = renderHook(
+      ({ list }) => useNewNotificationToast(list, false, 'test-scope'),
+      { initialProps: { list: initial } },
+    );
+
+    expect(result.current.showNewNotificationToast).toBe(false);
+
+    // Older unread notification loaded by "Load more"
+    rerender({
+      list: [...initial, { id: 'n-old-unread', read: false, created_at: '2026-12-08T08:00:00.000Z' }],
     });
 
     expect(result.current.showNewNotificationToast).toBe(false);
