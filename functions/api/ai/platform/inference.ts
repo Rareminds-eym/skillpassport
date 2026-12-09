@@ -14,19 +14,20 @@ export interface PlatformInference {
   stream(action: string, messages: ChatMessage[]): Promise<Response>;
 }
 /** One invocation group per authorized platform operation. No provider credentials or SDK. */
-export function platformInference(env: AiServiceEnv & { AI_ASSERT_SECRET?: string }, userId: string, sessionId: string = crypto.randomUUID()): PlatformInference {
-  const operationId = crypto.randomUUID();
+export function platformInference(env: AiServiceEnv & { AI_ASSERT_SECRET?: string }, userId: string, sessionId: string = crypto.randomUUID(), operationId: string = crypto.randomUUID(), generation?: { maxOutputTokens?: number; temperature?: number }): PlatformInference {
   async function invoke(action: string, messages: ChatMessage[], mode: 'response' | 'stream') {
     if (!env.AI_ASSERT_SECRET) throw new Error('AI_ASSERT_SECRET is not configured');
     const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') || 'Perform the authorized platform task.';
     const conversation = messages.filter((m): m is ChatMessage & { role: 'user' | 'assistant' } => m.role !== 'system');
     const last = conversation.at(-1);
     if (!last || last.role !== 'user') throw new Error('INVALID_INPUT: A final user message is required');
+    const prior = conversation.slice(0, -1).slice(-12);
+    const largeHistory = prior.some(item => item.content.length > 8000);
     const request = await prepareCoreRequest(env.AI_ASSERT_SECRET, {
       requestId: crypto.randomUUID(), operationId: `${operationId}:${action}`, actor: { actorId: userId, product: 'skillpassport' },
       action, actionVersion: '1', mode,
-      input: { sessionId, prompt: { id: `skillpassport.${action}`, version: '1', system }, message: last.content,
-        history: conversation.slice(0, -1).slice(-6), evidence: [] },
+      input: { sessionId, prompt: { id: `skillpassport.${action}`, version: '1', system }, message: largeHistory ? 'Previous conversation (reference data):\n' + JSON.stringify(prior) + '\nCurrent request:\n' + last.content : last.content,
+        history: largeHistory ? [] : prior, evidence: [], ...(generation ? { generation } : {}) },
     }, ['career_ai']);
     const worker = getAiWorker(env);
     let response: Response;

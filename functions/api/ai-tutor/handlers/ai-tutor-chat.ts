@@ -15,7 +15,6 @@ import { ROLE_CATEGORIES } from '../../../lib/roleCategories';
 import { apiError } from '../../../lib/response';
 import type { PagesEnv } from '../../../lib/types';
 import { getContextUser, getServiceClient } from '../../../lib/auth';
-import { callCloudflareWithRetry, getCloudflareConfig } from '../../shared/ai-config';
 import type { WorksheetConfig } from '../types/worksheet';
 import type { LessonPlanConfig } from '../types/lesson-plan';
 import {
@@ -307,11 +306,10 @@ async function handleWorkerTutorChat(context: TypedContext, ports?: TutorChatPor
         } else {
           let title = message.slice(0, 50);
           try {
-            if (getCloudflareConfig(env)) {
-              const generated = await callCloudflareWithRetry(
-                env,
-                [{ role: 'user', content: `Generate a short title (max 50 chars) for a tutoring conversation about "${courseContext.courseTitle}" starting with: "${message}"` }],
-                { maxTokens: 60, temperature: 0.5, timeoutMs: 5000 }
+            if (env.AI_SERVICE && env.AI_ASSERT_SECRET) {
+              const generated = await platformInference(env, learnerId).complete(
+                'facilitator.title',
+                [{ role: 'user', content: `Generate a short title (max 50 chars) for a tutoring conversation about "${courseContext.courseTitle}" starting with: "${message}"` }]
               );
               const trimmed = generated.trim();
               if (trimmed) title = trimmed;
@@ -488,11 +486,10 @@ async function handleEducatorMaterialRpc(args: {
         } else {
           let title = message.slice(0, 50);
           try {
-            if (getCloudflareConfig(env)) {
-              const generated = await callCloudflareWithRetry(
-                env,
-                [{ role: 'user', content: `Generate a short title (max 50 chars) for a tutoring conversation about "${courseContext.courseTitle}" starting with: "${message}"` }],
-                { maxTokens: 60, temperature: 0.5, timeoutMs: 5000 }
+            if (env.AI_SERVICE && env.AI_ASSERT_SECRET) {
+              const generated = await platformInference(env, learnerId).complete(
+                'facilitator.title',
+                [{ role: 'user', content: `Generate a short title (max 50 chars) for a tutoring conversation about "${courseContext.courseTitle}" starting with: "${message}"` }]
               );
               const trimmed = generated.trim();
               if (trimmed) title = trimmed;

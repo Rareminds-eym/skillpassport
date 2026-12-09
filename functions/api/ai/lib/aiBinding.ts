@@ -15,7 +15,6 @@ export type AiServiceBinding = Pick<AiServiceContract, 'intelligentCore' | 'getE
 export interface AiServiceEnv {
   /** Service binding to ai-worker (ai-api). Absent until wired per environment. */
   AI_SERVICE?: AiServiceBinding;
-  [key: string]: unknown;
 }
 
 /**

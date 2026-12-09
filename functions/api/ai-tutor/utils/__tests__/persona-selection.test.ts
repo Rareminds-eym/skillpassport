@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { selectAutomaticPersona } from '../persona-selection';
 
 afterEach(() => vi.unstubAllGlobals());
-const input = {message:'The numbers look right, but I cannot tell why my approach fails.',history:[],educator:false,courseTitle:'Fluid Mechanics',apiKey:'test-key',signal:new AbortController().signal};
+const input = {message:'The numbers look right, but I cannot tell why my approach fails.',history:[],educator:false,courseTitle:'Fluid Mechanics',call: (_action: string, payload: unknown) => fetch('https://fixture.test/selector',{method:'POST',body:JSON.stringify(payload)}),signal:new AbortController().signal};
 const response = (facilitator: string) => new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({facilitator})}}]}));
 
 it.each(['organizer','facilitator-of-learning','individualized-support','resource-provider','problem-solver','mentor-and-guide'])('accepts model-selected %s without keyword classification', async facilitator => {

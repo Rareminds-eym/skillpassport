@@ -9,10 +9,8 @@ vi.mock('../../../../lib/auth', () => ({
   getContextUser: () => ({ id: 'educator-id', roles: mocks.roles }),
   getServiceClient: () => mocks.client,
 }));
-vi.mock('../../../shared/ai-config', () => ({
-  getAPIKeys: () => ({ openRouter: 'test-key' }),
-  AI_MODELS: { GPT_4O_MINI: 'test-model' },
-  API_CONFIG: { OPENROUTER: { endpoint: 'https://example.test/chat' } },
+vi.mock('../../../ai/platform/facilitator', () => ({
+  facilitatorProvider: () => (action: string, input: unknown, signal?: AbortSignal) => fetch(`https://fixture.test/${action}`, { method: 'POST', body: JSON.stringify(input), signal }),
 }));
 vi.mock('../../utils/course-context', async original => ({
   ...await original<typeof import('../../utils/course-context')>(),
@@ -74,7 +72,7 @@ describe('tutor conversation persistence', () => {
           ...(chat ? {} : { worksheetConfig: { templateType: 'multiple_choice', difficulty: 'medium', difficultyLevels, questionCount } }),
         }),
       }),
-      env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' },
+      env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' },
     } as Parameters<typeof handleAiTutorChat>[0]);
     return response.text();
   }
@@ -103,7 +101,7 @@ describe('tutor conversation persistence', () => {
   it('adds server-loaded submission evidence to the model prompt and persists only its reference',async()=>{
     mocks.guide.mockResolvedValue('\nVERIFIED RESPONSE: Learner wrote Plan tasks. Rubric: prioritize.');
     const id='00000000-0000-4000-8000-000000000001';
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Give feedback on this response',guideSubmissionId:id,facilitatorMode:'mentor-and-guide'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Give feedback on this response',guideSubmissionId:id,facilitatorMode:'mentor-and-guide'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     await response.text();
     expect(mocks.guide).toHaveBeenCalledWith(mocks.client,expect.anything(),'educator-id','course-id',id);
     const call=vi.mocked(fetch).mock.calls.find(([,init])=>String(init?.body).includes('VERIFIED RESPONSE'));
@@ -116,19 +114,19 @@ describe('tutor conversation persistence', () => {
   });
   it('rejects learner attempts to fetch another learner evidence through chat',async()=>{
     mocks.roles=['learner'];
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Guide',guideSubmissionId:'00000000-0000-4000-8000-000000000001'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Guide',guideSubmissionId:'00000000-0000-4000-8000-000000000001'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     expect(response.status).toBe(403);expect(mocks.guide).not.toHaveBeenCalled();
   });
   it('reloads the selected submission for a mentor follow-up',async()=>{
     const id='00000000-0000-4000-8000-000000000001';mocks.guide.mockResolvedValue('\nVERIFIED FOLLOW-UP EVIDENCE');
     const original=mocks.client.from.getMockImplementation()!;
     mocks.client.from.mockImplementation((table:string)=>{const query=original(table);if(table==='tutor_conversations')query.maybeSingle.mockResolvedValue({data:{messages:[{id:'prior',role:'user',content:'Guide this learner',guideSubmissionId:id}]},error:null});return query;});
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({conversationId:'existing',courseId:'course-id',message:'What should they practise next?',facilitatorMode:'mentor-and-guide'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({conversationId:'existing',courseId:'course-id',message:'What should they practise next?',facilitatorMode:'mentor-and-guide'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     await response.text();expect(mocks.guide).toHaveBeenCalledWith(mocks.client,expect.anything(),'educator-id','course-id',id);
   });
   it('treats the actual Guide prompt containing an assignment title as feedback, never worksheet generation',async()=>{
     mocks.guide.mockResolvedValue('\nVERIFIED learner response and rubric');
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Guide me on Anusha â€” Intermediate - 10 questions. Use the saved learner response and grading criteria to give targeted feedback and one next step.',guideSubmissionId:'00000000-0000-4000-8000-000000000001',facilitatorMode:'mentor-and-guide',worksheetConfig:{templateType:'multiple_choice',difficulty:'medium',difficultyLevels:['medium'],questionCount:10}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test',}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Guide me on Anusha â€” Intermediate - 10 questions. Use the saved learner response and grading criteria to give targeted feedback and one next step.',guideSubmissionId:'00000000-0000-4000-8000-000000000001',facilitatorMode:'mentor-and-guide',worksheetConfig:{templateType:'multiple_choice',difficulty:'medium',difficultyLevels:['medium'],questionCount:10}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough',}} as Parameters<typeof handleAiTutorChat>[0]);
     const stream=await response.text();
     expect(stream).toContain('"facilitator":"mentor-and-guide"');
     expect(stream).not.toContain('"worksheetAvailable":true');
@@ -145,7 +143,7 @@ describe('tutor conversation persistence', () => {
     const original=mocks.client.from.getMockImplementation()!;
     mocks.client.from.mockImplementation((table:string)=>{const query=original(table);if(table==='tutor_conversations')query.maybeSingle.mockResolvedValue({data:{messages:[{id:'prior',role:'user',content:'Review this submission',guideSubmissionId:'00000000-0000-4000-8000-000000000001'}]},error:null});return query;});
     mocks.client.rpc.mockImplementation(async name=>name==='ai_worksheet_context'?{data:{gradeLevel:'College/University'},error:null}:{error:null});
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({conversationId:'existing',courseId:'course-id',message:'Generate a multiple-choice worksheet with 5 questions',facilitatorMode})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({conversationId:'existing',courseId:'course-id',message:'Generate a multiple-choice worksheet with 5 questions',facilitatorMode})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     const stream=await response.text();
     expect(stream).toContain('"facilitator":"resource-provider"');expect(stream).toContain('"worksheetAvailable":true');expect(mocks.guide).not.toHaveBeenCalled();
     const saved=mocks.client.rpc.mock.calls.find(([name])=>name==='append_tutor_messages');
@@ -157,7 +155,7 @@ describe('tutor conversation persistence', () => {
     mocks.guide.mockResolvedValue('VERIFIED SELECTED SUBMISSION: total_marks=0');
     const original=mocks.client.from.getMockImplementation()!;
     mocks.client.from.mockImplementation((table:string)=>{const query=original(table);if(table==='tutor_conversations')query.maybeSingle.mockResolvedValue({data:{messages:[{id:'old',role:'user',content:'Anusha Intermediate',guideSubmissionId:high},{id:'feedback',role:'assistant',content:'Other submission scored 75 marks',guideSubmissionId:high}]},error:null});return query;});
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({conversationId:'existing',courseId:'course-id',message:'Review Anusha Intermediate',guideSubmissionId:zero,facilitatorMode:'mentor-and-guide'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({conversationId:'existing',courseId:'course-id',message:'Review Anusha Intermediate',guideSubmissionId:zero,facilitatorMode:'mentor-and-guide'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     await response.text();expect(mocks.guide).toHaveBeenCalledWith(mocks.client,expect.anything(),'educator-id','course-id',zero);
     const payload=vi.mocked(fetch).mock.calls.map(([,init])=>String(init?.body)).find(body=>body.includes('VERIFIED SELECTED'))!;
     expect(payload).toContain('total_marks=0');expect(payload).not.toContain('75 marks');
@@ -165,7 +163,7 @@ describe('tutor conversation persistence', () => {
 
   it('routes a typed worksheet request to CREATE and preserves the selected mode', async () => {
     mocks.client.rpc.mockImplementation(async name => name === 'ai_worksheet_context' ? { data: { gradeLevel: 'College/University' }, error: null } : { error: null });
-    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Create a worksheet with 15 questions', facilitatorMode: 'organizer' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' } } as Parameters<typeof handleAiTutorChat>[0]);
+    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Create a worksheet with 15 questions', facilitatorMode: 'organizer' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' } } as Parameters<typeof handleAiTutorChat>[0]);
     const stream = await response.text();
     expect(stream).toContain('"facilitator":"resource-provider"');
     expect(stream).toContain('"worksheetAvailable":true');
@@ -183,7 +181,7 @@ describe('tutor conversation persistence', () => {
       return query;
     });
     mocks.client.rpc.mockImplementation(async name => name === 'ai_worksheet_context' ? { data: { gradeLevel: 'College/University' }, error: null } : { error: null });
-    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', conversationId: 'conversation', message: 'it can general', facilitatorMode: 'auto' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' } } as Parameters<typeof handleAiTutorChat>[0]);
+    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', conversationId: 'conversation', message: 'it can general', facilitatorMode: 'auto' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' } } as Parameters<typeof handleAiTutorChat>[0]);
     const stream = await response.text();
     expect(stream).toContain('"facilitator":"resource-provider"');
     expect(stream).toContain('"worksheetAvailable":true');
@@ -199,7 +197,7 @@ describe('tutor conversation persistence', () => {
       if (table === 'tutor_conversations') query.maybeSingle.mockResolvedValue({ data: { messages: [{ id: 'source-worksheet', role: 'assistant', content: 'Questions', worksheetConfig: { difficulty: 'medium', questionCount: 10 }, worksheetVariants: [{}] }] }, error: null });
       return query;
     });
-    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', conversationId: 'conversation', message: 'Assign this to my learners' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' } } as Parameters<typeof handleAiTutorChat>[0]);
+    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', conversationId: 'conversation', message: 'Assign this to my learners' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' } } as Parameters<typeof handleAiTutorChat>[0]);
     const stream = await response.text();
     expect(stream).toContain('"assignmentSourceId":"source-worksheet"');
     expect(stream).toContain('Review the learner details below');
@@ -219,12 +217,12 @@ describe('tutor conversation persistence', () => {
   });
   it.each(['learner','college_admin','not_an_educator'])('denies teaching generation for non-educator role %s', async role => {
     mocks.roles=[role];
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Generate a worksheet',worksheetConfig:{difficulty:'medium',difficultyLevels:['medium'],questionCount:5}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Generate a worksheet',worksheetConfig:{difficulty:'medium',difficultyLevels:['medium'],questionCount:5}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     expect(response.status).toBe(403);expect(fetch).not.toHaveBeenCalled();
   });
   it.each(['organizer', 'resource-provider', 'facilitator-of-learning', 'individualized-support', 'mentor-and-guide', 'problem-solver'])('uses learner-only prompts for selected persona %s', async facilitatorMode => {
     mocks.roles = ['learner'];
-    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Help me study', facilitatorMode }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' } } as Parameters<typeof handleAiTutorChat>[0]);
+    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Help me study', facilitatorMode }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' } } as Parameters<typeof handleAiTutorChat>[0]);
     expect(response.status).toBe(200);
     const stream = await response.text();
     const payload = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
@@ -244,7 +242,7 @@ describe('tutor conversation persistence', () => {
   ])('automatically selects learner persona for %s', async (message, facilitator) => {
     mocks.roles=['learner'];
     mocks.selectPersona.mockResolvedValue(facilitator);
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message,facilitatorMode:'auto'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message,facilitatorMode:'auto'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     expect(response.status).toBe(200);
     const stream=await response.text();
     expect(stream).toContain(`"facilitator":"${facilitator}"`);
@@ -258,7 +256,7 @@ describe('tutor conversation persistence', () => {
   it('uses semantic selection for educator chat without routing keywords', async () => {
     mocks.selectPersona.mockResolvedValue('individualized-support');
     const message='The same explanation works for everyone else, but one student needs a different way in.';
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message,facilitatorMode:'auto'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message,facilitatorMode:'auto'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     const stream=await response.text();
     expect(stream).toContain('"facilitator":"individualized-support"');
     expect(mocks.selectPersona).toHaveBeenCalledWith(expect.objectContaining({message,educator:true}));
@@ -271,19 +269,19 @@ describe('tutor conversation persistence', () => {
   });
   it.each(['learner','college_educator'])('keeps voice turns grounded and saves them in existing conversations for %s', async role => {
     mocks.roles=[role];
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',conversationId:'existing',message:'Create a worksheet about this concept',inputMode:'voice'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',conversationId:'existing',message:'Create a worksheet about this concept',inputMode:'voice'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     const stream=await response.text();expect(stream).toContain('event: done');expect(stream).toContain('"worksheetAvailable":false');
     const requestBody=JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));expect(requestBody.messages[0].content).toContain('VOICE CONVERSATION');expect(requestBody.messages[0].content).toContain('Verified course topic');
     const append=mocks.client.rpc.mock.calls.find(([name])=>name==='append_tutor_messages');expect(append).toBeDefined();expect(append![1].p_new_messages).toEqual(expect.arrayContaining([expect.objectContaining({role:'user',inputMode:'voice'}),expect.objectContaining({role:'assistant',inputMode:'voice'})]));
   });
   it('requires a verified teaching level for typed generation', async () => {
     mocks.client.rpc.mockResolvedValue({ data: null, error: null });
-    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Create a worksheet' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' } } as Parameters<typeof handleAiTutorChat>[0]);
+    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Create a worksheet' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' } } as Parameters<typeof handleAiTutorChat>[0]);
     expect(response.status).toBe(400);
     expect(fetch).not.toHaveBeenCalled();
   });
   it('rejects invalid persona IDs before calling the provider', async () => {
-    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Hello', facilitatorMode: '__proto__' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' } } as Parameters<typeof handleAiTutorChat>[0]);
+    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Hello', facilitatorMode: '__proto__' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' } } as Parameters<typeof handleAiTutorChat>[0]);
     expect(response.status).toBe(400);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -332,7 +330,7 @@ describe('tutor conversation persistence', () => {
 
   it('uses the PLAN foundation in both lesson-plan passes and preserves selected settings', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({choices:[{message:{content:'A timed outline'}}]})));
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',conversationId:'existing',message:'Plan time management with the 12 techniques',facilitatorMode:'problem-solver',lessonPlanConfig:{templateType:'5e',duration:45,gradeLevel:'Grade 9',useTwoPass:true}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',conversationId:'existing',message:'Plan time management with the 12 techniques',facilitatorMode:'problem-solver',lessonPlanConfig:{templateType:'5e',duration:45,gradeLevel:'Grade 9',useTwoPass:true}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     const stream=await response.text();
     const requests=vi.mocked(fetch).mock.calls.map(([,init])=>JSON.parse(String(init?.body)));
     expect(requests).toHaveLength(2);
@@ -352,14 +350,14 @@ describe('tutor conversation persistence', () => {
   it.each(['length','disconnect'])('does not save a two-pass plan after %s',async failure=>{
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({choices:[{finish_reason:'stop',message:{content:'Five phase outline'}}]}))
       .mockResolvedValueOnce(new Response(`data: ${JSON.stringify({choices:[{delta:{content:'## ENGAGE only'},...(failure==='length'?{finish_reason:'length'}:{})}]})}\n\n${failure==='length'?'data: [DONE]\n\n':''}`));
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Generate a 5E lesson plan',lessonPlanConfig:{templateType:'5e',duration:45,useTwoPass:true}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Generate a 5E lesson plan',lessonPlanConfig:{templateType:'5e',duration:45,useTwoPass:true}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     const stream=await response.text();
     expect(stream).toContain('event: error');expect(stream).not.toContain('event: done');
     expect(mocks.client.from.mock.results.some(result=>result.value.insert.mock.calls.length)).toBe(false);
   });
   it('keeps the ordinary learner tutor free of educator persona prompts', async()=>{
     mocks.roles=['learner'];
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Explain time blocking'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Explain time blocking'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     await response.text();
     const prompt=JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)).messages[0].content;
     expect(prompt).toContain('helpful course tutor for learners');
@@ -397,7 +395,7 @@ describe('tutor conversation persistence', () => {
           templateType: 'multiple_choice', difficulty: 'low', difficultyLevels: ['low', 'high'], questionCount: 10,
         },
       }) }),
-      env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test' },
+      env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough' },
     } as Parameters<typeof handleAiTutorChat>[0]);
     await response.body!.cancel();
     // Flush the rejected provider read and the server's cancellation handler.
@@ -435,13 +433,13 @@ describe('tutor conversation persistence', () => {
 
   it('blocks generation without indexed evidence rather than inventing a title-based plan',async()=>{
     mocks.retrieve.mockResolvedValue([]);
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Generate a 15-minute lesson plan',lessonPlanConfig:{duration:15,templateType:'5e'}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test'}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',message:'Generate a 15-minute lesson plan',lessonPlanConfig:{duration:15,templateType:'5e'}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
     expect(response.status).toBe(503);expect(await response.text()).toContain('COURSE_EVIDENCE_REQUIRED');expect(fetch).not.toHaveBeenCalled();
   });
   it('passes retrieved course passages to the chat model and persists source references', async () => {
     const evidence = { chunk_id: 'chunk-1', analysis_id: 'analysis-1', lesson_id: 'lesson-2', resource_id: 'resource-1', content: 'Verified lesson evidence', source_location: { name: 'Course PDF' }, similarity: .9 };
     mocks.retrieve.mockResolvedValue([evidence]);
-    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Explain the lesson' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test',  } } as Parameters<typeof handleAiTutorChat>[0]);
+    const response = await handleAiTutorChat({ request: new Request('https://example.test/chat', { method: 'POST', body: JSON.stringify({ courseId: 'course-id', message: 'Explain the lesson' }) }), env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough',  } } as Parameters<typeof handleAiTutorChat>[0]);
     const stream = await response.text();
     expect(stream).toContain('event: done');
     expect(stream).toContain('"chunkId":"chunk-1"');
@@ -461,7 +459,7 @@ describe('tutor conversation persistence', () => {
       if(table==='ai_assignments')query.maybeSingle=vi.fn().mockResolvedValue({data:{id:'saved-material',content:{questions:[{id:'q1',position:1,prompt:'Saved question',options:['Plan','Delay'],difficulty:'beginner'}]},grading_rules:[{questionId:'q1',acceptedAnswers:['Plan'],rubric:'Correct'}]},error:null});
       return query;
     });
-    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',conversationId:'existing',message:'Generate a worksheet',worksheetConfig:{templateType:'multiple_choice',difficulty:'low',difficultyLevels:['low'],questionCount:5}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test',}} as Parameters<typeof handleAiTutorChat>[0]);
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',conversationId:'existing',message:'Generate a worksheet',worksheetConfig:{templateType:'multiple_choice',difficulty:'low',difficultyLevels:['low'],questionCount:5}})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough',}} as Parameters<typeof handleAiTutorChat>[0]);
     const stream=await response.text();
     expect(stream).toContain('Saved question');expect(stream).toContain('event: done');
     expect(fetch).not.toHaveBeenCalled();
