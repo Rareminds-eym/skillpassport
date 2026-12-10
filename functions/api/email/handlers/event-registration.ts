@@ -10,7 +10,7 @@ import type { EventConfirmationRequest, EventOTPRequest } from '../types';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { apiLogger } from '../../../lib/logger';
 import { sendEmail } from '../../../lib/email-service';
-import { APP_URL } from '../types';
+import { resolveAppUrl } from '../types';
 import { getPreRegistrationByOrderId } from '../services/database';
 import {
   generateUserConfirmationHtml,
@@ -73,7 +73,7 @@ export async function handleEventConfirmation(
 
   try {
     // Base URL for PDF download link
-    const baseUrl = APP_URL;
+    const baseUrl = resolveAppUrl(env);
     
     // Generate email templates
     const userHtml = generateUserConfirmationHtml({

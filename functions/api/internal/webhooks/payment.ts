@@ -24,7 +24,7 @@ import { getPaymentWorker, type PaymentWorkerEnv } from '../../payments/lib/paym
 import { apiError, apiSuccess } from '../../../lib/response';
 import type { PagesEnv } from '../../../lib/types';
 import type { Fetcher } from '@cloudflare/workers-types';
-import { APP_URL } from '../../email/types';
+import { resolveAppUrl } from '../../email/types';
 import {
   fulfillLearnerSubscription,
   fulfillAddonPurchase,
@@ -336,7 +336,7 @@ async function generateAndSendReceipt(
       const { data: learner } = await supabase.from('learners').select('name').eq('user_id', userId).maybeSingle();
 
       let logoBytes: Uint8Array | undefined;
-      logoBytes = await fetchImageBytes(`${APP_URL}/RareMinds ISO Logo-01.png`);
+      logoBytes = await fetchImageBytes(`${resolveAppUrl(env)}/RareMinds ISO Logo-01.png`);
 
       const receiptData: ReceiptData = {
         transaction: {
@@ -494,6 +494,7 @@ async function generateAndSendReceipt(
         orderId: razorpay_order_id,
         campaign: subscription.plan_type,
         receiptUrl: receiptUrl || undefined,
+        baseUrl: resolveAppUrl(env),
       };
 
       await sendEmailSafe(env, {

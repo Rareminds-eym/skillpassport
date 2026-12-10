@@ -6,7 +6,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Env } from '../../../lib/types';
 import type { BulkCountdownEmailRequest, BulkEmailResult, PreRegistration } from '../types';
-import { EMAIL_STATUS } from '../types';
+import { EMAIL_STATUS, resolveAppUrl } from '../types';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { sendEmail } from '../../../lib/email-service';
 import { generateCountdownEmailHtml, getCountdownSubject } from '../services/templates';
@@ -158,7 +158,8 @@ async function processBulkEmails(
       const html = generateCountdownEmailHtml({
         fullName: preReg.full_name,
         countdownDay: countdownDay,
-        launchDate: launchDate
+        launchDate: launchDate,
+        appUrl: resolveAppUrl(env),
       });
 
       const subject = getCountdownSubject(countdownDay);
