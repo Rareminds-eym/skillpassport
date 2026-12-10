@@ -44,8 +44,17 @@ export interface ScopeRule {
 // Notification Types
 export type AdminNotificationType =
   | 'training_submitted'
+  | 'training_approval'
   | 'experience_submitted'
+  | 'experience_approval'
   | 'project_submitted'
+  | 'project_approval'
+  | 'submission_approval'
+  | 'technical_skill_approval'
+  | 'soft_skill_approval'
+  | 'skill_approval'
+  | 'education_approval'
+  | 'certificate_approval'
   | 'training_approved'
   | 'training_rejected'
   | 'experience_approved'
