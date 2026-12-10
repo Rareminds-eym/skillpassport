@@ -5,6 +5,7 @@
 
 import type { Env } from '../../../lib/types';
 import type { InvitationEmailRequest } from '../types';
+import { resolveAppUrl } from '../types';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { generateInvitationEmailHtml, getInvitationSubject } from '../services/templates';
 import { apiLogger } from '../../../lib/logger';
@@ -26,7 +27,8 @@ export async function handleInvitationEmail(
       memberType,
       invitationToken,
       expiresAt,
-      customMessage
+      customMessage,
+      appUrl: resolveAppUrl(env),
     });
 
     const subject = getInvitationSubject(organizationName);
