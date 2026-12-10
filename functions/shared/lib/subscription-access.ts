@@ -63,8 +63,12 @@ export async function requireSubscriptionAccess(input: AccessRequest) {
           else uninitialized++;
         }
       }
-      // A null cursor ends the list, including on a non-empty last page.
-      if (current.nextCursor === null) break;
+      // A null cursor ends the list only on a short page; the owner always sends a
+      // cursor after a full one. Fail closed: a missed subscription could grant access.
+      if (current.nextCursor === null) {
+        if (current.items.length >= 50) throw new Error('Subscription discovery cursor missing');
+        break;
+      }
       cursor = current.nextCursor;
     }
     // Multiple executions require explicit owner resolution; array order is not commercial authority.

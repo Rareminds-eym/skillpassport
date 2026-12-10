@@ -137,34 +137,49 @@ async function readPurchaseContext(catalog: CatalogScope, discovery: Discovery, 
   return { current, operations: current.state.status === 'cancelled' ? [] : row.lifecycleOperations };
 }
 
+/** Settle a read into a LoadState setter unless the effect that started it was cleaned up. */
+function settleInto<T>(set: (state: LoadState<T>) => void, isActive: () => boolean) {
+  return [
+    (data: T) => { if (isActive()) set({ status: 'ready', data }); },
+    (error: unknown) => { if (isActive()) set({ status: 'error', message: errorMessage(error) }); },
+  ] as const;
+}
+
 /**
  * Plans page data. The catalog and the buyer's subscriptions are read in parallel. The
  * current-subscription read starts once discovery and the FIRST catalog page are in (it only
- * needs the catalog scope), so it overlaps the remaining catalog pages. Plan cards render as
- * soon as the whole catalog is ready. One retry re-reads everything.
+ * needs the catalog scope), so it overlaps the remaining catalog pages. A change of user or
+ * selected subscription redoes only that last step; the catalog stays loaded. One retry
+ * re-reads everything.
  */
 export function usePurchaseCatalog(user: { id?: string; orgId?: string } | null, selectedSubscriptionId?: string) {
   const [catalog, setCatalog] = useState<LoadState<Catalog>>({ status: 'loading' });
+  const [scope, setScope] = useState<LoadState<{ catalog: CatalogScope; discovery: Discovery }>>({ status: 'loading' });
   const [context, setContext] = useState<LoadState<PurchaseContext>>({ status: 'loading' });
   const [revision, setRevision] = useState(0);
   const userId = user?.id, orgId = user?.orgId;
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    const settle = <T,>(set: (state: LoadState<T>) => void) => [
-      (data: T) => { if (active) set({ status: 'ready', data }); },
-      (error: unknown) => { if (active) set({ status: 'error', message: errorMessage(error) }); },
-    ] as const;
     setCatalog({ status: 'loading' });
-    setContext({ status: 'loading' });
+    setScope({ status: 'loading' });
     const firstPage = api.catalog(controller.signal);
     const discoveryRead = readDiscovery(controller.signal);
-    firstPage.then(first => completeCatalog(first, controller.signal)).then(...settle(setCatalog));
-    Promise.all([firstPage, discoveryRead])
-      .then(([first, discovery]) => readPurchaseContext(first, discovery, purchaseSubject(first, { id: userId, orgId }), selectedSubscriptionId, controller.signal))
-      .then(...settle(setContext));
+    firstPage.then(first => completeCatalog(first, controller.signal)).then(...settleInto(setCatalog, () => active));
+    Promise.all([firstPage, discoveryRead]).then(([first, discovery]) => ({ catalog: first, discovery }))
+      .then(...settleInto(setScope, () => active));
     return () => { active = false; controller.abort(); };
-  }, [userId, orgId, selectedSubscriptionId, revision]);
+  }, [revision]);
+  useEffect(() => {
+    if (scope.status !== 'ready') { setContext(scope.status === 'error' ? scope : { status: 'loading' }); return; }
+    const controller = new AbortController();
+    let active = true;
+    setContext({ status: 'loading' });
+    const { catalog: first, discovery } = scope.data;
+    readPurchaseContext(first, discovery, purchaseSubject(first, { id: userId, orgId }), selectedSubscriptionId, controller.signal)
+      .then(...settleInto(setContext, () => active));
+    return () => { active = false; controller.abort(); };
+  }, [scope, userId, orgId, selectedSubscriptionId]);
   const retry = useCallback(() => setRevision(value => value + 1), []);
   return { catalog, context, retry };
 }

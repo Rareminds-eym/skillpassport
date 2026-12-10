@@ -114,14 +114,17 @@ export function readCursor(request: Request) {
   const cursor = reference.safeParse(parameters[0][1]);
   return cursor.success ? { valid: true as const, cursor: cursor.data } : { valid: false as const };
 }
+/** Owner page size (sso-worker subscriptions PAGE_SIZE); the schemas above cap pages at it. */
+export const OWNER_PAGE_SIZE = 50;
 export function pageScope(actorId: string, productId: string, page: { actorId: string; productId: string; nextCursor: string | null }, after: string | null,
   ids: readonly string[]) {
   const nextCursor = page.nextCursor;
   if (page.actorId !== actorId || page.productId !== productId || new Set(ids).size !== ids.length
     || ids.some((id, index) => (after !== null && id <= after) || (index > 0 && id <= ids[index - 1]))
-    || (nextCursor !== null && ((after !== null && nextCursor <= after) || ids.some(id => id > nextCursor)))) throw new Error('Subscription page owner scope differs');
-  // A null cursor ends the list. The owner sends it on the last (short) page so readers
-  // don't spend a request on an empty page; older owners send it only on an empty page.
+    || (nextCursor !== null && ((after !== null && nextCursor <= after) || ids.some(id => id > nextCursor)))
+    // A null cursor ends the list only on a short page. The owner always sends a cursor
+    // after a full page, so a full page without one means the list was cut short.
+    || (nextCursor === null && ids.length >= OWNER_PAGE_SIZE)) throw new Error('Subscription page owner scope differs');
 }
 
 export const subscriptionDiscoveryEndpoint = subscriptionConsumerEndpoint('GET', async context => {
