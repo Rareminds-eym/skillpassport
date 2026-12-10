@@ -967,20 +967,17 @@ const CoursePlayer = () => {
       const courseName = course?.title || 'Course';
       const educatorName = course?.educator_name || enrollment?.educator_name || 'Skill Ecosystem Platform';
 
-      // Fetch learner_type from database to determine certificate template
-      console.log('📋 Fetching learner type from database...');
+      // Fetch the college name printed on some certificate designs
       let learnerData = null;
       try {
         const profile = await apiGet('/learners/profile');
         learnerData = profile?.learner || null;
       } catch (learnerError) {
-        console.warn('Could not fetch learner type, using default:', learnerError);
+        console.warn('Could not fetch learner college:', learnerError);
       }
 
-      const learnerType = learnerData?.learner_type || 'learner';
       const collegeName = learnerData?.college_school_name || learnerData?.school_name || null;
       
-      console.log('👤 Learner type:', learnerType);
       console.log('🏫 College/School:', collegeName);
 
       console.log('📜 Generating certificate...');
@@ -993,8 +990,7 @@ const CoursePlayer = () => {
         null, // learnerIdText
         'course', // courseType
         null, // issuedOnDate
-        learnerType, // Pass learner type for template selection
-        collegeName // Pass college/school name for educator certificates
+        collegeName
       );
 
       if (certResult.success) {
