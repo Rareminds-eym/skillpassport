@@ -48,6 +48,7 @@ interface NavItem {
   path: string;
   icon: React.ComponentType<{ className?: string }> | React.FC<{ className?: string }>;
   disabled?: boolean;
+  locked?: boolean;
 }
 
 interface NavGroup {
@@ -893,6 +894,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
                   const isActive = isExactMatch || (isParentMatch && !hasMoreSpecificMatch);
 
                   const isStaticallyDisabled = !!item.disabled;
+                  const isPlanLocked = !!item.locked;
 
                   return (
                     <button

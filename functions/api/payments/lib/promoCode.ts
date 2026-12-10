@@ -1,4 +1,5 @@
 import { promoQuotaAvailable } from '../../../shared/lib/promo-quota';
+import { getShadowRoles, pickPrimaryRole } from '../../../lib/user-roles';
 /**
  * DIDAC 2026 promo-code lookups for the subscription/payment handlers.
  *
@@ -171,13 +172,14 @@ export async function getStoredReferralCodeAndRole(
   if (!userId) return { referralCode: '', role: null };
   const { data } = await supabase
     .from('users')
-    .select('metadata, role')
+    .select('metadata')
     .eq('id', userId)
     .maybeSingle();
   const metadata = (data?.metadata || {}) as Record<string, unknown>;
+  const shadowRoles = await getShadowRoles(supabase, userId).catch(() => []);
   return {
     referralCode: normalizePromoCode(metadata.referralCode || metadata.referral_code),
-    role: (data?.role as string) || null,
+    role: pickPrimaryRole(shadowRoles),
   };
 }
 

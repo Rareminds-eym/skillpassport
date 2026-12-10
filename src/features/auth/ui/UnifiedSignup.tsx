@@ -616,6 +616,7 @@ const UnifiedSignup = () => {
     if (!state.firstName.trim()) { setState(prev => ({ ...prev, error: 'Please enter your first name' })); return false; }
     if (!state.lastName.trim()) { setState(prev => ({ ...prev, error: 'Please enter your last name' })); return false; }
     if (!state.dateOfBirth) { setState(prev => ({ ...prev, error: 'Please enter your date of birth' })); return false; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(state.dateOfBirth) || state.dateOfBirth >= new Date().toISOString().split('T')[0] || state.dateOfBirth < '1900-01-01') { setState(prev => ({ ...prev, error: 'Please enter a valid date of birth' })); return false; }
     if (!state.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(state.email)) { setState(prev => ({ ...prev, error: 'Please enter a valid email' })); return false; }
 
     // Phone number validation based on environment
@@ -1332,7 +1333,7 @@ const UnifiedSignup = () => {
                     value={state.dateOfBirth}
                     onChange={handleInputChange}
                     placeholder="Select date"
-                    maxDate={new Date().toISOString().split('T')[0]}
+                    maxDate={new Date(Date.now() - 86400000).toISOString().split('T')[0]}
                   />
                 </div>
 

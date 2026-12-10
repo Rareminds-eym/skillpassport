@@ -10,7 +10,8 @@ import { opportunitySearchPredicate, workModeVariants, experienceLevelVariants, 
  */
 import { getContextUser, withAuth } from '../../lib/auth';
 import { notifyLearnersOfNewOpportunity } from '../../lib/newOpportunityNotifications';
-import { verifyOrgAccess, PERMISSIONS } from '../../lib/permissions';
+import { verifyOrgAccess} from '../../lib/permissions';
+import { verifyOrgPermission } from '../../lib/permissions';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { eligibleJobs, isEligibleJob, stringSkills, JOB_FIELDS } from '../../lib/job-recommendations';
@@ -58,7 +59,7 @@ async function getOrgOpportunityIds(
   }
 
   // Verify user has access to this organization
-  const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+  const access = await verifyOrgAccess(supabase, user.sub, orgId);
   if (!access.allowed) {
     return { error: access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request) };
   }
@@ -281,7 +282,7 @@ async function loadGatedShortlist(
   const orgId = await getActiveOrgId(supabase, user);
   const memberIds = orgId ? await getOrgMemberUserIds(supabase, orgId) : [];
   const createdBy = String(row.created_by ?? '');
-  if (!orgId||!memberIds.includes(user.id)||!(await verifyOrgAccess(supabase,user.id,orgId,PERMISSIONS.VIEW_CANDIDATES)).allowed|| (row.organization_id ? row.organization_id!==orgId : createdBy!==user.id)) {
+  if (!orgId||!memberIds.includes(user.id)||!(await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view')).allowed|| (row.organization_id ? row.organization_id!==orgId : createdBy!==user.id)) {
     return { id: rawId, row: null, error: apiError(403, 'FORBIDDEN', 'You do not have access to this shortlist', context.request) };
   }
   return { id: rawId, row, error: null };
@@ -290,7 +291,7 @@ async function loadGatedShortlist(
 async function recruiterProfiles(context: AuthenticatedContext, database: ReturnType<typeof getServiceClient>, rows: readonly Record<string, unknown>[]) {
   const user = getContextUser(context), organizationId = await getActiveOrgId(database, user);
   if (!organizationId) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
-  const access = await verifyOrgAccess(database, user.id, organizationId, PERMISSIONS.VIEW_CANDIDATES);
+  const access = await verifyOrgPermission(database, user, organizationId, 'recruitment.candidates_view');
   if (!access.allowed) return apiError(403, 'FORBIDDEN', 'Candidate viewing permission is required', context.request);
   const permissions = await readRecruiterContactPermissions({ env: context.env as PagesEnv, request: context.request,
     actorId: user.id, organizationId, database }, rows, 'profile');
@@ -303,7 +304,7 @@ async function recruiterProfiles(context: AuthenticatedContext, database: Return
 async function recruiterInterviewProfiles(context: AuthenticatedContext, database: ReturnType<typeof getServiceClient>, rows: readonly Record<string, unknown>[]) {
   const user = getContextUser(context), organizationId = await getActiveOrgId(database, user);
   if (!organizationId) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
-  const access = await verifyOrgAccess(database, user.id, organizationId, PERMISSIONS.VIEW_CANDIDATES);
+  const access = await verifyOrgPermission(database, user, organizationId, 'recruitment.candidates_view');
   if (!access.allowed) return apiError(403, 'FORBIDDEN', 'Candidate viewing permission is required', context.request);
   return readRecruiterInterviewViews({ env: context.env as PagesEnv, request: context.request,
     actorId: user.id, organizationId, database }, rows);
@@ -375,7 +376,7 @@ const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify recruiter has access to this organization
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.sub, orgId);
     if (!access.allowed) {
       return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
     }
@@ -493,7 +494,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const supabase = getServiceClient(env as any);
   const body: any = await context.request.json().catch(() => ({}));
   const { action } = body;
-  if(['create-shortlist','update-shortlist','delete-shortlist','add-candidate-to-shortlist','add-application-to-shortlist','remove-candidate-from-shortlist','update-shortlist-candidate-notes','update-interview','delete-interview','update-scorecard','update-interview-status','update-application-status','bulk-update-applications'].includes(action)){const user=getContextUser(context);const orgId=await getActiveOrgId(supabase,user);if(!orgId||!(await verifyOrgAccess(supabase,user.id,orgId,PERMISSIONS.MANAGE_CANDIDATES)).allowed)return apiError(403,'FORBIDDEN','Candidate management permission is required',context.request);}
+  if(['create-shortlist','update-shortlist','delete-shortlist','add-candidate-to-shortlist','add-application-to-shortlist','remove-candidate-from-shortlist','update-shortlist-candidate-notes','update-interview','delete-interview','update-scorecard','update-interview-status','update-application-status','bulk-update-applications'].includes(action)){const user=getContextUser(context);const orgId=await getActiveOrgId(supabase,user);if(!orgId||!(await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage')).allowed)return apiError(403,'FORBIDDEN','Candidate management permission is required',context.request);}
 
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'action is required', context.request);
 
@@ -568,7 +569,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const target = z.string().uuid().safeParse(body.id);
       const key = z.string().uuid().optional().safeParse(body.requestId);
       if (!target.success || !key.success) return apiError(400, 'VALIDATION_ERROR', 'A valid opportunity ID and request ID are required', context.request);
-      const access = await verifyOrgAccess(supabase, user.sub, organizationId, undefined);
+      const access = await verifyOrgAccess(supabase, user.sub, organizationId);
       if (!access.allowed) return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
       const result = await boostRecruiterOpportunity({
         env: context.env as PagesEnv, request: context.request, actorId: user.id, organizationId, database: supabase,
@@ -648,7 +649,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', 'organizationId is required', context.request);
       }
       if ((user as any)?.org_id && (user as any)?.org_id !== organizationId) {
-        const access = await verifyOrgAccess(supabase, user.sub, organizationId, undefined);
+        const access = await verifyOrgAccess(supabase, user.sub, organizationId);
         if (!access.allowed) {
           return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
         }
@@ -1309,7 +1310,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if(!own.data)return apiError(403,'FORBIDDEN','You may only view your own pipeline application',context.request);
       }else{
         organizationId=await getActiveOrgId(supabase,user);
-        if(!organizationId||!(await verifyOrgAccess(supabase,user.id,organizationId,PERMISSIONS.VIEW_CANDIDATES)).allowed)
+        if(!organizationId||!(await verifyOrgPermission(supabase, user, organizationId, 'recruitment.candidates_view')).allowed)
           return apiError(403,'FORBIDDEN','Candidate viewing permission is required',context.request);
         const job=await supabase.from('opportunities').select('id').eq('id',opportunity_id).eq('organization_id',organizationId).maybeSingle();
         if(job.error)return apiDbError(job.error,context.request);
@@ -1396,7 +1397,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (user.roles?.includes('learner')) query = query.eq('learner_id', user.id);
       else {
         if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-        const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+        const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You cannot view interviews', context.request);
         query = query.eq('organization_id', orgId);
       }
@@ -1447,7 +1448,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (user.roles?.includes('learner')) query = query.eq('learner_id', user.id);
       else {
         if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-        const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+        const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You cannot view interviews', context.request);
         query = query.eq('organization_id', orgId);
       }
@@ -1463,7 +1464,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (user.roles?.includes('learner')) query = query.eq('learner_id', user.id);
       else {
         if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-        const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+        const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You cannot view interviews', context.request);
         query = query.eq('organization_id', orgId);
       }
@@ -1495,7 +1496,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // any client-supplied created_by is stripped by the whitelist.
       const orgId = await getActiveOrgId(supabase, user);
       if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-      const permission = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_CANDIDATES);
+      const permission = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
       if (!permission.allowed) return apiError(403, 'FORBIDDEN', 'You cannot schedule interviews', context.request);
       if (!canonical.candidate_name || !Number.isFinite(Date.parse(canonical.date)) || Date.parse(canonical.date) <= Date.now()) return apiError(400, 'VALIDATION_ERROR', 'Choose a candidate and a future interview time', context.request);
       if (canonical.duration != null && (!Number.isInteger(canonical.duration) || canonical.duration < 5 || canonical.duration > 480)) return apiError(400, 'VALIDATION_ERROR', 'Interview duration must be 5–480 minutes', context.request);
@@ -1826,7 +1827,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const user = getContextUser(context);
       const orgId = await getActiveOrgId(supabase, user);
       if (!orgId) return apiError(403, 'FORBIDDEN', 'No active organization', context.request);
-      const access = await verifyOrgAccess(supabase, user.id, orgId, 'manage_candidates');
+      const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
       if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You do not have permission to manage candidates', context.request);
       // 🔒 Verify parent shortlist ownership BEFORE touching the junction rows,
       // and force added_by to the server-side user id (client value ignored).

@@ -5,7 +5,6 @@ import {
   recruitmentScope,
   RecruitmentAccessError,
 } from "../../lib/recruitment-scope";
-import { PERMISSIONS } from "../../lib/permissions";
 import {
   apiSuccess,
   apiError,
@@ -45,7 +44,7 @@ const handle = withAuth(async (context) => {
     const scope = await recruitmentScope(
       db,
       user,
-      PERMISSIONS.MANAGE_CANDIDATES,
+      'recruitment.candidates_manage',
     );
     let body: any;
     try {

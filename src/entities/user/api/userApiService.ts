@@ -43,53 +43,8 @@ export async function unifiedSignup(data: UnifiedSignupData): Promise<any> {
   return result;
 }
 
-export async function signupSchoolAdmin(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/school-admin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
 
-  const result = await response.json();
 
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create school account');
-  }
-
-  return result;
-}
-
-export async function signupEducator(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/educator`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create educator account');
-  }
-
-  return result;
-}
-
-export async function signupLearner(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/learner`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create learner account');
-  }
-
-  return result;
-}
 
 export async function getSchools(): Promise<any> {
   const response = await fetch(`${API_URL}/schools`, {
@@ -125,37 +80,7 @@ export async function checkSchoolCode(code: string): Promise<any> {
 
 // ==================== COLLEGE SIGNUP ENDPOINTS ====================
 
-export async function signupCollegeAdmin(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/college-admin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
 
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create college account');
-  }
-
-  return result;
-}
-
-export async function signupCollegeEducator(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/college-educator`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create college educator account');
-  }
-
-  return result;
-}
 
 
 export async function getColleges(): Promise<any> {
@@ -191,37 +116,7 @@ export async function checkCollegeCode(code: string): Promise<any> {
 
 // ==================== UNIVERSITY SIGNUP ENDPOINTS ====================
 
-export async function signupUniversityAdmin(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/university-admin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
 
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create university account');
-  }
-
-  return result;
-}
-
-export async function signupUniversityEducator(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/university-educator`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create university educator account');
-  }
-
-  return result;
-}
 
 
 export async function getUniversities(): Promise<any> {
@@ -257,37 +152,7 @@ export async function checkUniversityCode(code: string): Promise<any> {
 
 // ==================== RECRUITER SIGNUP ENDPOINTS ====================
 
-export async function signupRecruiterAdmin(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/recruiter-admin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
 
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create recruiter admin account');
-  }
-
-  return result;
-}
-
-export async function signupRecruiter(data: any): Promise<any> {
-  const response = await fetch(`${API_URL}/signup/recruiter`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(result.error || 'Failed to create recruiter account');
-  }
-
-  return result;
-}
 
 export async function getCompanies(): Promise<any> {
   const response = await fetch(`${API_URL}/companies`, {
@@ -520,21 +385,12 @@ export async function createCollegeStaff(staffData: any, token?: string): Promis
 
 export default {
   unifiedSignup,
-  signupSchoolAdmin,
-  signupEducator,
-  signupLearner,
   getSchools,
   checkSchoolCode,
-  signupCollegeAdmin,
-  signupCollegeEducator,
   getColleges,
   checkCollegeCode,
-  signupUniversityAdmin,
-  signupUniversityEducator,
   getUniversities,
   checkUniversityCode,
-  signupRecruiterAdmin,
-  signupRecruiter,
   getCompanies,
   checkCompanyCode,
   createLearner,

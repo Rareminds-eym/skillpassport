@@ -6,7 +6,34 @@
  */
 
 import { AlertTriangle, Building2, Calendar, ChevronRight, Clock, Globe, Mail, MapPin, Phone, Plus, RefreshCw, Settings, Users } from 'lucide-react';
-import { memo, useMemo } from 'react';
+
+function ResendVerificationButton() {
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const resend = async () => {
+    setState('sending');
+    try {
+      await ssoClient.requestVerification({});
+      setState('sent');
+    } catch {
+      setState('error');
+    }
+  };
+  return (
+    <div className="mt-4">
+      <button
+        onClick={resend}
+        disabled={state === 'sending'}
+        className="px-4 py-2 border border-blue-600 text-blue-700 rounded-lg font-medium hover:bg-blue-50 transition-colors disabled:opacity-50"
+      >
+        {state === 'sending' ? 'Sending…' : 'Resend verification email'}
+      </button>
+      {state === 'sent' && <p className="mt-2 text-sm text-green-600">Verification email sent. After verifying, free-plan access activates automatically.</p>}
+      {state === 'error' && <p className="mt-2 text-sm text-red-600">Could not send the verification email. Please try again or contact support.</p>}
+    </div>
+  );
+}
+import { memo, useMemo, useState } from 'react';
+import { ssoClient } from '@/shared/api/ssoClient';
 
 interface Subscription {
   id: string;
@@ -232,7 +259,9 @@ function SubscriptionOverview({
           <h3 className="text-lg font-semibold text-gray-900 mb-2">No Active Subscriptions</h3>
           <p className="text-gray-500 mb-4">
             Purchase a subscription to start managing licenses for your organization.
+            Free plans activate automatically after email verification — if yours hasn't, resend the verification email.
           </p>
+          <ResendVerificationButton />
           <button 
             onClick={onBrowsePlans}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"

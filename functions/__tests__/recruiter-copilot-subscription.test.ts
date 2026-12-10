@@ -10,7 +10,7 @@ vi.mock('../lib/supabase',()=>({getServiceClient:()=>({from:mocks.from,rpc:mocks
 vi.mock('../lib/subscriptions/publication',()=>({readApplicationPlanProjection:mocks.projection}));
 vi.mock('../lib/subscriptions/catalog-inventory',()=>({catalogInventoryDatabase:()=>({}),
  readApplicationFeatureInventory:async()=>[{key:'contact_unlocks',type:'metered'}],applicationFeatureDefinition:(value:unknown)=>value}));
-vi.mock('../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),PERMISSIONS:{VIEW_CANDIDATES:'view_candidates',MANAGE_CANDIDATES:'manage_candidates'}}));
+vi.mock('../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),verifyOrgPermission:async()=>({allowed:true})}));
 vi.mock('../lib/pipelineNotifications',()=>({notifyLearnerOfPipelineChange:mocks.notify}));
 vi.mock('../lib/org-ownership',()=>({getActiveOrgId:async()=>org,getOrgMemberUserIds:async()=>[actor],getOrgOwnedOpportunityIds:async()=>['job'],assertInterviewAccess:vi.fn(),getInterviewRow:vi.fn(),ALLOWED_REQUISITION_STATUSES:['draft','open','closed','on_hold']}));
 

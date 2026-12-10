@@ -1,4 +1,5 @@
 import { getServiceClient } from '../../../lib/supabase';
+import { getShadowRolesAll, getUserIdsWithRole } from '../../../lib/user-roles';
 import { apiSuccess, apiError, apiDbError } from '../../../lib/response';
 
 export async function handleGetProfileExtended(request: Request, env: Record<string, unknown>): Promise<Response> {
@@ -82,9 +83,11 @@ export async function handleListUsers(request: Request, env: Record<string, unkn
 
   let query = supabase.from('users').select('*', { count: 'exact' }).order('createdAt', { ascending: false });
   if (role) {
-    const roles = role.split(',');
-    if (roles.length === 1) query = query.eq('role', roles[0]);
-    else query = query.in('role', roles);
+    const roleIds = new Set<string>();
+    for (const r of role.split(',')) {
+      for (const id of await getUserIdsWithRole(supabase, r)) roleIds.add(id);
+    }
+    query = query.in('id', [...roleIds]);
   }
   if (search) query = query.or(`email.ilike.%${search}%,firstName.ilike.%${search}%,lastName.ilike.%${search}%`);
   query = query.range(offset, offset + limit - 1);
@@ -96,8 +99,9 @@ export async function handleListUsers(request: Request, env: Record<string, unkn
 
 export async function handleGetUserStats(request: Request, env: Record<string, unknown>): Promise<Response> {
   const supabase = getServiceClient(env as any);
-  const { data: users, error } = await supabase.from('users').select('role, isActive');
+  const { data: users, error } = await supabase.from('users').select('id, isActive');
   if (error) return apiDbError(error, request);
+  const shadowRows = await getShadowRolesAll(supabase).catch(() => [] as { user_id: string; role_name: string }[]);
 
   const stats = {
     total: users?.length || 0,
@@ -105,8 +109,8 @@ export async function handleGetUserStats(request: Request, env: Record<string, u
     inactive: users?.filter((u: any) => !u.isActive).length || 0,
     by_role: {} as Record<string, number>,
   };
-  users?.forEach((u: any) => {
-    stats.by_role[u.role] = (stats.by_role[u.role] || 0) + 1;
+  shadowRows.forEach((row: { role_name: string }) => {
+    stats.by_role[row.role_name] = (stats.by_role[row.role_name] || 0) + 1;
   });
   return apiSuccess(stats, request);
 }

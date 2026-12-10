@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { onRequest } from '../actions';
 const mocks = vi.hoisted(() => ({ from: vi.fn(), access: vi.fn(), roles: vi.fn(), members: vi.fn(), notify: vi.fn(), quota: vi.fn() }));
-vi.mock('../../../lib/auth', () => ({ withAuth: (handler: unknown) => handler, getContextUser: () => ({ id: 'user-1', sub: 'user-1', org_id: 'org-1' }) }));
+vi.mock('../../../lib/auth', () => ({ withAuth: (handler: unknown) => handler, getContextUser: () => ({ id: 'user-1', sub: 'user-1', org_id: 'org-1', permissions: ['recruitment.job_create', 'recruitment.job_edit'] }), hasPermission: (u: any, perm: string) => Array.isArray(u?.permissions) && u.permissions.includes(perm) }));
 vi.mock('../../../lib/supabase', () => ({ getServiceClient: () => ({ from: mocks.from }) }));
 vi.mock('../../../lib/newOpportunityNotifications', () => ({ notifyLearnersOfNewOpportunity: mocks.notify }));
 vi.mock('../../../shared/lib/entitlement-service', () => ({ getNumericLimit: mocks.quota }));
 vi.mock('../../../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: async () => ({ current: { access: 'full' } }),
   readRecruiterContactPermissions: vi.fn(), recruiterCandidateView: vi.fn(), unlockRecruiterCandidateContact: vi.fn() }));
-vi.mock('../../../lib/permissions', () => ({ verifyOrgAccess: mocks.access, getUserRecruitmentRoles: mocks.roles, PERMISSIONS: { CREATE_JOBS: 'create_jobs', EDIT_JOBS: 'edit_jobs', DELETE_JOBS: 'delete_jobs', MANAGE_CANDIDATES: 'manage_candidates', VIEW_CANDIDATES: 'view_candidates' } }));
+vi.mock('../../../lib/permissions', () => ({ verifyOrgAccess: mocks.access, verifyOrgPermission: mocks.access }));
 vi.mock('../../../lib/org-ownership', () => ({ getActiveOrgId: () => 'org-1', getOrgMemberUserIds: mocks.members, getOrgOwnedOpportunityIds: vi.fn(), assertInterviewAccess: vi.fn(), getInterviewRow: vi.fn(), ALLOWED_REQUISITION_STATUSES: ['draft', 'open', 'closed', 'on_hold'] }));
 let chain: Record<string, ReturnType<typeof vi.fn>>;
 let existing: Record<string, unknown>;
@@ -34,7 +34,7 @@ describe('Requisition API', () => {
   it('creates with authenticated ownership and ignores spoofed counters', async () => {
     const response = await request({ action: 'create-requisition', requisitionData: { ...valid, organization_id: 'foreign', created_by: 'foreign', applications_count: 9, is_active: true } });
     expect(response.status).toBe(200);
-    expect(mocks.access).toHaveBeenCalledWith(expect.anything(), 'user-1', 'org-1', 'create_jobs');
+    expect(mocks.access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'user-1' }), 'org-1', 'recruitment.job_create');
     expect(chain.insert).toHaveBeenCalledWith(expect.objectContaining({ title: 'Engineer', organization_id: 'org-1', created_by: 'user-1', applications_count: 0, is_active: false }));
   });
   it.each(['create-requisition', 'update-requisition', 'delete-requisition', 'delete-opportunity'])('denies %s without mutation permission', async action => {
@@ -77,7 +77,7 @@ describe('Requisition API', () => {
     expect(response.status).toBe(200);
     expect(chain.delete).toHaveBeenCalledOnce();
     expect(chain.eq).toHaveBeenLastCalledWith('id', 'job-1');
-    expect(mocks.access).toHaveBeenCalledWith(expect.anything(), 'user-1', 'org-1', 'delete_jobs');
+    expect(mocks.access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'user-1' }), 'org-1', 'recruitment.job_delete');
   });
   it('returns an actionable conflict when a foreign key protects hiring records', async () => {
     chain.eq.mockImplementation(() => chain.delete.mock.calls.length ? Promise.resolve({ error: { code: '23503' } }) : chain);
@@ -108,7 +108,7 @@ describe('Application review API', () => {
   it('requires candidate-management permission and preserves history with a server-stamped entry', async () => {
     const response = await request(input);
     expect(response.status).toBe(200);
-    expect(mocks.access).toHaveBeenCalledWith(expect.anything(), 'user-1', 'org-1', 'manage_candidates');
+    expect(mocks.access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'user-1' }), 'org-1', 'recruitment.candidates_manage');
     expect(applicationChain.update).toHaveBeenCalledWith(expect.objectContaining({ application_status: 'under_review', notes: expect.stringContaining('Prior review\n[') }));
     expect(applicationChain.update.mock.calls[0][0].notes).toContain('applied → under_review by user-1: Initial screening');
     expect(applicationChain.eq).toHaveBeenCalledWith('updated_at', updatedAt);
