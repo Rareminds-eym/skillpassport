@@ -680,7 +680,7 @@ describe('owner-issued customer checkout', () => {
       // The operation intent and identities must be durable before every POST.
       const saved = JSON.parse(sessionStorage.getItem(key)!);
       const command = JSON.parse(String(init?.body)); const r = command.request;
-      expect(command.operationId).toBe(saved[r.kind === 'quote' ? 'quoteOperationId' : r.kind === 'order' || r.kind === 'checkout' ? 'orderOperationId' : 'settlementOperationId']);
+      expect(command.operationId).toBe(saved[r.kind === 'quote' ? 'quoteOperationId' : r.kind === 'order' || r.kind === 'checkout' || r.kind === 'void_order' ? 'orderOperationId' : 'settlementOperationId']);
       expect(r).not.toHaveProperty('amountMinor'); expect(r).not.toHaveProperty('currency'); expect(r).not.toHaveProperty('roles');
       if (r.kind === 'quote') {
         quote = {
@@ -699,6 +699,7 @@ describe('owner-issued customer checkout', () => {
         }
       });
       if (r.kind === 'checkout') return response({ kind: 'checkout', status: options.checkoutStatus ?? 'paid', issued: saved.order });
+      if (r.kind === 'void_order') return response({ kind: 'voided_unpaid', operationId: command.operationId, quoteId: quote.id, voidedAt: 1500 });
       expect(saved.settlementRequest).toEqual(r);
       if ('paymentId' in r) expect(saved.paymentId).toBe(paymentId);
       else { expect(r.reconcile).toBe(true); expect(saved.paymentId).toBeUndefined(); }
@@ -779,7 +780,8 @@ describe('owner-issued customer checkout', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard this checkout' }));
     await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
     expect(await screen.findByRole('button', { name: /Pay / })).toBeEnabled();
-    expect(payMock).toHaveBeenCalledTimes(1); expect(commerceMutations()).toHaveLength(2);
+    expect(payMock).toHaveBeenCalledTimes(1); expect(commerceMutations()).toHaveLength(3);
+    expect(commerceMutations().map(([, init]) => JSON.parse(String(init?.body)).request.kind)).toEqual(['quote', 'order', 'void_order']);
   });
   it('clears a corrupt checkout journal and recovers via the server instead of locking', async () => {
     fetchMock.mockImplementation(commerceRouter());

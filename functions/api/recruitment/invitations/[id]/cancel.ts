@@ -5,7 +5,7 @@
 
 import { withAuth } from '../../../../lib/auth';
 import { getServiceClient } from '../../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../../lib/permissions';
+import { verifyOrgAccess, verifyOrgPermission} from '../../../../lib/permissions';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';
 
 /**
@@ -38,11 +38,11 @@ export const onRequestPut = withAuth(async (context: AuthenticatedContext) => {
         }
 
         // Verify user has access to this organization
-        const access = await verifyOrgAccess(
+        const access = await verifyOrgPermission(
             supabase,
-            user.sub,
+            user,
             invitation.organization_id,
-            PERMISSIONS.MANAGE_TEAM
+            'recruitment.team_manage'
         );
         if (!access.allowed) {
             return access.error!;

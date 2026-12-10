@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { withAuth, getContextUser } from "../../lib/auth";
+import { hasPermission, withAuth, getContextUser } from "../../lib/auth";
 import { getServiceClient } from "../../lib/supabase";
 import {
   apiSuccess,
@@ -11,7 +11,6 @@ import {
   recruitmentScope,
   RecruitmentAccessError,
 } from "../../lib/recruitment-scope";
-import { getUserRecruitmentRoles, PERMISSIONS } from "../../lib/permissions";
 import { requireSubscriptionAccess, readRecruiterContactPermissions } from "../../shared/lib/subscription-access";
 const id = z.string().uuid();
 const optionalAmount = z
@@ -78,19 +77,19 @@ const handle = withAuth(async (context) => {
       );
     const permission =
       body.action === "delete"
-        ? PERMISSIONS.DELETE_JOBS
+        ? 'recruitment.job_delete'
         : body.action === "save"
           ? body.project?.id
-            ? PERMISSIONS.EDIT_JOBS
-            : PERMISSIONS.CREATE_JOBS
+            ? 'recruitment.job_edit'
+            : 'recruitment.job_create'
           : [
                 "proposal-save",
                 "proposal-delete",
                 "milestone-save",
                 "milestone-delete",
               ].includes(body.action)
-            ? PERMISSIONS.MANAGE_CANDIDATES
-            : PERMISSIONS.VIEW_CANDIDATES;
+            ? 'recruitment.candidates_manage'
+            : 'recruitment.candidates_view';
     const scope = await recruitmentScope(db, user, permission);
     const access = await requireSubscriptionAccess({env:context.env,request:context.request,actorId:user.id,
       subject:{kind:"organization",id:scope.orgId},mode:body.action==="list"||body.action==="detail"?"read":"write"});
@@ -104,17 +103,14 @@ const handle = withAuth(async (context) => {
         .eq("organization_id", scope.orgId)
         .order("updated_at", { ascending: false });
       if (error) throw error;
-      const roles = (
-        await getUserRecruitmentRoles(db, user.id, scope.orgId)
-      )[0];
       return apiSuccess(
         {
           projects: data || [],
           permissions: {
-            create: !!roles?.can_create_jobs,
-            edit: !!roles?.can_edit_jobs,
-            delete: !!roles?.can_delete_jobs,
-            manage: !!roles?.can_manage_candidates,
+            create: hasPermission(user, 'recruitment.job_create'),
+            edit: hasPermission(user, 'recruitment.job_edit'),
+            delete: hasPermission(user, 'recruitment.job_delete'),
+            manage: hasPermission(user, 'recruitment.candidates_manage'),
           },
         },
         context.request,

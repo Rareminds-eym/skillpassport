@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
+import { ssoClient } from '@/shared/api/ssoClient';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteForRole } from '@/features/auth/lib/roleBasedRouter';
 import { featureName as humanFeatureName, formatManagementPrice, managementBillingLabel, managementPaymentLabel, handleTabKeyDown } from '../../lib/subscriptionPresentation';
@@ -132,6 +133,7 @@ function MySubscription() {
 
   // Tab state - 'subscription' or 'addons'
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'subscription');
+  const [verificationResendState, setVerificationResendState] = useState('idle');
 
   const [showingAllFeatures, setShowingAllFeatures] = useState(false);
   const [showBillingHistory, setShowBillingHistory] = useState(false);
@@ -491,6 +493,25 @@ function MySubscription() {
             >
               {subscriptionError ? 'Try again' : 'View Plans'}
             </button>
+            {!subscriptionError && (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  disabled={verificationResendState === 'sending'}
+                  onClick={async () => {
+                    setVerificationResendState('sending');
+                    try { await ssoClient.requestVerification({}); setVerificationResendState('sent'); }
+                    catch { setVerificationResendState('error'); }
+                  }}
+                  className="text-sm font-medium text-blue-700 hover:underline disabled:opacity-50"
+                >
+                  {verificationResendState === 'sending' ? 'Sending…' : 'Resend verification email'}
+                </button>
+                <p className="mt-1 text-xs text-slate-500">Free-plan access activates automatically after email verification.</p>
+                {verificationResendState === 'sent' && <p className="mt-1 text-sm text-green-600">Verification email sent.</p>}
+                {verificationResendState === 'error' && <p className="mt-1 text-sm text-red-600">Could not send the verification email. Please try again or contact support.</p>}
+              </div>
+            )}
           </div>
         </div>
       </div>

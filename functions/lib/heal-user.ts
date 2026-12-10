@@ -114,16 +114,58 @@ export async function ensureAppUserAndLearner(
       .eq('user_id', userId)
       .limit(1)
       .maybeSingle();
-    // Early-exit only if all core entities exist (subscription state is read live from SSO).
-    if (existingLearner && existingUser && existingMember) {
-      return { healed: false, reason: 'already_exists' };
-    }
-
     const membershipRes = await withResilience('heal:getUserMemberships', () =>
       env.SSO_SERVICE!.getUserMemberships(userId),
     { env: env as Record<string, unknown> });
-    const memberships: { id: string; org_id: string; role: string; status: string }[] =
+    let memberships: { id: string; org_id: string; role: string; status: string }[] =
       (membershipRes as any)?.memberships || [];
+
+    // Reverse backfill: app-side organization_members rows can exist without
+    // a matching SSO membership (org invitations accepted before the accept
+    // handler ensured SSO membership; the user may still hold an unrelated
+    // platform membership). SSO is the source of truth for panel/JWT claims,
+    // so recreate missing SSO memberships from the app rows.
+    if (existingMember) {
+      const ssoOrgIds = new Set(memberships.map((m) => m.org_id));
+      const { data: appMembers } = await supabase.from('organization_members')
+        .select('organization_id, role')
+        .eq('user_id', userId)
+        .eq('status', 'active')
+        .limit(3);
+      const missingAppMembers = ((appMembers ?? []) as Array<{ organization_id: string; role: string }>)
+        .filter((m) => !ssoOrgIds.has(m.organization_id));
+      if (missingAppMembers.length) {
+        const roleMap: Record<string, string> = {
+          owner: 'owner', admin: 'admin', school_admin: 'school_admin',
+          college_admin: 'college_admin', university_admin: 'university_admin',
+          company_admin: 'company_admin', member: 'member',
+        };
+        let ssoRoles: Array<{ id: string; name: string }> = [];
+        try { ssoRoles = (await env.SSO_SERVICE!.listRoles())?.roles || []; } catch {}
+        for (const m of missingAppMembers) {
+          try {
+            const created = await env.SSO_SERVICE!.createMembership({
+              user_id: userId, org_id: m.organization_id, status: 'active',
+            });
+            const ssoRoleName = roleMap[m.role] || 'member';
+            const roleRow = ssoRoles.find((r) => r.name === ssoRoleName);
+            if (roleRow && created?.id) {
+              await env.SSO_SERVICE!.assignMembershipRole({ membership_id: created.id, role_id: roleRow.id });
+            }
+            memberships.push({ id: created?.id, org_id: m.organization_id, role: ssoRoleName, status: 'active' });
+            log.info('heal: SSO membership backfilled from app row', { requestId, userId, orgId: m.organization_id, role: ssoRoleName });
+          } catch (backfillError) {
+            log.warn('heal: SSO membership backfill failed', { requestId, userId, orgId: m.organization_id, error: (backfillError as Error)?.message });
+          }
+        }
+      }
+    }
+
+    // Early-exit only if all core entities exist (subscription state is read live from SSO).
+    if (existingLearner && existingUser && existingMember && memberships.length > 0) {
+      return { healed: false, reason: 'already_exists' };
+    }
+
     const primary = memberships.find((m) => m.status === 'active') || memberships[0] || null;
     const role = primary?.role || 'learner';
     const orgId = primary?.org_id || null;
@@ -207,7 +249,6 @@ export async function ensureAppUserAndLearner(
         email: ssoEmail,
         firstName: first || null,
         lastName: last || null,
-        role,
         phone,
         organizationId: orgId,
         isActive: true,
@@ -244,6 +285,18 @@ export async function ensureAppUserAndLearner(
         log.warn('heal: organization_members upsert error', { requestId, error: memberErr.message, userId, orgId: m.org_id });
       } else {
         log.info('heal: organization_members upserted', { requestId, userId, orgId: m.org_id, role: memberRole });
+      }
+
+      // user_roles_shadow (L5): keep the per-org SSO role slice in sync.
+      if (m.role) {
+        const { error: shadowDeleteError } = await supabase.from('user_roles_shadow')
+          .delete().eq('user_id', userId).eq('organization_id', m.org_id);
+        if (!shadowDeleteError) {
+          const { error: shadowError } = await supabase.from('user_roles_shadow').insert({
+            user_id: userId, organization_id: m.org_id, role_name: m.role,
+          });
+          if (shadowError) log.warn('heal: user_roles_shadow insert error', { requestId, error: shadowError.message, userId, orgId: m.org_id });
+        }
       }
     }
 

@@ -33,11 +33,13 @@ export function splitName(fullName: string): { firstName: string; lastName: stri
 }
 
 /**
- * Capitalize the first letter of a name
+ * Capitalize the first letter of a name, keeping the rest as typed
+ * (so "QA" and "McDonald" are preserved).
  */
 export function capitalizeFirstLetter(name: string): string {
   if (!name || typeof name !== 'string') return '';
-  return name.trim().charAt(0).toUpperCase() + name.trim().slice(1).toLowerCase();
+  const trimmed = name.trim();
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
 /**

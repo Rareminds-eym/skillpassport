@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ rpc: vi.fn(), insert: vi.fn(), allowed: true, list: { id: 'list', organization_id: 'org', created_by: 'recruiter' } }));
 vi.mock('../lib/auth', () => ({ withAuth: (fn: unknown) => fn, getContextUser: () => ({ id: 'recruiter' }) }));
-vi.mock('../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: f.allowed }), PERMISSIONS: { MANAGE_CANDIDATES: 'manage_candidates', VIEW_CANDIDATES: 'view_candidates' } }));
+vi.mock('../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: f.allowed }), verifyOrgPermission: async () => ({ allowed: f.allowed }) }));
 vi.mock('../lib/org-ownership', () => ({ getActiveOrgId: async () => 'org', getOrgMemberUserIds: async () => ['recruiter'] }));
 vi.mock('../lib/supabase', () => ({ getServiceClient: () => ({ rpc: f.rpc, from() {
   const q = { select: () => q, eq: () => q, limit: () => q,

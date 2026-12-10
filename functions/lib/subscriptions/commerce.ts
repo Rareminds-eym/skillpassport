@@ -64,6 +64,7 @@ const requestSchema = z.union([
   z.object({ ...common, kind: z.literal('quote'), purpose: z.enum(['purchase', 'renew', 'upgrade', 'retake']), revisionId: reference, priceId: reference.optional(), referenceId: reference.optional() }).strict(),
   z.object({ ...common, kind: z.literal('order'), quoteId: reference }).strict(),
   z.object({ ...common, kind: z.literal('checkout'), quoteId: reference }).strict(),
+  z.object({ ...common, kind: z.literal('void_order'), quoteId: reference }).strict(),
   z.object({ ...common, kind: z.literal('settle'), quoteId: reference, paymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/).optional(), reconcile: z.literal(true).optional() }).strict().refine(value => value.reconcile === true ? value.paymentId === undefined : value.paymentId !== undefined),
   z.object({ ...common, kind: z.literal('refund'), settlementId: reference }).strict(),
   z.object({ ...common, kind: z.literal('refund_confirm'), settlementId: reference, refundId: z.string().regex(/^rfnd_[A-Za-z0-9]+$/) }).strict(),
@@ -89,6 +90,7 @@ const receiptSchema = z.union([
   z.object({ kind: z.literal('checkout'), status: z.enum(['not_issued', 'order_pending']), operationId: reference, quoteId: reference }).strict(),
   z.object({ kind: z.literal('settlement'), operationId: reference, quoteId: reference, settlement: settlementSchema }).strict(),
   z.object({ kind: z.literal('refund'), operationId: reference, settlementId: reference, refundId: z.string().regex(/^rfnd_[A-Za-z0-9]+$/), amountMinor: amount, status: z.enum(['pending', 'processed', 'failed']), accessRevoked: z.boolean() }).strict(),
+  z.object({ kind: z.literal('voided_unpaid'), operationId: reference, quoteId: reference, voidedAt: z.number().int().nonnegative() }).strict(),
 ]);
 
 export const commerceEndpoint = subscriptionConsumerEndpoint('POST', async context => {
@@ -143,6 +145,8 @@ export const commerceEndpoint = subscriptionConsumerEndpoint('POST', async conte
     // acceptance time (functions/lib/subscriptions/promo-offer.ts) â€” well before checkout. There
     // is nothing left to redeem at settlement; the snapshot read in computePromoAdjustment() above
     // is what determined this settlement's price.
+  } else if (receipt.kind === 'voided_unpaid') {
+    if (request.kind !== 'void_order' || receipt.operationId !== operationId || receipt.quoteId !== request.quoteId) throw new Error('Commerce void acknowledgement differs');
   } else if ((request.kind !== 'refund' && request.kind !== 'refund_confirm') || receipt.settlementId !== request.settlementId || receipt.accessRevoked !== (receipt.status === 'processed')
     || (request.kind === 'refund' && receipt.operationId !== operationId) || (request.kind === 'refund_confirm' && receipt.refundId !== request.refundId)) throw new Error('Commerce refund acknowledgement differs');
   return Response.json(receipt, { headers: subscriptionResponseHeaders });

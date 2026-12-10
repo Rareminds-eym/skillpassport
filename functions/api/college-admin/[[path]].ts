@@ -2,6 +2,7 @@ import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../li
 import { withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getShadowRoles, pickPrimaryRole } from '../../lib/user-roles';
 import { presentCollegeAssessment } from '../../lib/college-assessments';
 
 async function handleAction(action: string, params: Record<string, any>, context: AuthenticatedContext): Promise<Response> {
@@ -292,9 +293,10 @@ async function handleAction(action: string, params: Record<string, any>, context
       // role-resolution path and consumes JWT roles. Deferred (out of scope for 12.1).
       const { email } = params;
       if (!email) return apiError(400, 'VALIDATION_ERROR', 'email required', context.request, { startTime });
-      const { data, error } = await supabase.from('users').select('role').eq('email', email).single();
+      const { data, error } = await supabase.from('users').select('id').eq('email', email).single();
       if (error) return apiDbError(error, context.request, { startTime });
-      return apiSuccess({ role: data?.role }, context.request, { startTime });
+      const shadowRoles = data ? await getShadowRoles(supabase, data.id).catch(() => []) : [];
+      return apiSuccess({ role: pickPrimaryRole(shadowRoles) }, context.request, { startTime });
     }
 
     case 'get-school-educator': {

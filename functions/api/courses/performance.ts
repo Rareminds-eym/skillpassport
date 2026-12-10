@@ -14,7 +14,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
   const endDate = url.searchParams.get('endDate');
 
   if (orgId) {
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.sub, orgId);
     if (!access.allowed) return access.error!;
   }
 

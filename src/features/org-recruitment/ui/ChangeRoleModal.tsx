@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { XMarkIcon, UserCircleIcon } from '@heroicons/react/24/outline';
 import type { RecruitmentRole } from '@/entities/recruitment/model/types';
+import { MemberPermissionsPanel } from './MemberPermissionsPanel';
 
 interface Member {
     id: string;
@@ -18,6 +19,8 @@ interface ChangeRoleModalProps {
     member: Member;
     onClose: () => void;
     onConfirm: (memberId: string, newRole: RecruitmentRole) => Promise<void>;
+    /** When set, shows the per-member permission grants panel. */
+    orgId?: string;
 }
 
 const ROLE_OPTIONS: { value: RecruitmentRole; label: string; description: string; color: string }[] = [
@@ -45,6 +48,7 @@ export const ChangeRoleModal: React.FC<ChangeRoleModalProps> = ({
     member,
     onClose,
     onConfirm,
+    orgId,
 }) => {
     const [selectedRole, setSelectedRole] = useState<RecruitmentRole>(member.recruitmentRole);
     const [loading, setLoading] = useState(false);
@@ -160,6 +164,18 @@ export const ChangeRoleModal: React.FC<ChangeRoleModalProps> = ({
                                 ))}
                             </div>
                         </div>
+
+                        {/* Per-member permission grants */}
+                        {orgId && (
+                            <details className="border-t pt-4">
+                                <summary className="cursor-pointer text-sm font-medium text-gray-700">
+                                    Extra permissions for this member
+                                </summary>
+                                <div className="mt-3">
+                                    <MemberPermissionsPanel orgId={orgId} initialUserId={member.id} />
+                                </div>
+                            </details>
+                        )}
 
                         {/* Warning */}
                         {selectedRole !== member.recruitmentRole && (

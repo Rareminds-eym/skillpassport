@@ -228,6 +228,9 @@ describe('notifyInterventionNoteEvent', () => {
             }),
           };
         }
+        if (table === 'user_roles_shadow') {
+          return makeChain([{ user_id: 'admin-1' }, { user_id: 'admin-2' }]);
+        }
         if (table === 'users') {
           return makeChain([{ id: 'admin-1' }, { id: 'admin-2' }]);
         }

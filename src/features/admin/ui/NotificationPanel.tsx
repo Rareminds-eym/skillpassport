@@ -13,7 +13,7 @@ import {
     AcademicCapIcon,
     UserGroupIcon,
 } from '@heroicons/react/24/outline'
-import { useAdminNotifications, AdminNotificationType } from '@/features/notifications';
+import { useAdminNotifications, AdminNotificationType, useNewNotificationToast } from '@/features/notifications';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('notification-panel');
@@ -45,11 +45,11 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
 
     const panelRef = useRef<HTMLDivElement>(null);
     const [selectedFilter, setSelectedFilter] = useState<FilterKey>('all')
-
-    // Track new notifications for animation
-    const [newNotificationIds, setNewNotificationIds] = useState<Set<string>>(new Set());
-    const [showNewNotificationToast, setShowNewNotificationToast] = useState(false);
-    const prevIdsRef = useRef<Set<string>>(new Set());
+    const { newNotificationIds, showNewNotificationToast } = useNewNotificationToast(
+        notifications,
+        loading,
+        `admin:${userId || 'default'}`,
+    );
 
 
     // Close when clicking outside
@@ -69,33 +69,22 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         };
     }, [isOpen, onClose]);
 
-    // Detect new notifications and animate them
-    useEffect(() => {
-        const currentIds = new Set(notifications.map((n) => n.id));
-        const prevIds = prevIdsRef.current;
-
-        const newIds = [...currentIds].filter((id) => !prevIds.has(id));
-        if (newIds.length > 0) {
-            setNewNotificationIds(new Set(newIds));
-            setShowNewNotificationToast(true);
-
-            const t1 = setTimeout(() => setShowNewNotificationToast(false), 3000);
-            const t2 = setTimeout(() => setNewNotificationIds(new Set()), 3000);
-
-            prevIdsRef.current = currentIds;
-            return () => { clearTimeout(t1); clearTimeout(t2); };
-        }
-
-        prevIdsRef.current = currentIds;
-    }, [notifications]);
-
     const getNotificationIcon = (type: AdminNotificationType) => {
         const base = 'h-5 w-5'
         switch (type) {
             case 'curriculum_change_submitted':
             case 'training_submitted':
+            case 'training_approval':
             case 'experience_submitted':
+            case 'experience_approval':
             case 'project_submitted':
+            case 'project_approval':
+            case 'submission_approval':
+            case 'technical_skill_approval':
+            case 'soft_skill_approval':
+            case 'skill_approval':
+            case 'education_approval':
+            case 'certificate_approval':
                 return <ClockIcon className={`${base} text-amber-500`} />
             case 'training_approved':
             case 'experience_approved':
@@ -153,16 +142,30 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         await remove(id);
     }
 
+    const LEARNER_PROFILE_APPROVAL_TYPES = [
+        'training_submitted',
+        'training_approval',
+        'experience_submitted',
+        'experience_approval',
+        'project_submitted',
+        'project_approval',
+        'submission_approval',
+        'technical_skill_approval',
+        'soft_skill_approval',
+        'skill_approval',
+        'education_approval',
+        'certificate_approval',
+    ];
+
     const FILTER_TYPES: Record<Exclude<FilterKey, 'all' | 'unread'>, string[]> = {
         approvals: [
             'curriculum_change_submitted',
-            'training_submitted',
-            'experience_submitted',
-            'project_submitted',
+            ...LEARNER_PROFILE_APPROVAL_TYPES,
             'approval_required',
             'verification_required',
         ],
         learners: [
+            ...LEARNER_PROFILE_APPROVAL_TYPES,
             'learner_enrolled',
             'learner_achievement',
             'assignment_submitted',

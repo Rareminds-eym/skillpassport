@@ -119,9 +119,27 @@ export function withAuth(handler: (context: any) => Response | Promise<Response>
           const { ensureAppUserAndLearner } = await import('./heal-user');
           const svc = getSvc(env as any);
           const { data: u } = await (svc as any).from('users').select('id').eq('id', authedContext.user.sub).maybeSingle();
-          const { getServiceUserSubscription: getSub2 } = await import('../shared/lib/subscription-access');
+          const getSub2 = (await import('../shared/lib/subscription-access')).getServiceUserSubscription;
           const sub = await getSub2(env as any, authedContext.user.sub);
-          if (!u || !sub) {
+          // Membership projection parity: seat/organization endpoints authorize
+          // against organization_members, so a user with a profile + subscription
+          // but no membership row for the token's org (e.g. freshly provisioned
+          // college orgs) must heal too — otherwise they are denied as "not a
+          // member". Org-less tokens (personal accounts) skip this check so they
+          // do not heal-attempt on every request.
+          // Nil-UUID org claims are placeholders for org-less accounts; treat
+          // them as absent so the app-rows check below can still trigger heal.
+          const rawTokenOrgId = (authedContext.user as { org_id?: string }).org_id;
+          const tokenOrgId = rawTokenOrgId && rawTokenOrgId !== '00000000-0000-0000-0000-000000000001' ? rawTokenOrgId : null;
+          const memberRows = tokenOrgId
+            ? (await (svc as any).from('organization_members').select('id').eq('user_id', authedContext.user.sub).eq('organization_id', tokenOrgId).limit(1)).data
+            // Org-less token but app-side rows exist: the SSO membership may be
+            // missing entirely (pre-fix accepts) — heal reverse-backfills it.
+            // No app rows either -> personal account, skip (sentinel below).
+            : (await (svc as any).from('organization_members').select('id').eq('user_id', authedContext.user.sub).limit(1)).data?.length
+              ? null
+              : [{ id: 'org-less' }];
+          if (!u || !sub || !memberRows?.length) {
             await ensureAppUserAndLearner(svc as any, env as any, { sub: authedContext.user.sub, email: authedContext.user.email }, crypto.randomUUID());
           }
         })().catch(() => {});
@@ -305,6 +323,43 @@ export function requireProduct(
 
 export function requireAdmin(handler: AuthHandler) {
   return requireRole([...ADMIN_ROLES], handler);
+}
+
+/**
+ * Pure permission check against the verified JWT `permissions[]` claim
+ * (permission-based access plan). Fails closed: tokens minted before the
+ * claim existed carry no permissions and deny. Org scoping is inherent —
+ * the claim is resolved for the token's active org by the sso-worker.
+ */
+export function hasPermission(
+  user: unknown,
+  permission: string,
+): boolean {
+  if (!user || typeof user !== "object") return false;
+  const permissions = (user as { permissions?: unknown }).permissions;
+  return Array.isArray(permissions) && permissions.includes(permission);
+}
+
+export function requirePermission(permission: string, handler: AuthHandler): AuthHandler;
+export function requirePermission(permission: string): (handler: AuthHandler) => AuthHandler;
+export function requirePermission(permission: string, handler?: AuthHandler) {
+  if (typeof permission !== "string" || permission.length === 0 || permission !== permission.trim()) {
+    throw new TypeError("Permission must be a normalized non-empty string.");
+  }
+  const run = (ctx: Parameters<AuthHandler>[0], fn: AuthHandler) => {
+    const user = ctx.data?.user;
+    if (!hasPermission(user, permission)) {
+      return new Response(JSON.stringify({ error: "Forbidden: insufficient permission" }), {
+        status: 403,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return fn(ctx);
+  };
+  if (handler) {
+    return (context: Parameters<AuthHandler>[0]) => run(context, handler);
+  }
+  return (fn: AuthHandler) => (context: Parameters<AuthHandler>[0]) => run(context, fn);
 }
 
 export { getServiceClient };

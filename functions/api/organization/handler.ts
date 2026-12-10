@@ -1,7 +1,8 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
-import { getContextUser } from '../../lib/auth';
+import { getContextUser, hasPermission } from '../../lib/auth';
+import { pickPrimaryRole } from '../../lib/user-roles';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { ROLE_CATEGORIES } from '../../lib/roleCategories';
 import { getServiceClient } from '../../lib/supabase';
@@ -9,6 +10,13 @@ import { createLogger } from '../../lib/logger';
 import { authorizeSeatOrganization, seatRpcError } from '../../lib/seat-access';
 import { requireSubscriptionAccess, getServiceSubscriptionOrg, refreshSubscriptionCapacitySnapshot } from '../../shared/lib/subscription-access';
 import { subscriptionActionAuthorization } from '../../lib/subscriptions/action';
+import {
+  ssoAssignMembershipRole,
+  ssoCreateMembership,
+  ssoGetUserMemberships,
+  ssoListRoles,
+  ssoRemoveMembershipRole,
+} from '../../lib/sso-client';
 
 const logger = createLogger('organization-handler');
 
@@ -355,8 +363,10 @@ async function inviteMember(context: AuthenticatedContext, body: any) {
     return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
   }
 
-  // 🔒 SECURITY: Only admins can invite members
-  if (!isAdmin(membership.role)) {
+  // 🔒 SECURITY: Inviting requires the member.invite permission (seeded to
+  // org owner/admin roles; grantable per-member by admins). Membership above
+  // scopes the check to this organization.
+  if (!hasPermission(getContextUser(context), 'member.invite')) {
     return apiError(403, 'FORBIDDEN', 'Insufficient permissions. Admin role required to send invitations.', context.request);
   }
 
@@ -370,8 +380,7 @@ async function inviteMember(context: AuthenticatedContext, body: any) {
   // metadata recording the inviter's role. It reads the current user's single
   // shadow `users.role`; converting to the JWT `roles[]` would require selecting a
   // primary role (a semantic change). Deferred; flagged for review.
-  const { data: userData } = await supabase.from('users').select('role').eq('id', user).single();
-  const invitedByRole = userData?.role || 'school_admin';
+  const invitedByRole = pickPrimaryRole(getContextUser(context).roles) || 'school_admin';
   const inviteeRole = 'learner';
   const invitationToken = Array.from({ length: 64 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.charAt(Math.floor(Math.random() * 62))).join('');
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -486,6 +495,43 @@ async function acceptInvitation(context: AuthenticatedContext, body: any) {
 
   await linkUserToOrganization(supabase, user.id, invitation.organization_id, invitation.organization_type, invitation.invitee_role, invitation.invitee_email);
 
+  // SSO is the source of truth for membership (the permissions panel and JWT
+  // claims read it); app-side rows alone leave invited members invisible to
+  // SSO-backed screens. Ensure the SSO membership + role, mirroring the
+  // recruitment invitations accept flow. Fail-soft: the claim is already
+  // consumed, so a transient SSO failure must not fail the user's accept.
+  try {
+    const ssoEnv = context.env as PagesEnv;
+    if (ssoEnv?.SSO_SERVICE) {
+      const { memberships } = await ssoGetUserMemberships(ssoEnv as never, user.id);
+      const existing = memberships?.find((m: any) => m.org_id === invitation.organization_id);
+      if (!existing) {
+        const created = await ssoCreateMembership(ssoEnv as never, {
+          user_id: user.id,
+          org_id: invitation.organization_id,
+          status: 'active',
+        });
+        const inviteeRole = String(invitation.invitee_role ?? '');
+        const ssoRoleName = inviteeRole === 'owner' ? 'owner'
+          : inviteeRole.includes('admin') ? 'admin'
+          : inviteeRole.includes('learner') ? 'learner'
+          : 'member';
+        const { roles } = await ssoListRoles(ssoEnv as never);
+        const roleRow = roles?.find((r: any) => r.name === ssoRoleName);
+        if (roleRow && created?.id) {
+          await ssoAssignMembershipRole(ssoEnv as never, {
+            membership_id: created.id,
+            role_id: roleRow.id,
+          });
+        }
+      }
+    }
+  } catch (ssoError) {
+    logger.error('acceptInvitation: SSO membership ensure failed', {
+      invitationId: invitation.id, userId: user.id, error: String(ssoError),
+    });
+  }
+
   return apiSuccess(invitation, context.request);
 }
 
@@ -502,7 +548,7 @@ async function linkUserToOrganization(supabase: any, userId: string, organizatio
     }
   }
 
-  await supabase.from('users').update({ organizationId: organizationId, role: inviteeRole }).eq('id', userId);
+  await supabase.from('users').update({ organizationId: organizationId }).eq('id', userId);
 }
 
 async function getPendingInvitations(context: AuthenticatedContext) {
@@ -1367,6 +1413,61 @@ async function getOrganizationEntitlementStatsHandler(context: AuthenticatedCont
 // Subscription Operations
 // ============================================================================
 
+async function updateMemberRoleHandler(context: AuthenticatedContext, body: any) {
+  const env = context.env as PagesEnv;
+  if (!env.SSO_SERVICE) {
+    return apiError(500, 'SERVICE_UNAVAILABLE', 'SSO service not configured', context.request);
+  }
+  const user = getContextUser(context);
+  // Authorization: permission-based (member.role_assign from the verified JWT),
+  // plus an active SSO membership in the target organization. The SSO role
+  // RPCs themselves are trusted-binding only, so enforcement lives here.
+  if (!hasPermission(user, 'member.role_assign')) {
+    return apiError(403, 'FORBIDDEN', 'Insufficient permissions. Admin role required to assign member roles.', context.request);
+  }
+  const { organizationId, targetUserId, addRoles, removeRoles } = body ?? {};
+  const validRoleList = (v: unknown) => Array.isArray(v) && v.every((r) => typeof r === 'string' && r.length > 0);
+  if (typeof organizationId !== 'string' || !organizationId
+    || typeof targetUserId !== 'string' || !targetUserId
+    || (addRoles !== undefined && !validRoleList(addRoles))
+    || (removeRoles !== undefined && !validRoleList(removeRoles))
+    || !((addRoles?.length) || (removeRoles?.length))) {
+    return apiError(400, 'VALIDATION_ERROR', 'Valid organizationId, targetUserId and addRoles/removeRoles are required.', context.request);
+  }
+  if (targetUserId === user.id) {
+    return apiError(403, 'FORBIDDEN', 'You cannot modify your own roles.', context.request);
+  }
+  if ((removeRoles ?? []).includes('owner')) {
+    return apiError(400, 'VALIDATION_ERROR', 'The owner role cannot be removed via this endpoint.', context.request);
+  }
+
+  const { memberships: callerMemberships } = await ssoGetUserMemberships(env as never, user.id);
+  const callerActive = callerMemberships?.some((m: any) => m.org_id === organizationId && m.status === 'active');
+  if (!callerActive) {
+    return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
+  }
+  const { memberships: targetMemberships } = await ssoGetUserMemberships(env as never, targetUserId);
+  const target = targetMemberships?.find((m: any) => m.org_id === organizationId && m.status === 'active');
+  if (!target) {
+    return apiError(404, 'NOT_FOUND', 'Target user has no active membership in this organization', context.request);
+  }
+
+  const { roles: allRoles } = await ssoListRoles(env as never);
+  const roleByName = new Map<string, { id: string }>((allRoles || []).map((r: any) => [r.name, r]));
+  for (const name of [...(addRoles ?? []), ...(removeRoles ?? [])]) {
+    if (!roleByName.has(name)) {
+      return apiError(400, 'VALIDATION_ERROR', `Unknown role: ${name}`, context.request);
+    }
+  }
+  for (const name of addRoles ?? []) {
+    await ssoAssignMembershipRole(env as never, { membership_id: target.id, role_id: roleByName.get(name)!.id });
+  }
+  for (const name of removeRoles ?? []) {
+    await ssoRemoveMembershipRole(env as never, { membership_id: target.id, role_id: roleByName.get(name)!.id });
+  }
+  return apiSuccess({ membershipId: target.id, added: addRoles ?? [], removed: removeRoles ?? [] }, context.request);
+}
+
 async function removeMemberHandler(context: AuthenticatedContext, body: Record<string, string>) {
   const supabase = getSupabase(context);
   const denied = await authorizeSeatOrganization(supabase, getUserId(context), body.organizationId, context.request, true);
@@ -1418,6 +1519,7 @@ export async function handleOrganizationPost(context: AuthenticatedContext): Pro
 
       // Member operations
       case 'removeMember': return await removeMemberHandler(context, body);
+      case 'updateMemberRole': return await updateMemberRoleHandler(context, body);
 
       // Entitlements
       case 'grantEntitlement': return await grantEntitlement(context, body);

@@ -5,7 +5,8 @@
 
 import { withAuth } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
+import { verifyOrgAccess} from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 /**
@@ -25,7 +26,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has access and permission to view invitations
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }
@@ -119,7 +120,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has permission to invite members
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }

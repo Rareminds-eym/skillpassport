@@ -7,7 +7,7 @@ vi.mock('../lib/auth', () => ({ withAuth: (fn: unknown) => fn, getContextUser: (
 vi.mock('../lib/pipelineNotifications', () => ({ notifyLearnerOfPipelineChange: vi.fn() }));
 // This suite isolates rejection/reset and atomic RPC decisions. Lifecycle authority is exercised by the real adapter fixture.
 vi.mock('../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: vi.fn(async () => ({ current: { access: 'full' } })) }));
-vi.mock('../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: true }), PERMISSIONS: { MANAGE_CANDIDATES: 'manage' } }));
+vi.mock('../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: true }), verifyOrgPermission: async () => ({ allowed: true }) }));
 vi.mock('../lib/org-ownership', () => ({ getActiveOrgId: async () => 'org', getOrgOwnedOpportunityIds: async () => ['job'], getOrgMemberUserIds: async () => ['recruiter'] }));
 vi.mock('../lib/supabase', () => ({ getServiceClient: () => ({ rpc: f.rpc, from(table: string) {
   const value = () => table === 'zoho_recruiter_pipeline_candidates' ? f.candidate : table === 'zoho_recruiter_applied_jobs' ? f.application : null;

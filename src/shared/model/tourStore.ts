@@ -3,6 +3,13 @@ import { useShallow } from 'zustand/react/shallow';
 import { immer } from 'zustand/middleware/immer';
 
 import { getLogger } from '@/shared/config/logging';
+import { apiGet, apiPatch } from '@/shared/api/apiClient';
+import {
+  isTourUnseen,
+  mergeTourProgress,
+  normalizeTourProgress,
+  type TourProgressMap,
+} from '../../../shared/contracts/tour-progress';
 
 const logger = getLogger('tour-store');
 
@@ -23,14 +30,8 @@ export type TourKey =
   | 'educator_dashboard'
   | 'admin_dashboard';
 
-export interface TourProgress {
-  [key: string]: {
-    completed: boolean;
-    completedAt?: string;
-    skipped?: boolean;
-    skippedAt?: string;
-  };
-}
+/** Per-tour progress. `startedAt` marks a tour as seen so it does not auto-start again. */
+export type TourProgress = TourProgressMap;
 
 export interface TourState {
   isRunning: boolean;
@@ -75,31 +76,75 @@ interface TourStore {
   clearAllProgress: () => Promise<void>;
 }
 
-// Local storage helpers (from original TourProvider utils)
-const STORAGE_KEY = 'rareminds_tour_progress';
+// ─── Persistence ─────────────────────────────────────────────────────────────
+// Source of truth: learners.tour_progress via /api/learners/tour-progress.
+// localStorage keeps a per-user copy so the state is right before the server
+// answers and when it is unreachable. Merges never turn a seen tour back to unseen.
 
-const getTourProgressFromStorage = (): TourProgress => {
+/** Old single key shared by every user of a browser. Removed on load, never read. */
+const LEGACY_STORAGE_KEY = 'rareminds_tour_progress';
+const storageKey = (userId: string) => `${LEGACY_STORAGE_KEY}:${userId}`;
+const SERVER_READ_TIMEOUT_MS = 5000;
+const TOUR_PROGRESS_PATH = '/learners/tour-progress';
+
+const readLocalProgress = (userId: string): TourProgress => {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? JSON.parse(saved) : {};
+    const saved = localStorage.getItem(storageKey(userId));
+    return saved ? normalizeTourProgress(JSON.parse(saved)) : {};
   } catch {
     return {};
   }
 };
 
-const saveTourProgressToStorage = (progress: TourProgress) => {
+const writeLocalProgress = (userId: string, progress: TourProgress) => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    localStorage.setItem(storageKey(userId), JSON.stringify(progress));
   } catch (error) {
-    // localStorage unavailable (quota exceeded, private browsing, etc.) — non-critical, silently skip to avoid disrupting UX
+    logger.warn('Tour progress could not be cached locally', { error: String(error) });
   }
 };
 
-const isEligibleForTour = (tourKey: TourKey, progress: TourProgress): boolean => {
-  if (!progress[tourKey]) return true;
-  const tour = progress[tourKey];
-  return !tour.completed && !tour.skipped;
+const removeLegacyProgress = () => {
+  try { localStorage.removeItem(LEGACY_STORAGE_KEY); } catch { /* storage unavailable */ }
 };
+
+type ServerProgress = { stored: boolean; progress: TourProgress };
+
+/** null = server unreachable or failed; stored=false = account has no learner profile. */
+const readServerProgress = async (): Promise<ServerProgress | null> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SERVER_READ_TIMEOUT_MS);
+  try {
+    const body = await apiGet<{ data?: { stored?: unknown; progress?: unknown } }>(TOUR_PROGRESS_PATH, { signal: controller.signal });
+    return { stored: body?.data?.stored === true, progress: normalizeTourProgress(body?.data?.progress) };
+  } catch (error) {
+    logger.warn('Tour progress could not be loaded from the server', { error: String(error) });
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+// Server writes run one at a time. The endpoint does read-merge-write, so two
+// overlapping PATCHes (e.g. "started" then "skipped") could otherwise lose one.
+let writeQueue: Promise<void> = Promise.resolve();
+const writeServerProgress = (progress: TourProgress): Promise<void> => {
+  writeQueue = writeQueue.then(async () => {
+    try {
+      await apiPatch(TOUR_PROGRESS_PATH, { progress });
+    } catch (error) {
+      logger.warn('Tour progress could not be saved to the server', { error: String(error) });
+    }
+  });
+  return writeQueue;
+};
+
+/** Whether the signed-in account stores tours server-side (null = unknown). */
+let serverBacked: boolean | null = null;
+/** Increments on every load/reset so a slow response for a previous user is ignored. */
+let loadGeneration = 0;
+
+const isEligibleForTour = (tourKey: TourKey, progress: TourProgress): boolean => isTourUnseen(progress, tourKey);
 
 // Scroll lock helpers
 const lockScroll = () => {
@@ -164,6 +209,16 @@ export const useTourStore = create<TourStore>()(
         store.activeTourKey = tourKey;
       });
 
+      // Mark the tour as seen as soon as it starts, so leaving mid-tour does not
+      // relaunch it on the next login. Finish/Skip still record their outcome.
+      const { loadedForLearnerId, saveTourProgress } = get();
+      if (!state.progress[tourKey]?.startedAt) {
+        void saveTourProgress(
+          mergeTourProgress(state.progress, { [tourKey]: { completed: false, startedAt: new Date().toISOString() } }),
+          loadedForLearnerId || undefined,
+        );
+      }
+
       // Lock scroll
       lockScroll();
       return true;
@@ -173,15 +228,9 @@ export const useTourStore = create<TourStore>()(
     completeTour: async (tourKey) => {
       const { state, saveTourProgress, loadedForLearnerId } = get();
 
-      const tourEntry = {
-        completed: true,
-        completedAt: new Date().toISOString(),
-      };
-
-      const updatedProgress: TourProgress = {
-        ...state.progress,
-        [tourKey]: tourEntry,
-      };
+      const updatedProgress = mergeTourProgress(state.progress, {
+        [tourKey]: { completed: true, completedAt: new Date().toISOString() },
+      });
 
       await saveTourProgress(updatedProgress, loadedForLearnerId || undefined);
 
@@ -201,16 +250,9 @@ export const useTourStore = create<TourStore>()(
     skipTour: async (tourKey) => {
       const { state, saveTourProgress, loadedForLearnerId } = get();
 
-      const tourEntry = {
-        completed: true,
-        skipped: true,
-        skippedAt: new Date().toISOString(),
-      };
-
-      const updatedProgress: TourProgress = {
-        ...state.progress,
-        [tourKey]: tourEntry,
-      };
+      const updatedProgress = mergeTourProgress(state.progress, {
+        [tourKey]: { completed: true, skipped: true, skippedAt: new Date().toISOString() },
+      });
 
       await saveTourProgress(updatedProgress, loadedForLearnerId || undefined);
 
@@ -229,10 +271,7 @@ export const useTourStore = create<TourStore>()(
     // Update progress
     updateProgress: async (progressUpdate) => {
       const { state, saveTourProgress, loadedForLearnerId } = get();
-      const updatedProgress: TourProgress = {
-        ...state.progress,
-        ...progressUpdate as TourProgress
-      };
+      const updatedProgress = mergeTourProgress(state.progress, progressUpdate as TourProgress);
       await saveTourProgress(updatedProgress, loadedForLearnerId || undefined);
     },
 
@@ -303,65 +342,60 @@ export const useTourStore = create<TourStore>()(
       });
     },
 
-    // Load tour progress
+    // Load tour progress (learnerId is the signed-in user's id)
     loadTourProgress: async (learnerId) => {
       const { loadedForLearnerId, initialized } = get();
 
-      // Don't load if already loaded for this learnerId
+      // Don't load if already loaded for this user
       if (loadedForLearnerId === learnerId && initialized) {
         return;
       }
 
+      const generation = ++loadGeneration;
+      serverBacked = null;
       set((store) => {
         store.loading = true;
+        store.loadedForLearnerId = learnerId;
       });
 
-      try {
-        let progress: TourProgress = {};
+      removeLegacyProgress();
+      const local = readLocalProgress(learnerId);
+      // Stay in loading until the server answers (or times out): on a new device
+      // the local copy is empty, and starting from it would relaunch seen tours.
+      const server = await readServerProgress();
+      if (generation !== loadGeneration) return; // user changed or store reset meanwhile
 
-        // Disable Supabase sync - fallback to localStorage
-        progress = getTourProgressFromStorage();
+      const progress = server ? mergeTourProgress(server.progress, local) : local;
+      serverBacked = server ? server.stored : null;
+      writeLocalProgress(learnerId, progress);
+      set((store) => {
+        store.state.progress = progress;
+        store.loading = false;
+        store.initialized = true;
+      });
 
-        set((store) => {
-          store.state.progress = progress;
-          store.loadedForLearnerId = learnerId;
-        });
-      } catch (error) {
-        logger.error('Failed to load tour progress', error as Error);
-        // Fallback to localStorage
-        const progress = getTourProgressFromStorage();
-        set((store) => {
-          store.state.progress = progress;
-        });
-      } finally {
-        set((store) => {
-          store.loading = false;
-          store.initialized = true;
-        });
+      // Upload anything only this browser knew about (e.g. tours seen before this sync existed).
+      if (server?.stored && JSON.stringify(progress) !== JSON.stringify(server.progress)) {
+        void writeServerProgress(progress);
       }
     },
 
-    // Save tour progress
+    // Save tour progress: local copy and state first, then the server in the background.
     saveTourProgress: async (progress, learnerId) => {
-      try {
-        // Disable Supabase sync - just use localStorage
-        saveTourProgressToStorage(progress);
-
-        set((store) => {
-          store.state.progress = progress;
-        });
-      } catch (error) {
-        logger.error('Failed to save tour progress', error as Error);
-        // Still update localStorage
-        saveTourProgressToStorage(progress);
-        set((store) => {
-          store.state.progress = progress;
-        });
-      }
+      const userId = learnerId ?? get().loadedForLearnerId;
+      set((store) => {
+        store.state.progress = progress;
+      });
+      if (!userId) return;
+      writeLocalProgress(userId, progress);
+      // Background: the tour UI must not wait on the network.
+      if (serverBacked !== false) void writeServerProgress(progress);
     },
 
     // Reset
     reset: () => {
+      loadGeneration++;
+      serverBacked = null;
       set((store) => {
         store.state = { ...initialState };
         store.loading = true;
@@ -373,10 +407,14 @@ export const useTourStore = create<TourStore>()(
       forceUnlockScroll();
     },
 
-    // Clear all progress
+    // Clear progress in this browser only. Server progress is merge-only by design
+    // (seen tours never revert), so this does not re-enable tours on other devices.
     clearAllProgress: async () => {
-      const { loadedForLearnerId, saveTourProgress } = get();
-      await saveTourProgress({}, loadedForLearnerId || undefined);
+      const { loadedForLearnerId } = get();
+      if (loadedForLearnerId) writeLocalProgress(loadedForLearnerId, {});
+      set((store) => {
+        store.state.progress = {};
+      });
     },
   }))
 );

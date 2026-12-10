@@ -8,7 +8,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
-  const jwtIsCollegeAdmin = (Array.isArray(user.roles) && user.roles.includes('college_admin')) || user.role === 'college_admin';
+  const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
   if (jwtIsCollegeAdmin) {
     const { data: actor } = await supabase.from('users').select('organizationId').eq('id', user.id).maybeSingle();
     if (actor?.organizationId) {
@@ -321,25 +321,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiSuccess({ userId, schoolId: schoolAdmin.school_id, collegeId: null, adminType: 'school_admin' }, context.request);
       }
 
-      const jwtIsCollegeAdmin = (Array.isArray(user.roles) && user.roles.includes('college_admin')) || user.role === 'college_admin';
+      const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
       const { data: collegeAdmin } = await supabase
         .from('users')
-        .select('id, organizationId, role')
+        .select('id, organizationId')
         .eq('id', userId)
         .maybeSingle();
 
-      if ((jwtIsCollegeAdmin || collegeAdmin?.role === 'college_admin') && collegeAdmin?.organizationId) {
+      if (jwtIsCollegeAdmin && collegeAdmin?.organizationId) {
         return apiSuccess({ userId, schoolId: null, collegeId: collegeAdmin.organizationId, adminType: 'college_admin' }, context.request);
       }
 
-      const { data: universityAdmin } = await supabase
-        .from('users')
-        .select('id')
-        .eq('id', userId)
-        .eq('role', 'university_admin')
-        .maybeSingle();
+      const jwtIsUniversityAdmin = Array.isArray(user.roles) && user.roles.includes('university_admin');
 
-      if (universityAdmin) {
+      if (jwtIsUniversityAdmin) {
         return apiSuccess({ userId, schoolId: null, collegeId: null, adminType: 'university_admin' }, context.request);
       }
 

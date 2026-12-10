@@ -8,6 +8,7 @@ import { createLogger } from '../../lib/logger';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getShadowRoles, getUserIdsWithRole, pickPrimaryRole } from '../../lib/user-roles';
 import type { PagesEnv } from '../../lib/types';
 
 const logger = createLogger('college-admin-faculty');
@@ -959,21 +960,29 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
         const { data, error } = await supabase
           .from('users')
-          .select('id, email, firstName, lastName, phone, role, metadata')
+          .select('id, email, firstName, lastName, phone, metadata')
           .in('id', user_ids);
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+        // `users.role` was dropped (L8); surface the primary SSO role from the
+        // shadow so the response shape is unchanged for consumers.
+        const rows = await Promise.all((data || []).map(async (row: any) => ({
+          ...row,
+          role: await getShadowRoles(supabase, row.id).then(pickPrimaryRole).catch(() => null),
+        })));
+        return apiSuccess(rows, context.request, { startTime });
       }
 
       case 'get-users-by-role': {
         const { role } = params;
         if (!role) return apiError(400, 'VALIDATION_ERROR', 'Missing role', context.request, { startTime });
+        const ids = await getUserIdsWithRole(supabase, role);
+        if (!ids.length) return apiSuccess([], context.request, { startTime });
         const { data, error } = await supabase
           .from('users')
-          .select('id, email, firstName, lastName, role, metadata')
-          .eq('role', role);
+          .select('id, email, firstName, lastName, metadata')
+          .in('id', ids);
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+        return apiSuccess((data || []).map((row: any) => ({ ...row, role })), context.request, { startTime });
       }
 
       case 'reset-password': {
@@ -992,13 +1001,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // `users.role` by arbitrary user_id — NOT an in-handler authz decision; deferred.
         const { user_id } = params;
         if (!user_id) return apiError(400, 'VALIDATION_ERROR', 'Missing user_id', context.request, { startTime });
-        const { data, error } = await supabase
-          .from('users')
-          .select('role')
-          .eq('id', user_id)
-          .maybeSingle();
-        if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || null, context.request, { startTime });
+        const shadowRoles = await getShadowRoles(supabase, user_id).catch(() => []);
+        return apiSuccess(shadowRoles.length ? { role: pickPrimaryRole(shadowRoles) } : null, context.request, { startTime });
       }
 
       case 'get-department-budgets-by-college': {

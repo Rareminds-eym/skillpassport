@@ -102,12 +102,16 @@ export interface InvitationTemplateData {
   invitationToken: string;
   expiresAt: string;
   customMessage?: string;
+  /** Environment origin from resolveAppUrl(env). */
+  appUrl: string;
 }
 
 export interface CountdownTemplateData {
   fullName: string;
   countdownDay: number;
   launchDate: string;
+  /** Environment origin from resolveAppUrl(env). */
+  appUrl: string;
 }
 
 export interface EventConfirmationTemplateData {
@@ -210,4 +214,20 @@ export const COUNTDOWN_DAYS = [8, 7, 6, 5, 4, 3, 2, 1];
 export const MAX_RETRY_ATTEMPTS = 3;
 export const RETRY_BATCH_SIZE = 10;
 
-export const APP_URL = 'https://skillpassport.rareminds.in';
+/**
+ * Production origin. Used only as a fallback when an environment does not set
+ * APP_URL; every deployed Wrangler file (wrangler.toml, wrangler.qa.toml,
+ * wrangler.dev.toml) sets its own APP_URL, and local runs set it in .dev.vars.
+ */
+export const DEFAULT_APP_URL = 'https://skillpassport.rareminds.in';
+
+/** The SkillPassport origin for links in emails, taken from the environment's APP_URL. */
+export function resolveAppUrl(env?: { APP_URL?: unknown } | null): string {
+  const configured = typeof env?.APP_URL === 'string' ? env.APP_URL.trim().replace(/\/+$/, '') : '';
+  return /^https?:\/\/[^\s/]+/i.test(configured) ? configured : DEFAULT_APP_URL;
+}
+
+/** Host shown in email footers, e.g. "skillpassport-qa.pages.dev". */
+export function appHost(appUrl: string): string {
+  try { return new URL(appUrl).host; } catch { return new URL(DEFAULT_APP_URL).host; }
+}

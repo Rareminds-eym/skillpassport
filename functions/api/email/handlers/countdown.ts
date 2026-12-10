@@ -6,7 +6,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../../lib/types';
 import type { CountdownEmailRequest } from '../types';
-import { EMAIL_STATUS } from '../types';
+import { EMAIL_STATUS, resolveAppUrl } from '../types';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { generateCountdownEmailHtml, getCountdownSubject } from '../services/templates';
 import { apiLogger } from '../../../lib/logger';
@@ -57,7 +57,7 @@ export async function handleCountdownEmail(
     }
 
     // Generate and send email
-    const html = generateCountdownEmailHtml({ fullName, countdownDay, launchDate });
+    const html = generateCountdownEmailHtml({ fullName, countdownDay, launchDate, appUrl: resolveAppUrl(env) });
     const subject = getCountdownSubject(countdownDay);
 
     const result = await sendEmail(env, {

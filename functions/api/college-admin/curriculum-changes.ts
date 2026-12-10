@@ -32,10 +32,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   // Educator edits must go through the mapping-checked proposal workflow.
   if (!["requires-approval", "get-all-curriculum-changes", "get-curriculum-change-details", "get-notification-count", "get-pending-changes", "get-change-request-details"].includes(action)) {
-    const { data: actor, error: actorError } = await supabase.from('users').select('role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await supabase.from('users').select('isActive').eq('id', user.id).maybeSingle();
     const ADMIN_ROLES = ['college_admin','university_admin','university_admin_dean'];
     const jwtIsAdmin = Array.isArray(user.roles) && ADMIN_ROLES.some(r => user.roles.includes(r));
-    if (actorError || !actor?.isActive || (!ADMIN_ROLES.includes(actor.role) && !jwtIsAdmin)) {
+    if (actorError || !actor?.isActive || !jwtIsAdmin) {
       return apiError(403, 'FORBIDDEN', 'Administrator approval is required. Submit educator edits through Courses.', context.request);
     }
   }
@@ -188,10 +188,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { university_id, college_id } = params;
         let historyCollegeId: string | undefined;
         if (params.faculty_history === true) {
-          const { data: actor, error: actorError } = await supabase.from('users').select('role,isActive,organizationId').eq('id', user.id).maybeSingle();
+          const { data: actor, error: actorError } = await supabase.from('users').select('isActive,organizationId').eq('id', user.id).maybeSingle();
           if (actorError) return apiDbError(actorError, context.request, { startTime });
           const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
-          if (!actor?.isActive || (actor.role !== 'college_admin' && !jwtIsCollegeAdmin) || !actor.organizationId) return apiError(403, 'FORBIDDEN', 'College admin required', context.request);
+          if (!actor?.isActive || !jwtIsCollegeAdmin || !actor.organizationId) return apiError(403, 'FORBIDDEN', 'College admin required', context.request);
           historyCollegeId = actor.organizationId;
         }
         let query = supabase

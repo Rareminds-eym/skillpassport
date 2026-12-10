@@ -8,6 +8,7 @@ import { getContextUser, withAuth } from '../../lib/auth';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getShadowRoles, pickPrimaryRole } from '../../lib/user-roles';
 
 // ── Teacher bulk CSV import ──
 /** SSO worker RPC methods used by the teacher bulk import (service binding SSO_SERVICE). */
@@ -812,11 +813,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // `users.role` by arbitrary user_id — NOT an in-handler authz decision, so not
         // a JWT replacement. Deferred (out of scope for 12.1).
         const { user_id } = params;
-        const uid = user_id || user?.id;
+        const uid = (user_id || user?.id) as string;
         if (!uid) return apiError(400, 'VALIDATION_ERROR', 'Missing user_id', context.request, { startTime });
-        const { data, error } = await supabase.from('users').select('role').eq('id', uid).single();
-        if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data, context.request, { startTime });
+        const shadowRoles = await getShadowRoles(supabase, uid).catch(() => []);
+        return apiSuccess({ role: pickPrimaryRole(shadowRoles) }, context.request, { startTime });
       }
 
       // ── School Educators by email ──

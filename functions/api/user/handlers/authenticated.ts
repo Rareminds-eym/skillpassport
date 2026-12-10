@@ -294,7 +294,6 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
       email: teacher.email.toLowerCase(),
       firstName: teacher.first_name,
       lastName: teacher.last_name,
-      role: 'school_educator',
       organizationId: schoolId,
       isActive: true,
       metadata: {
@@ -618,7 +617,6 @@ export async function handleCreateCollegeStaff(request: Request, env: PagesEnv, 
       email: staff.email.toLowerCase(),
       firstName,
       lastName,
-      role: ssoRole,
       organizationId: collegeId,
       isActive: true,
       metadata: {

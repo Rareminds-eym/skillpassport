@@ -1,4 +1,4 @@
-// @public-endpoint: Internal cron invoked by the SSO worker scheduled handler; gated by X-Cron-Secret. FLAG: fail-open if CRON_SECRET is unset (RBAC guard-matrix, task 11.1/11.4; CC-2)
+// @public-endpoint: Internal cron invoked by the SSO worker scheduled handler; gated by X-Cron-Secret (fail-closed: unset secret rejects).
 /**
  * Reconcile endpoint (retired shadow writers).
  *

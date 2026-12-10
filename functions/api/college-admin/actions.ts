@@ -413,19 +413,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         let universityId = passedUniversityId;
 
         if (!schoolId && !collegeId && userId && email) {
-          // TODO(12.1 review / §7.5): role-based DATA SCOPING keyed by an arbitrary
-          // `userId` param (not guaranteed to be the current user). `users.role`
-          // selects college vs school scope. Deferred for safety — converting to JWT
-          // requires confirming userId === current user; flagged for review.
-          const { data: userRecord } = await supabase
-            .from('users')
-            .select('role')
-            .eq('id', userId)
-            .single();
+          // Scope by the CALLER's verified JWT role (not the arbitrary userId
+          // param, and not the dropped users.role column): college admins get
+          // college scope, everyone else falls through to school-educator scope.
+          const callerRoles = getContextUser(context)?.roles ?? [];
+          const isCollegeAdmin = callerRoles.includes('college_admin');
 
-          const userRole = userRecord?.role || null;
-
-          if (userRole === 'college_admin') {
+          if (isCollegeAdmin) {
             const { data: org } = await supabase
               .from('organizations')
               .select('id')

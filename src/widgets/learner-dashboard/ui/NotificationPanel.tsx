@@ -16,6 +16,7 @@ import {
   useNotifications,
   NotificationType,
   assignmentNotificationTarget,
+  useNewNotificationToast,
 } from '@/features/notifications';
 
 import { useNavigate } from "react-router-dom";
@@ -57,11 +58,11 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
 
 
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>("all");
-
-  // Track new notifications for animation
-  const [newNotificationIds, setNewNotificationIds] = useState<Set<string>>(new Set());
-  const [showNewNotificationToast, setShowNewNotificationToast] = useState(false);
-  const prevIdsRef = useRef<Set<string>>(new Set());
+  const { newNotificationIds, showNewNotificationToast } = useNewNotificationToast(
+    notifications,
+    loading,
+    `learner:${String(user?.id || 'default')}`,
+  );
 
 
   // Close when clicking outside
@@ -80,26 +81,6 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, [isOpen, onClose]);
-
-  // Detect new notifications and animate them
-  useEffect(() => {
-    const currentIds = new Set(notifications.map((n) => n.id));
-    const prevIds = prevIdsRef.current;
-
-    const newIds = [...currentIds].filter((id) => !prevIds.has(id));
-    if (newIds.length > 0) {
-      setNewNotificationIds(new Set(newIds));
-      setShowNewNotificationToast(true);
-
-      const t1 = setTimeout(() => setShowNewNotificationToast(false), 3000);
-      const t2 = setTimeout(() => setNewNotificationIds(new Set()), 3000);
-
-      prevIdsRef.current = currentIds;
-      return () => { clearTimeout(t1); clearTimeout(t2); };
-    }
-
-    prevIdsRef.current = currentIds;
-  }, [notifications]);
 
   const handleNotificationClick = (notification: (typeof notifications)[number]) => {
     // Mark as read
@@ -168,6 +149,25 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         navigate("/learner/applications");
         break;
 
+      case "experience_approved":
+      case "experience_rejected":
+      case "training_approved":
+      case "training_rejected":
+      case "project_approved":
+      case "project_rejected":
+      case "soft_skill_approved":
+      case "soft_skill_rejected":
+      case "technical_skill_approved":
+      case "technical_skill_rejected":
+      case "education_approved":
+      case "education_rejected":
+      case "certificate_approved":
+      case "certificate_rejected":
+      case "submission_approved":
+      case "submission_rejected":
+        navigate("/learner/digital-portfolio");
+        break;
+
       default:
         // Default fallback
         break;
@@ -228,11 +228,27 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
     switch (type) {
       case "offer_accepted":
       case "offer_created":
+      case "experience_approved":
+      case "training_approved":
+      case "project_approved":
+      case "soft_skill_approved":
+      case "technical_skill_approved":
+      case "education_approved":
+      case "certificate_approved":
+      case "submission_approved":
         return <CheckCircleIcon className={`${base} text-emerald-500`} />;
       case "offer_declined":
       case "offer_withdrawn":
       case "candidate_rejected":
       case "opportunity_closed":
+      case "experience_rejected":
+      case "training_rejected":
+      case "project_rejected":
+      case "soft_skill_rejected":
+      case "technical_skill_rejected":
+      case "education_rejected":
+      case "certificate_rejected":
+      case "submission_rejected":
         return <XMarkIcon className={`${base} text-red-500`} />;
       case "offer_expiring":
         return <ExclamationTriangleIcon className={`${base} text-amber-500`} />;

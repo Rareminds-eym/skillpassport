@@ -44,7 +44,7 @@ import type { AuthenticatedPagesContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 import { requireRole } from '../../lib/auth';
-import { PERMISSIONS, verifyOrgAccess } from '../../lib/permissions';
+import { verifyOrgAccess, verifyOrgPermission } from '../../lib/permissions';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -155,31 +155,27 @@ describe('Org-scoping: verifyOrgAccess membership gate (org A allowed, org B den
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2) Explicit org gate — verifyOrgAccess (permission): authority scoped per org
+// 2) Explicit org gate — verifyOrgPermission (authority scoped per org)
 // ─────────────────────────────────────────────────────────────────────────────
-describe('Org-scoping: verifyOrgAccess permission gate (authority valid in A, denied in B)', () => {
-    it('member of BOTH orgs but holds manage_team only in org A → 403 for org B', async () => {
-        // The user is a member of both orgs (so membership passes for both), but
-        // the recruitment AUTHORITY (manage_team) exists only in org A.
-        const { supabase, calls } = makeMockSupabase({
+describe('Org-scoping: verifyOrgPermission gate (authority valid in A, denied in B)', () => {
+    it('member of BOTH orgs but holds recruitment.team_manage only in org A token → 403 for org B', async () => {
+        const { supabase } = makeMockSupabase({
             membership: { [ORG_A]: true, [ORG_B]: true },
-            permissions: { [ORG_A]: [PERMISSIONS.MANAGE_TEAM], [ORG_B]: [] },
         });
+        const userInA = { id: USER_ID, org_id: ORG_A, permissions: ['recruitment.team_manage'] };
+        const userInB = { id: USER_ID, org_id: ORG_B, permissions: [] as string[] };
 
-        const aAccess = await verifyOrgAccess(supabase, USER_ID, ORG_A, PERMISSIONS.MANAGE_TEAM);
+        const aAccess = await verifyOrgPermission(supabase, userInA, ORG_A, 'recruitment.team_manage');
         expect(aAccess.allowed).toBe(true);
         expect(aAccess.error).toBeUndefined();
 
-        const bAccess = await verifyOrgAccess(supabase, USER_ID, ORG_B, PERMISSIONS.MANAGE_TEAM);
+        const bAccess = await verifyOrgPermission(supabase, userInB, ORG_B, 'recruitment.team_manage');
         expect(bAccess.allowed).toBe(false);
-        await expectServerDeny403(bAccess.error, "Missing required permission 'manage_team'");
+        await expectServerDeny403(bAccess.error, "Missing required permission 'recruitment.team_manage'");
 
-        // The permission was checked server-side against the SPECIFIC org.
-        const permCalls = calls.filter((c) => c.fn === 'has_recruitment_permission');
-        expect(permCalls).toContainEqual({
-            fn: 'has_recruitment_permission',
-            args: { p_user_id: USER_ID, p_org_id: ORG_B, p_permission: PERMISSIONS.MANAGE_TEAM },
-        });
+        const crossAccess = await verifyOrgPermission(supabase, userInA, ORG_B, 'recruitment.team_manage');
+        expect(crossAccess.allowed).toBe(false);
+        await expectServerDeny403(crossAccess.error, "Missing required permission 'recruitment.team_manage'");
     });
 });
 

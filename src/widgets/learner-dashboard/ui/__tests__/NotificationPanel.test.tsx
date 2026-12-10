@@ -3,7 +3,7 @@ import {cleanup,fireEvent,render,screen} from '@testing-library/react';
 const f=vi.hoisted(()=>({navigate:vi.fn(),read:vi.fn(),close:vi.fn(),items:[] as any[]}));
 vi.mock('react-router-dom',()=>({useNavigate:()=>f.navigate}));
 vi.mock('@/shared/model/authStore',()=>({useUser:()=>({id:'owner'})}));
-vi.mock('@/features/notifications',async()=>({assignmentNotificationTarget:(await import('@/features/notifications/model/assignmentNotificationTarget')).assignmentNotificationTarget,useNotifications:()=>({items:f.items,markRead:f.read,markAllRead:vi.fn(),remove:vi.fn(),loadMore:vi.fn(),unreadCount:1,hasMore:false,loading:false,error:null})}));
+vi.mock('@/features/notifications',async()=>({assignmentNotificationTarget:(await import('@/features/notifications/model/assignmentNotificationTarget')).assignmentNotificationTarget,useNewNotificationToast:(await import('@/features/notifications/model/useNewNotificationToast')).useNewNotificationToast,useNotifications:()=>({items:f.items,markRead:f.read,markAllRead:vi.fn(),remove:vi.fn(),loadMore:vi.fn(),unreadCount:1,hasMore:false,loading:false,error:null})}));
 import NotificationPanel from '../NotificationPanel';
 beforeEach(()=>{vi.clearAllMocks();f.items=[{id:'alert',type:'new_opportunity',title:'Matching opening',message:'Your evaluated learning qualifies',read:false,created_at:new Date().toISOString(),opportunity_id:'11111111-1111-4111-8111-111111111111',learning_requirements_version:2}];});
 afterEach(cleanup);
@@ -51,5 +51,17 @@ it('opens the Mentor tab when a mentor_assigned notification is clicked',()=>{
  fireEvent.click(screen.getByText('Faculty Mentor Assigned'));
  expect(f.navigate).toHaveBeenCalledWith('/learner/my-class?tab=mentor');
  expect(f.read).toHaveBeenCalledWith('alert');
+ expect(f.close).toHaveBeenCalledOnce();
+});
+
+it('navigates to digital portfolio when profile approval/rejection notifications are clicked',()=>{
+ f.items=[
+  {id:'n-app',type:'certificate_approved',title:'Certificate Approved',message:'Your certificate "AWS Cloud" has been approved',read:false,created_at:new Date().toISOString()},
+  {id:'n-rej',type:'technical_skill_rejected',title:'Technical Skill Rejected',message:'Your technical skill "React" was rejected',read:false,created_at:new Date().toISOString()},
+ ];
+ render(<NotificationPanel isOpen onClose={f.close}/>);
+ fireEvent.click(screen.getByText('Certificate Approved'));
+ expect(f.navigate).toHaveBeenCalledWith('/learner/digital-portfolio');
+ expect(f.read).toHaveBeenCalledWith('n-app');
  expect(f.close).toHaveBeenCalledOnce();
 });

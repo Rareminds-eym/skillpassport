@@ -1,5 +1,4 @@
 import { recruitmentScope, scopedRecruitmentQuery, RecruitmentAccessError } from '../../lib/recruitment-scope';
-import { PERMISSIONS } from '../../lib/permissions';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 
 import { getContextUser, withAuth } from '../../lib/auth';
@@ -99,7 +98,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const startTime = Date.now();
 
   try {
-    const scope = ['get-funnel-stats', 'get-kpi-metrics', 'debug-opportunities'].includes(action) ? await recruitmentScope(supabase, user, PERMISSIONS.VIEW_ANALYTICS) : null;
+    const scope = ['get-funnel-stats', 'get-kpi-metrics', 'debug-opportunities'].includes(action) ? await recruitmentScope(supabase, user, 'recruitment.analytics_view') : null;
     switch (action) {
 
       // ─── Recruitment Funnel Stats ────────────────────────

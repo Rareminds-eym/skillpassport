@@ -382,6 +382,12 @@ export const subscriptionExecutionService = {
       || ('paymentId' in settlementRequest && s.providerPaymentId !== settlementRequest.paymentId)) throw new Error('Commerce settlement scope differs.');
     return receipt;
   },
+  voidOrder: async (operationId: string, quote: CommerceQuote, signal?: AbortSignal) => {
+    const receipt = await request('/commerce', z.object({ kind: z.literal('voided_unpaid'), operationId: uuid, quoteId: uuid, voidedAt: z.number().int().nonnegative() }).strict(), signal,
+      { operationId: uuid.parse(operationId), request: { ...quoteScope(quote), kind: 'void_order', quoteId: quote.id } });
+    if (receipt.operationId !== operationId || receipt.quoteId !== quote.id) throw new Error('Commerce void scope differs.');
+    return receipt;
+  },
   recovery: (signal?: AbortSignal) => request('/checkout-recovery', checkoutRecoverySchema, signal),
   discover: (signal?: AbortSignal, cursor?: string) => request(cursorPath('', cursor), discoverySchema, signal),
   catalog: (signal?: AbortSignal, cursor?: string) =>

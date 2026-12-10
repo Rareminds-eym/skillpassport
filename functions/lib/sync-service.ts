@@ -389,6 +389,19 @@ export class SyncService {
       }, { onConflict: 'user_id,organization_id' });
       if (memberError) return fail('DB_ERROR', memberError.message, true);
 
+      // user_roles_shadow (L5): replace this (user, org) slice from the event payload.
+      const { error: shadowDeleteError } = await this.db.from('user_roles_shadow')
+        .delete()
+        .eq('user_id', parsed.user_id)
+        .eq('organization_id', parsed.organization_id);
+      if (shadowDeleteError) return fail('DB_ERROR', shadowDeleteError.message, true);
+      if (roles.length > 0) {
+        const { error: shadowError } = await this.db.from('user_roles_shadow').insert(
+          roles.map((role_name) => ({ user_id: parsed.user_id, organization_id: parsed.organization_id, role_name })),
+        );
+        if (shadowError) return fail('DB_ERROR', shadowError.message, true);
+      }
+
       const { error: userError } = await this.db.from('users')
         .update({ organizationId: parsed.organization_id })
         .eq('id', parsed.user_id);
@@ -678,7 +691,6 @@ export class SyncService {
         email: parsed.email.toLowerCase(),
         firstName: parsed.first_name ?? '',
         lastName: parsed.last_name ?? '',
-        role: 'college_educator',
         organizationId: parsed.college_id,
         isActive: true,
         metadata: {
@@ -767,7 +779,6 @@ export class SyncService {
         email,
         firstName: parsed.first_name,
         lastName: parsed.last_name,
-        role: 'school_educator',
         organizationId: parsed.school_id,
         isActive: true,
         metadata: {
@@ -844,6 +855,12 @@ export class SyncService {
       .eq('user_id', parsed.user_id)
       .eq('organization_id', parsed.organization_id);
     if (deleteError) return fail('DB_ERROR', deleteError.message, true);
+
+    const { error: shadowDeleteError } = await this.db.from('user_roles_shadow')
+      .delete()
+      .eq('user_id', parsed.user_id)
+      .eq('organization_id', parsed.organization_id);
+    if (shadowDeleteError) return fail('DB_ERROR', shadowDeleteError.message, true);
 
     const { data: remaining } = await this.db.from('organization_members')
       .select('organization_id')

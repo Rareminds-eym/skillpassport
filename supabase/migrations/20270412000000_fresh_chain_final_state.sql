@@ -1,4 +1,7 @@
 -- Fresh-chain final state (owner-approved hand-named corrective migration, 2026-12-09).
+-- users.role references removed 2026-12-10: the L8 drop (20261209114323) sorts
+-- before this file, so zoho blocks must not read/write the dropped column
+-- (fingerprint excludes role; mirror_role is plain text; guard uses the shadow).
 -- Wave migrations dated 20261208 sort before the repo's 2027-dated migrations, so on a
 -- fresh database their guarded rewrites/backfills/drops were deferred. This migration
 -- re-applies every wave's structural blocks in original order at the end of the chain,
@@ -1563,7 +1566,7 @@ CREATE OR REPLACE FUNCTION public.zoho_candidate_projection_fingerprint(p_user u
  SET search_path TO 'pg_catalog', 'public'
 AS $function$
   SELECT encode(sha256(convert_to(jsonb_build_object(
-    'user',(SELECT jsonb_build_object('id',id,'email',email,'role',role,'organizationId',"organizationId",'active',"isActive") FROM public.users WHERE id=p_user),
+    'user',(SELECT jsonb_build_object('id',id,'email',email,'organizationId',"organizationId",'active',"isActive") FROM public.users WHERE id=p_user),
     'shadow',(SELECT jsonb_build_object('id',id,'email',email) FROM public.users WHERE id=p_user),
     'learner',(SELECT jsonb_build_object('id',id,'user_id',user_id,'email',email,'deleted',is_deleted,
       'school_id',school_id,'college_id',college_id,'universityId',"universityId",'notifications',notification_settings) FROM public.learners WHERE id=p_learner),
@@ -1588,7 +1591,7 @@ CREATE OR REPLACE FUNCTION public.zoho_apply_candidate_projection(p_snapshot tex
  SET search_path TO 'pg_catalog', 'public'
 AS $function$
 DECLARE b jsonb; u jsonb; v jsonb; expected jsonb; actual jsonb; target uuid; operation uuid; learner uuid;
-  source_hash text; learner_context boolean:=false; mirror_role public.users.role%TYPE; private_profile boolean:=false; existing public.users; profile public.learners;
+  source_hash text; learner_context boolean:=false; mirror_role text; private_profile boolean:=false; existing public.users; profile public.learners;
   receipt public.zoho_candidate_projections; subs uuid[]:='{}'; plans uuid[]:='{}'; version timestamptz;
 BEGIN
   IF p_snapshot IS NULL OR octet_length(p_snapshot)>131072 OR p_projection_hash IS NULL
@@ -1640,7 +1643,7 @@ BEGIN
       -- Repair a missing learner mirror without rewriting the existing app user,
       -- its organization, preferences or privileges. Tombstones above still deny.
       PERFORM public.zoho_assert_private_projection_boundary();
-      IF (NOT learner_context AND (existing.role::text IS DISTINCT FROM 'learner' OR u->>'primaryRole' IS DISTINCT FROM 'learner'))
+      IF (NOT learner_context AND (NOT EXISTS (SELECT 1 FROM public.user_roles_shadow WHERE user_id=target AND role_name='learner') OR u->>'primaryRole' IS DISTINCT FROM 'learner'))
         OR u->>'name' IS NULL OR length(trim(u->>'name')) NOT BETWEEN 2 AND 150 THEN
         RAISE EXCEPTION 'Missing learner context requires review' USING ERRCODE='22023'; END IF;
       INSERT INTO public.learners(user_id,email,name,notification_settings,metadata)
@@ -1662,8 +1665,8 @@ BEGIN
     IF learner_context THEN PERFORM (b->'learnerContext'->'primaryContext'->>'membershipId')::uuid,(b->'learnerContext'->'primaryContext'->>'organizationId')::uuid; END IF;
     BEGIN mirror_role:=u->>'primaryRole';
     EXCEPTION WHEN invalid_text_representation THEN RAISE EXCEPTION 'Canonical primary role has no application mapping' USING ERRCODE='22023'; END;
-    INSERT INTO public.users(id,email,role,"organizationId","firstName","lastName",metadata)
-      VALUES(target,u->>'email',mirror_role,NULL,split_part(u->>'name',' ',1),trim(substr(u->>'name',length(split_part(u->>'name',' ',1))+1)),
+    INSERT INTO public.users(id,email,"organizationId","firstName","lastName",metadata)
+      VALUES(target,u->>'email',NULL,split_part(u->>'name',' ',1),trim(substr(u->>'name',length(split_part(u->>'name',' ',1))+1)),
         '{"origin":"zoho_recruit","emailPolicy":"forbidden"}');
     INSERT INTO public.learners(user_id,email,name,notification_settings,metadata)
       VALUES(target,u->>'email',u->>'name',

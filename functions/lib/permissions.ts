@@ -43,26 +43,6 @@ export async function getPrimaryOrgContext(
     return activeContext || contexts[0];
 }
 
-export async function hasRecruitmentPermission(
-    supabase: SupabaseClient,
-    userId: string,
-    orgId: string,
-    permission: string,
-): Promise<boolean> {
-    const { data, error } = await supabase.rpc('has_recruitment_permission', {
-        p_user_id: userId,
-        p_org_id: orgId,
-        p_permission: permission,
-    });
-
-    if (error) {
-        console.error('Failed to check recruitment permission:', error);
-        return false;
-    }
-
-    return data === true;
-}
-
 export async function isOrgMember(
     supabase: SupabaseClient,
     userId: string,
@@ -81,39 +61,38 @@ export async function isOrgMember(
     return data === true;
 }
 
-export async function getUserRecruitmentRoles(
+/**
+ * Membership + catalog-permission check (permission-based access plan).
+ * Replaces the legacy has_recruitment_permission RPC path: membership is
+ * verified for the target org, the permission claim must come from the
+ * caller's active-org token (org match required, fail-closed).
+ */
+export async function verifyOrgPermission(
     supabase: SupabaseClient,
-    userId: string,
+    user: { id?: string | null; sub?: string | null; org_id?: string | null; permissions?: unknown },
     orgId: string,
-): Promise<{
-    sso_role_name: string;
-    recruitment_role: string;
-    can_manage_team: boolean;
-    can_create_jobs: boolean;
-    can_edit_jobs: boolean;
-    can_delete_jobs: boolean;
-    can_view_candidates: boolean;
-    can_manage_candidates: boolean;
-    can_view_analytics: boolean;
-}[]> {
-    const { data, error } = await supabase.rpc('get_user_recruitment_roles', {
-        p_user_id: userId,
-        p_org_id: orgId,
-    });
-
-    if (error) {
-        console.error('Failed to get user recruitment roles:', error);
-        return [];
+    permission: string,
+): Promise<{ allowed: boolean; error?: Response }> {
+    const membership = await verifyOrgAccess(supabase, (user.id ?? user.sub) as string, orgId);
+    if (!membership.allowed) return membership;
+    const permissions = (user as { permissions?: unknown }).permissions;
+    const held = Array.isArray(permissions) && permissions.includes(permission);
+    if (!user.org_id || user.org_id !== orgId || !held) {
+        return {
+            allowed: false,
+            error: Response.json(
+                { error: `Access denied: Missing required permission '${permission}'` },
+                { status: 403 }
+            ),
+        };
     }
-
-    return data || [];
+    return { allowed: true };
 }
 
 export async function verifyOrgAccess(
     supabase: SupabaseClient,
     userId: string,
     orgId: string,
-    requiredPermission?: string,
 ): Promise<{ allowed: boolean; error?: Response }> {
     const isMember = await isOrgMember(supabase, userId, orgId);
 
@@ -127,34 +106,6 @@ export async function verifyOrgAccess(
         };
     }
 
-    if (requiredPermission) {
-        const hasPermission = await hasRecruitmentPermission(
-            supabase,
-            userId,
-            orgId,
-            requiredPermission,
-        );
-
-        if (!hasPermission) {
-            return {
-                allowed: false,
-                error: Response.json(
-                    { error: `Access denied: Missing required permission '${requiredPermission}'` },
-                    { status: 403 }
-                ),
-            };
-        }
-    }
-
     return { allowed: true };
 }
 
-export const PERMISSIONS = {
-    MANAGE_TEAM: 'manage_team',
-    CREATE_JOBS: 'create_jobs',
-    EDIT_JOBS: 'edit_jobs',
-    DELETE_JOBS: 'delete_jobs',
-    VIEW_CANDIDATES: 'view_candidates',
-    MANAGE_CANDIDATES: 'manage_candidates',
-    VIEW_ANALYTICS: 'view_analytics',
-} as const;
