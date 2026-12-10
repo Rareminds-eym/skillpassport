@@ -14,7 +14,7 @@ import { sendOtp, verifyOtp as verifyOtpApi } from '@/features/auth/api/otpServi
 import { INVALID_SIGNUP_PROMO, validateSignupPromo } from '@/features/auth/api/validateSignupPromo';
 // @ts-ignore - JS module without types
 import { DatePicker } from '@/features/subscription';
-import { ssoClient } from '@/shared/api/ssoClient';
+import { ssoClient, SsoWorkflowError } from '@/shared/api/ssoClient';
 import { apiPost } from '@/shared/api/apiClient';
 import { PASSWORD_MIN } from '@/shared/constants';
 import { isDevelopment, isLocalhost } from '@/shared/lib';
@@ -467,7 +467,9 @@ const UnifiedSignup = () => {
   const getRoleDisplayName = (role: OfferedSignupRole): string => {
     const names: Record<OfferedSignupRole, string> = {
       learner: 'Learner',
-      recruiter_admin: 'Recruiter Admin',
+      // Same label as the login role picker. recruiter_admin is the only recruiter
+      // option offered at signup, so no qualifier is needed.
+      recruiter_admin: 'Recruiter',
       school_admin: 'School Administrator', college_admin: 'College Administrator', university_admin: 'University Administrator'
     };
     return names[role];
@@ -1051,8 +1053,10 @@ const UnifiedSignup = () => {
       }
     } catch (error: unknown) {
       let errorMessage = 'An error occurred during signup';
-      if (error instanceof AuthClientError) {
-        if (error.httpStatus === 409) errorMessage = 'An account with this email already exists';
+      // ssoClient wraps SSO rejections in SsoWorkflowError (not an AuthClientError),
+      // so both types must be mapped to user-facing messages via httpStatus.
+      if (error instanceof AuthClientError || error instanceof SsoWorkflowError) {
+        if (error.httpStatus === 409) errorMessage = 'An account with this email already exists. Please sign in instead.';
         else if (error.httpStatus === 429) errorMessage = 'Too many attempts. Please try again later.';
         else errorMessage = error.message || errorMessage;
       } else if (error instanceof Error) {
