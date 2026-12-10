@@ -157,6 +157,7 @@ export function usePurchaseCatalog(user: { id?: string; orgId?: string } | null,
   const [scope, setScope] = useState<LoadState<{ catalog: CatalogScope; discovery: Discovery }>>({ status: 'loading' });
   const [context, setContext] = useState<LoadState<PurchaseContext>>({ status: 'loading' });
   const [revision, setRevision] = useState(0);
+  const [contextRevision, setContextRevision] = useState(0);
   const userId = user?.id, orgId = user?.orgId;
   useEffect(() => {
     const controller = new AbortController();
@@ -179,9 +180,12 @@ export function usePurchaseCatalog(user: { id?: string; orgId?: string } | null,
     readPurchaseContext(first, discovery, purchaseSubject(first, { id: userId, orgId }), selectedSubscriptionId, controller.signal)
       .then(...settleInto(setContext, () => active));
     return () => { active = false; controller.abort(); };
-  }, [scope, userId, orgId, selectedSubscriptionId]);
+  }, [scope, userId, orgId, selectedSubscriptionId, contextRevision]);
   const retry = useCallback(() => setRevision(value => value + 1), []);
-  return { catalog, context, retry };
+  // A failed /current read retries alone; a failed catalog or discovery read retries everything.
+  const scopeFailed = scope.status === 'error';
+  const retryContext = useCallback(() => scopeFailed ? retry() : setContextRevision(value => value + 1), [scopeFailed, retry]);
+  return { catalog, context, retry, retryContext };
 }
 export function useCreditUsage(current: Current, pool: Current['pools'][number], recipientId: string) {
   return useRead<Usage>(useCallback(signal => api.usage(current, pool, recipientId, signal), [current, pool, recipientId]));

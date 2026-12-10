@@ -10,7 +10,7 @@ import type { PagesEnv } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getAuthToken } from '../../lib/supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from '../../lib/subscriptions/catalog-inventory';
-import { currentSubscriptionSchema, subscriptionFailure } from '../../lib/subscriptions/current-subscription';
+import { currentSubscriptionSchema, OWNER_PAGE_SIZE, subscriptionFailure } from '../../lib/subscriptions/current-subscription';
 import { readApplicationPlanProjection } from '../../lib/subscriptions/publication';
 import { authorizeSubscriptionAction, SubscriptionActionDenied, type ActionScope } from '../../lib/subscriptions/action';
 import { hasActiveAddonEntitlement } from '../../lib/entitlements';
@@ -24,7 +24,7 @@ export const MATCHED_OPPORTUNITY_ACCESS = {
 const forbidden = z.object({ kind: z.literal('forbidden') }).strict();
 const subject = z.object({ kind: z.enum(['user', 'organization']), id: uuid }).strict();
 const pageSchema = z.object({ schemaVersion: z.literal(1), actorId: uuid, productId: uuid,
-  items: z.array(z.object({ id: uuid, subject, productId: uuid, kind: z.enum(['initialized', 'uninitialized']) }).passthrough()).max(50),
+  items: z.array(z.object({ id: uuid, subject, productId: uuid, kind: z.enum(['initialized', 'uninitialized']) }).passthrough()).max(OWNER_PAGE_SIZE),
   nextCursor: uuid.nullable(),
 }).strict();
 interface AccessRequest {
@@ -66,7 +66,7 @@ export async function requireSubscriptionAccess(input: AccessRequest) {
       // A null cursor ends the list only on a short page; the owner always sends a
       // cursor after a full one. Fail closed: a missed subscription could grant access.
       if (current.nextCursor === null) {
-        if (current.items.length >= 50) throw new Error('Subscription discovery cursor missing');
+        if (current.items.length >= OWNER_PAGE_SIZE) throw new Error('Subscription discovery cursor missing');
         break;
       }
       cursor = current.nextCursor;

@@ -224,9 +224,9 @@ function CatalogPrices({ plan, catalog }: { plan: Catalog['plans'][number]; cata
     {taxLabel(catalog.tax, plan.presentation.taxInclusive) && <span className={styles.tax}> {taxLabel(catalog.tax, plan.presentation.taxInclusive)}</span>}
     <small>For {price.audiences.map(audience => audience === 'individual' ? 'individuals' : enumLabel(audience)).join(', ')}</small></li>)}</ul>;
 }
-function PurchaseCatalog({ catalog, context, retry, selectedRevisionId, qaPresentation = false, onPaymentConfirmed, catalogMode }: { catalog: Catalog; context: LoadState<PurchaseContext>; retry: () => void; selectedRevisionId?: string; qaPresentation?: boolean; onPaymentConfirmed?: PaymentConfirmed; catalogMode?: CatalogSelection['catalogMode'] }) {
+function PurchaseCatalog({ catalog, context, retry, retryContext, selectedRevisionId, qaPresentation = false, onPaymentConfirmed, catalogMode }: { catalog: Catalog; context: LoadState<PurchaseContext>; retry: () => void; retryContext: () => void; selectedRevisionId?: string; qaPresentation?: boolean; onPaymentConfirmed?: PaymentConfirmed; catalogMode?: CatalogSelection['catalogMode'] }) {
   const checkout = useSubscriptionCheckout(catalog);
-  const purchase = (plan: Catalog['plans'][number]) => <ReadPanel state={context} retry={retry}>{value =>
+  const purchase = (plan: Catalog['plans'][number]) => <ReadPanel state={context} retry={retryContext}>{value =>
     <PlanPurchase plan={plan} catalog={catalog} current={value.current ?? undefined} operations={value.operations} checkout={checkout} allowRenewal={catalogMode === 'renew'} retryCatalog={retry} />
   }</ReadPanel>;
   if (qaPresentation) return <><CheckoutStatus checkout={checkout} onPaymentConfirmed={onPaymentConfirmed} /><SubscriptionCatalog catalog={catalog} selectedRevisionId={selectedRevisionId}
@@ -246,10 +246,10 @@ function PurchaseCatalog({ catalog, context, retry, selectedRevisionId, qaPresen
 }
 function PublishedPlans({ selectedRevisionId, qaPresentation = false, onPaymentConfirmed, managedSubscriptionId, catalogMode }: { selectedRevisionId?: string; qaPresentation?: boolean; onPaymentConfirmed?: PaymentConfirmed } & CatalogSelection) {
   const user = useUser();
-  const { catalog: state, context, retry } = usePurchaseCatalog(user, managedSubscriptionId);
+  const { catalog: state, context, retry, retryContext } = usePurchaseCatalog(user, managedSubscriptionId);
   return <section aria-label={qaPresentation ? "Published plans" : undefined} aria-labelledby={qaPresentation ? undefined : "published-plans"}>{!qaPresentation && <div className={styles.sectionHeading}><span>02 / Explore</span><h2 id="published-plans">Published plans</h2></div>}
     <ReadPanel state={state} retry={retry}>{catalog => <>
-      {catalog.plans.length === 0 ? <p className={styles.notice}>{catalog.audience === null ? 'No plans are offered for your account type. Contact the subscription owner if this looks wrong.' : 'No published plans are available.'}</p> : <PurchaseCatalog key={`${catalog.actorId}:${catalog.productId}`} catalog={catalog} context={context} retry={retry} selectedRevisionId={selectedRevisionId} qaPresentation={qaPresentation} onPaymentConfirmed={onPaymentConfirmed} catalogMode={catalogMode} />}
+      {catalog.plans.length === 0 ? <p className={styles.notice}>{catalog.audience === null ? 'No plans are offered for your account type. Contact the subscription owner if this looks wrong.' : 'No published plans are available.'}</p> : <PurchaseCatalog key={`${catalog.actorId}:${catalog.productId}`} catalog={catalog} context={context} retry={retry} retryContext={retryContext} selectedRevisionId={selectedRevisionId} qaPresentation={qaPresentation} onPaymentConfirmed={onPaymentConfirmed} catalogMode={catalogMode} />}
     </>}</ReadPanel>
   </section>;
 }

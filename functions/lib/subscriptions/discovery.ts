@@ -4,7 +4,7 @@ import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, c
 import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, type PromoOfferSnapshot } from '../../api/payments/lib/promoCode';
 import { getServiceClient } from '../supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from './catalog-inventory';
-import { subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
+import { OWNER_PAGE_SIZE, subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
 import { readApplicationPlanProjections } from './publication';
 import { atSubscriptionReadStage, readThroughSubscription, SubscriptionReadDenied } from './read-cache';
 
@@ -114,8 +114,6 @@ export function readCursor(request: Request) {
   const cursor = reference.safeParse(parameters[0][1]);
   return cursor.success ? { valid: true as const, cursor: cursor.data } : { valid: false as const };
 }
-/** Owner page size (sso-worker subscriptions PAGE_SIZE); the schemas above cap pages at it. */
-export const OWNER_PAGE_SIZE = 50;
 export function pageScope(actorId: string, productId: string, page: { actorId: string; productId: string; nextCursor: string | null }, after: string | null,
   ids: readonly string[]) {
   const nextCursor = page.nextCursor;
