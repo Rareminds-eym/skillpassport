@@ -30,6 +30,14 @@ export interface SsoWorkerRpc {
   prepareSubscriptionCreditExecution(accessToken: string, productId: string, request: unknown,
     features: readonly { key: string; type: string; options?: readonly string[] }[]): Promise<unknown>;
   executeSubscriptionLifecycle(accessToken: string, productId: string, operationId: string, request: unknown): Promise<unknown>;
+  // Member permission grants (caller-verified in sso-worker)
+  listPermissionCatalog(accessToken: string, targetMembershipId?: string): Promise<unknown>;
+  getMemberPermissions(accessToken: string, membershipId: string): Promise<unknown>;
+  grantMemberPermission(accessToken: string, membershipId: string, permissionKey: string): Promise<unknown>;
+  revokeMemberPermission(accessToken: string, membershipId: string, permissionKey: string): Promise<unknown>;
+  listOrgMembersWithPermissions(accessToken: string, orgId: string, cursor?: string): Promise<unknown>;
+  assignMembershipRole(data: { membership_id: string; role_id: string }): Promise<{ success: boolean }>;
+  removeMembershipRole(data: { membership_id: string; role_id: string }): Promise<{ success: boolean }>;
   // User lookups
   getUserByEmail(email: string): Promise<{ id: string; email: string; is_email_verified: boolean } | null>;
   getSubscriptionCatalogInventory(): Promise<unknown>;

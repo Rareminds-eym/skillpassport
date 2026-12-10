@@ -1,6 +1,6 @@
-import { withAuth } from '../../../lib/auth';
+import { hasPermission, withAuth } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
+import { verifyOrgAccess } from '../../../lib/permissions';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 const getMemberData = async (supabase: any, userId: string, orgId: string) => {
@@ -17,7 +17,7 @@ const getMemberData = async (supabase: any, userId: string, orgId: string) => {
     if (acceptedInvitations) {
         const { data: userData } = await supabase
             .from('users')
-            .select('id, email, firstName, lastName, role')
+            .select('id, email, firstName, lastName')
             .eq('id', userId)
             .maybeSingle();
 
@@ -52,7 +52,7 @@ const getMemberData = async (supabase: any, userId: string, orgId: string) => {
 
     const { data: userData } = await supabase
         .from('users')
-        .select('id, email, firstName, lastName, role')
+        .select('id, email, firstName, lastName')
         .eq('id', userId)
         .maybeSingle();
 
@@ -103,7 +103,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
         return Response.json({ error: 'Organization ID is required' }, { status: 400 });
     }
 
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.sub, orgId);
     if (!access.allowed) return access.error!;
 
     try {
@@ -143,8 +143,13 @@ export const onRequestDelete = withAuth(async (context: AuthenticatedContext) =>
         return Response.json({ error: 'Organization ID is required' }, { status: 400 });
     }
 
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgAccess(supabase, user.sub, orgId);
     if (!access.allowed) return access.error!;
+    // Permission claim is resolved for the token's active org; a mismatched
+    // org_id param must not inherit it. Fail closed.
+    if (orgId !== user.org_id || !hasPermission(user, 'member.remove')) {
+        return Response.json({ error: 'Access denied: Missing required permission' }, { status: 403 });
+    }
 
     if (targetUserId === user.sub) {
         return Response.json({ error: 'Cannot remove yourself from the organization' }, { status: 400 });

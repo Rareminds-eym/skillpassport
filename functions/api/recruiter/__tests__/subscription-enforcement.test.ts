@@ -5,7 +5,7 @@ const candidate = 'c0000000-0000-4000-8000-000000000001', learnerUser = 'd000000
 vi.mock('../../../lib/auth', () => ({ withAuth: (handler: unknown) => handler,
   getContextUser: () => ({ id: actor, sub: actor, org_id: organization, roles: ['recruiter'] }) }));
 vi.mock('../../../lib/supabase', () => ({ getServiceClient: () => ({ from: io.from, rpc: io.rpc }) }));
-vi.mock('../../../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: true }), getUserRecruitmentRoles: vi.fn(),
+vi.mock('../../../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: true }), verifyOrgPermission: async () => ({ allowed: true }),
   PERMISSIONS: { VIEW_CANDIDATES: 'view_candidates', MANAGE_CANDIDATES: 'manage_candidates' } }));
 vi.mock('../../../lib/org-ownership', () => ({ getActiveOrgId: async () => organization,
   getOrgMemberUserIds: vi.fn(), getOrgOwnedOpportunityIds: vi.fn(), assertInterviewAccess: vi.fn(), getInterviewRow: vi.fn(),

@@ -6,7 +6,8 @@
 
 import { withAuth, getContextUser } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
+import { verifyOrgAccess} from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 const TEMPLATE_TYPE = 'offer';
@@ -31,7 +32,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has access
-    const access = await verifyOrgAccess(supabase, user.id, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.id, orgId);
     if (!access.allowed) {
         return access.error!;
     }
@@ -128,7 +129,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, org_id, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, org_id, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }
@@ -199,7 +200,7 @@ export const onRequestPut = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, org_id, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, org_id, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }
@@ -284,7 +285,7 @@ export const onRequestDelete = withAuth(async (context: AuthenticatedContext) =>
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }

@@ -34,10 +34,10 @@ export const onRequestPost = withAuth(async context => {
     return apiSuccess(content.data || [], context.request);
   }
   if (operation.action === 'create-assessment-type') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const name = operation.payload.name.trim();
       const desc = (operation.payload.description || '').trim();
 
@@ -75,10 +75,10 @@ export const onRequestPost = withAuth(async context => {
   }
 
   if (operation.action === 'admin-overview') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const org = actor.organizationId;
       const { data: mappingsData, error: mapErr } = await db
         .from('college_course_mappings')
@@ -198,10 +198,10 @@ export const onRequestPost = withAuth(async context => {
   }
 
   if (operation.action === 'review') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const org = actor.organizationId;
       const { requestId, decision, notes } = operation.payload;
       if (!['approved', 'rejected'].includes(decision)) {
@@ -379,10 +379,10 @@ export const onRequestPost = withAuth(async context => {
   }
 
   if (operation.action === 'set-access') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const { mappingId, access } = operation.payload;
       if (!['read', 'edit'].includes(access)) {
         return apiError(400, 'VALIDATION_ERROR', 'Invalid permission', context.request);

@@ -31,7 +31,8 @@ beforeEach(() => {
 describe('syncTeacher', () => {
   it('creates the users shadow and an active school_educators row with all CSV fields', async () => {
     expect(await service().syncTeacher(event())).toEqual({ success: true });
-    expect(fake.rows('users')[0]).toMatchObject({ id: USER, email: 'asha.rao@example.com', role: 'school_educator', organizationId: SCHOOL });
+    expect(fake.rows('users')[0]).toMatchObject({ id: USER, email: 'asha.rao@example.com', organizationId: SCHOOL });
+    expect(fake.rows('users')[0]).not.toHaveProperty('role');
     const teacher = fake.rows('school_educators')[0];
     expect(teacher).toMatchObject({
       user_id: USER, school_id: SCHOOL, email: 'asha.rao@example.com', role: 'principal', employee_id: 'EMP001',

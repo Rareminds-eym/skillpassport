@@ -8,7 +8,6 @@ export {
     getOrgContext,
     getCurrentOrgId,
     isCurrentUserAdmin,
-    checkPermission,
 } from './orgContextService';
 
 // Invitations

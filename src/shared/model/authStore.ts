@@ -29,6 +29,7 @@ export interface User {
   orgId?: string;
   roles?: string[];
   products?: string[];
+  permissions?: string[];
   membershipStatus?: string;
   isEmailVerified?: boolean;
 }
@@ -110,6 +111,7 @@ function mapIdentityToUser(identity: any): User {
     orgId: identity.organizationId || identity.org_id,
     roles,
     products: identity.products ? [...identity.products] : [],
+    permissions: identity.permissions ? [...identity.permissions] : [],
     membershipStatus: identity.membershipStatus || identity.membership_status,
     isEmailVerified: identity.emailVerified ?? identity.is_email_verified,
     isDemoMode: false,

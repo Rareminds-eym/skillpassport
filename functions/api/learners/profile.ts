@@ -52,7 +52,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedPagesContext) 
         learner_type,
         school_classes:school_class_id(grade, academic_year),
         program:program_id(name, code, degree_level),
-        users!inner(role)
+        users!inner(user_roles_shadow!inner(role_name))
       `)
       .eq('user_id', userId)
       .maybeSingle();
@@ -72,9 +72,8 @@ export const onRequestGet = withAuth(async (context: AuthenticatedPagesContext) 
       );
     }
 
-    const userRole = Array.isArray(learner.users) && learner.users.length > 0
-      ? (learner.users[0] as any)?.role
-      : (learner.users as any)?.role;
+    const shadowRows = (learner.users as any)?.user_roles_shadow ?? (Array.isArray(learner.users) ? (learner.users[0] as any)?.user_roles_shadow : undefined);
+    const userRole = Array.isArray(shadowRows) ? shadowRows[0]?.role_name : undefined;
 
     return Response.json({
       success: true,

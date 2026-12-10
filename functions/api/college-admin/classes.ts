@@ -915,11 +915,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             admission_number,
             program_section_id,
             users!inner (
-              role
+              user_roles_shadow!inner (
+                role_name
+              )
             )`,
           )
           .eq('program_id', program_id)
-          .eq('users.role', 'learner');
+          .eq('users.user_roles_shadow.role_name', 'learner');
 
         if (current_learner_id) {
           query = query.neq('id', current_learner_id);

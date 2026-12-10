@@ -6,6 +6,7 @@ import { createLogger } from '../../lib/logger';
 import { notifyRealtime } from '../../lib/realtime';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getShadowRoles, pickPrimaryRole } from '../../lib/user-roles';
 
 const logger = createLogger('learner-profile-actions');
 
@@ -974,10 +975,15 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
           school:organizations!learners_school_id_fkey(id, name, code, city, state, organization_type),
           college:organizations!learners_college_id_fkey(id, name, code, city, state, organization_type),
           universityOrganization:organizations!learners_universityid_fkey(id, name, code, city, state, organization_type),
-          users!inner(role)
+          users!inner(user_roles_shadow!inner(role_name))
         `).eq('email', email).maybeSingle();
         if (error) return apiDbError(error, context.request, { startTime });
         if (!data) return apiSuccess(null, context.request, { startTime });
+        // Preserve the legacy response shape (users.role) from the shadow rows.
+        const shadowRows = (data as any).users?.user_roles_shadow;
+        if (Array.isArray(shadowRows)) {
+          (data as any).users = { role: shadowRows[0]?.role_name ?? null, user_roles_shadow: shadowRows };
+        }
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -1042,9 +1048,11 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         // decision; deferred (out of scope for 12.1).
         const { userId } = params;
         if (!userId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId', context.request, { startTime });
-        const { data, error } = await supabase.from('users').select('role, organizationId').eq('id', userId).maybeSingle();
+        const { data, error } = await supabase.from('users').select('organizationId').eq('id', userId).maybeSingle();
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || null, context.request, { startTime });
+        if (!data) return apiSuccess(null, context.request, { startTime });
+        const shadowRoles = await getShadowRoles(supabase, userId);
+        return apiSuccess({ role: pickPrimaryRole(shadowRoles), organizationId: data.organizationId }, context.request, { startTime });
       }
 
       case 'fetch-org-by-admin': {

@@ -1,12 +1,11 @@
 import { z } from "zod";
-import { withAuth, getContextUser } from "../../lib/auth";
+import { hasPermission, withAuth, getContextUser } from "../../lib/auth";
 import { getServiceClient } from "../../lib/supabase";
 import {
   recruitmentScope,
   RecruitmentAccessError,
   EMPTY_UUID,
 } from "../../lib/recruitment-scope";
-import { PERMISSIONS, getUserRecruitmentRoles } from "../../lib/permissions";
 import {
   apiSuccess,
   apiError,
@@ -35,8 +34,8 @@ const handle = withAuth(async (context) => {
       db,
       user,
       body.action === "review"
-        ? PERMISSIONS.MANAGE_CANDIDATES
-        : PERMISSIONS.VIEW_CANDIDATES,
+        ? 'recruitment.candidates_manage'
+        : 'recruitment.candidates_view',
     );
     const access = await requireSubscriptionAccess({env:context.env,request:context.request,actorId:user.id,
       subject:{kind:"organization",id:scope.orgId},mode:body.action==="list"?"read":"write"});
@@ -93,12 +92,9 @@ const handle = withAuth(async (context) => {
         .select("*")
         .eq("organization_id", scope.orgId);
       if (error) throw error;
-      const roles = (
-        await getUserRecruitmentRoles(db, user.id, scope.orgId)
-      )[0];
       return apiSuccess(
         {
-          canReview: !!roles?.can_manage_candidates,
+          canReview: hasPermission(user, 'recruitment.candidates_manage'),
           work: (projects || []).map((p) => ({
             ...p,
             learnerName:

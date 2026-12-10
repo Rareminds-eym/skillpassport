@@ -15,8 +15,9 @@ export async function handleAddonAnalytics(context: AuthenticatedContext): Promi
     const supabase = getServiceClient(env);
 
     const checkIsAdmin = async () => {
-      const { data } = await supabase.from('admin_users').select('id').eq('user_id', userId).maybeSingle();
-      return !!data;
+      // Admin-category roles from the verified JWT (admin_users retired, L7).
+      const adminRoles = ['admin', 'company_admin', 'owner', 'school_admin', 'college_admin', 'university_admin', 'super_admin', 'rm_admin', 'rm_manager'];
+      return (user.roles ?? []).some((r: string) => adminRoles.includes(r));
     };
 
     if (action !== 'trackEvent') {

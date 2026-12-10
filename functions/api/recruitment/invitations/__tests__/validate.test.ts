@@ -23,7 +23,7 @@ vi.mock('../../../../lib/supabase', () => ({
 // Importing the route pulls the auth stack in; only the unauthenticated POST /validate path is exercised.
 vi.mock('../../../../lib/auth', () => ({ withAuth: (handler: unknown) => handler }));
 vi.mock('../../../../lib/sso-client', () => ({}));
-vi.mock('../../../../lib/permissions', () => ({ PERMISSIONS: {}, verifyOrgAccess: vi.fn() }));
+vi.mock('../../../../lib/permissions', () => ({ verifyOrgAccess: vi.fn(), verifyOrgPermission: vi.fn() }));
 
 import { onRequestPost } from '../[[path]]';
 

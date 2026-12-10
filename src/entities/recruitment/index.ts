@@ -84,7 +84,6 @@ export {
     getOrgContext,
     getCurrentOrgId,
     isCurrentUserAdmin,
-    checkPermission,
     createInvitation,
     getInvitations,
     getInvitationById,

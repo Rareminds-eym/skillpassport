@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { notifyRealtime } from './realtime';
+import { getUserIdsWithRole } from './user-roles';
 
 interface AllocationRecord {
   id: string;
@@ -315,12 +316,15 @@ export async function notifyInterventionNoteEvent(
       if (note.created_by_id) recipients.add(note.created_by_id);
 
       if (mentor?.collegeId) {
-        const adminsRes = await db
-          .from('users')
-          .select('id')
-          .eq('organizationId', mentor.collegeId)
-          .eq('role', 'college_admin')
-          .eq('isActive', true);
+        const adminIds = await getUserIdsWithRole(db, 'college_admin', mentor.collegeId).catch(() => [] as string[]);
+        const adminsRes = adminIds.length
+          ? await db
+              .from('users')
+              .select('id')
+              .eq('organizationId', mentor.collegeId)
+              .in('id', adminIds)
+              .eq('isActive', true)
+          : { data: [], error: null };
         if (!adminsRes.error && adminsRes.data) {
           for (const admin of adminsRes.data as Array<{ id?: string | null }>) {
             if (admin.id) recipients.add(admin.id);

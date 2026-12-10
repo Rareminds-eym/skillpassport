@@ -229,12 +229,12 @@ describe('Enforcement: requireRole role-subset guard', () => {
 // admin/non-admin partition every such endpoint relies on is validated.
 describe('Enforcement: shared ADMIN_ROLES group (in-handler admin-bypass endpoints)', () => {
     it('contains exactly the canonical admin role-category group', () => {
-        expect([...ADMIN_ROLES]).toEqual([
+        expect([...ADMIN_ROLES].sort()).toEqual([
             'admin',
+            'college_admin',
             'company_admin',
             'owner',
             'school_admin',
-            'college_admin',
             'university_admin',
         ]);
     });

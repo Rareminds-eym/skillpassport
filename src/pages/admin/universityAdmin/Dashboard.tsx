@@ -1,5 +1,5 @@
 import React from "react";
-import ReactApexChart from "react-apexcharts";
+import ReactApexChart from '@/shared/ui/ApexChart';
 import {
   Building2,
   GraduationCap,

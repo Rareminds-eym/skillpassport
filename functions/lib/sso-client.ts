@@ -68,8 +68,32 @@ export async function ssoCreateMember(env: SsoEnv, data: any): Promise<any> {
   return env.SSO_SERVICE.createMember(data);
 }
 
+export async function ssoListPermissionCatalog(env: SsoEnv, accessToken: string, targetMembershipId?: string): Promise<any> {
+  return env.SSO_SERVICE.listPermissionCatalog(accessToken, targetMembershipId);
+}
+
+export async function ssoGetMemberPermissions(env: SsoEnv, accessToken: string, membershipId: string): Promise<any> {
+  return env.SSO_SERVICE.getMemberPermissions(accessToken, membershipId);
+}
+
+export async function ssoGrantMemberPermission(env: SsoEnv, accessToken: string, membershipId: string, permissionKey: string): Promise<any> {
+  return env.SSO_SERVICE.grantMemberPermission(accessToken, membershipId, permissionKey);
+}
+
+export async function ssoRevokeMemberPermission(env: SsoEnv, accessToken: string, membershipId: string, permissionKey: string): Promise<any> {
+  return env.SSO_SERVICE.revokeMemberPermission(accessToken, membershipId, permissionKey);
+}
+
+export async function ssoListOrgMembersWithPermissions(env: SsoEnv, accessToken: string, orgId: string, cursor?: string): Promise<any> {
+  return env.SSO_SERVICE.listOrgMembersWithPermissions(accessToken, orgId, cursor);
+}
+
 export async function ssoAssignMembershipRole(env: SsoEnv, data: any): Promise<any> {
   return env.SSO_SERVICE.assignMembershipRole(data);
+}
+
+export async function ssoRemoveMembershipRole(env: SsoEnv, data: any): Promise<any> {
+  return (env.SSO_SERVICE as any).removeMembershipRole(data);
 }
 
 export async function ssoUpdateMembershipStatus(env: SsoEnv, data: any): Promise<any> {

@@ -11,6 +11,8 @@ import BillingDashboard from './BillingDashboard';
 import InvitationManager from './InvitationManager';
 import LicensePoolManager from './LicensePoolManager';
 import MemberAssignments from './MemberAssignments';
+import { MemberPermissionsPanel } from '@/features/org-recruitment/ui/MemberPermissionsPanel';
+import { useAuthStore } from '@/shared/model/authStore';
 import SubscriptionOverview from './SubscriptionOverview';
 
 type TabId = 'overview' | 'pools' | 'members' | 'billing' | 'invitations';
@@ -187,17 +189,26 @@ function OrganizationSubscriptionDashboard(props: OrganizationSubscriptionDashbo
         );
       case 'members':
         return (
-          <MemberAssignments
-            members={members}
-            availableSeats={availableSeats}
-            onAssign={onAssignLicenses}
-            onUnassign={onUnassignLicenses}
-            onTransfer={onTransferLicense}
-            onViewHistory={onViewMemberHistory}
-            onRemoveMember={onRemoveMember}
-            onMemberAdded={onMemberAdded}
-            isLoading={isLoading}
-          />
+          <>
+            <MemberAssignments
+              members={members}
+              availableSeats={availableSeats}
+              onAssign={onAssignLicenses}
+              onUnassign={onUnassignLicenses}
+              onTransfer={onTransferLicense}
+              onViewHistory={onViewMemberHistory}
+              onRemoveMember={onRemoveMember}
+              onMemberAdded={onMemberAdded}
+              isLoading={isLoading}
+            />
+            <section className="mt-8 rounded-lg border bg-white p-6">
+              <h3 className="text-lg font-semibold">Member permissions</h3>
+              <p className="mb-4 text-sm text-gray-500">
+                Grant selected extra permissions to individual members, on top of their role.
+              </p>
+              <MemberPermissionsPanel orgId={organizationId} currentUserId={useAuthStore.getState().user?.id} />
+            </section>
+          </>
         );
       case 'billing':
         return (

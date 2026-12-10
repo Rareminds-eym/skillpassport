@@ -1,13 +1,14 @@
 import { wakeJobIndex } from '../../lib/wake-job-index';
 import { requireSubscriptionAccess, readRecruiterContactPermissions, recruiterCandidateView, unlockRecruiterCandidateContact, readRecruiterInterviewViews } from '../../shared/lib/subscription-access';
 import type { PagesEnv, AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
-import { withAuth, getContextUser } from '../../lib/auth';
+import { hasPermission, withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import { readSubscriptionCreditUsage } from '../../lib/subscriptions/credits';
 import { subscriptionFailure } from '../../lib/subscriptions/current-subscription';
 import { apiSuccess, apiError, apiDbError, apiMethodNotAllowed } from '../../lib/response';
 import { notifyLearnersOfNewOpportunity } from '../../lib/newOpportunityNotifications';
-import { verifyOrgAccess, PERMISSIONS, getUserRecruitmentRoles } from '../../lib/permissions';
+import { verifyOrgAccess } from '../../lib/permissions';
+import { verifyOrgPermission } from '../../lib/permissions';
 import { reviewApplicationSchema } from '../../../src/shared/schemas/applicationReview';
 import { createRequisitionSchema, updateRequisitionSchema, validSalaryRange } from '../../lib/requisitionValidation';
 import { LearningError, validateLearningRequirements } from '../../lib/learning-eligibility';
@@ -126,7 +127,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   try {
     const orgId = await resolveOrgId();
     if (!orgId) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
-    const readActions = new Set(['check-candidate-unlocked', 'get-user-org-context', 'has-recruitment-permission', 'get-org-email-templates',
+    const readActions = new Set(['check-candidate-unlocked', 'get-user-org-context', 'get-org-email-templates',
       'list-opportunities-skills', 'get-recruiter-profile', 'list-interviews', 'list-learners', 'get-learner', 'list-recruiters',
       'get-current-recruiter', 'list-opportunities', 'list-applications', 'fetch-shortlist-tags', 'fetch-shortlist-creators',
       'fetch-departments', 'fetch-locations', 'get-opportunities-skills', 'get-learner-info', 'get-requisition-permissions',
@@ -136,7 +137,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     if (lifecycle instanceof Response) return lifecycle;
     const contactRequest = { env: context.env as PagesEnv, request: context.request, actorId: user.id, organizationId: orgId, database: supabase };
     if (new Set(['check-candidate-unlocked', 'unlock-candidate-contact', 'get-learner', 'get-learner-info', 'list-learners']).has(action)) {
-      const permission = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+      const permission = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
       if (!permission.allowed) return apiError(403, 'FORBIDDEN', 'Candidate viewing permission is required', context.request);
     }
     const applicationViews = async (rows: Record<string, unknown>[]) => {
@@ -230,35 +231,6 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       return apiSuccess(data, context.request);
     }
 
-    if (action === 'has-recruitment-permission') {
-      const { p_user_id, p_org_id, p_permission } = body;
-      // 🔒 IDOR fix: the caller may only probe their OWN permission set.
-      // (Previously any authenticated user could query any user/org pair.)
-      const targetUserId = p_user_id || user.id;
-      if (targetUserId !== user.id) {
-        return apiError(403, 'FORBIDDEN', 'user_id must match the authenticated user', context.request);
-      }
-      // 🔒 p_org_id must be the caller's own org (or one they hold verified access to)
-      if (p_org_id) {
-        const ownOrgId = await resolveOrgId();
-        if (p_org_id !== ownOrgId) {
-          const access = await verifyOrgAccess(supabase, user.sub, String(p_org_id), undefined);
-          if (!access.allowed) {
-            return apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
-          }
-        }
-      }
-
-      const { data, error } = await supabase.rpc('has_recruitment_permission', {
-        p_user_id: targetUserId,
-        p_org_id,
-        p_permission,
-      });
-
-      if (error) return apiDbError(error, context.request);
-      return apiSuccess({ hasPermission: data }, context.request);
-    }
-
     if (action === 'get-org-email-templates') {
       // 🔒 Org templates are org-private: resolve from the JWT, ignore the body value
       const orgId = await resolveOrgId();
@@ -337,7 +309,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     if (action === 'list-interviews') {
       const orgId = await resolveOrgId();
       if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-      const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+      const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
       if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You cannot view interviews', context.request);
       const { data, error } = await supabase.from('zoho_recruiter_interviews').select('*').eq('organization_id', orgId).order('date');
       if (error) return apiDbError(error, context.request);
@@ -364,7 +336,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(403, 'FORBIDDEN', 'You do not have access to this interview', context.request);
       }
 
-      const permission = iOrgId && await verifyOrgAccess(supabase, user.id, iOrgId, PERMISSIONS.MANAGE_CANDIDATES);
+      const permission = iOrgId && await verifyOrgPermission(supabase, user, iOrgId, 'recruitment.candidates_manage');
       if (!permission || !permission.allowed) return apiError(403, 'FORBIDDEN', 'You cannot update interviews', context.request);
       const { data, error } = await supabase
         .from('zoho_recruiter_interviews')
@@ -635,7 +607,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // 🔒 Authority check: a non-JWT organization (client-named or resolved
       // from membership) requires verified access before use
       if ((user as any)?.org_id !== orgId) {
-        const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+        const access = await verifyOrgAccess(supabase, user.sub, orgId);
         if (!access.allowed) {
           return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
         }
@@ -1044,12 +1016,11 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     if (action === 'get-requisition-permissions') {
       const orgId = await resolveOrgId();
       if (!orgId) return apiError(403, 'FORBIDDEN', 'No active organization', context.request);
-      const roles = await getUserRecruitmentRoles(supabase, user.id, orgId);
       return apiSuccess({
-        create: roles.some(role => role.can_create_jobs),
-        edit: roles.some(role => role.can_edit_jobs),
-        delete: roles.some(role => role.can_delete_jobs),
-        manageCandidates: roles.some(role => role.can_manage_candidates),
+        create: hasPermission(user, 'recruitment.job_create'),
+        edit: hasPermission(user, 'recruitment.job_edit'),
+        delete: hasPermission(user, 'recruitment.job_delete'),
+        manageCandidates: hasPermission(user, 'recruitment.candidates_manage'),
       }, context.request);
     }
 
@@ -1068,7 +1039,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', 'Organization ID is required', context.request);
       }
 
-      const access = await verifyOrgAccess(supabase, user.id, organizationId, PERMISSIONS.CREATE_JOBS);
+      const access = await verifyOrgPermission(supabase, user, organizationId, 'recruitment.job_create');
       if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You do not have permission to create requisitions', context.request);
       if (requisitionData.recruiter_id) {
         const valid = await validateAssignee(requisitionData.recruiter_id, organizationId);
@@ -1198,7 +1169,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (!owns) return apiError(403, 'FORBIDDEN', 'You do not have access to this requisition', context.request);
 
       if (existing.organization_id) {
-        const access = await verifyOrgAccess(supabase, user.id, existing.organization_id, PERMISSIONS.EDIT_JOBS);
+        const access = await verifyOrgPermission(supabase, user, existing.organization_id, 'recruitment.job_edit');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You do not have permission to edit requisitions', context.request);
       }
       if (!validSalaryRange({ ...existing, ...sanitizedUpdates })) return apiError(400, 'VALIDATION_ERROR', 'Maximum salary must be greater than or equal to minimum salary', context.request);
@@ -1270,7 +1241,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (!owns) return apiError(403, 'FORBIDDEN', 'You do not have access to this requisition', context.request);
 
       if (existing.organization_id) {
-        const access = await verifyOrgAccess(supabase, user.id, existing.organization_id, PERMISSIONS.DELETE_JOBS);
+        const access = await verifyOrgPermission(supabase, user, existing.organization_id, 'recruitment.job_delete');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You do not have permission to delete requisitions', context.request);
       }
 
@@ -1290,7 +1261,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const input = parsed.data;
       const orgId = await resolveOrgId();
       if (!orgId) return apiError(403, 'FORBIDDEN', 'No active organization', context.request);
-      const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_CANDIDATES);
+      const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
       if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You do not have permission to manage applications', context.request);
       const { data: opportunity, error: opportunityError } = await supabase.from('opportunities').select('id').eq('id', input.opportunityId).eq('organization_id', orgId).maybeSingle();
       if (opportunityError) return apiDbError(opportunityError, context.request);
@@ -1332,7 +1303,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (!owns) return apiError(403, 'FORBIDDEN', 'You do not have access to this opportunity', context.request);
 
       if (opp.organization_id) {
-        const access = await verifyOrgAccess(supabase, user.id, opp.organization_id, PERMISSIONS.VIEW_CANDIDATES);
+        const access = await verifyOrgPermission(supabase, user, opp.organization_id, 'recruitment.candidates_view');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You do not have permission to view applications', context.request);
       }
       const { data, error } = await supabase

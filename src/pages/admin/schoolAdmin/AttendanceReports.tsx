@@ -26,7 +26,7 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import React, { useEffect, useMemo, useState } from "react";
-import ReactApexChart from "react-apexcharts";
+import ReactApexChart from '@/shared/ui/ApexChart';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '@/shared/model/authStore';
 
