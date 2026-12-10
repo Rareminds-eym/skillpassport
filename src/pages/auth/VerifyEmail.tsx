@@ -1,8 +1,9 @@
-import { ssoClient } from '@/shared/api/ssoClient';
+import { ssoClient, SsoWorkflowError } from '@/shared/api/ssoClient';
 import { useAuthStore, useIsAuthenticated } from '@/shared/model/authStore';
 import { AuthClientError } from '@rareminds-eym/auth-client';
 import { AlertCircle, CheckCircle, Loader2, Mail } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 type VerifyState = 'verifying' | 'success' | 'success_session_lost' | 'error' | 'no-token';
@@ -103,6 +104,11 @@ const VerifyEmail = () => {
             navigate('/login?verified=1', { replace: true });
             return;
           }
+
+          // The inline success card is only visible for ~1.5s. Show a toast that
+          // survives the redirect so the user still sees the confirmation on the
+          // plans page / dashboard (the Toaster is mounted app-wide in App.tsx).
+          toast.success('Your email has been verified.', { id: 'email-verified', duration: 6000 });
 
           // Institution admins (school/college/university) must be detected
           // BEFORE the recruitment check: they also carry the 'owner' role
@@ -288,8 +294,9 @@ const VerifyEmail = () => {
         }, 1500); // Show success message for 1.5 seconds before redirecting
 
       } catch (err) {
-        if (err instanceof AuthClientError) {
-          if (err.httpStatus === 400) setError('This verification link has expired or already been used.');
+        if (err instanceof AuthClientError || err instanceof SsoWorkflowError) {
+          // 400 = invalid/expired, 404 = unknown token, 409 = already used.
+          if (err.httpStatus === 400 || err.httpStatus === 404 || err.httpStatus === 409) setError('This verification link has expired or already been used.');
           else setError(err.message || 'Verification failed');
         } else {
           setError('An unexpected error occurred.');
@@ -320,7 +327,7 @@ const VerifyEmail = () => {
       await ssoClient.requestVerification({ redirect_url: window.location.origin });
       setResent(true);
     } catch (err) {
-      if (err instanceof AuthClientError && err.httpStatus === 429) {
+      if ((err instanceof AuthClientError || err instanceof SsoWorkflowError) && err.httpStatus === 429) {
         setError('Too many requests. Please try again later.');
       } else {
         setError('Failed to resend verification email. Please try again.');
