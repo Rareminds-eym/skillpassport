@@ -63,10 +63,8 @@ export async function requireSubscriptionAccess(input: AccessRequest) {
           else uninitialized++;
         }
       }
-      if (current.nextCursor === null) {
-        if (current.items.length) throw new Error('Subscription discovery cursor missing');
-        break;
-      }
+      // A null cursor ends the list, including on a non-empty last page.
+      if (current.nextCursor === null) break;
       cursor = current.nextCursor;
     }
     // Multiple executions require explicit owner resolution; array order is not commercial authority.

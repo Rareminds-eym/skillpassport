@@ -119,8 +119,9 @@ export function pageScope(actorId: string, productId: string, page: { actorId: s
   const nextCursor = page.nextCursor;
   if (page.actorId !== actorId || page.productId !== productId || new Set(ids).size !== ids.length
     || ids.some((id, index) => (after !== null && id <= after) || (index > 0 && id <= ids[index - 1]))
-    || (nextCursor !== null && ((after !== null && nextCursor <= after) || ids.some(id => id > nextCursor)))
-    || (ids.length > 0 && page.nextCursor === null)) throw new Error('Subscription page owner scope differs');
+    || (nextCursor !== null && ((after !== null && nextCursor <= after) || ids.some(id => id > nextCursor)))) throw new Error('Subscription page owner scope differs');
+  // A null cursor ends the list. The owner sends it on the last (short) page so readers
+  // don't spend a request on an empty page; older owners send it only on an empty page.
 }
 
 export const subscriptionDiscoveryEndpoint = subscriptionConsumerEndpoint('GET', async context => {

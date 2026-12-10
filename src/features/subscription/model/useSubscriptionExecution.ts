@@ -34,83 +34,139 @@ export function useAcceptPromoOffer() {
   }, []);
   return [state, accept] as const;
 }
-/** The owner cursor advances scanned records, including offers filtered out for this buyer.
- * Resolve the complete catalog so comparison and upgrade selectors never navigate to empty pages. */
-export function usePublishedCatalog() {
-  return useRead<Catalog>(useCallback(async signal => {
-    const first = await api.catalog(signal);
-    const plans = [...first.plans];
-    let eligiblePlanId = first.eligiblePlanId;
-    let offerAccepted = first.offerAccepted;
-    const ids = new Set(plans.map(plan => plan.plan.id));
-    const cursors = new Set<string>();
-    let cursor = first.nextCursor;
-    // Match the bounded discovery budget used by the subscription owner boundary.
-    const maxPages = 100;
-    while (cursor !== null) {
-      if (cursors.has(cursor) || cursors.size >= maxPages - 1) throw new Error('Published catalog pagination did not complete.');
-      cursors.add(cursor);
-      const page = await api.catalog(signal, cursor);
-      if (page.actorId !== first.actorId || page.productId !== first.productId
-        || page.audience !== first.audience || page.subjectKind !== first.subjectKind
-        || JSON.stringify(page.tax) !== JSON.stringify(first.tax)) throw new Error('Published catalog scope differs.');
-      if (page.nextCursor !== null && page.nextCursor <= cursor) throw new Error('Published catalog cursor did not advance.');
-      if (page.eligiblePlanId !== null) {
-        if (eligiblePlanId !== null && eligiblePlanId !== page.eligiblePlanId) throw new Error('Promo offer changed while loading. Please refresh.');
-        eligiblePlanId = page.eligiblePlanId;
-        offerAccepted = page.offerAccepted;
-      }
-      for (const plan of page.plans) {
-        if (ids.has(plan.plan.id)) throw new Error('Published catalog repeated a plan.');
-        ids.add(plan.plan.id);
-        plans.push(plan);
-      }
-      cursor = page.nextCursor;
+// Bounded page budget, matching the subscription owner boundary.
+const MAX_PAGES = 100;
+
+/** Every published catalog page, merged. The owner cursor advances over scanned records
+ * (including offers filtered out for this buyer), so later pages may be empty. */
+export async function readPublishedCatalog(signal: AbortSignal): Promise<Catalog> {
+  return completeCatalog(await api.catalog(signal), signal);
+}
+
+/** Read the pages after `first`; each must keep the first page's scope, tax and promo offer. */
+type CatalogPage = Awaited<ReturnType<typeof api.catalog>>;
+type CatalogScope = Pick<Catalog, 'actorId' | 'productId' | 'subjectKind'>;
+async function completeCatalog(first: CatalogPage, signal: AbortSignal): Promise<Catalog> {
+  const plans = [...first.plans];
+  let eligiblePlanId: string | null = first.eligiblePlanId ?? null;
+  let offerAccepted = first.offerAccepted === true;
+  const ids = new Set(plans.map(plan => plan.plan.id));
+  const cursors = new Set<string>();
+  for (let cursor = first.nextCursor; cursor !== null;) {
+    if (cursors.has(cursor) || cursors.size >= MAX_PAGES - 1) throw new Error('Published catalog pagination did not complete.');
+    cursors.add(cursor);
+    const page = await api.catalog(signal, cursor);
+    if (page.actorId !== first.actorId || page.productId !== first.productId
+      || page.audience !== first.audience || page.subjectKind !== first.subjectKind
+      || JSON.stringify(page.tax) !== JSON.stringify(first.tax)) throw new Error('Published catalog scope differs.');
+    if (page.nextCursor !== null && page.nextCursor <= cursor) throw new Error('Published catalog cursor did not advance.');
+    if (page.eligiblePlanId !== null) {
+      if (eligiblePlanId !== null && eligiblePlanId !== page.eligiblePlanId) throw new Error('Promo offer changed while loading. Please refresh.');
+      eligiblePlanId = page.eligiblePlanId ?? null;
+      offerAccepted = page.offerAccepted === true;
     }
-    // This is a complete presentation collection; the service response remains unchanged.
-    return { ...first, plans, nextCursor: null, eligiblePlanId, offerAccepted };
-  }, []));
+    for (const plan of page.plans) {
+      if (ids.has(plan.plan.id)) throw new Error('Published catalog repeated a plan.');
+      ids.add(plan.plan.id);
+      plans.push(plan);
+    }
+    cursor = page.nextCursor;
+  }
+  return { ...first, plans, nextCursor: null, eligiblePlanId, offerAccepted };
+}
+
+/** Every discovery page for the signed-in actor, merged; pages must keep one scope and advance. */
+async function readDiscovery(signal: AbortSignal): Promise<Discovery> {
+  const first = await api.discover(signal);
+  const items = [...first.items];
+  const ids = new Set(items.map(row => row.id));
+  const cursors = new Set<string>();
+  for (let cursor = first.nextCursor; cursor !== null;) {
+    if (cursors.has(cursor) || cursors.size >= MAX_PAGES - 1) throw new Error('Subscription discovery did not advance.');
+    cursors.add(cursor);
+    const page = await api.discover(signal, cursor);
+    if (page.actorId !== first.actorId || page.productId !== first.productId) throw new Error('Subscription account scope differs.');
+    for (const row of page.items) {
+      if (ids.has(row.id)) throw new Error('Subscription discovery repeated a record.');
+      ids.add(row.id);
+      items.push(row);
+    }
+    cursor = page.nextCursor;
+  }
+  return { ...first, items, nextCursor: null };
+}
+
+export function usePublishedCatalog() {
+  return useRead<Catalog>(readPublishedCatalog);
 }
 export function useCurrentSubscription(row: Discovery['items'][number], context: Discovery) {
   return useRead<Current>(useCallback(signal => api.current(row, context, signal), [row, context]));
 }
-/** Resolve the buyer's live subscription before choosing purchase, renewal or upgrade. */
-export function useCatalogPurchaseContext(catalog: Catalog, subject: Current['state']['subject'] | null, selectedSubscriptionId?: string) {
-  const actorId = catalog.actorId, productId = catalog.productId, kind = subject?.kind, subjectId = subject?.id;
-  return useRead(useCallback(async signal => {
-    if (!kind || !subjectId) throw new Error('Your purchasing account is unavailable. Refresh your identity before purchasing.');
-    const matches: Discovery['items'] = [];
-    const cancelled: Discovery['items'] = [];
-    const seen = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      const page = await api.discover(signal, cursor);
-      if (page.actorId !== actorId || page.productId !== productId) throw new Error('Subscription account scope differs.');
-      for (const row of page.items) {
-        if (seen.has(row.id)) throw new Error('Subscription discovery repeated a record.');
-        seen.add(row.id);
-        if (row.subject.kind === kind && row.subject.id === subjectId) {
-          if (row.status === 'cancelled') cancelled.push(row);
-          else if (row.status !== 'expired') matches.push(row);
-        }
-      }
-      if (page.nextCursor && page.nextCursor === cursor) throw new Error('Subscription discovery did not advance.');
-      cursor = page.nextCursor ?? undefined;
-    } while (cursor);
-    if (!selectedSubscriptionId && matches.length > 1) throw new Error('Multiple current subscriptions need review before another payment.');
-    // A cancelled contract is still an owned record with an access policy. It
-    // must not disappear and turn an unsupported renewal into a new purchase.
-    const candidates = matches.length ? matches : cancelled;
-    if (!selectedSubscriptionId && candidates.length > 1) throw new Error('Multiple cancelled subscriptions need review before another payment.');
-    // A URL may select a record, but only the owner's subject-scoped discovery
-    // can authorize it. Never turn a missing selection into another purchase.
-    const row = selectedSubscriptionId ? [...matches, ...cancelled].find(item => item.id === selectedSubscriptionId) : candidates[0];
-    if (selectedSubscriptionId && !row) throw new Error('The selected subscription is no longer available for this account. Return to Manage Subscription and refresh.');
-    if (!row) return { current: null, operations: [] as Discovery['items'][number]['lifecycleOperations'] };
-    if (row.kind !== 'initialized') throw new Error('Your current subscription needs setup before it can be upgraded. Contact support before paying.');
-    const current = await api.current(row, { actorId, productId }, signal);
-    return { current, operations: current.state.status === 'cancelled' ? [] : row.lifecycleOperations };
-  }, [actorId, productId, kind, subjectId, selectedSubscriptionId]));
+
+type Subject = Current['state']['subject'];
+export type PurchaseContext = { current: Current | null; operations: Discovery['items'][number]['lifecycleOperations'] };
+
+/** The owner fixes the buyer per audience: individuals buy for themselves, institutions for their organization. */
+export function purchaseSubject(catalog: CatalogScope, user: { id?: string; orgId?: string } | null): Subject | null {
+  if (catalog.subjectKind === 'user') return { kind: 'user', id: catalog.actorId };
+  if (catalog.subjectKind === 'organization' && user?.id === catalog.actorId && user.orgId) return { kind: 'organization', id: user.orgId };
+  return null;
+}
+
+/** Resolve the buyer's live subscription before choosing purchase, renewal or upgrade.
+ * Uses only the catalog scope (actor, product, subject kind), which every later page must repeat. */
+async function readPurchaseContext(catalog: CatalogScope, discovery: Discovery, subject: Subject | null,
+  selectedSubscriptionId: string | undefined, signal: AbortSignal): Promise<PurchaseContext> {
+  if (!subject) throw new Error('Your purchasing account is unavailable. Refresh your identity before purchasing.');
+  if (discovery.actorId !== catalog.actorId || discovery.productId !== catalog.productId) throw new Error('Subscription account scope differs.');
+  const owned = discovery.items.filter(row => row.subject.kind === subject.kind && row.subject.id === subject.id);
+  const matches = owned.filter(row => row.status !== 'cancelled' && row.status !== 'expired');
+  const cancelled = owned.filter(row => row.status === 'cancelled');
+  if (!selectedSubscriptionId && matches.length > 1) throw new Error('Multiple current subscriptions need review before another payment.');
+  // A cancelled contract is still an owned record with an access policy. It
+  // must not disappear and turn an unsupported renewal into a new purchase.
+  const candidates = matches.length ? matches : cancelled;
+  if (!selectedSubscriptionId && candidates.length > 1) throw new Error('Multiple cancelled subscriptions need review before another payment.');
+  // A URL may select a record, but only the owner's subject-scoped discovery
+  // can authorize it. Never turn a missing selection into another purchase.
+  const row = selectedSubscriptionId ? [...matches, ...cancelled].find(item => item.id === selectedSubscriptionId) : candidates[0];
+  if (selectedSubscriptionId && !row) throw new Error('The selected subscription is no longer available for this account. Return to Manage Subscription and refresh.');
+  if (!row) return { current: null, operations: [] };
+  if (row.kind !== 'initialized') throw new Error('Your current subscription needs setup before it can be upgraded. Contact support before paying.');
+  const current = await api.current(row, catalog, signal);
+  return { current, operations: current.state.status === 'cancelled' ? [] : row.lifecycleOperations };
+}
+
+/**
+ * Plans page data. The catalog and the buyer's subscriptions are read in parallel. The
+ * current-subscription read starts once discovery and the FIRST catalog page are in (it only
+ * needs the catalog scope), so it overlaps the remaining catalog pages. Plan cards render as
+ * soon as the whole catalog is ready. One retry re-reads everything.
+ */
+export function usePurchaseCatalog(user: { id?: string; orgId?: string } | null, selectedSubscriptionId?: string) {
+  const [catalog, setCatalog] = useState<LoadState<Catalog>>({ status: 'loading' });
+  const [context, setContext] = useState<LoadState<PurchaseContext>>({ status: 'loading' });
+  const [revision, setRevision] = useState(0);
+  const userId = user?.id, orgId = user?.orgId;
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const settle = <T,>(set: (state: LoadState<T>) => void) => [
+      (data: T) => { if (active) set({ status: 'ready', data }); },
+      (error: unknown) => { if (active) set({ status: 'error', message: errorMessage(error) }); },
+    ] as const;
+    setCatalog({ status: 'loading' });
+    setContext({ status: 'loading' });
+    const firstPage = api.catalog(controller.signal);
+    const discoveryRead = readDiscovery(controller.signal);
+    firstPage.then(first => completeCatalog(first, controller.signal)).then(...settle(setCatalog));
+    Promise.all([firstPage, discoveryRead])
+      .then(([first, discovery]) => readPurchaseContext(first, discovery, purchaseSubject(first, { id: userId, orgId }), selectedSubscriptionId, controller.signal))
+      .then(...settle(setContext));
+    return () => { active = false; controller.abort(); };
+  }, [userId, orgId, selectedSubscriptionId, revision]);
+  const retry = useCallback(() => setRevision(value => value + 1), []);
+  return { catalog, context, retry };
 }
 export function useCreditUsage(current: Current, pool: Current['pools'][number], recipientId: string) {
   return useRead<Usage>(useCallback(signal => api.usage(current, pool, recipientId, signal), [current, pool, recipientId]));
