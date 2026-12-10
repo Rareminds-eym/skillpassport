@@ -20,8 +20,46 @@ it('keeps recorded external applications distinct from employer submission', () 
   ).toBe('Application Recorded');
 });
 it.each([{is_active: false}, {status: 'closed'}, {deadline: '2020-01-01'}])('disables applications for an unavailable job: %j', job => {
-  expect(applicationState(job)).toEqual({disabled: true, label: 'Applications closed'});
+  expect(applicationState(job)).toEqual({disabled: true, action: 'disabled', label: 'Applications closed'});
   expect(applicationState(job, {isApplied: true}).label).toBe('Application Submitted');
+});
+it('swaps Apply Now for Start Course when the policy-gated outcome is blocked, without disabling the button', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'blocked'}}))
+    .toEqual({disabled: false, action: 'start_course', label: 'Start Course'});
+});
+it('bug fix: shows Take Assessment to Start, not Start Course, for a capability gap when the learner has zero active LTE tracks', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'blocked', hasActiveTrack: false}}))
+    .toEqual({disabled: false, action: 'take_assessment', label: 'Take Assessment to Start'});
+});
+it('still shows a specific Start Course link when the learner does have an active LTE track', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'blocked', hasActiveTrack: true}}))
+    .toEqual({disabled: false, action: 'start_course', label: 'Start Course'});
+});
+it('shows Continue LTE Path for a pure readiness gap when the learner already has an active LTE track', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'blocked', readinessGap: {current: 40, required: 70}, hasActiveTrack: true}}))
+    .toEqual({disabled: false, action: 'improve_readiness', label: 'Continue LTE Path'});
+});
+it('bug fix: shows Take Assessment to Start, not Continue LTE Path, for a pure readiness gap when the learner has zero active LTE tracks (previously dead-ended as "temporarily_unavailable")', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'blocked', readinessGap: {current: null, required: 70}, hasActiveTrack: false}}))
+    .toEqual({disabled: false, action: 'take_assessment', label: 'Take Assessment to Start'});
+});
+it.each(['not_eligible', 'pending_evaluation'])('shows Continue to Apply, not Apply Now, when an open/advisory policy outcome is %s (FR-031/AC-22)', outcome => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: true, outcome}}))
+    .toEqual({disabled: false, action: 'continue_to_apply', label: 'Continue to Apply'});
+});
+it('still shows plain Apply Now when the outcome is eligible or partially_eligible (mandatory requirements already met)', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: true, outcome: 'eligible'}}))
+    .toEqual({disabled: false, action: 'apply', label: 'Apply Now'});
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: true, outcome: 'partially_eligible'}}))
+    .toEqual({disabled: false, action: 'apply', label: 'Apply Now'});
+});
+it('shows plain Apply Now when there is no learning_eligibility data at all', () => {
+  expect(applicationState({status: 'open', is_active: true}))
+    .toEqual({disabled: false, action: 'apply', label: 'Apply Now'});
+});
+it('disables applying when the outcome is temporarily_unavailable, regardless of policy', () => {
+  expect(applicationState({status: 'open', is_active: true, learning_eligibility: {canApply: false, outcome: 'temporarily_unavailable'}}))
+    .toEqual({disabled: true, action: 'disabled', label: 'Learning evaluation unavailable'});
 });
 it.each([
   {deadline: null, closing_date: '2020-01-01'},

@@ -13,6 +13,7 @@ import {resumeAssessmentSnapshot} from '../model/assessmentSession';
 // Services
 import { startAssessment, checkInProgress, abandonAttempt, submitAssessment, analyzeAssessment, StartAssessmentResponse } from '../api/assessmentApiService';
 import { normalizeStreamId } from '../api/careerAssessmentAIService';
+import { appendLteHandoffParams } from '../lib/lteHandoff';
 
 // Hooks
 import { useLearnerGrade } from '../model/useLearnerGrade';
@@ -731,7 +732,7 @@ const AssessmentTestPage: React.FC = () => {
         if (analyzeResult.success) {
           store.setStatus('completed');
           // Go straight to the results page (no intermediate "complete" screen)
-          navigate(`/learner/assessment/result?attemptId=${store.attemptId}`);
+          navigate(appendLteHandoffParams(`/learner/assessment/result?attemptId=${store.attemptId}`));
         } else {
           store.setError(analyzeResult.error || 'Failed to analyze assessment');
           setCurrentScreen('error');

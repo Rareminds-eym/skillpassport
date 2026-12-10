@@ -28,13 +28,17 @@ it('completes the real confirmation and resume dialogs with one final applicatio
   const user = userEvent.setup();
   render(<Harness/>);
   await user.click(await screen.findByRole('button', { name: 'Confirm & Apply' }));
+  // The outer "Confirm Application" dialog closes as soon as the resume-review
+  // dialog takes over - only one dialog is ever open at a time in this chain.
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirm Application' })).toBeNull());
   const review = await screen.findByRole('dialog', { name: 'Review your application' });
   await within(review).findByText('Preview resume');
   expect(f.submit).not.toHaveBeenCalled();
   await user.click(within(review).getByRole('button', { name: 'Submit Application' }));
-  await screen.findByRole('dialog', { name: 'Application Submitted!' });
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Review your application' })).toBeNull());
   expect(f.submit).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole('dialog', { name: 'Review your application' })).toBeNull();
+  // Success is reported via toast further up the chain, not a second dialog here.
+  expect(screen.queryByRole('dialog', { name: 'Application Submitted!' })).toBeNull();
 });
 it('cancels the real resume review without recording an application', async () => {
   const user = userEvent.setup();
@@ -45,6 +49,8 @@ it('cancels the real resume review without recording an application', async () =
   await waitFor(() => expect(within(review).getByRole('button', { name: 'Submit Application' })).toBeEnabled());
   await user.click(within(review).getByRole('button', { name: 'Close dialog' }));
   expect(f.submit).not.toHaveBeenCalled();
-  await screen.findByRole('dialog', { name: 'Confirm Application' });
+  // Closing cleanly must not resurrect the outer "Confirm Application" dialog underneath.
+  expect(screen.queryByRole('dialog', { name: 'Confirm Application' })).toBeNull();
   expect(screen.queryByRole('dialog', { name: 'Application Submitted!' })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: 'Review your application' })).toBeNull();
 });

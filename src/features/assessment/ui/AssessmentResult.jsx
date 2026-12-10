@@ -18,6 +18,7 @@ import {
     Loader2
 } from 'lucide-react';
 import { Button } from "@/shared/ui/ButtonNew";
+import { navigateToLTE } from '@/features/auth/lib/navigateToLTE';
 import {
     Dialog,
     DialogContent,
@@ -605,6 +606,34 @@ const AssessmentResult = () => {
         isClusterGenerationFailed
     } = useAssessmentResults();
 
+    // Cross-app assessment handoff: when LTE sent the learner here (buildAssessmentUrl /
+    // gapToCourse's buildTakeAssessmentPath both set source=lte&target_app=lte&redirect_uri=...)
+    // to establish capability/profile data before a track can be activated, bounce straight
+    // back to LTE once the assessment is actually scored instead of showing the full report UI,
+    // which isn't relevant to that flow and previously left the learner stranded here.
+    // A raw `window.location.href` to `lteRedirectUri` lands on LTE unauthenticated (no SSO
+    // code exchange ever ran for this hop), so this goes through the same navigateToLTE()
+    // authorization-code handoff every other SkillPassport->LTE deep link uses instead -
+    // `lteRedirectUri` is an absolute LTE URL, so only its path+query is passed as `next`.
+    const lteSource = searchParams.get('source');
+    const lteRedirectUri = searchParams.get('redirect_uri');
+    const isLteHandoff = lteSource === 'lte' && !!lteRedirectUri;
+
+    useEffect(() => {
+        if (isLteHandoff && results) {
+            let next;
+            try {
+                const target = new URL(lteRedirectUri);
+                next = `${target.pathname}${target.search}`;
+            } catch {
+                next = undefined;
+            }
+            navigateToLTE(next).catch(() => {
+                window.location.href = lteRedirectUri;
+            });
+        }
+    }, [isLteHandoff, results, lteRedirectUri]);
+
     // Try to get attemptId from multiple sources
     const effectiveAttemptId = attemptData?.id || resultData?.attempt_id || searchParams.get('attemptId');
 
@@ -1057,6 +1086,17 @@ const AssessmentResult = () => {
     }
 
     if (!results) return null;
+
+    // Redirecting back to LTE post-assessment — show a lightweight state instead of the
+    // full report while window.location.href above takes effect.
+    if (isLteHandoff) {
+        return (
+            <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-gradient-to-br from-slate-50 via-white to-indigo-50">
+                <Loader2 className="w-6 h-6 animate-spin text-slate-500" />
+                <p className="text-sm text-slate-500">Assessment complete. Taking you back...</p>
+            </div>
+        );
+    }
 
     // Check if this is a middle school student (Grade 6-8)
     const actualGrade = learnerInfo?.grade;

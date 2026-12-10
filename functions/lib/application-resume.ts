@@ -8,7 +8,7 @@ export class ApplicationResumeError extends Error {
 }
 
 /** Validate the actual owned object, never fetch a caller-controlled remote URL. */
-export async function validateApplicationResume(env: PagesEnv, userId: string, value: unknown, requestUrl: string) {
+export async function validateApplicationResume(env: PagesEnv, userId: string, value: unknown) {
   if (typeof value !== 'string' || !value.trim())
     throw new ApplicationResumeError(400, 'RESUME_REQUIRED', 'Attach a PDF or DOCX resume before submitting your application.');
   const key = R2Client.extractKeyFromUrl(value);
@@ -23,9 +23,9 @@ export async function validateApplicationResume(env: PagesEnv, userId: string, v
   catch { throw new ApplicationResumeError(503, 'RESUME_UNAVAILABLE', 'Your resume could not be verified. Please retry.'); }
   if (!object || object.size < 1 || object.size > getFileSizeLimit('resume').maxSize || object.httpMetadata?.contentType !== mime)
     throw new ApplicationResumeError(400, 'INVALID_RESUME', 'Choose an existing PDF or DOCX resume up to 5 MB.');
-  // Always build the preview from the verified key, not the supplied URL host.
-  const url = new URL('/api/storage/document-access', requestUrl);
-  url.searchParams.set('key', key);
-  url.searchParams.set('mode', 'inline');
-  return { key, url: url.href, filename: key.split('/').pop()!, size: object.size };
+  // Build a relative URL from the verified key, never the supplied URL host or the
+  // backend's own request origin - resolved client-side against window.location.origin,
+  // same as every other document-access caller, so it works in every environment.
+  const params = new URLSearchParams({ key, mode: 'inline' });
+  return { key, url: `/api/storage/document-access?${params}`, filename: key.split('/').pop()!, size: object.size };
 }

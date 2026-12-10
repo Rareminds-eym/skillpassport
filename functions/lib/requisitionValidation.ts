@@ -28,6 +28,13 @@ const fields = z.object({
   deadline: z.string().datetime({ offset: true }).nullable().optional(),
   status: z.enum(['draft', 'open', 'on_hold', 'closed']).optional(),
   recruiter_id: z.string().uuid().nullable().optional(),
+  // TSD-learner-opportunities-lte-eligibility.yml technical_design.database_changes —
+  // these three were added to `opportunities` for Phase 1-4 but never added here,
+  // so create-requisition/update-requisition silently stripped them before the
+  // Supabase write (every job stayed pinned to the DB default 'strict').
+  application_policy: z.enum(['open', 'advisory', 'strict']).optional(),
+  min_readiness_score: z.number().min(0).max(100).nullable().optional(),
+  qualification_requirements: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 
 export const createRequisitionSchema = fields;

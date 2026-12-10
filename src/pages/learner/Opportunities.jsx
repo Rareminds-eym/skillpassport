@@ -1,4 +1,5 @@
 import { useResumeApplicationReview } from '@/features/opportunities/ui/ResumeApplicationReview';
+import { useAdvisoryGapConfirmation } from '@/features/opportunities/ui/AdvisoryGapConfirmation';
 import './Opportunities.css';
 import { apiGet } from '@/shared/api';
 import { OpportunityDialog } from '@/features/opportunities/ui/OpportunityDialog';
@@ -236,7 +237,18 @@ const Opportunities = () => {
   const [selectedOpportunity, setSelectedOpportunity] = useState(null);
   const [detailsOpen, setDetailsOpen] = useState(!!searchParams.get('job'));
   const [applicationRequest, setApplicationRequest] = useState(null);
-  const selectOpportunity = job => { setApplicationRequest(null); setSelectedOpportunity(job); setDetailsOpen(true); updateSearch({ job: job.id }, { replace: false }); };
+  // PRD §8.3.1/§11.2: the detail panel's "No approved direct course available" and
+  // "Recheck Eligibility" need the per-job gap-to-course lookup (`includeGapPath`), which
+  // the backend only ever computes for a single-opportunity GET, never for the list — a
+  // card click hands over the already-fetched list item (no gap-path yet), so this
+  // best-effort refetch fills it in without blocking the panel from opening immediately.
+  const refreshSelectedOpportunityDetail = async jobId => {
+    try {
+      const fresh = await opportunitiesService.getOpportunityById(jobId);
+      if (fresh) setSelectedOpportunity(fresh);
+    } catch { /* keep showing the already-loaded job; enrichment is best-effort */ }
+  };
+  const selectOpportunity = job => { setApplicationRequest(null); setSelectedOpportunity(job); setDetailsOpen(true); updateSearch({ job: job.id }, { replace: false }); refreshSelectedOpportunityDetail(job.id); };
   const requestApplication = job => {
     setSelectedOpportunity(job);
     setDetailsOpen(false);
@@ -625,8 +637,22 @@ const Opportunities = () => {
   };
 
   const { requestReview, resumeReview } = useResumeApplicationReview(learnerId);
-  const handleApply = (opportunity) => {
+  const { confirmGap, gapConfirmationDialog } = useAdvisoryGapConfirmation();
+  const handleApply = async (opportunity) => {
     if (!canAccessOpportunities || !learnerId || needsProfileCompletion || appliedJobs.has(opportunity.id)) return submitApplication(opportunity);
+    // TSD-learner-opportunities-lte-eligibility.yml business_logic decision matrix:
+    // Advisory requires an explicit, gap-naming confirmation before Apply proceeds
+    // (FR-031 bans a generic "Apply Anyway"); Open's informational banner alone is
+    // sufficient, so this gate only applies under the advisory policy. Sequenced
+    // strictly after any caller-owned "confirm" dialog has already closed (see
+    // OpportunityPreview.jsx's confirmApplication) so at most one dialog is ever open.
+    const eligibility = opportunity.learning_eligibility;
+    const needsGapConfirmation = eligibility?.applicationPolicy === 'advisory'
+      && eligibility.outcome && eligibility.outcome !== 'eligible' && eligibility.outcome !== 'partially_eligible';
+    if (needsGapConfirmation) {
+      const confirmed = await confirmGap(opportunity);
+      if (!confirmed) return false;
+    }
     return requestReview(opportunity, () => submitApplication(opportunity));
   };
 
@@ -642,7 +668,7 @@ const Opportunities = () => {
     if (!learnerId) {
       logger.error('Please log in to apply for jobs');
       toast.error('Please log in to apply for jobs');
-      return false;
+      return 'Please log in to apply for jobs';
     }
 
     // Check if profile is complete before allowing application
@@ -650,12 +676,12 @@ const Opportunities = () => {
       toast.error('Please complete your profile before applying');
       // Navigate to settings page
       navigate('/learner/settings');
-      return false;
+      return 'Please complete your profile before applying';
     }
 
     if (appliedJobs.has(opportunity.id)) {
       toast('You have already applied to this job');
-      return false;
+      return 'You have already applied to this job';
     }
 
     setIsApplying(true);
@@ -669,7 +695,7 @@ const Opportunities = () => {
       if (currentState.disabled) {
         setSelectedOpportunity(previous => previous?.id === currentOpportunity.id ? currentOpportunity : previous);
         toast.error(currentState.label);
-        return false;
+        return currentState.label;
       }
       // Keep Details/retry destination and confirmation wording aligned with the action.
       setSelectedOpportunity(previous => previous?.id === currentOpportunity.id ? currentOpportunity : previous);
@@ -680,15 +706,16 @@ const Opportunities = () => {
         const destination = getExternalApplicationUrl(opportunity.application_link);
         // Save application to profile for tracking
         const result = await AppliedJobsService.applyToJob(learnerId, opportunity.id);
+        const failureMessage = result.message || 'Failed to record application';
 
         if (result.success) {
           setAppliedJobs(prev => new Set([...prev, opportunity.id]));
           toast.success('Application recorded. Complete submission on the employer website.');
         } else {
-          toast.error(result.message || 'Failed to record application');
+          toast.error(failureMessage);
         }
 
-        if (!result.success) return false;
+        if (!result.success) return failureMessage;
         // Opening the employer page is not evidence of employer submission.
         try {
           const opened = openExternalApplication(destination);
@@ -699,7 +726,7 @@ const Opportunities = () => {
             ? 'Application recorded, but the employer page could not be opened. Use the application link in Details to retry.'
             : 'The employer page could not be opened. Use the application link in Details to retry.');
         }
-        return result.success === true;
+        return true;
       }
 
       // Handle regular application
@@ -708,15 +735,16 @@ const Opportunities = () => {
       if (result.success) {
         setAppliedJobs(prev => new Set([...prev, opportunity.id]));
         toast.success('Application submitted successfully!');
-      } else {
-        toast.error(result.message || 'Failed to submit application');
-        logger.error('Application failed:', result.message);
+        return true;
       }
-      return result.success === true;
+      const failureMessage = result.message || 'Failed to submit application';
+      toast.error(failureMessage);
+      logger.error('Application failed:', result.message);
+      return failureMessage;
     } catch (error) {
       logger.error('Error applying to job:', error);
       toast.error('An error occurred while applying');
-      return false;
+      return 'An error occurred while applying';
     } finally {
       setIsApplying(false);
       endMembershipMutation();
@@ -761,6 +789,7 @@ const Opportunities = () => {
   return (
     <div className="opportunities-page min-h-screen bg-gray-50">
       {resumeReview}
+      {gapConfirmationDialog}
       <OpportunityDialog variant="visit" open={visitDialogOpen} onOpenChange={setVisitDialogOpen} title={selectedIndustrialVisit?.company_name || 'Visit details'} description="Review the visit information and registration details."
         footer={selectedIndustrialVisit && <IndustrialVisitRegistration visit={selectedIndustrialVisit} onRegister={handleRegisterForVisit} isRegistered={registeredVisits.has(selectedIndustrialVisit.id)} isRegistering={isRegistering} error={visitRegistrationError?.id === selectedIndustrialVisit.id ? visitRegistrationError.message : ''} onCompleteProfile={visitRegistrationError?.id === selectedIndustrialVisit.id && /complete your profile/i.test(visitRegistrationError.message) ? () => navigate('/learner/settings') : undefined} />}>
         {selectedIndustrialVisit && <IndustrialVisitPreview inDialog visit={selectedIndustrialVisit} isRegistered={registeredVisits.has(selectedIndustrialVisit.id)} />}
@@ -843,6 +872,7 @@ const Opportunities = () => {
                 applicationRequest={applicationRequest}
                 selectedOpportunity={selectedOpportunity}
                 setSelectedOpportunity={setSelectedOpportunity}
+                onRecheckEligibility={() => selectedOpportunity?.id && refreshSelectedOpportunityDetail(selectedOpportunity.id)}
                 appliedJobs={appliedJobs}
                 savedJobs={savedJobs}
                 handleToggleSave={handleToggleSave}
@@ -1346,7 +1376,7 @@ const Opportunities = () => {
 
 
 // My Jobs Content Component
-const MyJobsContent = ({ onRecommendationsChange, searchTerm, setSearchTerm, sortBy, setSortBy, viewMode, setViewMode, opportunities, error, failure, loading, onRetry, selectedOpportunity, appliedJobs, savedJobs, handleToggleSave, handleApply, isApplying, advancedFilters, setAdvancedFilters, currentPage, setCurrentPage, totalCount, totalPages, needsProfileCompletion, navigate, learnerData, canAccessOpportunities, setShowUpgradePrompt, missingFields, completionPercentage, profileCheckLoading, profileCheckError, onRetryProfile, detailsOpen, onDetailsOpenChange, onSelect, onRequestApply, applicationRequest, accessCheckLoading, accessCheckError, onRetryAccess }) => {
+const MyJobsContent = ({ onRecommendationsChange, searchTerm, setSearchTerm, sortBy, setSortBy, viewMode, setViewMode, opportunities, error, failure, loading, onRetry, selectedOpportunity, appliedJobs, savedJobs, handleToggleSave, handleApply, isApplying, advancedFilters, setAdvancedFilters, currentPage, setCurrentPage, totalCount, totalPages, needsProfileCompletion, navigate, learnerData, canAccessOpportunities, setShowUpgradePrompt, missingFields, completionPercentage, profileCheckLoading, profileCheckError, onRetryProfile, detailsOpen, onDetailsOpenChange, onSelect, onRequestApply, applicationRequest, accessCheckLoading, accessCheckError, onRetryAccess, onRecheckEligibility }) => {
   const activeFilters = Object.values(advancedFilters).some(value=>Array.isArray(value)?value.length:!!value);
   return <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px] 2xl:grid-cols-[minmax(0,1fr)_360px]"><div className="min-w-0">
     <LearningMatches onSelectJob={onSelect}/>
@@ -1374,7 +1404,7 @@ const MyJobsContent = ({ onRecommendationsChange, searchTerm, setSearchTerm, sor
       </div>
     </>}
         <div className="contents">
-          <OpportunityPreview accessCheckLoading={accessCheckLoading} accessCheckError={accessCheckError} onRetryAccess={onRetryAccess} applicationRequest={applicationRequest} showSummary={false} opportunity={selectedOpportunity} onApply={handleApply} onToggleSave={handleToggleSave} isApplied={appliedJobs.has(selectedOpportunity?.id)} isSaved={savedJobs.has(selectedOpportunity?.id)} isApplying={isApplying} needsProfileCompletion={needsProfileCompletion} missingFields={missingFields} completionPercentage={completionPercentage} profileCheckLoading={profileCheckLoading} profileCheckError={profileCheckError} onRetryProfile={onRetryProfile} navigate={navigate} learnerData={learnerData} canAccessOpportunities={canAccessOpportunities} onShowUpgradePrompt={()=>setShowUpgradePrompt(true)} detailsOpen={detailsOpen} onDetailsOpenChange={onDetailsOpenChange}/>
+          <OpportunityPreview accessCheckLoading={accessCheckLoading} accessCheckError={accessCheckError} onRetryAccess={onRetryAccess} applicationRequest={applicationRequest} showSummary={false} opportunity={selectedOpportunity} onApply={handleApply} onToggleSave={handleToggleSave} isApplied={appliedJobs.has(selectedOpportunity?.id)} isSaved={savedJobs.has(selectedOpportunity?.id)} isApplying={isApplying} needsProfileCompletion={needsProfileCompletion} missingFields={missingFields} completionPercentage={completionPercentage} profileCheckLoading={profileCheckLoading} profileCheckError={profileCheckError} onRetryProfile={onRetryProfile} navigate={navigate} learnerData={learnerData} canAccessOpportunities={canAccessOpportunities} onShowUpgradePrompt={()=>setShowUpgradePrompt(true)} detailsOpen={detailsOpen} onDetailsOpenChange={onDetailsOpenChange} onRecheckEligibility={onRecheckEligibility}/>
         </div>
   </div><aside aria-label="AI job matching" className="min-w-0 xl:sticky xl:top-24">
     <RecommendedJobs sidebar onResultsChange={onRecommendationsChange} learnerProfile={{...learnerData, profile:learnerData}} onSelectJob={onSelect} appliedJobs={appliedJobs} savedJobs={savedJobs} onToggleSave={handleToggleSave} onApply={onRequestApply}/>

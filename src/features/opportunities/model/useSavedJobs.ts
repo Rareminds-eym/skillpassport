@@ -42,7 +42,7 @@ interface UseSavedJobsReturn {
   setSelectedOpportunity: (opportunity: SavedJob | null) => void;
   setShowActiveOnly: (show: boolean) => void;
   handleUnsave: (opportunity: SavedJob) => Promise<void>;
-  handleApply: (opportunity: SavedJob) => Promise<boolean>;
+  handleApply: (opportunity: SavedJob) => Promise<boolean | string>;
 }
 
 export const useSavedJobs = ({ learnerId }: UseSavedJobsProps): UseSavedJobsReturn => {
@@ -158,12 +158,12 @@ export const useSavedJobs = ({ learnerId }: UseSavedJobsProps): UseSavedJobsRetu
   const handleApply = async (opportunity: SavedJob) => {
     if (!learnerId) {
       toast.error('Please log in to apply for jobs');
-      return false;
+      return 'Please log in to apply for jobs';
     }
 
     if (appliedJobs.has(opportunity.id)) {
       toast.error('You have already applied to this job');
-      return false;
+      return 'You have already applied to this job';
     }
 
     setIsApplying(true);
@@ -185,6 +185,7 @@ export const useSavedJobs = ({ learnerId }: UseSavedJobsProps): UseSavedJobsRetu
         ? getExternalApplicationUrl(currentOpportunity.application_link)
         : null;
       const result = await AppliedJobsService.applyToJob(learnerId, opportunity.id);
+      const failureMessage = result.message || (destination ? 'Failed to record application' : 'Failed to submit application');
 
       if (result.success) {
         setAppliedJobs(prev => new Set([...prev, opportunity.id]));
@@ -192,7 +193,7 @@ export const useSavedJobs = ({ learnerId }: UseSavedJobsProps): UseSavedJobsRetu
           ? 'Application recorded. Complete submission on the employer website.'
           : 'Application submitted successfully!');
       } else {
-        toast.error(result.message || (destination ? 'Failed to record application' : 'Failed to submit application'));
+        toast.error(failureMessage);
       }
       if (destination && result.success) {
         // Opening the employer page is not an application acknowledgement.
@@ -205,11 +206,11 @@ export const useSavedJobs = ({ learnerId }: UseSavedJobsProps): UseSavedJobsRetu
             : 'The employer page could not be opened. Use the application link in Details to retry.');
         }
       }
-      return result.success === true;
+      return result.success === true ? true : failureMessage;
     } catch (err: unknown) {
       logger.error('Error applying to job', err instanceof Error ? err : new Error('Failed to submit application'));
       toast.error('Failed to submit application');
-      return false;
+      return 'Failed to submit application';
     } finally {
       setIsApplying(false);
     }

@@ -41,7 +41,8 @@ it('does not mark an unacknowledged external application as applied', async () =
   await act(async () => {});
   let result: unknown;
   await act(async () => { result = await r.result.current.handleApply(job); });
-  expect(result).toBe(false);
+  // handleApply now returns the real failure message instead of a bare false.
+  expect(result).toBe('Unavailable');
   expect(r.result.current.appliedJobs.has(job.id)).toBe(false);
   expect(f.toast.success).not.toHaveBeenCalled();
 });
@@ -51,7 +52,9 @@ it.each(['javascript:alert(1)', '/relative', 'data:text/html,test'])('rejects th
   await act(async () => {});
   let result: unknown;
   await act(async () => { result = await r.result.current.handleApply(job); });
-  expect(result).toBe(false);
+  // The invalid-destination throw lands in handleApply's outer catch, which returns
+  // the generic failure message string instead of a bare false.
+  expect(result).toBe('Failed to submit application');
   expect(f.apply).not.toHaveBeenCalled();
   expect(window.open).not.toHaveBeenCalled();
   expect(r.result.current.appliedJobs.has(job.id)).toBe(false);
@@ -72,7 +75,7 @@ it('never reports success after a failed authoritative job read', async () => {
   await act(async () => {});
   let result: unknown;
   await act(async () => { result = await r.result.current.handleApply(job); });
-  expect(result).toBe(false);
+  expect(result).toBe('Failed to submit application');
   expect(f.apply).not.toHaveBeenCalled();
   expect(f.toast.success).not.toHaveBeenCalled();
 });
@@ -98,9 +101,10 @@ it('renders the current Details retry destination when the employer URL changes 
   await act(async () => { render(<SavedPreview />); });
   fireEvent.click(screen.getByRole('button', { name: /View More Details/i }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply Now' }));
+  // confirmApplication closes the Confirm dialog itself before awaiting onApply (one
+  // dialog open at a time, per §20.3), so there is no separate "Done" step to click here
+  // - the footer below updates in place once the apply/open round trip resolves.
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record & Open Employer Site' })); });
-  // The accessible confirmation keeps background actions inert until dismissed.
-  fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   vi.mocked(window.open).mockClear();
   fireEvent.click(screen.getByRole('button', { name: 'Open employer application page' }));
   expect(window.open).toHaveBeenCalledWith('https://current.example/apply', '_blank', 'noopener,noreferrer');
@@ -126,10 +130,14 @@ it('updates success labels when an internal snapshot becomes an external applica
   await act(async () => { render(<SavedPreview />); });
   fireEvent.click(screen.getByRole('button', { name: /View More Details/i }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply Now' }));
+  // The confirm dialog is built from the saved snapshot (still internal, no link), so it
+  // offers the internal "Confirm & Apply" label even though the authoritative job (read
+  // inside handleApply, mocked via f.current) is actually external.
+  expect(screen.getByRole('button', { name: 'Confirm & Apply' })).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm & Apply' })); });
-  expect(screen.getByText('Application Recorded!')).toBeInTheDocument();
-  expect(screen.getByText(/opening a page does not confirm submission/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+  // handleApply's own authoritative re-read discovers the real, external destination and
+  // acts on it (opens the employer page) even though the click came from the internal CTA.
+  expect(window.open).toHaveBeenCalledWith('https://current.example/apply', '_blank', 'noopener,noreferrer');
+  expect(f.toast.success).toHaveBeenCalledWith('Application recorded. Complete submission on the employer website.');
   expect(screen.getByRole('button', { name: 'Application Recorded' })).toBeDisabled();
-  expect(screen.queryByText('Application Submitted!')).not.toBeInTheDocument();
 });

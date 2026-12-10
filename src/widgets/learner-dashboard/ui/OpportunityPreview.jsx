@@ -12,6 +12,7 @@ import {
   textItems,
 } from '@/features/opportunities/lib/presentation';
 import { openExternalApplication } from '@/features/opportunities/lib/externalApplication';
+import { continueLtePath, startCourseForGap, takeAssessmentForGap } from '@/features/opportunities/lib/gapToCourse';
 
 const button =
   'min-h-10 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60';
@@ -41,6 +42,7 @@ export default function OpportunityPreview({
   detailsOpen,
   onDetailsOpenChange,
   applicationRequest,
+  onRecheckEligibility,
 }) {
   const [localDetails, setLocalDetails] = useState(false);
   const [confirmation, setConfirmation] = useState(false);
@@ -83,7 +85,22 @@ export default function OpportunityPreview({
   });
   const external = !!opportunity?.application_link;
   const startApplication = useCallback(() => {
-    if (!opportunity || state.disabled || profileCheckLoading || accessCheckLoading) return;
+    if (!opportunity || profileCheckLoading || accessCheckLoading) return;
+    // TSD-learner-opportunities-lte-eligibility.yml impact_analysis: Start Course
+    // deep-links straight into LTE instead of opening the apply confirmation dialog.
+    if (state.action === 'take_assessment') {
+      takeAssessmentForGap(opportunity.learning_eligibility?.firstGapRequirement, navigate);
+      return;
+    }
+    if (state.action === 'start_course') {
+      startCourseForGap(opportunity.learning_eligibility?.firstGapRequirement);
+      return;
+    }
+    if (state.action === 'improve_readiness') {
+      continueLtePath();
+      return;
+    }
+    if (state.disabled) return;
     if (profileCheckError || accessCheckError) {
       setDetails(true);
       return;
@@ -99,7 +116,7 @@ export default function OpportunityPreview({
     setActionError('');
     setStatus('confirm');
     setConfirmation(true);
-  }, [opportunity, state.disabled, profileCheckLoading, profileCheckError, accessCheckLoading, accessCheckError, canAccessOpportunities, needsProfileCompletion, onShowUpgradePrompt, setDetails]);
+  }, [opportunity, state.action, state.disabled, profileCheckLoading, profileCheckError, accessCheckLoading, accessCheckError, canAccessOpportunities, needsProfileCompletion, onShowUpgradePrompt, setDetails, navigate]);
   useEffect(() => {
     if (!applicationRequest || applicationRequest.jobId !== opportunity?.id ||
       profileCheckLoading || accessCheckLoading || submissionPending || isApplying || consumedApplicationRequest.current === applicationRequest) return;
@@ -125,21 +142,19 @@ export default function OpportunityPreview({
     setSubmissionPending(true);
     setStatus('applying');
     setActionError('');
+    // onApply hands off to its own confirmation/resume chain (the advisory
+    // gap-confirmation dialog when applicable, then the resume-review modal) - each
+    // renders its own Dialog.Root. This dialog must close first so at most one dialog
+    // is ever open at a time: leaving it open underneath the inner chain made the next
+    // dialog in that chain dismiss itself immediately on open, and reopening this one
+    // afterward on cancel/failure produced a confusing second popup. The inner chain's
+    // own error UI, and the success/failure toasts already fired deeper in
+    // submitApplication, now own all further feedback for both outcomes.
+    setConfirmation(false);
     try {
-      const acknowledged = await onApply(opportunity);
-      if (!mounted.current || generation !== applicationGeneration.current) return;
-      if (acknowledged === true) setStatus('success');
-      else {
-        setStatus('confirm');
-        setActionError(
-          'The application was not completed. Review any message and try again.',
-        );
-      }
+      await onApply(opportunity);
     } catch {
-      if (mounted.current && generation === applicationGeneration.current) {
-        setStatus('confirm');
-        setActionError('Unable to complete your application. Please try again.');
-      }
+      // Already surfaced via toast/resume-dialog error UI inside onApply's own chain.
     } finally {
       inFlight.current = false;
       if (mounted.current) setSubmissionPending(false);
@@ -264,7 +279,9 @@ export default function OpportunityPreview({
                         ? 'Complete Profile Info'
                         : !canAccessOpportunities
                           ? 'View application plans'
-                          : 'Apply Now'}
+                          : state.action === 'start_course' || state.action === 'improve_readiness' || state.action === 'continue_to_apply' || state.action === 'take_assessment'
+                            ? state.label
+                            : 'Apply Now'}
               </button>
               {save}
               {external && (
@@ -380,7 +397,7 @@ export default function OpportunityPreview({
               </section>
             ) : null;
           })}
-          <LearningEligibilityPanel job={opportunity} />
+          <LearningEligibilityPanel job={opportunity} onRecheckEligibility={onRecheckEligibility} />
           {(opportunity.deadline || opportunity.closing_date) && (
             <p className="text-sm leading-5 text-slate-700">
               {opportunity.deadline ? 'Application deadline' : 'Listed closing date'}:{' '}

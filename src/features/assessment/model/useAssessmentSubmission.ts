@@ -17,6 +17,7 @@ import { useAssessmentStore } from './assessmentStore';
 import { apiPost } from '@/shared/api/apiClient';
 import { fetchOwnAssessmentRecord, patchOwnAssessment } from '../api/assessmentRecords';
 import {getOwnAssessmentLearner} from '../api/learnerContext';
+import { appendLteHandoffParams } from '../lib/lteHandoff';
 
 // Import static question banks for fallback
 // @ts-ignore - JS exports
@@ -877,7 +878,7 @@ export const useAssessmentSubmission = (): UseAssessmentSubmissionResult => {
         console.log('🎉 Total time:', ((Date.now() - aiStartTime) / 1000).toFixed(1) + 's');
         console.log('🎉 Redirecting to results page...');
 
-        navigate(`/learner/assessment/result?attemptId=${attemptId}`);
+        navigate(appendLteHandoffParams(`/learner/assessment/result?attemptId=${attemptId}`));
       } catch (err: any) {
         console.error('❌ Assessment submission failed:', err);
 

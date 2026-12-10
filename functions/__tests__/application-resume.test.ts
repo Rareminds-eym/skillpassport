@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { validateApplicationResume } from '../lib/application-resume';
 const head = vi.fn();
 const env = { R2_BUCKET: { head } } as never;
-const validate = (url: unknown) => validateApplicationResume(env, 'owner', url, 'https://app.test/api/opportunities');
+const validate = (url: unknown) => validateApplicationResume(env, 'owner', url);
 beforeEach(() => { head.mockReset().mockResolvedValue({ size: 100, httpMetadata: { contentType: 'application/pdf' } }); });
 it('requires a resume and rejects foreign ownership before accessing storage', async () => {
   await expect(validate(null)).rejects.toMatchObject({ code: 'RESUME_REQUIRED' });
@@ -11,7 +11,7 @@ it('requires a resume and rejects foreign ownership before accessing storage', a
   expect(head).not.toHaveBeenCalled();
 });
 it('verifies the stored PDF and generates a preview without trusting the submitted host', async () => {
-  expect(await validate('https://untrusted.test/uploads/owner/resume.pdf')).toMatchObject({ key: 'uploads/owner/resume.pdf', url: 'https://app.test/api/storage/document-access?key=uploads%2Fowner%2Fresume.pdf&mode=inline' });
+  expect(await validate('https://untrusted.test/uploads/owner/resume.pdf')).toMatchObject({ key: 'uploads/owner/resume.pdf', url: '/api/storage/document-access?key=uploads%2Fowner%2Fresume.pdf&mode=inline' });
   expect(head).toHaveBeenCalledWith('uploads/owner/resume.pdf');
 });
 it('accepts a valid owned DOCX', async () => {

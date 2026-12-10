@@ -762,7 +762,14 @@ export async function analyzeCollege(
       const mergedGemini: Record<string, unknown> = {};
       if (synthesis?.profileNarrative) mergedGemini.profileNarrative = synthesis.profileNarrative;
       if (careerFitForStorage) mergedGemini.careerFit = careerFitForStorage;
-      const geminiUpdate: Record<string, unknown> = { gemini_results: mergedGemini };
+      // Dedicated columns, not just the gemini_results copy above: `career_fit` and
+      // `status='completed'` are what LTE's learning-track import (handleLearningTrack,
+      // queried via status=eq.completed) actually reads to pull this learner's career
+      // clusters into their Active Track — without these the row stays status='pending'
+      // forever and LTE can never import it, no matter how many times the learner retakes
+      // the assessment.
+      const geminiUpdate: Record<string, unknown> = { gemini_results: mergedGemini, status: 'completed' };
+      if (careerFitForStorage) geminiUpdate.career_fit = careerFitForStorage;
       if (clusterSummary) geminiUpdate.overall_summary = clusterSummary;
       const { error: geminiUpdateError } = await supabase
         .from('personal_assessment_results')

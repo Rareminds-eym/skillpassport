@@ -62,6 +62,11 @@ function initialValues(job?: Opportunity, currentRecruiterId?: string | null) {
     description: job?.description || '', requirements: textList(job?.requirements).join('\n'),
     responsibilities: textList(job?.responsibilities).join('\n'), status: String(job?.status || 'draft'),
     recruiter_id: job?.recruiter_id || currentRecruiterId || '',
+    // TSD-learner-opportunities-lte-eligibility.yml technical_design.database_changes —
+    // application_policy defaults to 'strict' (DB default too), preserving today's
+    // hardcoded behaviour for every job that doesn't explicitly choose Open/Advisory.
+    application_policy: String(job?.application_policy || 'strict'),
+    min_readiness_score: job?.min_readiness_score != null ? String(job.min_readiness_score) : '',
   };
 }
 type Values = ReturnType<typeof initialValues>;
@@ -93,6 +98,8 @@ export function RequisitionForm({ requisition, recruiters, currentRecruiterId, o
     if ([min, max].some(v => v !== null && (!Number.isInteger(v) || v < 0 || v > 2147483647))) return showError('Salary must be a non-negative whole number up to ₹2,14,74,83,647.');
     if (min !== null && max !== null && min > max) return showError('Maximum salary must be greater than or equal to minimum salary.');
     if (values.deadline && values.deadline !== requisition?.deadline?.slice(0, 10) && new Date(`${values.deadline}T23:59:59`) < new Date()) return showError('Choose today or a future application deadline.');
+    const minReadinessScore = values.min_readiness_score === '' ? null : Number(values.min_readiness_score);
+    if (minReadinessScore !== null && (!Number.isFinite(minReadinessScore) || minReadinessScore < 0 || minReadinessScore > 100)) return showError('Minimum readiness score must be between 0 and 100.');
     lock.current = true;
     setBusy(true);
     setError('');
@@ -102,6 +109,7 @@ export function RequisitionForm({ requisition, recruiters, currentRecruiterId, o
         company_logo: values.company_logo.trim() || null,
         recruiter_id: values.recruiter_id || null,
         experience_required: values.experience_required.trim() || null,
+        min_readiness_score: minReadinessScore,
         salary_range_min: min, salary_range_max: max,
         skills_required: [...new Set(textList(values.skills_required, ','))],
         benefits: textList(values.benefits), requirements: textList(values.requirements), responsibilities: textList(values.responsibilities),
@@ -154,6 +162,24 @@ export function RequisitionForm({ requisition, recruiters, currentRecruiterId, o
           </div>
           <LearningRequirementsEditor value={learningRequirements} onChange={setLearningRequirements} disabled={busy} onPendingChange={setLearningPending}/>
           <div className="border-t border-gray-200 pt-4">
+            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Eligibility & application policy</h3>
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+              {field('application_policy', 'Application policy', { choices: [
+                ['strict', 'Strict — blocks Apply until all requirements are met'],
+                ['advisory', 'Advisory — lets the learner apply with an explicit non-generic notice'],
+                ['open', 'Open — lets the learner apply, shows the gap as informational'],
+              ] })}
+              {field('min_readiness_score', 'Minimum Role Readiness score (optional)', { type: 'number', placeholder: 'e.g., 70', hint: "Leave blank for no readiness gate (today's default behaviour)." })}
+            </div>
+            <div className="mt-3 rounded-md border border-dashed border-gray-300 bg-gray-50 p-3 opacity-60">
+              <label className="mb-1 flex items-center gap-2 text-xs font-medium text-gray-500">
+                <input type="checkbox" disabled className="h-4 w-4 cursor-not-allowed rounded border-gray-300" />
+                Non-learning qualifications (education, work authorization, experience)
+              </label>
+              <p className="text-xs text-gray-500">Coming soon — currently only learning and skill requirements are supported.</p>
+            </div>
+          </div>
+          <div className="border-t border-gray-200 pt-4">
             <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Role & expectations</h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">{field('skills_required', 'Required skills', { placeholder: 'e.g., React, Node.js, TypeScript, SQL', hint: 'Separate skills with commas.' })}</div>
@@ -182,6 +208,7 @@ export function RequisitionDetails({ requisition: job, recruiters, onClose, onEd
     ['Company', job.company_name], ['Department', job.department], ['Location', job.location], ['Work mode', job.mode],
     ['Employment type', job.employment_type], ['Experience level', job.experience_level], ['Experience required', job.experience_required],
     ['Salary', formatSalary(job)], ['Status', job.status?.replace('_', ' ')], ['Application deadline', date(job.deadline)],
+    ['Application policy', job.application_policy || 'strict'], ['Minimum readiness score', job.min_readiness_score != null ? String(job.min_readiness_score) : 'No readiness gate'],
     ['Assigned recruiter', recruiter?.name || recruiter?.email || (job.recruiter_id ? 'Assignee unavailable' : 'Unassigned')],
     ['Posted', date(job.posted_date)], ['Last updated', date(job.updated_at)],
   ];

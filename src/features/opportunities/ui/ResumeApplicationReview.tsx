@@ -6,7 +6,7 @@ import { OpportunityDialog } from './OpportunityDialog';
 
 type Resume = { key: string; url: string; filename: string; size: number };
 type ApiResult<T> = { data?: T; error?: { message?: string } };
-type Review = { title: string; submit: () => Promise<boolean>; resolve: (result: boolean) => void };
+type Review = { title: string; submit: () => Promise<boolean | string>; resolve: (result: boolean) => void };
 
 /** Shared review for the Opportunities and Saved Jobs application entrypoints. */
 export function useResumeApplicationReview(learnerId?: string) {
@@ -66,7 +66,7 @@ export function useResumeApplicationReview(learnerId?: string) {
     };
   }, [resume, review, learnerId, previewAttempt]);
 
-  const requestReview = (opportunity: { job_title?: string; title?: string }, submit: () => Promise<boolean>) => new Promise<boolean>(resolve => {
+  const requestReview = (opportunity: { job_title?: string; title?: string }, submit: () => Promise<boolean | string>) => new Promise<boolean>(resolve => {
     active.current?.resolve(false);
     const next = { title: opportunity.job_title || opportunity.title || 'Job application', submit, resolve };
     active.current = next;
@@ -119,11 +119,11 @@ export function useResumeApplicationReview(learnerId?: string) {
     try {
       const result = await review.submit();
       if (ticket !== generation.current) return;
-      if (result) {
+      if (result === true) {
         review.resolve(true);
         active.current = null;
         setReview(null);
-      } else setError('Application was not submitted. Check the reported error and try again.');
+      } else setError(typeof result === 'string' && result ? result : 'Application was not submitted. Check the reported error and try again.');
     } catch (err) {
       if (ticket === generation.current) setError(err instanceof Error ? err.message : 'Application could not be submitted.');
     } finally { if (ticket === generation.current) setBusy(false); }

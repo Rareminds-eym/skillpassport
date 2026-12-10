@@ -15,7 +15,7 @@ import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib
 import { getServiceClient } from '../../lib/supabase';
 import { eligibleJobs, isEligibleJob, stringSkills, JOB_FIELDS } from '../../lib/job-recommendations';
 import { getNumericLimit } from '../../shared/lib/entitlement-service';
-import { LearningError, decorateLearningForActor, validateLearningRequirements, verifyLearningApplication } from '../../lib/learning-eligibility';
+import { LearningError, decorateLearningForActor, validateLearningRequirements, verifyLearningApplication, type LearningApplicationVerification } from '../../lib/learning-eligibility';
 import {
   getActiveOrgId,
   getOrgMemberUserIds,
@@ -328,7 +328,7 @@ const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     if (error) return apiDbError(error, context.request);
     if (!data) return apiError(404, 'NOT_FOUND', 'Opportunity not found', context.request);
     if (learnerFeed && !isEligibleJob(data)) return apiError(404, 'NOT_FOUND', 'Opportunity is no longer available', context.request);
-    const [opportunity] = await decorateLearningForActor(supabase,context.env as any,user,[data]);
+    const [opportunity] = await decorateLearningForActor(supabase,context.env as any,user,[data],{includeGapPath:true});
     const response = apiSuccess({ opportunity }, context.request);
     if (learnerFeed) response.headers.set('Cache-Control', 'private, no-store');
     return response;
@@ -921,7 +921,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const value = action === 'set-application-resume' ? body.resume_url : learner.resumeUrl;
       if (action === 'get-application-resume' && !value) return apiSuccess({ resume: null }, context.request);
       try {
-        const resume = await validateApplicationResume(context.env, user.id, value, context.request.url);
+        const resume = await validateApplicationResume(context.env, user.id, value);
         if (action === 'set-application-resume') {
           const { error: saveError } = await supabase.from('learners').update({ resumeUrl: resume.url })
             .eq('id', learner.id).eq('user_id', user.id);
@@ -946,26 +946,28 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const { data: owner, error: ownerError } = await supabase.from('learners').select('id, resumeUrl').eq('id', learner_id).eq('user_id', user.id).maybeSingle();
       if (ownerError) return apiError(503, 'PROFILE_UNAVAILABLE', 'Learner profile is temporarily unavailable', context.request);
       if (!owner) return apiError(403, 'FORBIDDEN', 'Only your own applications may be submitted', context.request);
-      try { await validateApplicationResume(context.env, user.id, owner.resumeUrl, context.request.url); }
+      try { await validateApplicationResume(context.env, user.id, owner.resumeUrl); }
       catch (error) {
         if (error instanceof ApplicationResumeError) return apiError(error.status, error.code, error.message, context.request);
         throw error;
       }
-      const available = await findOpportunityById(supabase, opportunity_id, 'id,organization_id,status,is_active,deadline,learning_requirements,learning_requirements_version');
+      const available = await findOpportunityById(supabase, opportunity_id, 'id,organization_id,status,is_active,deadline,learning_requirements,learning_requirements_version,application_policy,min_readiness_score,qualification_requirements');
       if (available.error) return apiError(503, 'OPPORTUNITY_UNAVAILABLE', 'Opportunity could not be verified', context.request);
       if (!isEligibleJob(available.data)) return apiError(409, 'OPPORTUNITY_CLOSED', 'Opportunity is no longer available', context.request);
 
       const { data: existing } = await supabase.from('applied_jobs').select('id').eq('learner_id', learner_id).eq('opportunity_id', opportunity_id).maybeSingle();
       if (existing) return apiSuccess({ success: false, message: 'You have already applied to this job', data: existing }, context.request);
 
-      let learningVerification: string | null;
+      let learningVerification: LearningApplicationVerification;
       try { learningVerification = await verifyLearningApplication(supabase,context.env as any,user.id,learner_id,available.data); }
       catch(e) { return e instanceof LearningError ? apiError(e.status,e.code,e.message,context.request) : apiError(503,'LEARNING_UNAVAILABLE','Learning evidence could not be verified. Please retry.',context.request); }
 
       const { data: learner } = await supabase.from('learners').select('name, email, contact_number').eq('id', learner_id).maybeSingle();
       if (!learner) return apiSuccess({ success: false, message: 'Learner profile not found' }, context.request);
 
-      const { data, error } = await supabase.from('applied_jobs').insert([{ learner_id, opportunity_id, application_status: 'applied', ...(learningVerification ? {learning_verification_id:learningVerification} : {}) }]).select().single();
+      const { data, error } = await supabase.from('applied_jobs').insert([{ learner_id, opportunity_id, application_status: 'applied',
+        ...(learningVerification.learningVerificationId ? {learning_verification_id:learningVerification.learningVerificationId} : {}),
+        ...(learningVerification.eligibilityDecisionId ? {eligibility_decision_id:learningVerification.eligibilityDecisionId} : {}) }]).select().single();
       if (error) return apiDbError(error, context.request);
 
       try {

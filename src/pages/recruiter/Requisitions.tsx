@@ -94,6 +94,10 @@ export interface Opportunity {
   requirements: string[];
   learning_requirements?: import('@/features/opportunities/ui/LearningRequirementsEditor').LearningRequirement[];
   learning_requirements_version?: number;
+  // TSD-learner-opportunities-lte-eligibility.yml technical_design.database_changes
+  application_policy?: 'open' | 'advisory' | 'strict';
+  min_readiness_score?: number | null;
+  qualification_requirements?: unknown[];
   responsibilities: string[];
   applications_count: number;
   messages_count: number;
@@ -370,7 +374,12 @@ const Requisitions = () => {
         learning_requirements:requisitionData.learning_requirements, learning_requirements_version:requisitionData.learning_requirements_version,
         responsibilities: requisitionData.responsibilities,
         created_by: user?.id,
-        recruiter_id: requisitionData.recruiter_id
+        recruiter_id: requisitionData.recruiter_id,
+        // TSD-learner-opportunities-lte-eligibility.yml technical_design.database_changes —
+        // was missing from this explicit field list, so every created requisition
+        // silently fell back to the DB default ('strict') regardless of the form.
+        application_policy: requisitionData.application_policy,
+        min_readiness_score: requisitionData.min_readiness_score
       }
     });
 
