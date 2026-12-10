@@ -499,6 +499,11 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
       if (journal.paymentId || journal.settlementRequest) {
         throw new Error('This checkout has recorded payment evidence. Confirm or reconcile the payment.');
       }
+      if (journal.order) {
+        // Server-side void frees the order slot immediately (fence would
+        // otherwise block a fresh checkout until this quote expires).
+        await api.voidOrder(journal.orderOperationId, journal.quote!, controller.current.signal);
+      }
       release(journal);
       update({ status: 'idle' });
     } catch (error) { update({ status: 'error', message: errorMessage(error), journal }); }
