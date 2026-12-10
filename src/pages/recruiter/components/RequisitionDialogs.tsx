@@ -176,7 +176,7 @@ export function RequisitionForm({ requisition, recruiters, currentRecruiterId, o
                 <input type="checkbox" disabled className="h-4 w-4 cursor-not-allowed rounded border-gray-300" />
                 Non-learning qualifications (education, work authorization, experience)
               </label>
-              <p className="text-xs text-gray-500">Coming soon — currently only learning and skill requirements are supported.</p>
+              <p className="text-xs text-gray-500">Coming soon, pending a data-ownership decision (TSD open question Q1).</p>
             </div>
           </div>
           <div className="border-t border-gray-200 pt-4">
