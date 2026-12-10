@@ -22,6 +22,9 @@ export const currentSubscriptionSchema = z.object({ schemaVersion: z.literal(1),
     || (value.state.periodEndsAt === null ? value.subscriptionEndsAt !== null : value.subscriptionEndsAt === null || value.subscriptionEndsAt < value.state.periodEndsAt) || value.pools.some(p => !p.audiences.includes(value.audience))
     || new Set(value.pools.map(p => p.key)).size !== value.pools.length) context.addIssue({ code: z.ZodIssueCode.custom, message: 'Inconsistent subscription binding' });
 });
+/** Owner page size (sso-worker subscriptions PAGE_SIZE). The owner always sends a cursor
+ * after a full page, so a full page without one means the list was cut short. */
+export const OWNER_PAGE_SIZE = 50;
 export const subscriptionResponseHeaders = { 'Cache-Control': 'private, no-store' };
 export const subscriptionFailure = (status: number) => Response.json(
   { error: status === 503 ? 'Subscription service unavailable' : 'Subscription request denied' },

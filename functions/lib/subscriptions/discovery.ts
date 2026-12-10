@@ -4,7 +4,7 @@ import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, c
 import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, type PromoOfferSnapshot } from '../../api/payments/lib/promoCode';
 import { getServiceClient } from '../supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from './catalog-inventory';
-import { subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
+import { OWNER_PAGE_SIZE, subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
 import { readApplicationPlanProjections } from './publication';
 import { atSubscriptionReadStage, readThroughSubscription, SubscriptionReadDenied } from './read-cache';
 
@@ -120,7 +120,9 @@ export function pageScope(actorId: string, productId: string, page: { actorId: s
   if (page.actorId !== actorId || page.productId !== productId || new Set(ids).size !== ids.length
     || ids.some((id, index) => (after !== null && id <= after) || (index > 0 && id <= ids[index - 1]))
     || (nextCursor !== null && ((after !== null && nextCursor <= after) || ids.some(id => id > nextCursor)))
-    || (ids.length > 0 && page.nextCursor === null)) throw new Error('Subscription page owner scope differs');
+    // A null cursor ends the list only on a short page. The owner always sends a cursor
+    // after a full page, so a full page without one means the list was cut short.
+    || (nextCursor === null && ids.length >= OWNER_PAGE_SIZE)) throw new Error('Subscription page owner scope differs');
 }
 
 export const subscriptionDiscoveryEndpoint = subscriptionConsumerEndpoint('GET', async context => {
