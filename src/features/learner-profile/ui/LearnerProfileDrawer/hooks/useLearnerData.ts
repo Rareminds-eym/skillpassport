@@ -255,6 +255,12 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
     }
   };
 
+  const unwrapSettledList = (result: PromiseSettledResult<any>, action: string): any[] => {
+    if (result.status === 'fulfilled') return result.value?.data ?? [];
+    logger.warn(`Learner data action ${action} failed`, { error: result.reason });
+    return [];
+  };
+
   const fetchCourses = async () => {
     if (!learner?.id) return;
     
@@ -265,22 +271,9 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
         apiPost('/learner-profile/actions', { action: 'fetch-course-enrollments', learnerId: learner.id }),
         apiPost('/learner-profile/actions', { action: 'fetch-learner-course-progress', learnerId: learner.id }),
       ]);
-      const trainings: any[] = trainingsRes.status === 'fulfilled' ? (trainingsRes.value?.data ?? []) : [];
-      const enrollments: any[] = enrollmentsRes.status === 'fulfilled' ? (enrollmentsRes.value?.data ?? []) : [];
-      let progressRows: any[] = progressRes.status === 'fulfilled' ? (progressRes.value?.data ?? []) : [];
-
-      if (progressRes.status === 'rejected') {
-        logger.warn('fetch-learner-course-progress failed, falling back to fetch-learner-overview', { error: progressRes.reason });
-        try {
-          const overviewRes = await apiPost('/learner-profile/actions', {
-            action: 'fetch-learner-overview',
-            learnerId: learner.id,
-          });
-          progressRows = overviewRes?.data?.learnerCourseProgress ?? [];
-        } catch (fallbackErr) {
-          logger.error('Fallback course progress fetch failed', fallbackErr as Error);
-        }
-      }
+      const trainings = unwrapSettledList(trainingsRes, 'fetch-trainings');
+      const enrollments = unwrapSettledList(enrollmentsRes, 'fetch-course-enrollments');
+      const progressRows = unwrapSettledList(progressRes, 'fetch-learner-course-progress');
 
       const coursesData = (trainings || []).map((training: any) => {
         const enrollment = (enrollments || []).find((e: any) => e.training_id === training.id);
@@ -335,16 +328,51 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
         progressByCourse.set(cid, list);
       });
 
+      const courseIds = Array.from(progressByCourse.keys());
+      const lessonCountByCourse: Record<string, number> = {};
+      if (courseIds.length > 0) {
+        try {
+          const modulesRes = await apiPost('/learner-profile/actions', {
+            action: 'fetch-course-modules',
+            courseIds,
+          });
+          const modules: any[] = modulesRes?.data ?? [];
+          modules.forEach((mod: any) => {
+            if (!mod?.course_id) return;
+            lessonCountByCourse[mod.course_id] =
+              (lessonCountByCourse[mod.course_id] || 0) + (mod.lessons?.length || 0);
+          });
+        } catch (modulesErr) {
+          logger.warn('Failed to fetch course lesson counts', { error: modulesErr });
+        }
+      }
+
       progressByCourse.forEach((rows, cid) => {
         const courseDetails = rows.find((r) => r.course)?.course || {};
         const totalSeconds = rows.reduce((sum, r) => sum + (Number(r.time_spent_seconds) || 0), 0);
-        const avgProgress = Math.round(
-          rows.reduce((sum, r) => {
-            const pct = r.status === 'completed' || r.video_completed ? 100 : (Number(r.scroll_position_percent) || 0);
-            return sum + pct;
-          }, 0) / rows.length
+        const totalCourseLessons = lessonCountByCourse[cid] || 0;
+        const completedLessonIds = Array.from(
+          new Set(
+            rows
+              .filter((r) => r.status === 'completed' || r.video_completed)
+              .map((r) => r.lesson_id)
+              .filter(Boolean)
+          )
         );
-        const allCompleted = rows.every((r) => r.status === 'completed' || r.video_completed);
+        const completedCount =
+          completedLessonIds.length > 0
+            ? completedLessonIds.length
+            : rows.filter((r) => r.status === 'completed' || r.video_completed).length;
+
+        const progressSum = rows.reduce((sum, r) => {
+          const pct = r.status === 'completed' || r.video_completed ? 100 : (Number(r.scroll_position_percent) || 0);
+          return sum + Math.min(100, Math.max(0, pct));
+        }, 0);
+        const avgProgress =
+          totalCourseLessons > 0
+            ? Math.min(100, Math.round(progressSum / totalCourseLessons))
+            : undefined;
+        const allCompleted = totalCourseLessons > 0 && completedCount >= totalCourseLessons;
         const anyStarted = rows.some(
           (r) =>
             r.status === 'in_progress' ||
@@ -375,8 +403,8 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
           course_details: courseDetails,
           enrolled_at: rows[rows.length - 1]?.created_at,
           last_accessed: rows[0]?.last_accessed,
-          completed_lessons: rows.filter((r) => r.status === 'completed' || r.video_completed).map((r) => r.lesson_id).filter(Boolean),
-          total_lessons: rows.length,
+          completed_lessons: completedLessonIds,
+          total_lessons: totalCourseLessons > 0 ? totalCourseLessons : rows.length,
           enrollment_status: allCompleted ? 'completed' : anyStarted ? 'in_progress' : 'not_started',
           skills_acquired: [],
           certificate_url: undefined,
@@ -485,9 +513,9 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
         apiPost('/learner-profile/actions', { action: 'fetch-lesson-plans', classId: schoolClassId, schoolId: learnerSchoolId }),
         apiPost('/learner-profile/actions', { action: 'fetch-curriculums', grade: learnerGrade, schoolId: learnerSchoolId }),
       ]);
-      const allLessons: any[] = lessonsResult.status === 'fulfilled' ? (lessonsResult.value?.data ?? []) : [];
+      const allLessons = unwrapSettledList(lessonsResult, 'fetch-lesson-plans');
       setLessonPlans(allLessons);
-      const allCurriculums: any[] = curriculumsResult.status === 'fulfilled' ? (curriculumsResult.value?.data ?? []) : [];
+      const allCurriculums = unwrapSettledList(curriculumsResult, 'fetch-curriculums');
 
       if (!allCurriculums) {
         setCurriculumData([]);

@@ -160,7 +160,6 @@ interface LearnerRow {
   school_id?: string
   school_class_id?: string
   college_id?: string
-  school_class_id?: string
   schools?: {
     id: string
     name: string

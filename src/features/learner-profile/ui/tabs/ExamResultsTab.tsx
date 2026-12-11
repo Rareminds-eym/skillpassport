@@ -96,7 +96,7 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
       // Process mark entries to create exam results
       const results: ExamResult[] = [];
       
-      (markEntries || []).forEach((entry: any, index: number) => {
+      (markEntries || []).forEach((entry: any) => {
         const assessment = entry.assessments;
         const subjects = assessmentSubjectsMap.get(entry.assessment_id) || [];
         const syllabusSubject = assessment?.syllabus_coverage?.subjects?.find(
@@ -107,17 +107,19 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
             tt.subject_id === entry.subject_id ||
             (syllabusSubject?.name && tt.course_name === syllabusSubject.name)
         );
-        const timetableSubject = subjects.length > 0 ? subjects[index % subjects.length] : undefined;
+        const singleTimetableSubject = subjects.length === 1 ? subjects[0] : undefined;
         const subjectName =
           syllabusSubject?.name ||
           publishedTt?.course_name ||
-          timetableSubject?.course_name ||
+          singleTimetableSubject?.course_name ||
           assessment?.course_name ||
           'General';
 
         const isAbsentOrExempt = Boolean(entry.is_absent || entry.is_exempt);
         const marksObtained = isAbsentOrExempt ? 0 : (entry.marks_obtained != null ? Number(entry.marks_obtained) : 0);
-        const totalMarks = entry.total_marks != null ? Number(entry.total_marks) : 100;
+        const totalMarks = [entry.total_marks, syllabusSubject?.totalMarks, assessment?.total_marks]
+          .map((v) => (v != null ? Number(v) : NaN))
+          .find((n) => Number.isFinite(n) && n > 0) ?? 100;
         const percentage = isAbsentOrExempt
           ? 0
           : entry.percentage != null
@@ -129,7 +131,7 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
             ? 'Exempt'
             : calculateGrade(percentage);
 
-        const hasSpecificSubject = Boolean(syllabusSubject?.name || publishedTt?.course_name || timetableSubject?.course_name);
+        const hasSpecificSubject = Boolean(syllabusSubject?.name || publishedTt?.course_name || singleTimetableSubject?.course_name);
         const examName = hasSpecificSubject && assessment?.assessment_code
           ? `${assessment.assessment_code} - ${subjectName}`
           : (assessment?.assessment_code || subjectName || 'Unknown Exam');
@@ -145,7 +147,7 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
           total_marks: totalMarks,
           percentage,
           grade: calculatedGrade,
-          exam_date: publishedTt?.exam_date || timetableSubject?.exam_date || assessment?.start_date || entry.created_at,
+          exam_date: publishedTt?.exam_date || singleTimetableSubject?.exam_date || subjects[0]?.exam_date || assessment?.start_date || entry.created_at,
           academic_year: assessment?.academic_year || 'Current',
           class_name: assessment?.target_classes?.grade
             ? `Class ${assessment.target_classes.grade}${assessment.target_classes.sections?.[0] ? `-${assessment.target_classes.sections[0]}` : ''}`
@@ -167,17 +169,18 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
       });
 
       const summaries: SubjectSummary[] = Array.from(subjectSummaryMap.entries()).map(([subject, subjectResults]) => {
-        const sortedResults = subjectResults.sort((a, b) => new Date(a.exam_date).getTime() - new Date(b.exam_date).getTime());
-        const totalPercentage = subjectResults.reduce((sum, result) => sum + result.percentage, 0);
-        const averagePercentage = totalPercentage / subjectResults.length;
-        const bestScore = Math.max(...subjectResults.map(r => r.percentage));
+        const sortedResults = [...subjectResults].sort((a, b) => new Date(a.exam_date).getTime() - new Date(b.exam_date).getTime());
+        const scoredResults = sortedResults.filter((r) => r.grade !== 'Absent' && r.grade !== 'Exempt');
+        const totalPercentage = scoredResults.reduce((sum, result) => sum + result.percentage, 0);
+        const averagePercentage = scoredResults.length > 0 ? totalPercentage / scoredResults.length : 0;
+        const bestScore = scoredResults.length > 0 ? Math.max(...scoredResults.map((r) => r.percentage)) : 0;
         const latestGrade = sortedResults[sortedResults.length - 1]?.grade || 'N/A';
-        
-        // Calculate trend (comparing last 2 results)
+
+        // Calculate trend (comparing last 2 scored results)
         let trend: 'up' | 'down' | 'stable' = 'stable';
-        if (sortedResults.length >= 2) {
-          const latest = sortedResults[sortedResults.length - 1].percentage;
-          const previous = sortedResults[sortedResults.length - 2].percentage;
+        if (scoredResults.length >= 2) {
+          const latest = scoredResults[scoredResults.length - 1].percentage;
+          const previous = scoredResults[scoredResults.length - 2].percentage;
           if (latest > previous) trend = 'up';
           else if (latest < previous) trend = 'down';
         }
