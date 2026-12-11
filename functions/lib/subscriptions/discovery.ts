@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, creditTermsView, featureTermsView, learningPresentationFields, learningPresentationMatchesFeatures, salesStartingPriceMatchesOffer, salesStartingPriceSchema } from '../../../shared/contracts/subscription-catalog';
-import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, readPromoCodeRow, type PromoOfferSnapshot, type PromoRedemptionResult } from '../../api/payments/lib/promoCode';
+import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, isSupportedPromoRole, readPromoCodeRow, type PromoOfferSnapshot, type PromoRedemptionResult } from '../../api/payments/lib/promoCode';
 import { getServiceClient } from '../supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from './catalog-inventory';
 import { OWNER_PAGE_SIZE, subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
@@ -275,7 +275,8 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
   };
   const cacheInput = view === null ? { cursor: input.cursor } : { cursor: input.cursor, view };
   // The promo state depends only on the signed actor, so it is read while the catalog loads.
-  // Every promo read already fails soft (no promo), so starting it early changes no outcome.
+  // Promo reads fail soft (no promo). Unlike before, the referral code and role are read once,
+  // so a transient failure of that read shows full prices instead of retrying it for eligibility.
   const promoState = readCatalogPromoState(context.env as Parameters<typeof getServiceClient>[0], context.actorId);
   const page = await readThroughSubscription(database, context, 'catalog', cacheInput, async () => {
     const inventory = await atSubscriptionReadStage('feature-inventory', () => readApplicationFeatureInventory(database));
@@ -326,7 +327,7 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
 
   // Server-to-server only: SkillPassport decides the promo discount itself, from its own stored
   // referralCode/role/quota state â€” the browser never sees or supplies this value.
-  const adjustment = promo.role ? eligiblePromoOfferFrom(page, promo.role, await promo.eligibility()) : null;
+  const adjustment = promo.role && page.audience !== null ? eligiblePromoOfferFrom(page, promo.role, await promo.eligibility) : null;
   if (!adjustment) return Response.json({ ...page, eligiblePlanId: null, offerAccepted: false }, { headers: subscriptionResponseHeaders });
 
   const adjustedPage = applyAcceptedOfferToPage(page, {
@@ -344,14 +345,19 @@ async function readCatalogPromoState(env: Parameters<typeof getServiceClient>[0]
   let supabase: ReturnType<typeof getServiceClient>;
   try { supabase = getServiceClient(env); } catch { return null; }
   try {
+    const none = { role: null, accepted: null, eligibility: Promise.resolve(null) };
     const { referralCode, role } = await getStoredReferralCodeAndRole(supabase, actorId).catch(() => ({ referralCode: '', role: null }));
-    if (!referralCode || !role) return { role: null, accepted: null, eligibility: async () => null };
+    // Both promo checks return null for an unsupported role without reading anything.
+    if (!referralCode || !role || !isSupportedPromoRole(role)) return none;
     const promoRow = readPromoCodeRow(supabase, referralCode);
     const accepted = await getAcceptedOfferSnapshot(supabase, actorId, role, referralCode, promoRow);
-    // The eligibility preview (quota counts) is read only when no offer is accepted, as before.
-    return { role, accepted, eligibility: () => checkPromoEligibility(supabase, role, referralCode, promoRow) };
+    // The eligibility preview (read-only quota counts) is read only when no offer is accepted, as
+    // before, and starts now so it also overlaps the catalog load. It is unused if the page has no audience.
+    const eligibility = accepted ? Promise.resolve(null)
+      : checkPromoEligibility(supabase, role, referralCode, promoRow).catch(() => null);
+    return { role, accepted, eligibility };
   } catch {
-    return { role: null, accepted: null, eligibility: async () => null };
+    return { role: null, accepted: null, eligibility: Promise.resolve(null) };
   }
 }
 
