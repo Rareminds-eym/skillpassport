@@ -5,7 +5,7 @@ export const WORKSHEET_ASSIGNMENT_FORMAT = `
 Assignment format overrides conflicting formatting instructions above:
 Start with ${STUDENT}, then the title, instructions and all student questions.
 Never mark the correct choice, fill in blanks, or include answers/explanations in student questions.
-Then write ${PRIVATE}, followed by all answer keys, sample answers, grading guidance and solutions (or leave empty if none requested).
+Then write ${PRIVATE}, followed by all answer keys, sample answers, grading guidance and solutions (or leave empty if none requested). Do not write ${END} before this private section: it closes the entire worksheet, including its answers.
 Use Markdown headings: "## Questions" before the questions and "## Answer key" before private answers. Restart answer-key numbering at 1; answers are not additional questions.
 For multiple-choice questions put the question on its own line, then each option A), B), C), D) on a separate indented line. Never place option A on the question line. Separate questions with a blank line.
 Finish with ${END}. Use each marker exactly once, as a literal unescaped HTML comment on its own line. Do not put markers or the worksheet inside backticks or code fences. Keep student content and private content strictly separate.`;
@@ -35,6 +35,10 @@ export function splitWorksheetContent(content: string, options?: WorksheetSepara
   content = content.replace(/```(?:markdown|md|html|text)?[ \t]*\n([\s\S]*?)```/gi, (block, body: string) => /(?:STUDENT_WORKSHEET|PRIVATE_SOLUTIONS|END_WORKSHEET)/.test(body) ? body : block)
     .replace(/`((?:\\?<!--|&lt;!--)\s*(?:STUDENT_WORKSHEET|PRIVATE_SOLUTIONS|END_WORKSHEET)\s*--(?:\\?>|&gt;))`/gi, '$1')
     .replace(/(?:\\?<!--|&lt;!--)\s*(STUDENT_WORKSHEET|PRIVATE_SOLUTIONS|END_WORKSHEET)\s*--(?:\\?>|&gt;)/gi, (_match, name: string) => `<!-- ${name.toUpperCase()} -->`);
+  // Some models close the student section before opening the private section.
+  // Only normalize that adjacent boundary; missing final ends, repeated private
+  // sections and end markers mixed with substantive text remain invalid.
+  content = content.replace(/<!-- END_WORKSHEET -->\s*(?=<!-- PRIVATE_SOLUTIONS -->)/g, '');
   if (![STUDENT, PRIVATE, END].some(marker => content.includes(marker))) return splitLegacyWorksheet(content, options);
   const start = content.indexOf(STUDENT), middle = content.indexOf(PRIVATE), end = content.indexOf(END);
   if (start < 0 || middle <= start || end <= middle || [STUDENT, PRIVATE, END].some(marker => content.split(marker).length !== 2)) {

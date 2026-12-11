@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { analyzeResource, type AnalysisEnv } from './resource-analysis';
+import type { AiServiceEnv } from '../../ai/lib/aiBinding';
+import { voiceEmbedding } from '../../ai/platform/embedding';
 
 export const COURSE_EMBEDDING_MODEL = 'google/gemini-embedding-2-preview';
 export const COURSE_EMBEDDING_DIMENSIONS = 1536;
@@ -8,7 +10,7 @@ export interface CourseEmbeddingService {
   embedText(input: unknown, taskType?: string): Promise<{ embedding: number[]; model: string; dimensions: number }>;
   embedTexts?(input: string[]): Promise<{ embeddings: Array<{ index: number; embedding: number[]; dimensions: number }>; model: string; dimensions: number }>;
 }
-export interface CourseIndexEnv extends AnalysisEnv { EMBEDDING_SERVICE?: CourseEmbeddingService }
+export interface CourseIndexEnv extends AnalysisEnv, AiServiceEnv { EMBEDDING_SERVICE?: CourseEmbeddingService; AI_ASSERT_SECRET?: string }
 export interface EvidenceChunk {
   chunk_id: string; analysis_id: string; lesson_id: string; resource_id: string | null;
   content: string; source_location: Record<string, unknown>; similarity: number;
@@ -157,10 +159,11 @@ export async function processCourseIndexBatch(db: SupabaseClient, env: CourseInd
   return { processed, claimed };
 }
 
-export async function retrieveCourseEvidence(db: SupabaseClient, env: CourseIndexEnv, userId: string, courseId: string, question: string, lessonIds?: string[], limit = 12): Promise<EvidenceChunk[]> {
+export async function retrieveCourseEvidence(db: SupabaseClient, env: CourseIndexEnv, userId: string, courseId: string, question: string, lessonIds?: string[], limit = 12, billVoiceEmbedding = false): Promise<EvidenceChunk[]> {
   if (!await requireCourseAccess(db, userId, courseId)) throw new Error('Course access denied');
-  if (!env.EMBEDDING_SERVICE) throw new Error('Embedding service is not configured');
-  const vector = validateCourseEmbedding(await env.EMBEDDING_SERVICE.embedText(question, 'RETRIEVAL_QUERY'));
+  if (!billVoiceEmbedding && !env.EMBEDDING_SERVICE) throw new Error('Embedding service is not configured');
+  const vector = validateCourseEmbedding(billVoiceEmbedding ? await voiceEmbedding(env,userId,question)
+    : await env.EMBEDDING_SERVICE!.embedText(question, 'RETRIEVAL_QUERY'));
   const result = await db.rpc('search_course_chunks', { p_user_id: userId, p_course_id: courseId, p_embedding: vector, p_lessons: lessonIds?.length ? lessonIds : null, p_limit: limit });
   if (result.error) throw new Error('Course evidence search failed');
   return result.data || [];

@@ -32,7 +32,7 @@ export async function handleVoice(context: Context) {
       if (!response.ok) {
         const failure = await response.clone().json().catch(() => null) as { error?: { code?: string } } | null;
         if (failure?.error?.code === 'INVALID_MODEL_OUTPUT') return apiError(422, 'VOICE_INPUT', 'I could not hear a clear question. Please try again.', request);
-        return providerError(response.status, request);
+        return workerVoiceError(response, request);
       }
       const result = await response.json() as { text?: unknown };
       if (typeof result.text !== 'string' || !result.text.trim() || result.text.length > 20000) return apiError(422, 'VOICE_INPUT', 'I could not hear a clear question. Please try again.', request);
@@ -51,19 +51,42 @@ export async function handleVoice(context: Context) {
     signal.throwIfAborted();
     const response = await callCoreMedia(env, user.id, { kind: 'speak', text: parts[part] });
     signal.throwIfAborted();
-    if (!response.ok) return providerError(response.status, request);
+    if (!response.ok) return workerVoiceError(response, request);
     if (!response.headers.get('Content-Type')?.startsWith('audio/')) throw new Error('Invalid audio response');
     const audio = await response.arrayBuffer(); if (!audio.byteLength || audio.byteLength > 24*1024*1024) throw new Error('Invalid audio size');
     const content = audio;
     return new Response(content,{headers:{...getCorsHeaders(request.headers.get('Origin')),'Content-Type':response.headers.get('Content-Type')!,'Cache-Control':'private, no-store','X-Voice-Parts':String(parts.length),'Access-Control-Expose-Headers':'X-Voice-Parts','X-Content-Type-Options':'nosniff'}});
   } catch(error) {
     console.warn('Voice request failed',{operation:new URL(request.url).pathname.endsWith('/speak')?'speech':'transcription',errorType:error instanceof Error?error.name:'UnknownError'});
+    if (signal.aborted) return apiError(504,'VOICE_UNAVAILABLE','Voice processing timed out. Check the saved conversation before trying again.',request);
+    if (error instanceof Error && error.message === 'VOICE_EXECUTION_UNAVAILABLE') {
+      return apiError(503,'VOICE_UNAVAILABLE','The voice service connection was interrupted. Check the saved conversation before trying again.',request);
+    }
     return apiError(503,'VOICE_UNAVAILABLE','Voice could not complete. Please try again or continue in text chat.',request);
   }
 }
 
-function providerError(status: number, request: Request) {
-  return apiError(status===429?429:502,'VOICE_UNAVAILABLE',status===429?'Voice service is busy. Please try again shortly.':[401,402,403].includes(status)?'Voice service access is unavailable. Check the AI Worker configuration.':'The voice provider is temporarily unavailable. Retry audio to hear the saved answer, or continue in text chat.',request);
+async function workerVoiceError(response: Response, request: Request) {
+  // The Worker wraps provider failures in HTTP 502. Recover only its exact,
+  // locally authored diagnostic; never forward arbitrary upstream text.
+  const body = await response.json().catch(() => null) as { error?: { code?: unknown; message?: unknown } } | null;
+  if (body?.error?.code === 'DOWNSTREAM_TIMEOUT') {
+    return apiError(504,'VOICE_UNAVAILABLE','Voice processing timed out. Check the saved conversation before trying again.',request);
+  }
+  if (['AI_CREDITS_EXHAUSTED','AI_CREDITS_PENDING','AI_REQUEST_IN_PROGRESS'].includes(String(body?.error?.code))) {
+    return apiError(429,'VOICE_UNAVAILABLE',body?.error?.code==='AI_CREDITS_EXHAUSTED'
+      ? 'AI credits are exhausted or reserved by pending requests.'
+      : 'AI credit settlement is pending. Check your balance before retrying.',request);
+  }
+  const match = body?.error?.code === 'DEPENDENCY_UNAVAILABLE' && typeof body.error.message === 'string'
+    ? /^OpenRouter audio rejected the request \(([1-5]\d{2})\); reconcile before retrying$/.exec(body.error.message) : null;
+  const status = match ? Number(match[1]) : response.status;
+  const message = status === 402
+    ? 'Voice transcription or speech was rejected by the provider billing service (402). Your app credits are separate; an administrator must check provider access.'
+    : [401,403].includes(status) ? 'Voice service access is unavailable. An administrator must check the AI Worker configuration.'
+    : status === 429 ? 'Voice service is busy. Please try again shortly.'
+    : 'The voice provider is temporarily unavailable. Retry audio to hear the saved answer, or continue in text chat.';
+  return apiError(status === 429 ? 429 : 502, 'VOICE_UNAVAILABLE', message, request);
 }
 
 /** Bound multipart bytes even when Content-Length is absent or inaccurate. */

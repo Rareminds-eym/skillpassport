@@ -17,7 +17,7 @@ DO $$ BEGIN CREATE ROLE authenticated; EXCEPTION WHEN duplicate_object THEN NULL
 DO $$ BEGIN CREATE ROLE service_role; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE SCHEMA extensions; CREATE EXTENSION vector WITH SCHEMA extensions;
 CREATE TABLE users(id uuid PRIMARY KEY,role text);
-CREATE TABLE organization_members(organization_id uuid,user_id uuid,status text);
+CREATE TABLE organization_members(organization_id uuid,user_id uuid,status text,role text);
 CREATE TABLE courses(course_id uuid PRIMARY KEY,educator_id uuid,deleted_at timestamptz,status text DEFAULT 'Active',school_id uuid,title text DEFAULT 'Course',code text DEFAULT 'CODE');
 CREATE TABLE course_modules(module_id uuid PRIMARY KEY,course_id uuid);
 CREATE TABLE lessons(lesson_id uuid PRIMARY KEY,module_id uuid,content text);
@@ -32,6 +32,26 @@ CREATE TABLE demo_course_access(learner_id uuid,course_id uuid,is_enabled boolea
 `);
   sql(readFileSync(new URL('../supabase/migrations/20270318000002_course_content_index.sql', import.meta.url), 'utf8'));
   sql(readFileSync(new URL('../supabase/migrations/20270318000008_fix_course_ai_learner_access.sql', import.meta.url), 'utf8'));
+  sql(readFileSync(new URL('../supabase/migrations/20270411000008_admin_course_ai_access.sql', import.meta.url), 'utf8'));
+  sql(`DO $$
+DECLARE u uuid:=gen_random_uuid(); other_user uuid:=gen_random_uuid(); org uuid:=gen_random_uuid(); other_org uuid:=gen_random_uuid(); c uuid:=gen_random_uuid();
+BEGIN
+ INSERT INTO users VALUES(u,'school_admin'),(other_user,'college_admin');
+ INSERT INTO organization_members(organization_id,user_id,status,role) VALUES(org,u,'active','admin'),(other_org,other_user,'active','owner');
+ INSERT INTO courses(course_id,school_id) VALUES(c,org);
+ IF NOT can_access_course_ai(u,c) THEN RAISE EXCEPTION 'Own-school admin denied'; END IF;
+ IF can_access_course_ai(other_user,c) THEN RAISE EXCEPTION 'Cross-organization admin allowed'; END IF;
+ UPDATE users SET role='college_admin' WHERE id=u;
+ IF NOT can_access_course_ai(u,c) THEN RAISE EXCEPTION 'Own-college admin denied'; END IF;
+ UPDATE organization_members SET role='member' WHERE user_id=u;
+ IF can_access_course_ai(u,c) THEN RAISE EXCEPTION 'Unprivileged member allowed'; END IF;
+ UPDATE organization_members SET role='admin',status='suspended' WHERE user_id=u;
+ IF can_access_course_ai(u,c) THEN RAISE EXCEPTION 'Suspended admin allowed'; END IF;
+ UPDATE organization_members SET status='active' WHERE user_id=u;
+ UPDATE courses SET deleted_at=now() WHERE course_id=c;
+ IF can_access_course_ai(u,c) THEN RAISE EXCEPTION 'Deleted admin course allowed'; END IF;
+END $$;`);
+
   sql(`DO $$
 DECLARE u uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); student uuid:=gen_random_uuid(); learner uuid:=gen_random_uuid();
  c uuid:=gen_random_uuid(); module uuid:=gen_random_uuid(); lesson uuid:=gen_random_uuid(); analysis uuid; lease uuid; embedding text;

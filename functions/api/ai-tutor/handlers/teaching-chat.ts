@@ -275,6 +275,7 @@ export const handleTeachingChat = async (context: TypedContext) => {
       : undefined;
     const evidenceSignal = AbortSignal.any([request.signal, AbortSignal.timeout(180000)]);
     const result = await buildCourseEvidence(supabase, env, learnerId, courseId, {
+      ...(body.inputMode==='voice'?{inputMode:'voice' as const}:{}),
       question: message, history: guideSubmissionId ? guideHistory(existingMessages, guideSubmissionId) : existingMessages, scope: body.contextScope,
       lessonId: lessonId || undefined, generation: Boolean(isWorksheetGeneration || isLessonPlanGeneration),
     }, async (passages, question) => {

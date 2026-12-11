@@ -3,6 +3,7 @@ import { requireCourseAccess, retrieveCourseEvidence, textHash, type CourseIndex
 
 type Scope = 'course' | 'lesson' | 'all-lessons';
 export interface EvidenceRequest {
+  inputMode?: 'voice';
   question: string;
   history: Array<{ role?: string; content?: string }>;
   scope?: Scope;
@@ -143,7 +144,7 @@ export async function buildCourseEvidence(db: SupabaseClient, env: CourseIndexEn
   let selected: Chunk[] = [];
   let coverageSources = sources;
   if (sources.length && plan.mode === 'topic') {
-    const ranked = await retrieveCourseEvidence(db, env, userId, courseId, plan.query, plan.lessonIds, 40);
+    const ranked = await retrieveCourseEvidence(db, env, userId, courseId, plan.query, plan.lessonIds, 40, input.inputMode==='voice');
     const best = ranked[0]?.similarity ?? 0;
     const ids = new Set([...new Set(ranked.filter(c => c.similarity >= best - .15 && byId.has(c.analysis_id)).map(c => c.analysis_id))].slice(0, 10));
     coverageSources = sources.filter(s => ids.has(s.id));
@@ -157,7 +158,7 @@ export async function buildCourseEvidence(db: SupabaseClient, env: CourseIndexEn
       if ((result.data?.length || 0) < 200) break;
     }
   } else if (sources.length && plan.mode === 'targeted') {
-    const ranked = await retrieveCourseEvidence(db, env, userId, courseId, plan.query, plan.lessonIds, 40);
+    const ranked = await retrieveCourseEvidence(db, env, userId, courseId, plan.query, plan.lessonIds, 40, input.inputMode==='voice');
     const perSource = new Map<string, number>();
     const seeds = ranked.filter(chunk => {
       if (!byId.has(chunk.analysis_id)) return false;

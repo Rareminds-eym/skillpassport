@@ -11,7 +11,12 @@ export async function callCoreMedia(env: AiServiceEnv & { AI_ASSERT_SECRET?: str
     actor: { actorId: userId, product: 'skillpassport' }, action: `facilitator.${media.kind}`, actionVersion: '1', mode: 'response',
     input: { sessionId: operationId, prompt: { id: `skillpassport.facilitator.${media.kind}`, version: '1', system: 'Perform the authorized speech conversion only.' },
       message: 'Perform speech conversion.', history: [], evidence: [], media } }, ['career_ai']);
-  const response = await getAiWorker(env).intelligentCore(request);
+  let response: Response;
+  try { response = await getAiWorker(env).intelligentCore(request); }
+  catch {
+    // An RPC disconnect does not prove no dispatch. Never replay the call here.
+    throw new Error('VOICE_EXECUTION_UNAVAILABLE');
+  }
   if (!response.ok) return response;
   if (media.kind === 'speak' && response.headers.get('Content-Type')?.startsWith('audio/')) return response;
   const body = await response.json() as { data?: unknown };

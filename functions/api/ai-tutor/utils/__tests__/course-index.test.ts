@@ -3,6 +3,20 @@ import { describe, it, expect, vi } from 'vitest';
 import { chunkCourseText, validateCourseEmbedding, COURSE_EMBEDDING_MODEL, retrieveCourseEvidence, processCourseIndexBatch, textHash } from '../course-index';
 
 describe('course index contracts', () => {
+  it('uses billed core embeddings only for voice and preserves the authorized subject',async()=>{
+    const rpc=vi.fn().mockResolvedValueOnce({data:true}).mockResolvedValue({data:[]});
+    const embedText=vi.fn();
+    const intelligentCore=vi.fn(async(_input:unknown)=>Response.json({data:{executionId:'e',text:'',structured:{model:COURSE_EMBEDDING_MODEL,dimensions:1536,embedding:Array(1536).fill(.1)}}}));
+    await retrieveCourseEvidence({rpc} as never,{AI_ASSERT_SECRET:'offline-voice-embedding-secret-longer-than-32',AI_SERVICE:{intelligentCore} as never,EMBEDDING_SERVICE:{embedText}},'actor','course','question',undefined,12,true);
+    expect(embedText).not.toHaveBeenCalled();
+    expect(intelligentCore.mock.calls[0][0]).toMatchObject({actor:{actorId:'actor'},action:'facilitator.voice_embedding'});
+    expect(rpc).toHaveBeenLastCalledWith('search_course_chunks',expect.objectContaining({p_user_id:'actor'}));
+  });
+  it('does not bypass voice credit admission by falling back to the old embedding service',async()=>{
+    const rpc=vi.fn().mockResolvedValue({data:true});const embedText=vi.fn();
+    await expect(retrieveCourseEvidence({rpc} as never,{EMBEDDING_SERVICE:{embedText}},'actor','course','question',undefined,12,true)).rejects.toThrow('assertion');
+    expect(embedText).not.toHaveBeenCalled();expect(rpc).toHaveBeenCalledOnce();
+  });
   it.each([true,false])('uses extracted local text only with a local database (%s)',async(local)=>{
     const resource={resource_id:'resource',lesson_id:'lesson',name:'Manual.docx',type:'document',url:'http://localhost:3000/api/storage/document-access?key=manual',content:'Locally extracted course text.'};
     const source_fingerprint=await textHash(JSON.stringify({url:resource.url,name:resource.name,type:resource.type,content:resource.content}));

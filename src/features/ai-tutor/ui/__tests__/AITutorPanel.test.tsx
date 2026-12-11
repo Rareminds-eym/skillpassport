@@ -229,7 +229,7 @@ describe('AI facilitator workspace', () => {
   it('announces generation and disables sending while streaming', () => {
     mocks.streaming = true;
     showPanel();
-    expect(screen.getByRole('status')).toHaveTextContent('Writing your response');
+    expect(screen.getByRole('status', { name: 'AI response status' })).toHaveTextContent('Writing your response');
     expect(screen.getByRole('textbox', { name: 'Message the AI facilitator' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Stop generation' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Stop generation' }));

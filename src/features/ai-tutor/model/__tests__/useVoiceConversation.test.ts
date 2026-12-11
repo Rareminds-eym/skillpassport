@@ -64,3 +64,13 @@ it('shows the actual generation failure instead of a save error and never starts
   await waitFor(()=>expect(result.current.state).toBe('error'));
   expect(result.current.error).toBe('The explanation is too long to complete.');expect(mocks.reply).not.toHaveBeenCalled();
 });
+it.each([
+ ['AI_CREDITS_PENDING: Reconcile the previous billed attempt before retrying','Usage from the previous attempt is still being confirmed.'],
+ ['DOWNSTREAM_TIMEOUT: Provider timed out','The answer took too long.'],
+])('explains %s without replaying the question or starting speech',async(message,expected)=>{
+ send.mockRejectedValueOnce(new Error(message));
+ const {result}=setup();await act(async()=>{await result.current.start();});await ask();
+ await waitFor(()=>expect(result.current.state).toBe('error'));
+ expect(result.current.error).toContain(expected);expect(result.current.error).not.toContain('AI_CREDITS_PENDING:');
+ expect(send).toHaveBeenCalledTimes(1);expect(mocks.reply).not.toHaveBeenCalled();
+});

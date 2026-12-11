@@ -2,6 +2,24 @@
 import { describe, expect, it } from 'vitest';
 import { splitWorksheetContent } from '../../utils/worksheet-content';
 describe('generated worksheet separation', () => {
+  it('accepts a redundant student-section end directly before private answers without leaking either marker', () => {
+    const result = splitWorksheetContent('<!-- STUDENT_WORKSHEET -->\n## Questions\n1. Choose an option.\nA) One\nB) Two\n<!-- END_WORKSHEET -->\n\n<!-- PRIVATE_SOLUTIONS -->\n## Answer key\n1. B. Private explanation.\n<!-- END_WORKSHEET -->');
+    expect(result.studentContent).toBe('## Questions\n1. Choose an option.\nA) One\nB) Two');
+    expect(result.solutions).toBe('## Answer key\n1. B. Private explanation.');
+    expect(result.studentContent).not.toContain('Private explanation');
+  });
+  it('normalizes escaped redundant section closers before applying the same safe boundary', () => {
+    expect(splitWorksheetContent('&lt;!-- STUDENT_WORKSHEET --&gt;Questions&lt;!-- END_WORKSHEET --&gt;\n&lt;!-- PRIVATE_SOLUTIONS --&gt;Private&lt;!-- END_WORKSHEET --&gt;'))
+      .toEqual({ studentContent: 'Questions', solutions: 'Private' });
+  });
+  it.each([
+    '<!-- STUDENT_WORKSHEET -->Questions<!-- END_WORKSHEET --><!-- PRIVATE_SOLUTIONS -->Answers',
+    '<!-- STUDENT_WORKSHEET -->Questions<!-- END_WORKSHEET -->Unclassified text<!-- PRIVATE_SOLUTIONS -->Answers<!-- END_WORKSHEET -->',
+    '<!-- STUDENT_WORKSHEET -->Questions<!-- PRIVATE_SOLUTIONS -->Answers<!-- END_WORKSHEET --><!-- END_WORKSHEET -->',
+    '<!-- STUDENT_WORKSHEET -->Questions<!-- END_WORKSHEET --><!-- PRIVATE_SOLUTIONS -->Answers<!-- PRIVATE_SOLUTIONS -->Other answers<!-- END_WORKSHEET -->',
+  ])('still rejects ambiguous or incomplete extra delimiters', value => {
+    expect(() => splitWorksheetContent(value)).toThrow();
+  });
   it('keeps generated questions separate from private answers', () => {
     expect(splitWorksheetContent('<!-- STUDENT_WORKSHEET -->\nQuestions\n<!-- PRIVATE_SOLUTIONS -->\nPRIVATE ANSWERS\n<!-- END_WORKSHEET -->'))
       .toEqual({ studentContent: 'Questions', solutions: 'PRIVATE ANSWERS' });

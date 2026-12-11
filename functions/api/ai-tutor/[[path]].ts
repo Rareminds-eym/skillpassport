@@ -38,6 +38,7 @@ import { handleAssignmentSubmission } from './handlers/assignment-submission';
 import { handleCourseIndex } from './handlers/course-index';
 import { handleWorksheets } from './handlers/worksheets';
 import { handleVoice } from './handlers/voice';
+import { handleTutorCredits } from './handlers/credits';
 
 export const onRequest: PagesFunction<PagesEnv> = async (context) => {
   const { request } = context;
@@ -51,6 +52,7 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
   const path = url.pathname.replace('/api/ai-tutor', '');
 
   try {
+    if (path === '/credits' && request.method === 'GET') return withAuth(handleTutorCredits)(context);
     if (path === '/voice' && request.method === 'GET' || ['/voice/transcribe','/voice/speak'].includes(path) && request.method === 'POST') return withAuth(handleVoice as any)(context);
     if (path === '/materials' && request.method === 'POST') return withAuth(handleSavedMaterials as any)(context);
     if (path === '/assignment-submission' && ['GET','POST'].includes(request.method)) return withAuth(handleAssignmentSubmission as any)(context);
@@ -67,6 +69,7 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
         timestamp: new Date().toISOString(),
         endpoints: [
           'GET /health - Health check',
+          'GET /credits - Shared AI wallet balance',
           'GET /learner-type - Get learner type for role detection',
           'GET /generation-usage - Get worksheet/lesson plan generation usage',
           'POST /suggestions - Generate suggested questions',

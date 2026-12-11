@@ -13,3 +13,10 @@ it('keeps an uncertain response pending and does not redispatch audio',async()=>
  await expect(callCoreMedia({AI_ASSERT_SECRET:secret,AI_SERVICE:{intelligentCore} as never},'owner',{kind:'speak',text:'Saved reply'})).rejects.toThrow('EXECUTION_PENDING');
  expect(intelligentCore).toHaveBeenCalledTimes(1);
 });
+
+it('labels RPC disconnects safely without replaying a possibly dispatched call',async()=>{
+ const intelligentCore=vi.fn(async()=>{throw new Error('private connection internals');});
+ await expect(callCoreMedia({AI_ASSERT_SECRET:secret,AI_SERVICE:{intelligentCore} as never},'owner',{kind:'speak',text:'Saved reply'}))
+  .rejects.toThrow('VOICE_EXECUTION_UNAVAILABLE');
+ expect(intelligentCore).toHaveBeenCalledOnce();
+});

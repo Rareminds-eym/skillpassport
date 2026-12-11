@@ -1,5 +1,6 @@
 import GuideSubmissionPicker from './GuideSubmissionPicker';
 import PanelLoadingSkeleton from './PanelLoadingSkeleton';
+import AiCreditBalance from './AiCreditBalance';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -739,7 +740,7 @@ const AITutorPanel: React.FC<AITutorPanelProps> = ({
                   AI Facilitators
                 </h3>
               </div>
-              <div role="status" className="flex items-center gap-1.5 mt-1">
+              <div role="status" aria-label="AI response status" className="flex items-center gap-1.5 mt-1">
                 {isStreaming ? (
                   <>
                     <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping" />
@@ -817,6 +818,8 @@ const AITutorPanel: React.FC<AITutorPanelProps> = ({
           </div>
         </div>
       </div>
+
+      {!compactVoice && <AiCreditBalance userId={user?.id} busy={isStreaming || isLoading} />}
 
       {showVoice ? <VoiceConversationPanel key={courseId} courseId={courseId} courseName={courseName} messages={messages} activeFacilitator={activeFacilitator} sendMessage={sendMessage} stopGeneration={stopGeneration} minimized={voiceMinimized} onMinimize={()=>setVoiceMinimized(true)} onRestore={()=>setVoiceMinimized(false)} onClose={()=>{setShowVoice(false);setVoiceMinimized(false);}}/> : <>
       {/* 5. Messages Stream Area */}

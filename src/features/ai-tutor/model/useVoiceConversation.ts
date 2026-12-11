@@ -21,7 +21,13 @@ export function useVoiceConversation(options:VoiceConversationOptions) {
   function fail(error:unknown,id:number) {
     if(!active.current||id!==turn.current)return;
     const denied=error instanceof DOMException&&['NotAllowedError','PermissionDeniedError'].includes(error.name);
-    setError(denied?'Microphone access was denied. Allow it in your browser settings or continue in text chat.':error instanceof Error?error.message:'Voice could not complete. Please try again.');setState('error');setLevel(0);setTone([0,0,0]);setCanRetryAudio(Boolean(retry.current));
+    const message=error instanceof Error?error.message:'';
+    const creditPending=/\bAI_CREDITS_PENDING\b/.test(message);
+    const timedOut=/\bDOWNSTREAM_TIMEOUT\b/.test(message);
+    setError(denied?'Microphone access was denied. Allow it in your browser settings or continue in text chat.':creditPending
+      ?'Usage from the previous attempt is still being confirmed. Refresh your balance and check the conversation before trying again.'
+      :timedOut?'The answer took too long. Usage is still being checked. Check the text conversation before trying again.'
+      :message||'Voice could not complete. Please try again.');setState('error');setLevel(0);setTone([0,0,0]);setCanRetryAudio(Boolean(retry.current));
   }
   async function listen() {
     cancel();const id=turn.current;setError('');setCanRetryAudio(false);
