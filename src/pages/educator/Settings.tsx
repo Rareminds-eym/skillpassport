@@ -25,6 +25,8 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDocumentUrl, getProfileMediaUrl, storageService, uploadFile, validateFile } from '@/shared/api';
+import { ssoClient } from '@/shared/api/ssoClient';
+import { openFile } from '@/shared/lib/openFile';
 // @ts-ignore - JSX file without declaration
 import { SubscriptionSettingsSection } from '@/features/subscription';
 import { apiPost } from '@/shared/api/apiClient';
@@ -489,7 +491,7 @@ const Settings: React.FC = () => {
             : (typeof collegeData.experience_letters_url === 'string'
               ? JSON.parse(collegeData.experience_letters_url)
               : []),
-          resumeUrl: collegeData.resume_url || '',
+          resumeUrl: collegeData.resume_url || collegeData.metadata?.resume_url || '',
           // Load preferences from metadata if exists
           ...collegeData.metadata?.preferences,
         }));
@@ -709,13 +711,22 @@ const Settings: React.FC = () => {
         const updateField = 'resume_url';
 
         // Update database
-        const resumeResp = await apiPost('/educator/actions', {
-          action: 'update-educator-media',
-          userId,
-          table: tableName,
-          field: updateField,
-          value: result.url
-        });
+        // college_lecturers has no resume_url column — store inside metadata like photo_url
+        const resumeResp = isCollegeEducator
+          ? await apiPost('/educator/actions', {
+              action: 'update-educator-metadata',
+              userId,
+              table: 'college_lecturers',
+              key: 'resume_url',
+              value: result.url
+            })
+          : await apiPost('/educator/actions', {
+              action: 'update-educator-media',
+              userId,
+              table: tableName,
+              field: updateField,
+              value: result.url
+            });
         if (!resumeResp?.data) {
           throw new Error('Failed to save document URL to database');
         }
@@ -851,10 +862,12 @@ const Settings: React.FC = () => {
     }
   };
 
-  // View document
-  const viewDocument = (url: string) => {
-    const viewUrl = getDocumentUrl(url, 'inline');
-    window.open(viewUrl, '_blank');
+  // View document — fetch with auth token then trigger download
+  const viewDocument = async (url: string) => {
+    if (!url) return;
+    openFile(url, url.split('/').pop() || 'document', (msg) => {
+      setDocumentErrors((prev) => ({ ...prev, download: msg }));
+    });
   };
 
   // Handle photo removal
@@ -1135,11 +1148,16 @@ const Settings: React.FC = () => {
     setPhotoStatus('loading');
     const fetchSignedUrl = async () => {
       try {
-        const signed = await getProfileMediaUrl(storedRef);
+        // getProfileMediaUrl rejects paths outside uploads/{userId}/ (educator-photos/ prefix fails).
+        // Use the same authenticated fetch → blob URL pattern used for documents instead.
+        const proxyUrl = getDocumentUrl(storedRef, 'inline');
+        const response = await ssoClient.fetch(proxyUrl);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        const blobUrl = URL.createObjectURL(blob);
         if (isMounted) {
-          setResolvedPhotoUrl(signed);
-          // A null signed URL means resolution did not yield a usable image.
-          setPhotoStatus(signed ? 'success' : 'error');
+          setResolvedPhotoUrl(blobUrl);
+          setPhotoStatus('success');
         }
       } catch (error) {
         if (isMounted) {
@@ -1152,7 +1170,11 @@ const Settings: React.FC = () => {
     fetchSignedUrl();
 
     // Cleanup: mark this run stale so a late-resolving fetch won't apply.
-    return () => { isMounted = false; };
+    // Also revoke any blob URL created for the photo to avoid memory leaks.
+    return () => {
+      isMounted = false;
+      setResolvedPhotoUrl(prev => { if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev); return prev; });
+    };
   }, [getPhotoUrl]);
 
   const tabs = [

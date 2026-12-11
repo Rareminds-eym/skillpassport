@@ -1,13 +1,13 @@
 // Generic names keep model/provider choices out of the panel and session logic.
 export const VOICE_CONFIG: Readonly<{
   model: string; transcriptionModel: string; voice: string;
-  format: 'mp3' | 'pcm'; sampleRate: number;
+  format: 'mp3'; language: 'en';
 }> = Object.freeze({
-  model: 'heygen/heygen-voice-1-turbo:free',
+  model: 'fish-audio/s2.1-pro-free:free',
+  voice: '933563129e564b19a115bedd57b7406a', // Sarah — Fish Official female voice.
   transcriptionModel: 'openai/whisper-large-v3-turbo',
-  voice: 'nadine',
-  format: 'pcm',
-  sampleRate: 44100,
+  format: 'mp3',
+  language: 'en',
 });
 
 export function speechParts(markdown: string): string[] {

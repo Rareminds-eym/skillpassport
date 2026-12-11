@@ -1,10 +1,11 @@
+import { useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/shared/model/authStore';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Loader2, AlertCircle } from 'lucide-react';
 
 import { useLearnerDataByEmail } from '@/entities/learner';
-import { getApiUrl } from '@/shared/api/apiUtils';
-import { useLearnerProfile } from '@/features/learner-profile';
+
+
 import { useClassInfo } from '../model/useClassInfo';
 import { useOverviewData } from '../model/useOverviewData';
 import { useAssignmentsData } from '../model/useAssignmentsData';
@@ -16,16 +17,17 @@ import { useNotification } from '../model/useNotification';
 import { useAssignmentActions } from '../model/useAssignmentActions';
 import { parseAsLocalDate, isOverdue } from '../lib/dateHelpers';
 import { getStatusBadge } from '../lib/assignmentHelpers';
-import SchoolClassHeader, { SchoolClassInfo } from './SchoolClassHeader';
+import SchoolClassHeader from './SchoolClassHeader';
 // Import shared components
 import { NotificationModal } from '@/shared/ui';
-import OverviewTab, { AssignmentStats, TimetableSlot } from './tabs/OverviewTab';
+import OverviewTab, { TimetableSlot } from './tabs/OverviewTab';
 import ClassmatesTab from './tabs/ClassmatesTab';
 import AssignmentsTab from './tabs/AssignmentsTab';
 import SchoolTimetableView from './tabs/TimetableViewTab';
 import SchoolCoCurricularsTab from './tabs/CoCurricularsTab';
 import SchoolExamsTab from './tabs/ExamsTab';
 import SchoolResultsTab from './tabs/ResultsTab';
+import SchoolCoursesSkeleton from './tabs/SchoolCoursesSkeleton';
 import TabNavigation from './modals/TabNavigation';
 import AssignmentUploadModal from './modals/AssignmentUploadModal';
 import AssignmentDetailsModal from './modals/AssignmentDetailsModal';
@@ -40,30 +42,16 @@ import {
   TimetableSkeletonLoader,
   ClassmatesSkeletonLoader,
   CoCurricularsSkeletonLoader,
-  ExamsSkeletonLoader,
-  ResultsSkeletonLoader
+  LibrarySkeletonLoader
 } from './modals/SkeletonLoaders';
-import {
-  getlearnerClassInfo,
-  getClassmates,
-  getClassTimetable,
-  getTodaySchedule
-} from '@/features/learner-profile/api';
-import {
-  getAssignmentsByLearnerId,
-  getAssignmentStats,
-  updateAssignmentStatus,
-  submitAssignmentWithStagedFiles,
-  getAssignmentWithFiles
-} from '@/features/educator';
-import {
-  getGroupedlearnerExams,
-  getlearnerResults,
-  getlearnerResultStats
-} from '@/features/learner-profile/api';
 
-type TabType = 'overview' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results';
+
+
+
+type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library';
 type TimetableViewType = 'week' | 'day';
+const SchoolCoursesTab = React.lazy(() => import('./tabs/SchoolCoursesTab'));
+const MyBooksTab = React.lazy(() => import('./tabs/MyBooksTab'));
 
 /**
  * SchoolMyClass - Optimized Main Container Component
@@ -74,14 +62,26 @@ type TimetableViewType = 'week' | 'day';
  * - Reduced initial load: Only Overview tab data loads upfront
  * - Network request reduction: From 12+N to 6 requests on initial load
  */
-const SchoolMyClass: React.FC = () => {
+interface SchoolMyClassProps {
+  // Whether the learner has an actual class (school_class_id) assigned.
+  // Defaults to true so an existing caller that omits it keeps today's
+  // behavior (all tabs enabled) rather than being newly gated.
+  hasClassAssigned?: boolean;
+}
+
+const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }) => {
   const user = useUser();
   const userEmail = (useAuthStore.getState().user?.email || localStorage.getItem("userEmail")) || user?.email;
   const { learnerData, loading: authLoading } = useLearnerDataByEmail(userEmail) as { learnerData: any; loading: boolean };
   const learnerId = learnerData?.id;
 
   // UI State
-  const [activeTab, setActiveTab] = useState<TabType>('overview');
+  const { search, key: locationKey } = useLocation();
+  const [activeTab, setActiveTab] = useState<TabType>(() => { const tab = new URLSearchParams(search).get('tab'); return tab === 'exams' || tab === 'results' ? tab : 'overview'; });
+  useEffect(() => {
+    const tab = new URLSearchParams(search).get('tab');
+    if (tab === 'exams' || tab === 'results') setActiveTab(tab);
+  }, [search, locationKey]);
   const [timetableView, setTimetableView] = useState<TimetableViewType>('week');
   const [selectedDay, setSelectedDay] = useState<number>(new Date().getDay() || 1);
   const [currentPage, setCurrentPage] = useState(1);
@@ -100,6 +100,11 @@ const SchoolMyClass: React.FC = () => {
   // Always load: Class info (needed for header)
   const { classInfo, loading: classInfoLoading } = useClassInfo(learnerId, authLoading);
   const classId = classInfo?.id;
+  // Tabs that need a class assignment to mean anything (timetable, classmates, exams/results use classId).
+  // Assignments is NOT included: learner_assignments is keyed purely by learner_id (an educator can assign
+  // work directly to a learner via handleAssignToLearners, independent of class membership), so it stays
+  // available even without a class.
+  const classDependentTabs: TabType[] = ['overview', 'timetable', 'classmates', 'exams', 'results'];
 
   // Overview data (loads on mount)
   const overviewHook = useOverviewData(classId, learnerId);
@@ -131,8 +136,20 @@ const SchoolMyClass: React.FC = () => {
   useEffect(() => {
     if (classId && learnerId) {
       overviewHook.fetchData();
+      // Also load assignments on overview so Upcoming Assignments is populated immediately
+      assignmentsHook.fetchData();
+      setLoadedTabs(prev => new Set(prev).add('assignments'));
     }
   }, [classId, learnerId]);
+
+  // A learner with no class assignment can only ever see the Co-Curriculars
+  // tab (clubs/competitions/achievements/certificates aren't class-dependent)
+  // — once class info resolves, default them there instead of a dead "Overview".
+  useEffect(() => {
+    if (!classInfoLoading && !hasClassAssigned) {
+      setActiveTab('curriculars');
+    }
+  }, [classInfoLoading, hasClassAssigned]);
 
   // Lazy load data when tab becomes active
   useEffect(() => {
@@ -148,7 +165,7 @@ const SchoolMyClass: React.FC = () => {
     } else if (activeTab === 'curriculars' && !loadedTabs.has('curriculars')) {
       coCurricularsHook.fetchData();
       setLoadedTabs(prev => new Set(prev).add('curriculars'));
-    } else if ((activeTab === 'exams' || activeTab === 'results') && !loadedTabs.has('exams')) {
+    } else if ((activeTab === 'exams' || activeTab === 'results') && learnerId && !loadedTabs.has('exams')) {
       examsHook.fetchData();
       setLoadedTabs(prev => new Set(prev).add('exams'));
     }
@@ -162,11 +179,28 @@ const SchoolMyClass: React.FC = () => {
   }, [activeTab]);
 
   // Computed Values
+
+  // Filter assignments by available_from — same logic as CollegeMyClass
+  const visibleAssignments = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return assignmentsHook.assignments.filter(a => {
+      if (!a.available_from) return true;
+      const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(a.available_from);
+      const availableDate = match
+        ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+        : new Date(a.available_from);
+      if (Number.isNaN(availableDate.getTime())) return true;
+      availableDate.setHours(0, 0, 0, 0);
+      return availableDate <= today;
+    });
+  }, [assignmentsHook.assignments]);
+
   const upcomingAssignments = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    return assignmentsHook.assignments
+    return visibleAssignments
       .filter(a => {
         if (a.status === 'graded') return false;
         const dueDay = parseAsLocalDate(a.due_date);
@@ -179,14 +213,14 @@ const SchoolMyClass: React.FC = () => {
         return dueDayA.getTime() - dueDayB.getTime();
       })
       .slice(0, 5);
-  }, [assignmentsHook.assignments]);
+  }, [visibleAssignments]);
 
   const paginatedAssignments = useMemo(() => {
     const startIndex = (currentPage - 1) * itemsPerPage;
-    return assignmentsHook.assignments.slice(startIndex, startIndex + itemsPerPage);
-  }, [assignmentsHook.assignments, currentPage]);
+    return visibleAssignments.slice(startIndex, startIndex + itemsPerPage);
+  }, [visibleAssignments, currentPage]);
 
-  const totalPages = Math.ceil(assignmentsHook.assignments.length / itemsPerPage);
+  const totalPages = Math.ceil(visibleAssignments.length / itemsPerPage);
 
   // Event Handlers
   const handleUploadClick = (assignment: any) => {
@@ -242,34 +276,52 @@ const SchoolMyClass: React.FC = () => {
     );
   }
 
-  // No Class State
-  if (!classInfo) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="text-center max-w-md">
-          <div className="bg-orange-100 rounded-full p-4 w-16 h-16 mx-auto mb-4 flex items-center justify-center">
-            <AlertCircle className="w-8 h-8 text-orange-600" />
-          </div>
-          <h2 className="text-xl font-semibold text-gray-900 mb-2">No Class Assigned</h2>
-          <p className="text-gray-600">You haven't been assigned to a class yet. Please contact your school administrator.</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-gray-50 py-4 sm:py-6 px-4 sm:px-6 lg:px-8">
       <SkeletonStyles />
-      <div className="max-w-7xl mx-auto">
-        <SchoolClassHeader classInfo={classInfo} />
-        
-        <TabNavigation activeTab={activeTab} onTabChange={setActiveTab} />
+      <div className="mx-auto w-full max-w-[1800px]">
+        {hasClassAssigned ? (
+          <SchoolClassHeader classInfo={classInfo} />
+        ) : (
+          <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 sm:p-6 mb-6 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-semibold text-gray-900 mb-1">No class assigned yet</h2>
+              <p className="text-sm text-gray-600">
+                You haven't been assigned to a class yet — contact your school administrator to complete your enrollment.
+                Your clubs, competitions, achievements and certificates are still available below.
+              </p>
+            </div>
+          </div>
+        )}
 
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
-          {activeTab === 'overview' && (
-            overviewHook.loading ? <OverviewSkeletonLoader /> : (
+        <TabNavigation
+          activeTab={activeTab}
+          onTabChange={tab=>{setActiveTab(tab);if((tab==='exams'||tab==='results')&&loadedTabs.has('exams'))void examsHook.fetchData();}}
+          disabledTabs={hasClassAssigned ? [] : classDependentTabs}
+        />
+
+        <div className={activeTab === 'exams' || activeTab === 'results' ? 'min-w-0' : `bg-white rounded-xl shadow-sm border border-gray-200 ${activeTab === 'courses' ? '' : 'p-4 sm:p-6'}`}>
+          {activeTab === 'courses' && (
+            <React.Suspense fallback={<SchoolCoursesSkeleton />}><SchoolCoursesTab /></React.Suspense>
+          )}
+          {activeTab === 'library' && (
+            <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>
+          )}
+          {hasClassAssigned && activeTab === 'overview' && (
+            (overviewHook.loading || assignmentsHook.loading) ? <OverviewSkeletonLoader /> : (
               <OverviewTab
-                stats={overviewHook.stats}
+                stats={{
+                  total: visibleAssignments.length,
+                  todo: visibleAssignments.filter(a => a.status === 'todo').length,
+                  inProgress: visibleAssignments.filter(a => a.status === 'in-progress').length,
+                  submitted: visibleAssignments.filter(a => a.status === 'submitted').length,
+                  graded: visibleAssignments.filter(a => a.status === 'graded').length,
+                  averageGrade: (() => {
+                    const graded = visibleAssignments.filter(a => a.grade_percentage != null);
+                    return graded.length > 0 ? Math.round(graded.reduce((s, a) => s + (a.grade_percentage || 0), 0) / graded.length) : 0;
+                  })()
+                }}
                 upcomingAssignments={upcomingAssignments.map(a => ({
                   id: a.assignment_id || '',
                   title: a.title,
@@ -297,7 +349,7 @@ const SchoolMyClass: React.FC = () => {
                     { label: "Classmates", value: `${classmatesHook.classmates.length} learners` }
                   ]
                 }}
-                loading={overviewHook.loading}
+                loading={overviewHook.loading || assignmentsHook.loading}
               />
             )
           )}
@@ -305,14 +357,14 @@ const SchoolMyClass: React.FC = () => {
           {activeTab === 'assignments' && (
             !loadedTabs.has('assignments') || assignmentsHook.loading ? <AssignmentsSkeletonLoader /> : (
               <AssignmentsTab
-                assignments={assignmentsHook.assignments}
+                assignments={visibleAssignments}
                 paginatedAssignments={paginatedAssignments}
                 currentPage={currentPage}
                 totalPages={totalPages}
                 itemsPerPage={itemsPerPage}
                 loading={assignmentsHook.loading}
                 onStatusChange={(assignmentId, learnerAssignmentId, newStatus) => {
-                  const assignment = assignmentsHook.assignments.find(a => a.assignment_id === assignmentId);
+                  const assignment = visibleAssignments.find(a => a.assignment_id === assignmentId);
                   if (assignment) {
                     handleStatusChange(assignmentId, learnerAssignmentId, newStatus, assignment);
                   }
@@ -325,7 +377,7 @@ const SchoolMyClass: React.FC = () => {
             )
           )}
 
-          {activeTab === 'timetable' && (
+          {hasClassAssigned && activeTab === 'timetable' && (
             <div>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6">
                 <div>
@@ -387,7 +439,7 @@ const SchoolMyClass: React.FC = () => {
             </div>
           )}
 
-          {activeTab === 'classmates' && (
+          {hasClassAssigned && activeTab === 'classmates' && (
             !loadedTabs.has('classmates') || classmatesHook.loading ? <ClassmatesSkeletonLoader /> : (
               <ClassmatesTab
                 classmates={classmatesHook.classmates.map(c => ({
@@ -409,28 +461,31 @@ const SchoolMyClass: React.FC = () => {
                 certificates={coCurricularsHook.certificates}
                 upcomingActivities={coCurricularsHook.upcomingActivities}
                 loading={coCurricularsHook.loading}
+                totalClubs={coCurricularsHook.totalClubs}
+                avgAttendance={coCurricularsHook.avgAttendance}
+                clubsPage={coCurricularsHook.clubsPage}
+                clubsPerPage={coCurricularsHook.clubsPerPage}
+                clubsLoading={coCurricularsHook.clubsLoading}
+                onClubsPageChange={coCurricularsHook.goToClubsPage}
+                competitions={coCurricularsHook.competitions}
+                competitionsLoading={coCurricularsHook.competitionsLoading}
               />
             )
           )}
 
-          {activeTab === 'exams' && (
-            !loadedTabs.has('exams') || examsHook.loading ? <ExamsSkeletonLoader /> : (
-              <SchoolExamsTab
-                groupedExams={examsHook.groupedExams}
-                loading={examsHook.loading}
-              />
-            )
-          )}
+          {hasClassAssigned && activeTab === 'exams' && <SchoolExamsTab
+            groupedExams={examsHook.groupedExams}
+            loading={!loadedTabs.has('exams') || examsHook.loading}
+            onRefresh={()=>void examsHook.fetchData()}
+            error={examsHook.error?.message}
+          />}
 
-          {activeTab === 'results' && (
-            !loadedTabs.has('exams') || examsHook.loading ? <ResultsSkeletonLoader /> : (
-              <SchoolResultsTab
-                results={examsHook.results}
-                resultStats={examsHook.resultStats}
-                loading={examsHook.loading}
-              />
-            )
-          )}
+          {hasClassAssigned && activeTab === 'results' && <SchoolResultsTab
+            results={examsHook.results}
+            loading={!loadedTabs.has('exams') || examsHook.loading}
+            onRefresh={()=>void examsHook.fetchData()}
+            error={examsHook.error?.message}
+          />}
         </div>
       </div>
 

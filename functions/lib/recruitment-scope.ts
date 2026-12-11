@@ -5,7 +5,7 @@ import {
   getOrgOwnedOpportunityIds,
   type AuthUserShape,
 } from "./org-ownership";
-import { verifyOrgAccess } from "./permissions";
+import { verifyOrgPermission } from "./permissions";
 
 export class RecruitmentAccessError extends Error {
   readonly status = 403;
@@ -24,14 +24,14 @@ export interface RecruitmentScope {
 export async function recruitmentScope(
   db: SupabaseClient,
   user: AuthUserShape,
-  permission?: string,
+  permission: string,
 ): Promise<RecruitmentScope> {
   const orgId = await getActiveOrgId(db, user);
   if (!orgId || !user.id)
     throw new RecruitmentAccessError(
       "An active recruitment organization is required",
     );
-  const access = await verifyOrgAccess(db, user.id, orgId, permission);
+  const access = await verifyOrgPermission(db, user, orgId, permission);
   if (!access.allowed)
     throw new RecruitmentAccessError(
       "You do not have permission to perform this action",

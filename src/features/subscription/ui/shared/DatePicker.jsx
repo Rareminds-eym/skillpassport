@@ -97,6 +97,42 @@ export default function DatePicker({
     return false;
   };
 
+  // Month-level bounds from minDate/maxDate (YYYY-MM-DD), as a single
+  // comparable number: year * 12 + monthIndex. Parsed from the string to
+  // avoid timezone shifts from new Date('YYYY-MM-DD').
+  const toMonthKey = (dateStr) => {
+    if (!dateStr) return null;
+    const [y, m] = String(dateStr).split('-').map(Number);
+    if (!Number.isFinite(y) || !Number.isFinite(m)) return null;
+    return y * 12 + (m - 1);
+  };
+  const minMonthKey = toMonthKey(minDate);
+  const maxMonthKey = toMonthKey(maxDate);
+  const minYear = minMonthKey === null ? null : Math.floor(minMonthKey / 12);
+  const maxYear = maxMonthKey === null ? null : Math.floor(maxMonthKey / 12);
+
+  // A month is disabled when every day in it is outside minDate/maxDate.
+  const isMonthDisabled = (year, month) => {
+    const key = year * 12 + month;
+    if (minMonthKey !== null && key < minMonthKey) return true;
+    if (maxMonthKey !== null && key > maxMonthKey) return true;
+    return false;
+  };
+
+  const isYearDisabled = (year) => {
+    if (minYear !== null && year < minYear) return true;
+    if (maxYear !== null && year > maxYear) return true;
+    return false;
+  };
+
+  // Keep the viewed month inside the bounds after jumping to another year.
+  const clampMonthKey = (year, month) => {
+    let key = year * 12 + month;
+    if (maxMonthKey !== null && key > maxMonthKey) key = maxMonthKey;
+    if (minMonthKey !== null && key < minMonthKey) key = minMonthKey;
+    return key;
+  };
+
   // Check if date is selected
   const isDateSelected = (year, month, day) => {
     if (!selectedDate) return false;
@@ -143,9 +179,8 @@ export default function DatePicker({
   // Navigate months
   const navigateMonth = (direction) => {
     setViewDate(prev => {
-      const newDate = new Date(prev);
-      newDate.setMonth(prev.getMonth() + direction);
-      return newDate;
+      // Day 1 so e.g. Jan 31 + 1 month lands in February, not March.
+      return new Date(prev.getFullYear(), prev.getMonth() + direction, 1);
     });
   };
 
@@ -168,6 +203,17 @@ export default function DatePicker({
     }
     return years;
   };
+
+  // Disable header arrows when the previous/next page is entirely out of range.
+  const viewYear = viewDate.getFullYear();
+  const viewMonthKey = viewYear * 12 + viewDate.getMonth();
+  const yearBlockStart = Math.floor(viewYear / 12) * 12;
+  const prevDisabled = viewMode === 'years'
+    ? minYear !== null && yearBlockStart - 1 < minYear
+    : minMonthKey !== null && viewMonthKey - 1 < minMonthKey;
+  const nextDisabled = viewMode === 'years'
+    ? maxYear !== null && yearBlockStart + 12 > maxYear
+    : maxMonthKey !== null && viewMonthKey + 1 > maxMonthKey;
 
   // Format display value
   const formatDisplayValue = () => {
@@ -233,7 +279,8 @@ export default function DatePicker({
             <button
               type="button"
               onClick={() => viewMode === 'years' ? navigateYear(-12) : navigateMonth(-1)}
-              className="p-1.5 hover:bg-white/20 rounded-lg transition-colors"
+              disabled={prevDisabled}
+              className="p-1.5 hover:bg-white/20 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -258,7 +305,8 @@ export default function DatePicker({
             <button
               type="button"
               onClick={() => viewMode === 'years' ? navigateYear(12) : navigateMonth(1)}
-              className="p-1.5 hover:bg-white/20 rounded-lg transition-colors"
+              disabled={nextDisabled}
+              className="p-1.5 hover:bg-white/20 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -350,26 +398,28 @@ export default function DatePicker({
           {viewMode === 'months' && (
             <div className="p-3">
               <div className="grid grid-cols-3 gap-2">
-                {MONTHS.map((month, index) => (
-                  <button
-                    key={month}
-                    type="button"
-                    onClick={() => {
-                      setViewDate(prev => {
-                        const newDate = new Date(prev);
-                        newDate.setMonth(index);
-                        return newDate;
-                      });
-                      setViewMode('days');
-                    }}
-                    className={`
-                      py-3 rounded-xl text-sm font-medium transition-all
-                      ${viewDate.getMonth() === index ? 'bg-blue-500 text-white' : 'hover:bg-blue-50 text-gray-700'}
-                    `}
-                  >
-                    {month.slice(0, 3)}
-                  </button>
-                ))}
+                {MONTHS.map((month, index) => {
+                  const monthDisabled = isMonthDisabled(viewDate.getFullYear(), index);
+                  return (
+                    <button
+                      key={month}
+                      type="button"
+                      disabled={monthDisabled}
+                      onClick={() => {
+                        if (monthDisabled) return;
+                        setViewDate(prev => new Date(prev.getFullYear(), index, 1));
+                        setViewMode('days');
+                      }}
+                      className={`
+                        py-3 rounded-xl text-sm font-medium transition-all
+                        ${monthDisabled ? 'opacity-30 cursor-not-allowed text-gray-400'
+                          : viewDate.getMonth() === index ? 'bg-blue-500 text-white' : 'hover:bg-blue-50 text-gray-700'}
+                      `}
+                    >
+                      {month.slice(0, 3)}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -378,26 +428,33 @@ export default function DatePicker({
           {viewMode === 'years' && (
             <div className="p-3">
               <div className="grid grid-cols-3 gap-2">
-                {generateYears().map(year => (
-                  <button
-                    key={year}
-                    type="button"
-                    onClick={() => {
-                      setViewDate(prev => {
-                        const newDate = new Date(prev);
-                        newDate.setFullYear(year);
-                        return newDate;
-                      });
-                      setViewMode('months');
-                    }}
-                    className={`
-                      py-3 rounded-xl text-sm font-medium transition-all
-                      ${viewDate.getFullYear() === year ? 'bg-blue-500 text-white' : 'hover:bg-blue-50 text-gray-700'}
-                    `}
-                  >
-                    {year}
-                  </button>
-                ))}
+                {generateYears().map(year => {
+                  const yearDisabled = isYearDisabled(year);
+                  return (
+                    <button
+                      key={year}
+                      type="button"
+                      disabled={yearDisabled}
+                      onClick={() => {
+                        if (yearDisabled) return;
+                        setViewDate(prev => {
+                          // Keep the month, but pull it back inside the bounds
+                          // (e.g. picking the current year while viewing December).
+                          const key = clampMonthKey(year, prev.getMonth());
+                          return new Date(Math.floor(key / 12), key % 12, 1);
+                        });
+                        setViewMode('months');
+                      }}
+                      className={`
+                        py-3 rounded-xl text-sm font-medium transition-all
+                        ${yearDisabled ? 'opacity-30 cursor-not-allowed text-gray-400'
+                          : viewDate.getFullYear() === year ? 'bg-blue-500 text-white' : 'hover:bg-blue-50 text-gray-700'}
+                      `}
+                    >
+                      {year}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}

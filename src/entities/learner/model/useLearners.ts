@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiPost } from '@/shared/api/apiClient'
 import { getProgramSectionlearners } from '@/shared/api/collegeAcademicApi'
+import { calculateEmployabilityScore } from '@/shared/lib/employabilityCalculator'
 // Skill from skills table
 interface Skill {
   id: string
@@ -89,6 +90,22 @@ interface Training {
   updated_at?: string
 }
 
+// Education from education table
+interface Education {
+  id: string
+  learner_id: string
+  level?: string
+  degree?: string
+  department?: string
+  university?: string
+  year_of_passing?: string
+  cgpa?: string | number
+  status?: string
+  approval_status?: string
+  created_at?: string
+  updated_at?: string
+}
+
 // Raw DB row type (based on actual learners table schema)
 interface LearnerRow {
   id: string
@@ -141,8 +158,8 @@ interface LearnerRow {
   updatedAt?: string
   imported_at?: string
   school_id?: string
-  college_id?: string
   school_class_id?: string
+  college_id?: string
   schools?: {
     id: string
     name: string
@@ -225,6 +242,7 @@ interface LearnerRow {
   skills?: Skill[]
   projects?: Project[]
   certificates?: Certificate[]
+  education?: Education[]
   experience?: Experience[]
   trainings?: Training[]
 }
@@ -243,6 +261,7 @@ export interface UICandidate {
   skills: Skill[]
   projects: Project[]
   certificates: Certificate[]
+  education: Education[]
   experience: Experience[]
   trainings: Training[]
   badges: string[]
@@ -296,6 +315,7 @@ export interface UICandidate {
   imported_at?: string
   updated_at?: string
   school_id?: string
+  school_class_id?: string
   college_id?: string
   college_school_name?: string // Original field
   school_name?: string // Proper school name from join
@@ -344,11 +364,29 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
   // Use certificates from the certificates table
   const certificates = Array.isArray(row.certificates) ? row.certificates.filter(c => c.enabled !== false) : []
   
+  // Use education from the education table
+  const education = Array.isArray(row.education) ? row.education : []
+
   // Use experience from the experience table
   const experience = Array.isArray(row.experience) ? row.experience : []
-  
+
   // Use trainings from the trainings table
   const trainings = Array.isArray(row.trainings) ? row.trainings : []
+
+  // Same Employability Score shown on the learner's own dashboard
+  // (calculateEmployabilityScore in ProfileHeroEdit.jsx), reused here so College
+  // Admin sees the identical number instead of a separate score formula.
+  const ai_score_overall = calculateEmployabilityScore({
+    education,
+    technicalSkills: skills.filter(s => s?.type === 'technical'),
+    softSkills: skills.filter(s => s?.type === 'soft'),
+    training: trainings,
+    projects,
+    experience,
+    certificates,
+    name: row.name,
+    email: row.email,
+  }).employabilityScore
 
   return {
     id: row.id,
@@ -364,10 +402,11 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     skills,
     projects,
     certificates,
+    education,
     experience,
     trainings,
     badges: ['institution_verified'],
-    ai_score_overall: 0,
+    ai_score_overall,
     created_at: row.createdAt || row.created_at,
     last_updated: row.updatedAt || row.updated_at || row.imported_at || row.createdAt || row.created_at,
     // Social links
@@ -391,8 +430,8 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     country: row.country,
     pincode: row.pincode,
     // Academic details
-    grade: row.grade,
-    section: row.section,
+    grade: row.grade || schoolClassData?.grade,
+    section: row.section || schoolClassData?.section,
     roll_number: row.roll_number,
     admission_number: row.admission_number,
     currentCgpa: row.currentCgpa,
@@ -416,6 +455,7 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     imported_at: row.imported_at,
     updated_at: row.updatedAt || row.updated_at,
     school_id: row.school_id,
+    school_class_id: row.school_class_id,
     college_id: row.college_id,
     college_school_name: row.college_school_name, // Keep original field
     school_name: schoolName, // Add proper school name

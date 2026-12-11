@@ -9,14 +9,14 @@ import type {
   OTPTemplateData,
   SalesEnquiryTemplateData
 } from '../types';
-import { APP_URL } from '../types';
+import { appHost, DEFAULT_APP_URL } from '../types';
 
 // ==================== INVITATION TEMPLATE ====================
 
 export function generateInvitationEmailHtml(data: InvitationTemplateData): string {
-  const { organizationName, memberType, invitationToken, expiresAt, customMessage } = data;
+  const { organizationName, memberType, invitationToken, expiresAt, customMessage, appUrl } = data;
   
-  const invitationLink = `${APP_URL}/accept-invitation?token=${invitationToken}`;
+  const invitationLink = `${appUrl}/accept-invitation?token=${invitationToken}`;
   const memberTypeDisplay = memberType === 'educator' ? 'Educator' : 'Learner';
   const expiresDate = new Date(expiresAt).toLocaleDateString('en-US', {
     weekday: 'long',
@@ -106,7 +106,7 @@ export function getInvitationSubject(organizationName: string): string {
 // ==================== COUNTDOWN TEMPLATE ====================
 
 export function generateCountdownEmailHtml(data: CountdownTemplateData): string {
-  const { fullName, countdownDay, launchDate } = data;
+  const { fullName, countdownDay, launchDate, appUrl } = data;
   
   const launchDateFormatted = new Date(launchDate).toLocaleDateString('en-US', {
     weekday: 'long',
@@ -173,7 +173,7 @@ export function generateCountdownEmailHtml(data: CountdownTemplateData): string 
               ` : ''}
               
               <div style="text-align: center; margin: 32px 0;">
-                <a href="${APP_URL}/pre-registration" style="display: inline-block; background: linear-gradient(135deg, ${urgencyColor} 0%, ${urgencyColor}dd 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-size: 16px; font-weight: 600;">Complete Your Registration →</a>
+                <a href="${appUrl}/pre-registration" style="display: inline-block; background: linear-gradient(135deg, ${urgencyColor} 0%, ${urgencyColor}dd 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-size: 16px; font-weight: 600;">Complete Your Registration →</a>
               </div>
               
               <p style="color: #6B7280; font-size: 14px; margin-top: 32px; text-align: center;">
@@ -201,7 +201,7 @@ export function getCountdownSubject(countdownDay: number): string {
 // ==================== EVENT REGISTRATION TEMPLATES ====================
 
 export function generateUserConfirmationHtml(data: EventConfirmationTemplateData): string {
-  const { email, amount, orderId, baseUrl = APP_URL, receiptUrl } = data;
+  const { email, amount, orderId, baseUrl = DEFAULT_APP_URL, receiptUrl } = data;
   const currentDate = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 
   return `
@@ -877,7 +877,7 @@ export function generateWelcomeEmailHtml(data: WelcomeEmailData): string {
 
         <!-- Copyright -->
         <p class="copyright">
-          © ${new Date().getFullYear()} <a href="https://skillpassport.rareminds.in" class="copyright-link">skillpassport.rareminds.in</a>
+          © ${new Date().getFullYear()} <a href="${baseUrl}" class="copyright-link">${appHost(baseUrl)}</a>
         </p>
       </div>
     </div>
@@ -916,7 +916,7 @@ Best regards,
 The SkillPassport Team
 
 ---
-© ${new Date().getFullYear()} skillpassport.rareminds.in
+© ${new Date().getFullYear()} ${appHost(baseUrl)}
   `.trim();
 }
 
@@ -924,10 +924,12 @@ The SkillPassport Team
 
 export interface PasswordResetLinkData {
   resetUrl: string;
+  /** Environment origin from resolveAppUrl(env), used in the footer. */
+  appUrl: string;
 }
 
 export function generatePasswordResetLinkHtml(data: PasswordResetLinkData): string {
-  const { resetUrl } = data;
+  const { resetUrl, appUrl } = data;
   
   return `
 <!DOCTYPE html>
@@ -1125,7 +1127,7 @@ export function generatePasswordResetLinkHtml(data: PasswordResetLinkData): stri
 
         <!-- Copyright -->
         <p class="copyright">
-          © ${new Date().getFullYear()} <a href="https://skillpassport.rareminds.in" class="copyright-link">skillpassport.rareminds.in</a>
+          © ${new Date().getFullYear()} <a href="${appUrl}" class="copyright-link">${appHost(appUrl)}</a>
         </p>
       </div>
     </div>
@@ -1136,7 +1138,7 @@ export function generatePasswordResetLinkHtml(data: PasswordResetLinkData): stri
 }
 
 export function generatePasswordResetLinkText(data: PasswordResetLinkData): string {
-  const { resetUrl } = data;
+  const { resetUrl, appUrl } = data;
   
   return `
 Password Reset Request
@@ -1150,7 +1152,7 @@ This reset link expires in 1 hour.
 ⚠️ Security Notice: If you didn't request this password reset, please ignore this email. Your password will remain unchanged.
 
 ---
-© ${new Date().getFullYear()} skillpassport.rareminds.in
+© ${new Date().getFullYear()} ${appHost(appUrl)}
   `.trim();
 }
 
@@ -1241,10 +1243,12 @@ export function getInterviewReminderSubject(): string {
 
 export interface EmailVerificationData {
   verifyUrl: string;
+  /** Environment origin from resolveAppUrl(env), used in the footer. */
+  appUrl: string;
 }
 
 export function generateEmailVerificationHtml(data: EmailVerificationData): string {
-  const { verifyUrl } = data;
+  const { verifyUrl, appUrl } = data;
   
   return `
 <!DOCTYPE html>
@@ -1425,7 +1429,7 @@ export function generateEmailVerificationHtml(data: EmailVerificationData): stri
 
         <!-- Copyright -->
         <p class="copyright">
-          © ${new Date().getFullYear()} <a href="https://skillpassport.rareminds.in" class="copyright-link">skillpassport.rareminds.in</a>
+          © ${new Date().getFullYear()} <a href="${appUrl}" class="copyright-link">${appHost(appUrl)}</a>
         </p>
       </div>
     </div>
@@ -1436,7 +1440,7 @@ export function generateEmailVerificationHtml(data: EmailVerificationData): stri
 }
 
 export function generateEmailVerificationText(data: EmailVerificationData): string {
-  const { verifyUrl } = data;
+  const { verifyUrl, appUrl } = data;
   
   return `
 Welcome to SkillPassport
@@ -1449,7 +1453,7 @@ This verification link expires in 24 hours.
 If you didn't create an account with SkillPassport, please ignore this email.
 
 ---
-© ${new Date().getFullYear()} skillpassport.rareminds.in
+© ${new Date().getFullYear()} ${appHost(appUrl)}
   `.trim();
 }
 

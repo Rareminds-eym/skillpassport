@@ -8,12 +8,13 @@ DO $seed$
 DECLARE
   target_code text;
 BEGIN
-  SELECT plan_code INTO STRICT target_code
-  FROM public.plans_cache
-  WHERE id = 'ad0db9a1-7d9b-4876-a69d-19483d8bddf0'::uuid
-    AND name = 'Career Builder'
-    AND plan_family = 'individual'
-    AND is_active = true;
+  SELECT projection#>>'{bundle,draft,plan,code}' INTO STRICT target_code
+  FROM public.subscription_plan_projections
+  WHERE plan_id = 'ad0db9a1-7d9b-4876-a69d-19483d8bddf0'::uuid
+    AND projection#>>'{bundle,draft,name}' = 'Career Builder'
+    AND projection#>>'{bundle,draft,audiences}' LIKE '%individual%'
+  ORDER BY (projection#>>'{bundle,draft,revisionNumber}')::bigint DESC
+  LIMIT 1;
 
   INSERT INTO public.promo_codes (
     code, campaign_name, active, starts_at, expires_at,

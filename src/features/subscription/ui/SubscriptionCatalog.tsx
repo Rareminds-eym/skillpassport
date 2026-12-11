@@ -4,7 +4,7 @@ import { getEntityContent } from '@/shared/lib/getEntityContent';
 import { useUser, useUserRole } from '@/shared/model/authStore';
 import { ROUTES } from '@/shared/config/constants';
 import type { Catalog } from '../api/subscriptionExecutionService';
-import { ascendingPlans, featureName, featureValue, handleTabKeyDown } from '../lib/subscriptionPresentation';
+import { ascendingPlans, catalogFeatureIsDisclosed, catalogFeatureValue, featureName, handleTabKeyDown } from '../lib/subscriptionPresentation';
 import styles from './SubscriptionWorkspace.module.css';
 import SubscriptionCatalogSummary, { CatalogHeading } from './SubscriptionCatalogSummary';
 
@@ -132,7 +132,7 @@ function PublishedPlanCard({ plan, selected, current, organization, prices, purc
             {feature.enabled && <Check className="h-3 w-3 text-white" strokeWidth={3} aria-hidden="true" />}
           </div>
           <div className="flex-1 min-w-0"><span className="text-sm font-medium text-slate-700">{featureName(feature.key)}</span>
-            <span className={`${styles.featureValue} block text-sm text-slate-600 mt-0.5`}>{featureValue(feature)}</span></div>
+            <span className={`${styles.featureValue} block text-sm text-slate-600 mt-0.5`}>{catalogFeatureValue(feature, plan)}</span></div>
         </li>)}</ul>
         {plan.features.length > 6 && <button aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="mt-4 w-full py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 rounded-xl flex items-center justify-center gap-2">
           {expanded ? <>Show less<ChevronUp className="h-4 w-4" /></> : <>Show all {plan.features.length} features<ChevronDown className="h-4 w-4" /></>}
@@ -216,9 +216,9 @@ export default function SubscriptionCatalog({ catalog, selectedRevisionId, curre
               {expanded[category] !== false && features.map((key, index) => <tr key={key} className={`border-b border-slate-100 hover:bg-slate-50 transition-colors ${index % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}`}>
                 <th scope="row" className="p-6 text-sm text-slate-700 font-medium text-left">{featureName(key)}</th>
                 {plans.map(plan => { const feature = plan.features.find(item => item.key === key); return <td key={plan.revisionId} className="p-6 text-center border-l border-slate-100">
-                  {!feature?.enabled ? <span className="text-slate-500 text-xl" aria-label="Not available">—</span>
+                  {!feature || !catalogFeatureIsDisclosed(feature, plan) ? <span className="text-slate-500 text-xl" aria-label="Not available">—</span>
                     : feature.type === 'boolean' ? <span className="inline-flex items-center justify-center w-7 h-7 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 shadow-lg" aria-label="Included"><Check className="h-4 w-4 text-white" strokeWidth={3} /></span>
-                      : <span className="text-sm text-slate-900 font-semibold">{featureValue(feature)}</span>}
+                      : <span className="text-sm text-slate-900 font-semibold">{catalogFeatureValue(feature, plan)}</span>}
                 </td>; })}
               </tr>)}
             </tbody>)}

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { withAuth, getContextUser } from "../../lib/auth";
 import { getServiceClient } from "../../lib/supabase";
 import { getActiveOrgId } from "../../lib/org-ownership";
-import { verifyOrgAccess, PERMISSIONS } from "../../lib/permissions";
+import { verifyOrgAccess, verifyOrgPermission } from "../../lib/permissions";
 import {
   apiSuccess,
   apiError,
@@ -38,11 +38,11 @@ const handle = withAuth(async (context) => {
     .eq("organization_id", orgId)
     .maybeSingle();
   if (error) return apiDbError(error, context.request);
-  const management = await verifyOrgAccess(
+  const management = await verifyOrgPermission(
     db,
-    user.id,
+    user,
     orgId,
-    PERMISSIONS.MANAGE_TEAM,
+    'recruitment.team_manage',
   );
   if (context.request.method === "GET")
     return apiSuccess(

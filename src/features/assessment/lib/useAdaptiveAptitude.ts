@@ -12,15 +12,7 @@
  */
 
 import { useCallback, useRef, useEffect } from 'react';
-import {
-  Question,
-  TestSession,
-  TestResults,
-  GradeLevel,
-  TestPhase,
-  DifficultyLevel,
-  AnswerResult,
-} from '@/shared/types/adaptiveAptitude';
+import { TestResults, GradeLevel, AnswerResult } from '@/shared/types/adaptiveAptitude';
 import { useAssessmentStore } from '../model/assessmentStore';
 import AdaptiveAptitudeApiService, { linkSessionToAttempt } from '../api/adaptiveAptitudeApiService';
 import { getLogger } from '@/shared/config/logging';

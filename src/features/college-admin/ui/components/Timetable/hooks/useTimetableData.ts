@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { apiPost } from '@/shared/api/apiClient';
-import { Faculty, CollegeClass, ScheduleSlot, Break, TimePeriod, Substitution, Department } from '@/features/learner-profile/model';
+import type { Faculty, CollegeClass, ScheduleSlot, Break, TimePeriod, Substitution, Department } from '../types';
 import { DEFAULT_PERIODS } from "../constants";
 
 interface UseTimetableDataProps {

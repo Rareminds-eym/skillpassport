@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { SKILLPASSPORT_PRODUCT_ID } from '../lib/subscription-config';
-import {beforeEach,expect,it,vi} from 'vitest';
+import { HYBRID_PLAN_ID, SKILLPASSPORT_PRODUCT_ID } from '../lib/subscription-config';
+import {beforeEach,describe,expect,it,vi} from 'vitest';
 const mocks=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn(),sections:vi.fn(),eq:vi.fn(),profileError:null as any,update:vi.fn(),updateError:null as any,
- discover:vi.fn(),current:vi.fn(),action:vi.fn(),projection:vi.fn(),retake:vi.fn()}));
+ discover:vi.fn(),current:vi.fn(),action:vi.fn(),projection:vi.fn(),retake:vi.fn(),membership:null as any,orgRow:null as any,subCacheRow:null as any}));
 vi.mock('../lib/auth',()=>({withAuth:(handler:any)=>handler}));
 vi.mock('../lib/supabase',()=>({getServiceClient:()=>({rpc:mocks.rpc,from:mocks.from}),getAuthToken:()=> 'synthetic-signed-token'}));
 vi.mock('../lib/subscriptions/publication',()=>({readApplicationPlanProjection:mocks.projection}));
@@ -18,12 +18,12 @@ const state={id:subscription,planId:plan,revisionId:revision,productId:product,v
  periodStartsAt:100,periodEndsAt:1000,trialEndsAt:null,renewalEnabled:true,cancelledAt:null,paymentFailedAt:null,scheduledChange:null};
 const signedContext=()=>({schemaVersion:1,actorId:owner,state,access:'full',audience:'synthetic',activatedAt:100,subscriptionEndsAt:2000});
 const attempt={id:'30000000-0000-4000-8000-000000000001',learner_id:learner,status:'in_progress',grade_level:'after12',stream_id:'bca',all_responses:{},timer_remaining:0};
-const ctx=(body:unknown,sub=owner)=>({request:new Request('https://fixture.invalid/api/assessment-attempts',{
+const ctx=(body:unknown,sub=owner,org_id?:string)=>({request:new Request('https://fixture.invalid/api/assessment-attempts',{
  method:'POST',body:typeof body==='string'?body:JSON.stringify(body)}),env:{SSO_SERVICE:{
  listSubscriptionExecutions:mocks.discover,getCurrentSubscriptionExecution:mocks.current,getSubscriptionActionContext:mocks.action,
- prepareSubscriptionRetakeSettlement:mocks.retake}},data:{user:{sub}}}) as any;
+ prepareSubscriptionRetakeSettlement:mocks.retake}},data:{user:{sub,...(org_id?{org_id}:{})}}}) as any;
 beforeEach(()=>{
- vi.clearAllMocks();mocks.profileError=null;mocks.updateError=null;mocks.rpc.mockResolvedValue({data:{attempt,created:true},error:null});
+ vi.clearAllMocks();mocks.profileError=null;mocks.updateError=null;mocks.membership=null;mocks.orgRow=null;mocks.subCacheRow=null;mocks.rpc.mockResolvedValue({data:{attempt,created:true},error:null});
  mocks.discover.mockImplementation(async(_token,_product,cursor)=>({schemaVersion:1,actorId:owner,productId:product,
   items:cursor===null?[{id:subscription,subject:state.subject,productId:product,kind:'initialized'}]:[],nextCursor:cursor===null?subscription:null}));
  mocks.current.mockResolvedValue({...signedContext(),pools:[]});
@@ -35,6 +35,15 @@ beforeEach(()=>{
   includedCredits:{schemaVersion:1,id:operation,revisionId:revision,funding:'included',rules:[]}}}});
  mocks.sections.mockResolvedValue([{name:'Section'}]);
  mocks.from.mockImplementation((table:string)=>{
+  if(table==='organization_members'){
+   const q:any={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:mocks.membership,error:null})};return q;
+  }
+  if(table==='organizations'){
+   const q:any={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:mocks.orgRow,error:null})};return q;
+  }
+  if(table==='subscription_cache'){
+   const q:any={select:()=>q,eq:()=>q,is:()=>q,order:()=>q,limit:()=>q,maybeSingle:async()=>({data:mocks.subCacheRow,error:null})};return q;
+  }
   if(table!=='learners')throw new Error('Unexpected direct database access');
   const q:any={error:mocks.updateError,update:(data:any)=>{mocks.update(data);return q;},select:()=>q,eq:(...args:any[])=>{mocks.eq(...args);return q;},
    maybeSingle:async()=>({data:{id:learner,course_name:'Bachelor of Computer Applications'},error:mocks.profileError})};return q;
@@ -150,4 +159,61 @@ it('binds actual retake creation to the owner-settled source while keeping the l
  expect(response.status).toBe(201);
  expect(mocks.retake).toHaveBeenCalledExactlyOnceWith('synthetic-signed-token',product,{subscriptionId:subscription,settlementId:plan,referenceId:attempt.id});
  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('start_subscription_assessment',expect.objectContaining({p_reference:learner,p_source_attempt:attempt.id,p_retake_proof:proof,p_quota:null,p_operation:operation}));
+});
+
+describe('organization-sponsored learner fallback',()=>{
+ const orgId='70000000-0000-4000-8000-000000000001';
+ const orgState={...state,subject:{kind:'organization' as const,id:orgId}};
+ beforeEach(()=>{
+  mocks.membership={organization_id:orgId};
+  mocks.orgRow={id:orgId,organization_type:'school'};
+  mocks.discover.mockImplementation(async(_token,_product,cursor)=>({schemaVersion:1,actorId:owner,productId:product,
+   items:cursor===null?[{id:subscription,subject:orgState.subject,productId:product,kind:'initialized'}]:[],nextCursor:cursor===null?subscription:null}));
+  mocks.current.mockResolvedValue({...signedContext(),state:orgState,pools:[]});
+  mocks.action.mockResolvedValue({...signedContext(),state:orgState,actions:{schemaVersion:1,bindings:[{actionKey:'assessment.start',featureKey:'synthetic_attempts',mode:'write',
+   quota:{period:'billing_period',countingEvent:'assessment_start'}}]}});
+ });
+
+ it('authorizes school/college/university admin-added learners via active organization subscription',async()=>{
+  const response=await startHandler(ctx({gradeLevel:'college',streamId:'bca'},owner,orgId));
+  expect(response.status).toBe(201);
+  expect(mocks.rpc).toHaveBeenCalledWith('start_subscription_assessment',expect.objectContaining({
+   p_owner:owner,
+   p_authorization:expect.objectContaining({actorId:owner,subject:orgState.subject,actionKey:'assessment.start'}),
+   p_quota:expect.objectContaining({actorId:owner,subject:orgState.subject,countingEvent:'assessment_start'}),
+  }));
+ });
+
+ it('rejects inactive organization memberships with 403 SUBSCRIPTION_REQUIRED',async()=>{
+  mocks.membership=null;
+  const response=await startHandler(ctx({gradeLevel:'college',streamId:'bca'},owner,orgId));
+  expect(response.status).toBe(403);
+  expect((await response.json()).error.code).toBe('SUBSCRIPTION_REQUIRED');
+  expect(mocks.rpc).not.toHaveBeenCalled();
+ });
+
+ it('rejects non-educational organization types such as company/recruitment',async()=>{
+  mocks.orgRow={id:orgId,organization_type:'company'};
+  const response=await startHandler(ctx({gradeLevel:'college',streamId:'bca'},owner,orgId));
+  expect(response.status).toBe(403);
+  expect((await response.json()).error.code).toBe('SUBSCRIPTION_REQUIRED');
+  expect(mocks.rpc).not.toHaveBeenCalled();
+ });
+
+ it('does not fall back to organization when personal subscription requires setup',async()=>{
+  mocks.discover.mockImplementation(async(_token,_product,cursor)=>({schemaVersion:1,actorId:owner,productId:product,
+   items:cursor===null?[{id:subscription,subject:state.subject,productId:product,kind:'uninitialized'}]:[],nextCursor:cursor===null?subscription:null}));
+  const response=await startHandler(ctx({gradeLevel:'college',streamId:'bca'},owner,orgId));
+  expect(response.status).toBe(409);
+  expect((await response.json()).error.code).toBe('SUBSCRIPTION_SETUP_REQUIRED');
+  expect(mocks.rpc).not.toHaveBeenCalled();
+ });
+
+ it('does not fall back to organization for paid retakes',async()=>{
+  const response=await onRequestPost(ctx({reference:learner,streamId:'bca',gradeLevel:'college',operationId:operation,sourceAttemptId:attempt.id,settlementId:plan},owner,orgId));
+  expect(response.status).toBe(403);
+  expect((await response.json()).error.code).toBe('SUBSCRIPTION_REQUIRED');
+  expect(mocks.rpc).not.toHaveBeenCalled();
+ });
+
 });

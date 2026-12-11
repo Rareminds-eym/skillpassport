@@ -1,0 +1,50 @@
+{
+  "routes": [
+    {
+      "file": "adminRoutes.jsx",
+      "module": "/src/app/layouts/AdminLayout.tsx",
+      "before": "da0514357e32fef5bd9a6a3d72e7529d2c21b7c1d31550e2e17b6b2d0d38d613",
+      "after": "da0514357e32fef5bd9a6a3d72e7529d2c21b7c1d31550e2e17b6b2d0d38d613"
+    },
+    {
+      "file": "learnerRoutes.jsx",
+      "module": "/src/app/layouts/LearnerLayout.jsx",
+      "before": "6b176608fd5a83801e8dfafe4b3173de874f6397e2f08cd5c55b40a2919aaaca",
+      "after": "6b176608fd5a83801e8dfafe4b3173de874f6397e2f08cd5c55b40a2919aaaca"
+    },
+    {
+      "file": "educatorRoutes.jsx",
+      "module": "/src/app/layouts/EducatorLayout.tsx",
+      "before": "e1195e23008f9f3b882d571c67ac2a1f649d4ec3a0b4346475e84b0620102587",
+      "after": "e1195e23008f9f3b882d571c67ac2a1f649d4ec3a0b4346475e84b0620102587"
+    },
+    {
+      "file": "recruiterRoutes.jsx",
+      "module": "/src/app/layouts/RecruiterLayout.tsx",
+      "before": "5b77343cdc3c82d28fd85233ccb1e6a5f08b76a4e557b41ad51f3516d4ffa135",
+      "after": "5b77343cdc3c82d28fd85233ccb1e6a5f08b76a4e557b41ad51f3516d4ffa135"
+    }
+  ],
+  "measured": {
+    "chunks": 100,
+    "javaScriptBytes": 6716322,
+    "summedGzipBytes": 1731870,
+    "initialLayouts": [],
+    "initialHeaders": [
+      "LearnerHeader",
+      "EducatorHeader",
+      "AdminHeader",
+      "RecruiterHeader"
+    ]
+  },
+  "publicLayout": {
+    "before": "67b9fc0682bec60504b7607269f510e92d2feb2dc16b193173d645ca493804bb",
+    "after": "c28f30ac5acc73a8d7f911908f7ad2e32f266c03d3c27a49ae693ca282b3be65"
+  },
+  "featureGate": {
+    "before": "9854ceca1a3c8d9bced611e22595905985466fe585cb209233ca31e17139d886",
+    "after": "d3c9fdc83c29698c753d77806191c293c9af240bd390ad3d5d97b561ac18b3f8",
+    "from": "import { addOnCatalogService, entitlementService } from '@/features/subscription';",
+    "to": "import addOnCatalogService from '../api/addOnCatalogService';\r\nimport entitlementService from '../api/entitlementService';"
+  }
+}

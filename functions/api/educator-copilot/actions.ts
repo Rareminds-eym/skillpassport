@@ -1,8 +1,12 @@
+import { EducatorAccessError, authorizeEducatorAssignment, authorizeLearnerAssignment, learnerAssignmentActions, authorizeEducatorLearnerRead, resolveEducatorLearners, resolveEducatorProfile } from '../../lib/educator-data-access';
+import { readAllRows } from '../../lib/read-all-rows';
+import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+import type { PagesEnv } from '../../lib/types';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
@@ -19,9 +23,188 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const { action, ...params } = body;
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
 
+  // Owner decision (2026-12-09): only the AI-chat context action is entitlement-gated
+  // (educator_ai). Dashboard/assignment/lesson-plan data actions on this endpoint stay
+  // available to any authorized educator, as before.
+  if (action === 'buildEducatorContext') {
+    if (params.educatorId !== undefined && params.educatorId !== user.id)
+      return apiError(403, 'FORBIDDEN', 'Educator context is limited to your own profile.', context.request);
+    const orgId = (user as { org_id?: string }).org_id;
+    const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request, actorId: user.id,
+      subject: orgId ? { kind: 'organization', id: orgId } : { kind: 'user', id: user.id },
+      mode: 'read', feature: { key: 'educator_ai' } });
+    if (access instanceof Response) {
+      if (access.status === 403) return apiError(403, 'FEATURE_ACCESS_DENIED', 'Educator AI requires an active plan with educator_ai.', context.request);
+      return access;
+    }
+  }
+
   const startTime = Date.now();
 
   try {
+    const educatorAliases: Record<string, string> = { educatorGetAssignments: 'get-assignments-by-educator', getAssignmentsWithStats: 'get-assignments-by-educator',
+      getAssignmentLearners: 'get-assignment-learners', gradeAssignment: 'grade-assignment',
+      uploadInstructionFile: 'add-assignment-attachment', deleteInstructionFile: 'remove-assignment-attachment' };
+    if (Object.hasOwn(educatorAliases, action)) {
+      if (['educatorGetAssignments', 'getAssignmentsWithStats'].includes(action) && params.educatorId === undefined) params.educatorId = (await resolveEducatorProfile(supabase, context)).row?.id;
+      if (action === 'uploadInstructionFile') params.attachmentData = { file_name: params.fileName, file_type: params.fileType, file_size: params.fileSize, file_url: params.fileUrl };
+      await authorizeEducatorAssignment(supabase, context, params, educatorAliases[action]);
+    }
+    if (learnerAssignmentActions.has(action)) await authorizeLearnerAssignment(supabase, context, params, action);
+    if (['getLearnersWithAssignments', 'getLearnerWithAssignments'].includes(action)) {
+      await authorizeEducatorLearnerRead(supabase, context, params, action === 'getLearnerWithAssignments' ? 'fetch-learner-assignment-submissions' : 'fetch-learners-with-filters');
+      if (params.educatorId === undefined) params.educatorId = (await resolveEducatorProfile(supabase, context)).row?.id;
+      await authorizeEducatorAssignment(supabase, context, params, 'get-assignments-by-educator');
+    }
+    const lessonActions = ['getLessonPlans','getLessonPlan','createLessonPlan','updateLessonPlan','deleteLessonPlan','submitLessonPlan','getSubjects','getClasses'];
+    if (lessonActions.includes(action)) {
+      const scope = await resolveCurriculumSchool(supabase, user);
+      // Derive tenancy from authentication, never from cached browser school IDs.
+      params.schoolId = scope.schoolId;
+      const staff = await supabase.from('school_educators').select('id,user_id,account_status')
+        .eq('school_id', scope.schoolId);
+      if (staff.error) throw staff.error;
+      const ownStaff = staff.data?.find(item => item.user_id === user.id && item.account_status === 'active');
+      if (['getLessonPlan','updateLessonPlan','deleteLessonPlan','submitLessonPlan'].includes(action)) {
+        const plan = await supabase.from('lesson_plans').select('id,educator_id,class_id').eq('id', params.id).maybeSingle();
+        if (plan.error) throw plan.error;
+        if (!plan.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+        const planEducatorId = plan.data.educator_id;
+        // Class ownership is authoritative for both admin-created and teacher-created plans.
+        if (plan.data.class_id) {
+          const schoolClass = await supabase.from('school_classes').select('id').eq('id', plan.data.class_id).eq('school_id', scope.schoolId).maybeSingle();
+          if (schoolClass.error) throw schoolClass.error;
+          if (!schoolClass.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+        } else if (!staff.data?.some(item => item.id === planEducatorId)) {
+          // Compatibility for older teacher-authored plans without a class link.
+          return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+        }
+        if (!scope.isAdmin && (!ownStaff || plan.data.educator_id !== ownStaff.id))
+          return apiError(403, 'FORBIDDEN', 'You can only manage your own lesson plans.', context.request);
+      }
+      if (['createLessonPlan','updateLessonPlan'].includes(action)) {
+        const schoolClass = await supabase.from('school_classes').select('id,grade,academic_year').eq('id', params.classId).eq('school_id', scope.schoolId).eq('account_status','active').maybeSingle();
+        if (schoolClass.error) throw schoolClass.error;
+        if (!schoolClass.data) return apiError(400, 'VALIDATION_ERROR', 'Select a class in your school.', context.request);
+        const chapter = await supabase.from('curriculum_chapters').select('id,curriculums!inner(id)')
+          .eq('id', params.formData?.chapterId).eq('curriculums.school_id', scope.schoolId)
+          .eq('curriculums.class', schoolClass.data.grade).eq('curriculums.academic_year', schoolClass.data.academic_year)
+          .eq('curriculums.subject', params.formData?.subject).eq('curriculums.status','approved').maybeSingle();
+        if (chapter.error) throw chapter.error;
+        if (!chapter.data) return apiError(400, 'VALIDATION_ERROR', 'Select an approved chapter for this school, class and subject.', context.request);
+        if (action === 'createLessonPlan') {
+          if (!scope.isAdmin && !ownStaff) return apiError(403, 'FORBIDDEN', 'An active educator account is required.', context.request);
+          // An admin authors as a user; never manufacture a staff/teacher identity.
+          params.educatorId = scope.isAdmin ? null : (ownStaff?.id ?? null);
+        }
+      }
+      if (action === 'getLessonPlans') {
+        params.educatorId = scope.isAdmin ? null : ownStaff?.id;
+        if (!scope.isAdmin && !ownStaff) return apiSuccess([], context.request);
+      }
+    }
+    // Teacher management and the alternate (lp*) lesson-plan actions are
+    // school-scoped exactly like the guarded lesson actions above: tenancy
+    // is derived from the authenticated account, never request schoolId.
+    const teacherActions = ['getTeachers', 'getTeacherById', 'createTeacher', 'updateTeacher', 'bulkImportTeachers',
+      'deleteTeacher', 'getTeacherPerformance', 'getTeacherWorkload', 'getTeacherTimetable', 'searchTeachers', 'getTeacherStatistics'];
+    const lpActions = ['lpGetLessonPlans', 'lpGetEducatorLessonPlans', 'lpCreateLessonPlan', 'lpUpdateLessonPlan', 'lpDeleteLessonPlan', 'lpGetLessonPlanById'];
+    if (teacherActions.includes(action) || lpActions.includes(action)) {
+      const scope = await resolveCurriculumSchool(supabase, user);
+      params.schoolId = scope.schoolId;
+      const staff = await supabase.from('school_educators').select('id,user_id,account_status')
+        .eq('school_id', scope.schoolId);
+      if (staff.error) throw staff.error;
+      const ownStaff = staff.data?.find(item => item.user_id === user.id && item.account_status === 'active');
+      if (['createTeacher', 'updateTeacher', 'bulkImportTeachers', 'deleteTeacher'].includes(action) && !scope.isAdmin) {
+        return apiError(403, 'FORBIDDEN', 'Only school administrators can manage teachers.', context.request);
+      }
+      if (['getTeacherById', 'getTeacherPerformance', 'getTeacherWorkload', 'getTeacherTimetable'].includes(action)) {
+        const teacher = await supabase.from('school_educators').select('id,school_id').eq('id', params.teacherId).maybeSingle();
+        if (teacher.error) throw teacher.error;
+        if (!teacher.data || teacher.data.school_id !== scope.schoolId) {
+          return apiError(404, 'NOT_FOUND', 'Teacher not found in your school.', context.request);
+        }
+      }
+      if (action === 'createTeacher' && params.teacherData && typeof params.teacherData === 'object') {
+        params.teacherData = { ...params.teacherData, school_id: scope.schoolId };
+      }
+      if (action === 'bulkImportTeachers' && Array.isArray(params.teachers)) {
+        params.teachers = params.teachers.map((teacher: Record<string, unknown>) => ({ ...teacher, school_id: scope.schoolId }));
+      }
+      if (action === 'updateTeacher' && params.updates && typeof params.updates === 'object') {
+        const updates = { ...params.updates };
+        delete updates.school_id;
+        params.updates = updates;
+      }
+      if (lpActions.includes(action)) {
+        if (action === 'lpGetEducatorLessonPlans') {
+          if (params.educatorId && !staff.data?.some(item => item.id === params.educatorId)) {
+            return apiError(404, 'NOT_FOUND', 'Educator not found in your school.', context.request);
+          }
+          if (!scope.isAdmin && params.educatorId !== ownStaff?.id) {
+            return apiError(403, 'FORBIDDEN', 'You can only view your own lesson plans.', context.request);
+          }
+          if (!params.educatorId && ownStaff) params.educatorId = ownStaff.id;
+        }
+        if (action === 'lpCreateLessonPlan') {
+          if (!scope.isAdmin && !ownStaff) {
+            return apiError(403, 'FORBIDDEN', 'An active educator account is required.', context.request);
+          }
+          if (params.lessonPlan && typeof params.lessonPlan === 'object') {
+            const lessonPlan = { ...params.lessonPlan };
+            if (lessonPlan.educator_id && !staff.data?.some(item => item.id === lessonPlan.educator_id)) {
+              return apiError(400, 'VALIDATION_ERROR', 'Select an educator in your school.', context.request);
+            }
+            if (!scope.isAdmin && ownStaff) lessonPlan.educator_id = ownStaff.id;
+            params.lessonPlan = lessonPlan;
+          }
+        }
+        if (['lpUpdateLessonPlan', 'lpDeleteLessonPlan', 'lpGetLessonPlanById'].includes(action)) {
+          const plan = await supabase.from('lesson_plans').select('id,educator_id,class_id').eq('id', params.id).maybeSingle();
+          if (plan.error) throw plan.error;
+          if (!plan.data) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+          const planRow = plan.data;
+          let inSchool = false;
+          if (planRow.class_id) {
+            const schoolClass = await supabase.from('school_classes').select('id').eq('id', planRow.class_id).eq('school_id', scope.schoolId).maybeSingle();
+            if (schoolClass.error) throw schoolClass.error;
+            inSchool = !!schoolClass.data;
+          } else {
+            inSchool = staff.data?.some(item => item.id === planRow.educator_id) ?? false;
+          }
+          if (!inSchool) return apiError(404, 'NOT_FOUND', 'Lesson plan not found in your school.', context.request);
+          if (!scope.isAdmin && action !== 'lpGetLessonPlanById' && planRow.educator_id !== ownStaff?.id) {
+            return apiError(403, 'FORBIDDEN', 'You can only manage your own lesson plans.', context.request);
+          }
+        }
+        if (action === 'lpUpdateLessonPlan' && params.updates && typeof params.updates === 'object') {
+          const updates = { ...params.updates };
+          delete updates.educator_id;
+          params.updates = updates;
+        }
+      }
+    }
+    if (action === 'saveMentorNote') {
+      const scope = await resolveEducatorLearners(supabase, context);
+      const learner = scope.learners.find(item => item.id === params.learner_id || item.user_id === params.learner_id);
+      if (!learner) throw new EducatorAccessError('Learner data is outside the educator scope');
+      params.learner_id = learner.id;
+      params.school_educator_id = scope.college ? null : scope.row.id;
+      params.college_lecturer_id = scope.college ? scope.row.id : null;
+    }
+    if (action === 'getLearners' || action === 'educatorGetLearners') {
+      await authorizeEducatorLearnerRead(supabase, context, params, 'get-educator-learners');
+    }
+    if (action === 'getLearnerById') {
+      await authorizeEducatorLearnerRead(supabase, context, params, 'fetch-learner-projects');
+    }
+    if (action === 'getMentorNotes') {
+      const profile = await resolveEducatorProfile(supabase, context);
+      if (!profile.row) throw new EducatorAccessError('Academic educator membership is required');
+      params.authorizedMentorId = profile.row.id;
+      params.authorizedMentorCollege = profile.college;
+    }
     switch (action) {
 
       // ==================== TEACHER SERVICE ====================
@@ -150,14 +333,24 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getLessonPlans': {
         const { educatorId, schoolId } = params;
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School access required.', context.request);
         let lpQuery = supabase.from('lesson_plans').select(`*, school_classes(academic_year)`).order('date', { ascending: false });
+        const classScope = await supabase.from('school_classes').select('id').eq('school_id', schoolId);
+        if (classScope.error) throw classScope.error;
+        const classIds = (classScope.data || []).map(item => item.id);
+        const legacyStaff = await supabase.from('school_educators').select('id').eq('school_id', schoolId);
+        if (legacyStaff.error) throw legacyStaff.error;
+        const staffIds = (legacyStaff.data || []).map(item => item.id);
         if (educatorId) {
           lpQuery = lpQuery.eq('educator_id', educatorId);
-        } else if (schoolId) {
-          const { data: educators } = await supabase.from('school_educators').select('id').eq('school_id', schoolId);
-          const educatorIds = educators?.map(e => e.id) || [];
-          if (educatorIds.length > 0) lpQuery = lpQuery.in('educator_id', educatorIds);
-          else return apiSuccess([], context.request, { startTime });
+          lpQuery = classIds.length ? lpQuery.or(`class_id.is.null,class_id.in.(${classIds.join(',')})`) : lpQuery.is('class_id', null);
+        } else {
+          // School plans are scoped by class, including plans without an educator.
+          const conditions = [];
+          if (classIds.length) conditions.push(`class_id.in.(${classIds.join(',')})`);
+          if (staffIds.length) conditions.push(`and(class_id.is.null,educator_id.in.(${staffIds.join(',')}))`);
+          if (!conditions.length) return apiSuccess([], context.request, { startTime });
+          lpQuery = lpQuery.or(conditions.join(','));
         }
         const { data, error } = await lpQuery;
         if (error) return apiDbError(error, context.request, { startTime });
@@ -174,7 +367,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'createLessonPlan': {
         const { educatorId, formData, classId } = params;
-        if (!educatorId) return apiError(400, 'VALIDATION_ERROR', 'Educator not found', context.request, { startTime });
         const { data: chapter } = await supabase.from('curriculum_chapters').select('estimated_duration, duration_unit').eq('id', formData.chapterId).maybeSingle();
         const duration = chapter?.estimated_duration || 60;
         const { data, error } = await supabase.from('lesson_plans').insert({
@@ -219,13 +411,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getCurriculums': {
         const { subject, className } = params;
-        const { data, error } = await supabase.from('curriculums').select('id, subject, class, academic_year, status').eq('subject', subject).eq('class', className).eq('status', 'approved').order('academic_year', { ascending: false });
+        const { schoolId } = await resolveCurriculumSchool(supabase, user);
+        const { data, error } = await supabase.from('curriculums').select('id, subject, class, academic_year, status').eq('school_id', schoolId).eq('subject', subject).eq('class', className).eq('status', 'approved').order('academic_year', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'getChapters': {
         const { curriculumId } = params;
+        const { schoolId } = await resolveCurriculumSchool(supabase, user);
+        const { data: parent, error: parentError } = await supabase.from('curriculums').select('id')
+          .eq('id', curriculumId).eq('school_id', schoolId).eq('status', 'approved').maybeSingle();
+        if (parentError) return apiDbError(parentError, context.request, { startTime });
+        if (!parent) return apiError(404, 'NOT_FOUND', 'Approved curriculum not found in your school.', context.request);
+
         const { data, error } = await supabase.from('curriculum_chapters').select('*').eq('curriculum_id', curriculumId).order('order_number', { ascending: true });
         if (error) return apiDbError(error, context.request, { startTime });
         const transformedData = data?.map((chapter: any) => ({
@@ -237,6 +436,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getLearningOutcomes': {
         const { chapterId } = params;
+        const { schoolId } = await resolveCurriculumSchool(supabase, user);
+        const { data: parent, error: parentError } = await supabase.from('curriculum_chapters')
+          .select('id,curriculums!inner(school_id,status)').eq('id', chapterId)
+          .eq('curriculums.school_id', schoolId).eq('curriculums.status', 'approved').maybeSingle();
+        if (parentError) return apiDbError(parentError, context.request, { startTime });
+        if (!parent) return apiError(404, 'NOT_FOUND', 'Approved chapter not found in your school.', context.request);
+
         const { data, error } = await supabase.from('curriculum_learning_outcomes').select('*').eq('chapter_id', chapterId);
         if (error) return apiDbError(error, context.request, { startTime });
         const transformedData = data?.map((outcome: any) => ({ id: outcome.id, chapterId: outcome.chapter_id, outcome: outcome.outcome, bloomLevel: outcome.bloom_level }));
@@ -269,30 +475,33 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'getLearners': {
-        const { data, error } = await supabase.from('learners').select('id, name').order('name', { ascending: true });
+        const { data, error } = await supabase.from('learners').select('id, name').in('id', params.authorizedLearnerIds).order('name', { ascending: true });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'getMentorNotes': {
-        const { data, error } = await supabase.from('mentor_notes').select(`id, learner_id, feedback, action_points, quick_notes, note_date, learners(name)`).order('note_date', { ascending: false });
+        const mentorQuery = supabase.from('mentor_notes').select(`id, learner_id, feedback, action_points, quick_notes, note_date, learners(name)`);
+        const scopedQuery = params.authorizedMentorCollege
+          ? mentorQuery.eq('college_lecturer_id', params.authorizedMentorId)
+          : mentorQuery.eq('school_educator_id', params.authorizedMentorId);
+        const { data, error } = await scopedQuery.order('note_date', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       // ==================== EDUCATOR DATA SERVICE ====================
       case 'educatorGetLearners': {
-        const { universityId } = params;
-        let query = supabase.from('learners').select('id, universityId, profile').order('profile->updatedAt', { ascending: false });
-        if (universityId) query = query.eq('universityId', universityId);
-        const { data, error } = await query;
+        const { data, error } = await supabase.from('learners').select('id, universityId, profile')
+          .in('id', params.authorizedLearnerIds).order('profile->updatedAt', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data || [], context.request, { startTime });
       }
 
       case 'getLearnerById': {
         const { learnerId } = params;
-        const { data, error } = await supabase.from('learners').select('id, universityId, profile').eq('id', learnerId).single();
+        const { data, error } = await supabase.from('learners').select('id, universityId, profile')
+          .eq('id', learnerId).in('id', params.authorizedLearnerIds).single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
@@ -306,11 +515,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'educatorGetAssignments': {
         const { educatorId } = params;
-        let query = supabase.from('assignments').select('*').eq('is_deleted', false).order('created_date', { ascending: false });
+        let query = supabase.from('assignments').select('*').in('assignment_id', params.authorizedAssignmentIds).eq('is_deleted', false).order('created_date', { ascending: false });
         if (educatorId) query = query.eq('educator_id', educatorId);
-        const { data, error } = await query;
-        if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+        const data = await readAllRows(query.order('assignment_id'));
+        return apiSuccess(data, context.request, { startTime });
       }
 
       case 'getPendingCertificates': {
@@ -329,9 +537,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ==================== EDUCATOR ASSIGNMENTS SERVICE ====================
       case 'getAssignmentLearners': {
         const { assignmentId } = params;
-        const { data, error } = await supabase.from('learner_assignments').select(`*, learners (id, name, email, university, branch_field, college_school_name, registration_number)`).eq('assignment_id', assignmentId).eq('is_deleted', false).order('assigned_date', { ascending: false });
-        if (error) return apiDbError(error, context.request, { startTime });
-        const { data: files } = await supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).like('file_name', 'LEARNER:%').order('uploaded_date', { ascending: false });
+        const data = await readAllRows(supabase.from('learner_assignments').select(`*, learners (id, name, email, university, branch_field, college_school_name, registration_number)`).eq('assignment_id', assignmentId).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).order('assigned_date', { ascending: false }).order('learner_assignment_id'));
+        const files = await readAllRows(supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).in('attachment_id', params.authorizedAttachmentIds).like('file_name', 'LEARNER:%').order('uploaded_date', { ascending: false }).order('attachment_id'));
         const groupedFiles: Record<string, any[]> = {};
         (files || []).forEach(file => {
           const match = file.file_name.match(/^LEARNER:([^:]+):/);
@@ -352,7 +559,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data, error } = await supabase.from('learner_assignments').update({
           grade_received: gradingData.grade_received, instructor_feedback: gradingData.instructor_feedback, graded_by: gradingData.graded_by,
           graded_date: new Date().toISOString(), feedback_date: new Date().toISOString(), status: 'graded', updated_date: new Date().toISOString(),
-        }).eq('learner_assignment_id', learnerAssignmentId).select().single();
+        }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).in('learner_id', params.authorizedLearnerUserIds).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
@@ -360,39 +567,37 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ==================== ASSIGNMENTS SERVICE ====================
       case 'getAssignmentsByLearnerId': {
         const { learnerId } = params;
-        const { data: learnerRow } = await supabase.from('learners').select('id, user_id').eq('id', learnerId).maybeSingle();
+        const { data: learnerRow, error: profileError } = await supabase.from('learners').select('id, user_id').eq('id', learnerId).maybeSingle();
+        if (profileError) return apiDbError(profileError, context.request, { startTime });
         if (!learnerRow?.user_id) return apiError(400, 'NOT_FOUND', 'Learner not found', context.request, { startTime });
-        const { data, error } = await supabase.from('learner_assignments').select(`*, assignments (assignment_id, title, description, instructions, course_name, course_code, educator_id, educator_name, total_points, assignment_type, skill_outcomes, assign_classes, document_pdf, due_date, available_from, created_date, allow_late_submission)`).eq('learner_id', learnerRow.user_id).eq('is_deleted', false).order('assignments(created_date)', { ascending: false });
-        if (error) return apiDbError(error, context.request, { startTime });
+        const data = await readAllRows(supabase.from('learner_assignments').select(`*, assignments (assignment_id, title, description, instructions, course_name, course_code, educator_id, educator_name, total_points, assignment_type, skill_outcomes, assign_classes, document_pdf, due_date, available_from, created_date, allow_late_submission)`).eq('learner_id', learnerRow.user_id).eq('is_deleted', false).order('assignments(created_date)', { ascending: false }).order('learner_assignment_id'));
         const flattenedData = data?.map(item => ({ ...item.assignments, learner_assignment_id: item.learner_assignment_id, status: item.status, priority: item.priority, grade_received: item.grade_received, grade_percentage: item.grade_percentage, instructor_feedback: item.instructor_feedback, feedback_date: item.feedback_date, graded_by: item.graded_by, graded_date: item.graded_date, submission_date: item.submission_date, submission_type: item.submission_type, submission_content: item.submission_content, submission_url: item.submission_url, is_late: item.is_late, late_penalty: item.late_penalty, assigned_date: item.assigned_date, started_date: item.started_date, completed_date: item.completed_date })) || [];
         return apiSuccess(flattenedData, context.request, { startTime });
       }
 
       case 'getAssignmentsByStatus': {
         const { learnerId, status } = params;
-        const { data, error } = await supabase.from('learner_assignments').select(`*, assignments (assignment_id, title, description, instructions, course_name, course_code, total_points, assignment_type, skill_outcomes, due_date, document_pdf)`).eq('learner_id', learnerId).eq('status', status).eq('is_deleted', false).order('assignments(due_date)', { ascending: true });
-        if (error) return apiDbError(error, context.request, { startTime });
+        const data = await readAllRows(supabase.from('learner_assignments').select(`*, assignments (assignment_id, title, description, instructions, course_name, course_code, total_points, assignment_type, skill_outcomes, due_date, document_pdf)`).eq('learner_id', learnerId).eq('status', status).eq('is_deleted', false).order('assignments(due_date)', { ascending: true }).order('learner_assignment_id'));
         const flattenedData = data?.map(item => ({ ...item.assignments, learner_assignment_id: item.learner_assignment_id, status: item.status, priority: item.priority, grade_received: item.grade_received, grade_percentage: item.grade_percentage, submission_date: item.submission_date, is_late: item.is_late })) || [];
         return apiSuccess(flattenedData, context.request, { startTime });
       }
 
       case 'getAssignmentsByDateRange': {
         const { learnerId, startDate, endDate } = params;
-        const { data: assignmentIds } = await supabase.from('assignments').select('assignment_id').gte('due_date', startDate).lte('due_date', endDate).eq('is_deleted', false);
+        const assignmentIds = await readAllRows(supabase.from('assignments').select('assignment_id').gte('due_date', startDate).lte('due_date', endDate).eq('is_deleted', false).order('assignment_id'));
         if (!assignmentIds || assignmentIds.length === 0) return apiSuccess([], context.request, { startTime });
         const ids = assignmentIds.map(a => a.assignment_id);
-        const { data, error } = await supabase.from('learner_assignments').select(`*, assignments (assignment_id, title, description, course_name, course_code, total_points, assignment_type, due_date)`).eq('learner_id', learnerId).in('assignment_id', ids).eq('is_deleted', false).order('assignments(due_date)', { ascending: true });
-        if (error) return apiDbError(error, context.request, { startTime });
+        const data = await readAllRows(supabase.from('learner_assignments').select(`*, assignments (assignment_id, title, description, course_name, course_code, total_points, assignment_type, due_date)`).eq('learner_id', learnerId).in('assignment_id', ids).eq('is_deleted', false).order('assignments(due_date)', { ascending: true }).order('learner_assignment_id'));
         const flattenedData = data?.map(item => ({ ...item.assignments, learner_assignment_id: item.learner_assignment_id, status: item.status, priority: item.priority, grade_received: item.grade_received, submission_date: item.submission_date })) || [];
         return apiSuccess(flattenedData, context.request, { startTime });
       }
 
       case 'getAssignmentStats': {
         const { learnerId } = params;
-        const { data: learnerRow } = await supabase.from('learners').select('user_id').eq('id', learnerId).maybeSingle();
+        const { data: learnerRow, error: profileError } = await supabase.from('learners').select('user_id').eq('id', learnerId).maybeSingle();
+        if (profileError) return apiDbError(profileError, context.request, { startTime });
         if (!learnerRow?.user_id) return apiError(400, 'NOT_FOUND', 'Learner not found', context.request, { startTime });
-        const { data, error } = await supabase.from('learner_assignments').select('status, grade_percentage').eq('learner_id', learnerRow.user_id).eq('is_deleted', false);
-        if (error) return apiDbError(error, context.request, { startTime });
+        const data = await readAllRows(supabase.from('learner_assignments').select('status, grade_percentage').eq('learner_id', learnerRow.user_id).eq('is_deleted', false).order('learner_assignment_id'));
         const entries = data || [];
         const gradesArray = entries.filter(a => a.grade_percentage !== null).map(a => a.grade_percentage);
         const avg = gradesArray.length > 0 ? Math.round(gradesArray.reduce((sum, g) => sum + g, 0) / gradesArray.length) : 0;
@@ -406,16 +611,17 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           const { data: current } = await supabase.from('learner_assignments').select('submission_date').eq('learner_assignment_id', learnerAssignmentId).single();
           if (!current?.submission_date) updateData.submission_date = new Date().toISOString();
         }
-        const { data, error } = await supabase.from('learner_assignments').update(updateData).eq('learner_assignment_id', learnerAssignmentId).select().single();
+        const { data, error } = await supabase.from('learner_assignments').update(updateData).eq('learner_assignment_id', learnerAssignmentId).eq('learner_id', params.authorizedLearnerUserId).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'getAssignmentWithAttachments': {
         const { learnerId, assignmentId } = params;
-        const { data, error } = await supabase.from('learner_assignments').select(`*, assignments (*, assignment_attachments (*))`).eq('learner_id', learnerId).eq('assignment_id', assignmentId).single();
+        const { data, error } = await supabase.from('learner_assignments').select(`*, assignments (*)`).eq('learner_id', learnerId).eq('assignment_id', assignmentId).single();
         if (error) return apiDbError(error, context.request, { startTime });
-        const flattened = { ...data.assignments, learner_assignment_id: data.learner_assignment_id, status: data.status, priority: data.priority, grade_received: data.grade_received, grade_percentage: data.grade_percentage, instructor_feedback: data.instructor_feedback, feedback_date: data.feedback_date, submission_date: data.submission_date, submission_type: data.submission_type, submission_content: data.submission_content, submission_url: data.submission_url, is_late: data.is_late, late_penalty: data.late_penalty, started_date: data.started_date, completed_date: data.completed_date };
+        const attachments = await readAllRows(supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).in('attachment_id', params.authorizedAttachmentIds).order('attachment_id'));
+        const flattened = { ...data.assignments, assignment_attachments: attachments, learner_assignment_id: data.learner_assignment_id, status: data.status, priority: data.priority, grade_received: data.grade_received, grade_percentage: data.grade_percentage, instructor_feedback: data.instructor_feedback, feedback_date: data.feedback_date, submission_date: data.submission_date, submission_type: data.submission_type, submission_content: data.submission_content, submission_url: data.submission_url, is_late: data.is_late, late_penalty: data.late_penalty, started_date: data.started_date, completed_date: data.completed_date };
         return apiSuccess(flattened, context.request, { startTime });
       }
 
@@ -429,7 +635,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'deleteLearnerAssignment': {
         const { learnerAssignmentId } = params;
-        const { error } = await supabase.from('learner_assignments').update({ is_deleted: true, updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId);
+        const { error } = await supabase.from('learner_assignments').update({ is_deleted: true, updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId).eq('learner_id', params.authorizedLearnerUserId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ deleted: true }, context.request, { startTime });
       }
@@ -437,42 +643,41 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'submitAssignment': {
         const { learnerAssignmentId, submissionData } = params;
         const updateData = { ...submissionData, status: 'submitted', submission_date: new Date().toISOString(), completed_date: new Date().toISOString(), updated_date: new Date().toISOString() };
-        const { data, error } = await supabase.from('learner_assignments').update(updateData).eq('learner_assignment_id', learnerAssignmentId).select().single();
+        const { data, error } = await supabase.from('learner_assignments').update(updateData).eq('learner_assignment_id', learnerAssignmentId).eq('learner_id', params.authorizedLearnerUserId).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'updateLearnerAssignment': {
         const { learnerAssignmentId, updateData } = params;
-        const { data, error } = await supabase.from('learner_assignments').update({ ...updateData, updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId).select().single();
+        const { data, error } = await supabase.from('learner_assignments').update({ ...updateData, updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).eq('learner_id', params.authorizedLearnerUserId).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
       case 'getLearnerSubmissionFiles': {
         const { assignmentId, learnerAssignmentId } = params;
-        const { data, error } = await supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).like('file_name', `LEARNER:${learnerAssignmentId}:%`).order('uploaded_date', { ascending: false });
-        if (error) return apiDbError(error, context.request, { startTime });
+        const data = await readAllRows(supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).in('attachment_id', params.authorizedAttachmentIds).like('file_name', `LEARNER:${learnerAssignmentId}:%`).order('uploaded_date', { ascending: false }).order('attachment_id'));
         const filesWithOriginalNames = data?.map(file => ({ ...file, original_filename: file.file_name.replace(/^LEARNER:[^:]+:/, '') })) || [];
         return apiSuccess(filesWithOriginalNames, context.request, { startTime });
       }
 
       case 'getAssignmentWithFiles': {
         const { learnerId, assignmentId } = params;
-        const { data: laData, error: laError } = await supabase.from('learner_assignments').select(`*, assignments (*, assignment_attachments (*))`).eq('learner_id', learnerId).eq('assignment_id', assignmentId).single();
+        const { data: laData, error: laError } = await supabase.from('learner_assignments').select(`*, assignments (*)`).eq('learner_id', learnerId).eq('assignment_id', assignmentId).single();
         if (laError) return apiDbError(laError, context.request, { startTime });
         const assignment = { ...laData.assignments, learner_assignment_id: laData.learner_assignment_id, status: laData.status, priority: laData.priority, grade_received: laData.grade_received, grade_percentage: laData.grade_percentage, instructor_feedback: laData.instructor_feedback, feedback_date: laData.feedback_date, submission_date: laData.submission_date, submission_type: laData.submission_type, submission_content: laData.submission_content, submission_url: laData.submission_url, is_late: laData.is_late, late_penalty: laData.late_penalty, started_date: laData.started_date, completed_date: laData.completed_date };
-        const { data: instructionFiles } = await supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).not('file_name', 'like', 'LEARNER:%').order('uploaded_date', { ascending: false });
-        const { data: submissionFiles } = await supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).like('file_name', `LEARNER:${assignment.learner_assignment_id}:%`).order('uploaded_date', { ascending: false });
+        const instructionFiles = await readAllRows(supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).in('attachment_id', params.authorizedAttachmentIds).not('file_name', 'like', 'LEARNER:%').order('uploaded_date', { ascending: false }).order('attachment_id'));
+        const submissionFiles = await readAllRows(supabase.from('assignment_attachments').select('*').eq('assignment_id', assignmentId).in('attachment_id', params.authorizedAttachmentIds).like('file_name', `LEARNER:${assignment.learner_assignment_id}:%`).order('uploaded_date', { ascending: false }).order('attachment_id'));
         const submissionFilesWithNames = (submissionFiles || []).map(file => ({ ...file, original_filename: file.file_name.replace(/^LEARNER:[^:]+:/, '') }));
-        return apiSuccess({ ...assignment, instruction_files: instructionFiles || [], submission_files: submissionFilesWithNames }, context.request, { startTime });
+        return apiSuccess({ ...assignment, assignment_attachments: [...instructionFiles, ...submissionFiles], instruction_files: instructionFiles || [], submission_files: submissionFilesWithNames }, context.request, { startTime });
       }
 
       case 'deleteLearnerSubmissionFile': {
         const { attachmentId, learnerAssignmentId } = params;
-        const { data: attachment, error: fetchError } = await supabase.from('assignment_attachments').select('file_url, file_name').eq('attachment_id', attachmentId).like('file_name', `LEARNER:${learnerAssignmentId}:%`).single();
+        const { data: attachment, error: fetchError } = await supabase.from('assignment_attachments').select('file_url, file_name').eq('attachment_id', attachmentId).eq('assignment_id', params.assignmentId).in('attachment_id', params.authorizedAttachmentIds).like('file_name', `LEARNER:${learnerAssignmentId}:%`).single();
         if (fetchError) return apiDbError(fetchError, context.request, { startTime });
-        const { error } = await supabase.from('assignment_attachments').delete().eq('attachment_id', attachmentId);
+        const { error } = await supabase.from('assignment_attachments').delete().eq('attachment_id', attachmentId).eq('assignment_id', params.assignmentId).in('attachment_id', params.authorizedAttachmentIds);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ deleted: true, file_url: attachment?.file_url }, context.request, { startTime });
       }
@@ -486,9 +691,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'deleteInstructionFile': {
         const { attachmentId } = params;
-        const { data: attachment, error: fetchError } = await supabase.from('assignment_attachments').select('file_url, file_name').eq('attachment_id', attachmentId).not('file_name', 'like', 'LEARNER:%').single();
+        const { data: attachment, error: fetchError } = await supabase.from('assignment_attachments').select('file_url, file_name').eq('attachment_id', attachmentId).eq('assignment_id', params.assignmentId).in('attachment_id', params.authorizedAttachmentIds).not('file_name', 'like', 'LEARNER:%').single();
         if (fetchError) return apiDbError(fetchError, context.request, { startTime });
-        const { error } = await supabase.from('assignment_attachments').delete().eq('attachment_id', attachmentId);
+        if (!attachment) return apiError(404, 'NOT_FOUND', 'Instruction file not found', context.request);
+        const { error } = await supabase.from('assignment_attachments').delete().eq('attachment_id', attachmentId).eq('assignment_id', params.assignmentId).in('attachment_id', params.authorizedAttachmentIds);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ deleted: true, file_url: attachment?.file_url }, context.request, { startTime });
       }
@@ -496,7 +702,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'submitAssignmentWithStagedFiles': {
         const { learnerAssignmentId, files, assignmentId } = params;
         if (!files || files.length === 0) {
-          const { data, error } = await supabase.from('learner_assignments').update({ status: 'submitted', submission_type: 'text', submission_date: new Date().toISOString(), completed_date: new Date().toISOString(), updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId).select().single();
+          const { data, error } = await supabase.from('learner_assignments').update({ status: 'submitted', submission_type: 'text', submission_date: new Date().toISOString(), completed_date: new Date().toISOString(), updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).eq('learner_id', params.authorizedLearnerUserId).select().single();
           if (error) return apiDbError(error, context.request, { startTime });
           return apiSuccess(data, context.request, { startTime });
         }
@@ -508,7 +714,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (hasError) return apiDbError(hasError.error, context.request, { startTime });
 
         const fileNames = files.map((f: any) => f.name).join(',');
-        const { data, error } = await supabase.from('learner_assignments').update({ status: 'submitted', submission_type: 'file', submission_content: fileNames, submission_url: files[0]?.url || null, submission_date: new Date().toISOString(), completed_date: new Date().toISOString(), updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId).select().single();
+        const { data, error } = await supabase.from('learner_assignments').update({ status: 'submitted', submission_type: 'file', submission_content: fileNames, submission_url: files[0]?.url || null, submission_date: new Date().toISOString(), completed_date: new Date().toISOString(), updated_date: new Date().toISOString() }).eq('learner_assignment_id', learnerAssignmentId).eq('assignment_id', params.assignmentId).eq('learner_id', params.authorizedLearnerUserId).select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
@@ -516,10 +722,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ==================== DATA FETCHER SERVICE ====================
       case 'getLearnersWithAssignments': {
         const { universityId } = params;
-        let learnersQuery = supabase.from('learners').select('id, user_id, universityId, profile').order('profile->updatedAt', { ascending: false });
+        let learnersQuery = supabase.from('learners').select('id, user_id, universityId, profile').in('id', params.authorizedLearnerIds).order('profile->updatedAt', { ascending: false });
         if (universityId) learnersQuery = learnersQuery.eq('universityId', universityId);
-        const { data: learners, error: learnersError } = await learnersQuery;
-        if (learnersError) return apiDbError(learnersError, context.request, { startTime });
+        const learners = await readAllRows(learnersQuery.order('id'));
         if (!learners || learners.length === 0) return apiSuccess([], context.request, { startTime });
         const userIds = learners.map((s: any) => s.user_id).filter(Boolean);
         let allAssignments: any[] = [];
@@ -527,8 +732,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           const BATCH_SIZE = 100;
           for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
             const batchIds = userIds.slice(i, i + BATCH_SIZE);
-            const { data: batchData } = await supabase.from('learner_assignments').select('*').in('learner_id', batchIds);
-            if (batchData) allAssignments.push(...batchData);
+            const batchData = await readAllRows(supabase.from('learner_assignments').select('*').in('learner_id', batchIds).in('assignment_id', params.authorizedAssignmentIds).eq('is_deleted', false).order('learner_assignment_id'));
+            allAssignments.push(...batchData);
           }
         }
         const assignmentsByLearner = new Map<string, any[]>();
@@ -551,10 +756,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getLearnerWithAssignments': {
         const { learnerId } = params;
-        const { data: learner, error: learnerError } = await supabase.from('learners').select('id, user_id, universityId, profile').eq('id', learnerId).single();
+        const { data: learner, error: learnerError } = await supabase.from('learners').select('id, user_id, universityId, profile').eq('id', learnerId).in('id', params.authorizedLearnerIds).single();
         if (learnerError) return apiDbError(learnerError, context.request, { startTime });
-        const { data: assignments } = await supabase.from('learner_assignments').select('*').eq('learner_id', (learner as any).user_id);
-        const la = (assignments || []) as any[];
+        const la = await readAllRows(supabase.from('learner_assignments').select('*').eq('learner_id', learner.user_id).in('assignment_id', params.authorizedAssignmentIds).eq('is_deleted', false).order('learner_assignment_id'));
         const submitted = la.filter((a: any) => a.status === 'submitted' || a.status === 'graded');
         const graded = la.filter((a: any) => a.status === 'graded');
         const pending = la.filter((a: any) => a.status === 'todo' || a.status === 'in-progress');
@@ -565,16 +769,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'getAssignmentsWithStats': {
         const { educatorId } = params;
-        let query = supabase.from('assignments').select('*').eq('is_deleted', false).order('due_date', { ascending: false });
+        let query = supabase.from('assignments').select('*').in('assignment_id', params.authorizedAssignmentIds).eq('is_deleted', false).order('due_date', { ascending: false });
         if (educatorId) query = query.eq('educator_id', educatorId);
-        const { data: assignData, error: assignError } = await query;
-        if (assignError) return apiDbError(assignError, context.request, { startTime });
+        const assignData = await readAllRows(query.order('assignment_id'));
         if (!assignData || assignData.length === 0) return apiSuccess([], context.request, { startTime });
         const assignmentIds = assignData.map((a: any) => a.assignment_id).filter(Boolean);
         let learnerAssignments: any[] = [];
         if (assignmentIds.length > 0) {
-          const { data: subs } = await supabase.from('learner_assignments').select('*').in('assignment_id', assignmentIds);
-          if (subs) learnerAssignments = subs;
+          learnerAssignments = await readAllRows(supabase.from('learner_assignments').select('*').in('assignment_id', assignmentIds).in('learner_id', params.authorizedLearnerUserIds).eq('is_deleted', false).order('learner_assignment_id'));
         }
         const idsSet = new Map<string, any[]>();
         learnerAssignments.forEach((sa: any) => {
@@ -771,6 +973,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
     }
   } catch (error: any) {
+    if (error instanceof EducatorAccessError) return apiError(error.status, error.status === 400 ? 'VALIDATION_ERROR' : 'FORBIDDEN', error.message, context.request);
+    if (error instanceof SchoolCurriculumError) return apiError(error.status, 'VALIDATION_ERROR', error.message, context.request);
     console.error(`[educator-copilot POST] action=${action}:`, error?.message || error);
     return apiDbError(error, context.request, { startTime });
   }

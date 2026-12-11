@@ -40,7 +40,13 @@ export async function handleSyncRequest(
   try {
     const result = await handler(service, data);
     if (!result.success) {
-      const status = result.retryable ? 503 : result.errorCode === 'NOT_FOUND' ? 404 : 400;
+      // Transport contract: NOT_FOUND -> 404 and DB_ERROR -> 503 are both
+      // retried by the consumer (any non-400 status); every other returned
+      // failure -> 400 (acked). DB_ERROR must not collapse to 400: acking a
+      // transient database failure would drop the event permanently
+      // (email-verification sync depends on retry-and-replay here).
+      const status = result.errorCode === 'NOT_FOUND' ? 404
+        : result.errorCode === 'DB_ERROR' ? 503 : 400;
       return apiError(status, result.errorCode ?? 'UNKNOWN', result.error, context.request);
     }
     return apiSuccess(result, context.request);

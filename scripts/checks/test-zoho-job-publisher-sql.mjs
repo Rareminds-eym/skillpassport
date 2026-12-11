@@ -25,6 +25,8 @@ try{
  CREATE TABLE public.tenant_entitlement_overrides(tenant_id uuid,feature_id uuid,value_numeric numeric,is_enabled boolean,expires_at timestamptz,updated_at timestamptz);
  CREATE TABLE public.subscription_cache(plan_id uuid,plan_code text,organization_id uuid,user_id uuid,status text,created_at timestamptz);
  CREATE TABLE public.plans_cache(id uuid,plan_code text,parent_plan_id uuid);
+ CREATE TABLE public.subscription_capacity_snapshots(subscription_id uuid PRIMARY KEY,organization_id uuid,user_id uuid,status text,is_organization_subscription boolean,seat_count integer,assigned_seats integer,plan_id uuid,plan_revision_id uuid,product_id uuid,subscription_start_date timestamptz,subscription_end_date timestamptz,billing_cycle text,lifecycle_version integer,synced_at timestamptz);
+ DO $$ BEGIN IF to_regprocedure('public.validate_cached_seat_capacity()') IS NULL THEN CREATE FUNCTION public.validate_cached_seat_capacity() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$; END IF; END $$;
  CREATE TABLE public.plan_entitlements(plan_id uuid,feature_id uuid,value_numeric numeric,is_enabled boolean);
  CREATE FUNCTION public.get_addon_numeric_grants(uuid) RETURNS TABLE(feature_key text,quantity numeric) LANGUAGE sql AS 'SELECT NULL::text,NULL::numeric WHERE false';
  CREATE TABLE public.learning_job_notification_work(dedupe_key text UNIQUE,opportunity_id uuid,learner_id uuid);
@@ -38,9 +40,22 @@ try{
  }
  docker(args,read('supabase/migrations/20270314000000_zoho_scoped_job_review.sql'));
  docker(args,read('supabase/migrations/20270315000000_zoho_job_review_traversal.sql'));
+ // Capture the historical effect definition: 20270317 string-patches it and rejects the
+ // slice-22 rewrite, so installCurrentImport restores it around the 0317 run.
+ const historicalEffect=docker(['psql','-U','postgres','-d',name,'-At','-c',"SELECT pg_get_functiondef('public.zoho_apply_job_operation_effect(jsonb)'::regprocedure);"]).trim();
+ // WS3 slices 21-22: rewire preflight/effect to the capacity snapshot + zoho versions store,
+ // then drop the stub shadow tables. Publisher fixtures below exercise these current RPCs.
+ docker(args,read('supabase/migrations/20261208182122_seat_capacity_snapshot_rewire.sql'));
+ docker(args,'DROP TABLE public.subscription_cache; DROP TABLE public.plans_cache;');
+ docker(args,read('supabase/migrations/20261208182607_zoho_shadow_projection_retirement.sql'));
+ let currentImportInstalled=false;
  function installCurrentImport() {
+  if(currentImportInstalled)return; currentImportInstalled=true;
+  docker(args,historicalEffect);
   docker(args,read('supabase/migrations/20270316000000_zoho_job_staging_batch_review.sql'));
   docker(args,read('supabase/migrations/20270317000000_zoho_simple_job_import.sql'));
+  // Re-apply slice 22 after the 0317 patch (its embedded definition is post-0317 current).
+  docker(args,read('supabase/migrations/20261208182607_zoho_shadow_projection_retirement.sql'));
  }
  async function checkCurrentImport() {
   docker(args,read('functions/__tests__/sql/zoho-simple-job-import.sql'));
@@ -110,7 +125,7 @@ try{
   installCurrentImport();
   await checkCurrentImport();
  } else {
- // Upgrade regression fixtures exercise historical RPCs before their replacement.
+ // Upgrade regression fixtures exercise current RPCs (WS3 slices 21-22 applied above).
  docker(args,read('functions/__tests__/sql/zoho-job-publisher.sql'));
  docker(args,read('functions/__tests__/sql/zoho-job-payload-budget.sql'));
  const race=async n=>new Promise((resolve,reject)=>{

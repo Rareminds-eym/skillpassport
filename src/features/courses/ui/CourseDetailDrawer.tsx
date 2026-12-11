@@ -19,7 +19,7 @@ import {
   PhotoIcon,
   LinkIcon
 } from '@heroicons/react/24/outline';
-import { Course, CourseModule, Lesson, Resource } from '@/shared/types';
+import { Course, Lesson, Resource } from '@/shared/types';
 import AddLessonModal from './AddLessonModal';
 import ResourceUploadComponent from './ResourceUploadComponent';
 import { addResource, deleteResource, addLesson, updateLesson, deleteLesson as deleteLessonFromDB } from '@/features/educator';

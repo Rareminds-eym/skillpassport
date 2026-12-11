@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { X, FileText, Download, Eye, AlertCircle, Loader2, ExternalLink } from "lucide-react";
 import { getDocumentUrl } from "@/shared/api/fileUploadService";
 

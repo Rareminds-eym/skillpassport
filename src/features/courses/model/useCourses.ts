@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiGet } from '@/shared/api/apiClient';
-import { queryKeys } from '@/shared/lib/queryKeys';
+import { queryKeys } from '@/shared/lib';
+import { readCoursePayload } from '../api/courseApiContracts';
+import { catalogCourseSchema, catalogListSchema, catalogModulesSchema, catalogFiltersSchema } from '../api/courseCatalogContracts';
 
 interface CourseFilters {
   category?: string;
@@ -40,10 +42,7 @@ export const useCourses = ({
       params.set('offset', String(offset));
 
       const response = await apiGet(`/courses/list?${params.toString()}`);
-      return {
-        courses: response?.data?.courses || [],
-        total: response?.data?.total || 0,
-      };
+      return readCoursePayload(response, catalogListSchema);
     },
     enabled,
     staleTime: 30 * 1000, // 30 seconds
@@ -68,7 +67,7 @@ export const useCourse = (courseId: string | null, enabled = true) => {
     queryFn: async () => {
       if (!courseId) return null;
       const response = await apiGet(`/courses/list/${encodeURIComponent(courseId)}`);
-      return response?.data ?? null;
+      return readCoursePayload(response, catalogCourseSchema);
     },
     enabled: enabled && !!courseId,
     staleTime: 60 * 1000, // 1 minute
@@ -92,7 +91,7 @@ export const useCourseModules = (courseId: string | null, enabled = true) => {
     queryFn: async () => {
       if (!courseId) return [];
       const response = await apiGet(`/courses/list/${encodeURIComponent(courseId)}/modules`);
-      return response?.data || [];
+      return readCoursePayload(response, catalogModulesSchema);
     },
     enabled: enabled && !!courseId,
     staleTime: 60 * 1000, // 1 minute
@@ -115,12 +114,7 @@ export const useCourseFilterOptions = () => {
     queryKey: queryKeys.courses.list.filterOptions(),
     queryFn: async () => {
       const response = await apiGet('/courses/list/filter-options');
-      const d = response?.data || { categories: [], skillTypes: [], durations: [] };
-      return {
-        categories: (d.categories || []) as string[],
-        skillTypes: (d.skillTypes || []) as string[],
-        durations: (d.durations || []) as string[],
-      };
+      return readCoursePayload(response, catalogFiltersSchema);
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
   });

@@ -196,3 +196,14 @@ describe('database-backed purchase and recovery', () => {
     }
   });
 });
+
+it('refreshes active grants and closes checkout when the purchase is already active', async () => {
+  f.create.mockResolvedValue({ success: false, code: 'ADDON_ALREADY_ACTIVE' });
+  show();
+  await userEvent.click(screen.getByRole('button', { name: 'View purchase options' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Purchase', exact: true }));
+  expect(f.entitlements).toHaveBeenCalledOnce();
+  expect(f.refresh).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(window.Razorpay).not.toHaveBeenCalled();
+});

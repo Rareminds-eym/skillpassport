@@ -8,7 +8,7 @@ import { PaymentFormModal } from "./components/PaymentFormModal";
 import { LearnerLedgerModal } from "./components/LearnerLedgerModal";
 import { useFeeStructures } from "./hooks/useFeeStructures";
 import { useFeeTracking } from "./hooks/useFeeTracking";
-import { FeeStructure, LearnerFeeSummary } from '@/features/learner-profile/model';
+import type { FeeStructure, LearnerFeeSummary } from './types';
 
 import { getLogger } from '@/shared/config/logging';
 import { useAuthStore } from '@/shared/model/authStore';
@@ -54,7 +54,10 @@ const SchoolFinanceModule: React.FC = () => {
         // If not found in localStorage, try API
         const user = useAuthStore.getState().user;
         if (user) {
-          const schoolResult = await apiPost('/college-admin/school-admin', { action: 'get-school-id', email: user.email, user_id: user.id }) as any;
+          const response = await apiPost('/college-admin/school-admin', { action: 'get-school-id', email: user.email, user_id: user.id }) as any;
+          // apiPost returns the full API envelope ({success, data, error, meta}), so the
+          // real field is under response.data, not response directly.
+          const schoolResult = response?.data || response;
           if (schoolResult?.school_id) {
             setSchoolId(schoolResult.school_id);
             return;

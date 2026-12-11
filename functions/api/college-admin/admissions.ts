@@ -6,9 +6,19 @@ import { resolveAdmissionsScope } from '../../lib/admissions-scope';
  */
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { PagesEnv } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../lib/response';
+import Papa from 'papaparse';
+import { placeLearnersInSchoolClasses, type SchoolClassSeats } from '../../../src/shared/lib/schoolClassPlacement';
+
+/** Active classes of one school, with what the learner import needs to place learners. */
+function activeSchoolClasses(supabase: ReturnType<typeof getServiceClient>, schoolId: string) {
+  return supabase.from('school_classes')
+    .select('id, grade, section, academic_year, max_learners, current_learners')
+    .eq('school_id', schoolId)
+    .eq('account_status', 'active');
+}
 
 export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as unknown as PagesEnv;
@@ -67,13 +77,27 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
     }
     switch (action) {
-      case 'get-admission-context':
-        return apiSuccess({ id: scope!.organizationId, organization_type: scope!.type }, context.request);
+      case 'get-admission-context': {
+        let seat_availability = null;
+        if (env.SSO_SERVICE) {
+          try {
+            seat_availability = await env.SSO_SERVICE.getLearnerSeatAvailability(scope!.organizationId);
+          } catch (err) {
+            console.warn('[admissions] Failed to fetch seat availability:', err instanceof Error ? err.message : String(err));
+          }
+        }
+        return apiSuccess({ id: scope!.organizationId, organization_type: scope!.type, seat_availability }, context.request);
+      }
       case 'get-admission-classes': {
         const type = scope!.type;
-        const { data, error } = await supabase.from(type === 'college' ? 'college_classes' : 'school_classes')
-          .select('id, grade, section').eq(type === 'college' ? 'college_id' : 'school_id', scope!.organizationId)
-          .eq(type === 'college' ? 'status' : 'account_status', 'active');
+        if (type === 'school') {
+          const { data, error } = await activeSchoolClasses(supabase, scope!.organizationId);
+          if (error) return apiDbError(error, context.request);
+          return apiSuccess(data, context.request);
+        }
+        const { data, error } = await supabase.from('college_classes')
+          .select('id, grade, section').eq('college_id', scope!.organizationId)
+          .eq('status', 'active');
         if (error) return apiDbError(error, context.request);
         return apiSuccess(data, context.request);
       }
@@ -106,7 +130,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
         
         if (!ssoResult.success) {
-          return apiError(500, 'SSO_ERROR', ssoResult.error || 'Failed to create learner user', context.request, { startTime });
+          const isSeatLimit = (ssoResult as { errorCode?: string }).errorCode === 'SEAT_LIMIT_EXCEEDED';
+          return apiError(isSeatLimit ? 403 : 500, isSeatLimit ? 'SEAT_LIMIT_EXCEEDED' : 'SSO_ERROR', ssoResult.error || 'Failed to create learner user', context.request, { startTime });
         }
         
         console.log(`[admissions] Created learner user ${ssoResult.user_id} via SSO`);
@@ -239,6 +264,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         
         console.log(`[admissions] Starting bulk upload for org ${organization_id}`);
         
+        // The CSV preview rejects rows that do not fit a school class; check again so they cannot be enrolled anyway.
+        if (scope!.type === 'school') {
+          const rows = Papa.parse<Record<string, string>>(String(csv_data), {
+            header: true, skipEmptyLines: true,
+            transformHeader: (header) => header.trim().toLowerCase().replace(/[^a-z0-9]/g, ''),
+          }).data.map((row) => ({ grade: row.grade || row.class, section: row.section || row.division, academicYear: row.academicyear }));
+          if (rows.some((row) => row.grade || row.section)) {
+            const { data: classes, error } = await activeSchoolClasses(supabase, scope!.organizationId);
+            if (error) return apiDbError(error, context.request, { startTime });
+            const rowErrors = placeLearnersInSchoolClasses(rows, (classes ?? []) as SchoolClassSeats[])
+              .flatMap((placement, i) => (placement.error ? [`Row ${i + 2}: ${placement.error}`] : []));
+            if (rowErrors.length) {
+              return apiError(400, 'VALIDATION_ERROR', `Some learners cannot be added to their class. ${rowErrors.slice(0, 5).join('; ')}`, context.request, { startTime });
+            }
+          }
+        }
+
         // Call SSO Worker RPC to queue bulk upload
         if (!env.SSO_SERVICE) {
           return apiError(500, 'SSO_ERROR', 'SSO_SERVICE not configured', context.request, { startTime });
@@ -256,7 +298,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
         
         if (!result.success) {
-          return apiError(500, 'QUEUE_ERROR', result.error || 'Failed to queue bulk upload', context.request, { startTime });
+          const isSeatLimit = (result as { errorCode?: string }).errorCode === 'SEAT_LIMIT_EXCEEDED';
+          return apiError(isSeatLimit ? 403 : 500, isSeatLimit ? 'SEAT_LIMIT_EXCEEDED' : 'QUEUE_ERROR', result.error || 'Failed to queue bulk upload', context.request, { startTime });
         }
         
         console.log(`[admissions] Queued bulk upload batch ${result.batch_id}`);

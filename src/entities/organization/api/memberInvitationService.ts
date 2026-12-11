@@ -237,13 +237,24 @@ export class MemberInvitationService {
   }
 
   async getInvitationByToken(token: string): Promise<OrganizationInvitation | null> {
+    const path = `/organization?action=getInvitationByToken&token=${encodeURIComponent(token)}`;
     try {
-      const result = await apiGet<any>(`/organization?action=getInvitationByToken&token=${encodeURIComponent(token)}`);
+      const result = await apiGet<any>(path);
       const d = result.data;
       return d ? this.mapToOrganizationInvitation(d) : null;
     } catch (error) {
-      logger.error('Error fetching invitation by token', error as Error);
-      return null;
+      // Logged-out invitees hit this before any session exists: the authenticated
+      // client throws "session unavailable" before sending. The endpoint is
+      // public (token is the credential), so retry with a plain fetch.
+      try {
+        const res = await fetch(`/api${path}`, { headers: { Accept: 'application/json' } });
+        const result = await res.json().catch(() => null);
+        const d = result?.data;
+        return d ? this.mapToOrganizationInvitation(d) : null;
+      } catch (fallbackError) {
+        logger.error('Error fetching invitation by token', fallbackError as Error);
+        return null;
+      }
     }
   }
 

@@ -4,7 +4,7 @@
  */
 
 import { isValidEmail } from '@/shared/lib/validation';
-import type { Organization, OrganizationType } from '@/shared/types';
+import type { Organization, OrganizationType } from './types';
 
 // ============================================================================
 // Organization Type Validation
@@ -64,7 +64,7 @@ export const validateOrganization = (org: Partial<Organization>): {
 
 export const isValidPhone = (phone: string): boolean => {
   // Basic phone validation - digits, spaces, hyphens, parentheses, plus sign
-  const phoneRegex = /^[\d\s\-\(\)\+]+$/;
+  const phoneRegex = /^[\d\s\-()+]+$/;
   return phoneRegex.test(phone) && phone.replace(/\D/g, '').length >= 10;
 };
 
@@ -101,7 +101,7 @@ export const validateSeatCount = (seatCount: number): {
 };
 
 export const canReduceSeats = (
-  currentSeats: number,
+  _currentSeats: number,
   assignedSeats: number,
   newSeats: number
 ): {

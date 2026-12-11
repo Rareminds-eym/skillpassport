@@ -12,7 +12,6 @@ vi.mock('../../lib/auth', () => ({
   getContextUser: (context: any) => context.data.user,
 }));
 vi.mock('../../lib/supabase', () => ({ getServiceClient: () => mocks.db }));
-vi.mock('../../lib/entitlements', () => ({ hasFeatureEntitlement: mocks.entitled }));
 vi.mock('../../lib/learning-eligibility', async () => ({
   ...await vi.importActual<any>('../../lib/learning-eligibility'),
   readLearningSnapshot: mocks.snapshot,

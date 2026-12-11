@@ -8,9 +8,8 @@
 
 import { withAuth, getContextUser } from '../lib/auth';
 import { apiError, apiSuccess } from '../lib/response';
-import { getServiceClient } from '../lib/supabase';
 import type { PagesEnv } from '../lib/types';
-import { getTenantEntitlements } from '../shared/lib/entitlement-service';
+import { getGen2TenantEntitlements } from '../shared/lib/entitlement-service';
 
 export const onRequestGet = withAuth(async (context: any) => {
   const user = getContextUser(context);
@@ -22,35 +21,7 @@ export const onRequestGet = withAuth(async (context: any) => {
   const requestedFamily = url.searchParams.get('family') as 'recruiter' | 'individual' | 'institution' | null;
 
   try {
-    const supabase = getServiceClient(context.env as unknown as PagesEnv);
-
-    // Determine tenant ID:
-    // If the user belongs to an organization (e.g. recruiter or institution member), tenant is org_id.
-    // Otherwise, tenant is personal user.id.
-    let tenantId = user.org_id;
-    if (!tenantId) {
-      const { data: u } = await supabase
-        .from('users')
-        .select('"organizationId"')
-        .eq('id', user.id)
-        .maybeSingle();
-      if (u?.organizationId) {
-        tenantId = u.organizationId;
-      } else {
-        const { data: mem } = await supabase
-          .from('organization_members')
-          .select('organization_id')
-          .eq('user_id', user.id)
-          .limit(1)
-          .maybeSingle();
-        tenantId = mem?.organization_id;
-      }
-    }
-    if (!tenantId) {
-      tenantId = user.id;
-    }
-
-    // Detect family: recruiters default to 'recruiter', learners to 'individual'
+    const env = context.env as unknown as PagesEnv;
     const roles: string[] = Array.isArray(user.roles)
       ? user.roles
       : [user.role, (user as any)?.role_name].filter(Boolean);
@@ -58,7 +29,7 @@ export const onRequestGet = withAuth(async (context: any) => {
     const defaultFamily = isRecruiter ? 'recruiter' : 'individual';
     const family = requestedFamily || defaultFamily;
 
-    const manifest = await getTenantEntitlements(supabase, tenantId, family);
+    const manifest = await getGen2TenantEntitlements(env, context.request, { id: user.id, org_id: user.org_id ?? null }, family);
 
     return apiSuccess(manifest, context.request);
   } catch (error: any) {

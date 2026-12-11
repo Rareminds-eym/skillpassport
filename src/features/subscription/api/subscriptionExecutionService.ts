@@ -1,6 +1,7 @@
 import { DEFAULT_TIMEOUT } from '@/shared/api/httpClient';
 import { ssoClient } from '@/shared/api/ssoClient';
 import { z } from 'zod';
+import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, featureTermsView, learningPresentationFields, learningPresentationMatchesFeatures, salesStartingPriceMatchesOffer, salesStartingPriceSchema } from '../../../../shared/contracts/subscription-catalog';
 
 const uuid = z.string().uuid();
 const text = z.string().min(1);
@@ -68,6 +69,8 @@ export const discoverySchema = z.object({
 // Display terms are read from the owner's published configuration and tax policy; the browser never infers them.
 const presentation = z.object({
   priceLabel: z.enum(['exact', 'starting_at']), taxInclusive: z.boolean(), badge: text.nullable(),
+  salesStartingPrice: salesStartingPriceSchema.optional(),
+  ...learningPresentationFields,
   copy: z.object({
     tagline: text, positioning: text, description: text, priceText: text, termsNote: text,
     highlights: z.array(text).min(1).max(12)
@@ -79,8 +82,11 @@ export const catalogSchema = z.object({
   plans: z.array(z.object({
     plan: planIdentity, revisionId: uuid, revisionNumber: positive, name: text,
     audiences: z.array(text).min(1), purchaseMode: z.enum(['self_service', 'contact_sales', 'free']),
-    prices: z.array(price), features: z.array(featureGrant), presentation
-  }).strict()), nextCursor: uuid.nullable(),
+    prices: z.array(price), features: z.array(featureGrant), presentation,
+    creditTerms: z.array(catalogCreditTermSchema).max(1000),
+  }).strict().refine(creditTermsMatchFeatures, { path: ['creditTerms'] })
+    .refine(salesStartingPriceMatchesOffer, { path: ['presentation', 'salesStartingPrice'] })
+    .refine(learningPresentationMatchesFeatures, { path: ['presentation'] })), nextCursor: uuid.nullable(),
   // Non-null only while a promo code maps this actor to exactly one plan (see
   // functions/lib/subscriptions/discovery.ts); the frontend disables every other plan card
   // while this is set, and shows the ordinary catalog whenever it's null.
@@ -152,7 +158,7 @@ export const lifecycleRequestSchema = z.object({
     operation: lifecycleOperation,
     subscriptionId: uuid, subject, expectedVersion: positive, expectedRevisionId: uuid,
     reason: text.max(2000).refine(v => v === v.trim()), targetRevisionId: uuid.optional(),
-    timing: z.enum(['next_renewal', 'immediate']).optional(), quoteId: uuid.optional(), settlementId: uuid.optional(), approvalId: uuid.optional(),
+    timing: z.enum(['immediate']).optional(), quoteId: uuid.optional(), settlementId: uuid.optional(), approvalId: uuid.optional(),
   }).strict().superRefine((request, context) => {
     const fields = lifecycleReferenceFields(request.operation);
     for (const field of ['targetRevisionId', 'quoteId', 'settlementId', 'approvalId'] as const) {
@@ -170,11 +176,11 @@ const receiptSchema = z.object({
   operationId: uuid, committedAt: z.string().datetime({ offset: true }),
   decision: z.object({
     expectedVersion: positive, expectedRevisionId: uuid, next: executionState, access,
-    retryAt: z.array(integer), audit: z.object({
+    audit: z.object({
       operation: lifecycleOperation, actorId: uuid, reason: text,
       at: integer, policyId: uuid, policyVersion: positive
     }).strict()
-  }).strict()
+  }).passthrough()
 }).strict();
 export type Discovery = z.infer<typeof discoverySchema>;
 export type Catalog = z.infer<typeof catalogSchema>;
@@ -234,9 +240,10 @@ const checkoutStatusSchema = z.union([
   z.object({ kind: z.literal('checkout'), status: z.enum(['not_issued', 'order_pending']), operationId: uuid, quoteId: uuid }).strict(),
 ]);
 export type CheckoutStatus = z.infer<typeof checkoutStatusSchema>;
+
 /** Mirrors the owner's deterministic commerce rejection codes (functions/lib/subscriptions/commerce.ts). */
 const rejectionReason = z.enum(['order_unavailable', 'operation_pending', 'existing_subscription', 'quote_expired',
-  'state_changed', 'reconciliation_required', 'checkout_released']);
+  'state_changed', 'reconciliation_required', 'checkout_released', 'operation_conflict', 'upgrade_unavailable']);
 export type RejectionReason = z.infer<typeof rejectionReason>;
 const rejectionMessages: Record<RejectionReason, string> = {
   order_unavailable: 'We could not find the payment order for this checkout. No new payment was started. Contact support with the references below.',
@@ -246,16 +253,37 @@ const rejectionMessages: Record<RejectionReason, string> = {
   state_changed: 'Your subscription changed after this checkout started. Refresh the page and choose a plan again.',
   reconciliation_required: 'This checkout needs review by support before another payment. No new payment was started.',
   checkout_released: 'This checkout was closed without a payment. Choose a plan again.',
+  operation_conflict: 'This checkout operation was already used with different details. Start a new checkout instead of retrying this one.',
+  upgrade_unavailable: 'This plan is not available as an upgrade from your current plan. No payment was started. Contact support to change plans.',
 };
 const rejectionSchema = z.object({ error: z.string(), reason: rejectionReason }).strict();
 /** A deterministic owner rejection. Retrying the same request cannot change it. */
 export class SubscriptionRejection extends Error {
   constructor(readonly reason: RejectionReason) { super(rejectionMessages[reason]); this.name = 'SubscriptionRejection'; }
 }
+/** The server answered with an HTTP error: the request was not acknowledged as
+ * committed, so a retry (protected by server-side version checks) is safe. */
+export class SubscriptionRequestError extends Error {
+  constructor(readonly status: number) {
+    super(status === 503 ? 'The subscription service is temporarily unavailable (503). Try again shortly.'
+      : `Subscription request failed (${status}).`);
+    this.name = 'SubscriptionRequestError';
+  }
+}
 export const commerceSettlementRequest = z.union([
   z.object({ ...commerceScope, kind: z.literal('settle'), quoteId: uuid, paymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/) }).strict(),
   z.object({ ...commerceScope, kind: z.literal('settle'), quoteId: uuid, reconcile: z.literal(true) }).strict(),
 ]);
+export const checkoutRecoverySchema = z.union([
+  z.object({ pending: z.literal(false) }).strict(),
+  z.object({
+    pending: z.literal(true), quoteOperationId: uuid, orderOperationId: uuid.nullable(),
+    settlementOperationId: uuid.nullable(), phase: z.enum(['quote', 'order_requested']),
+    intent: commerceQuoteRequest, quote: commerceQuoteSchema, order: issuedOrderSchema.nullable(),
+    paymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/).nullable(), settlementRequest: commerceSettlementRequest.nullable()
+  }).strict()
+]);
+export type CheckoutRecovery = z.infer<typeof checkoutRecoverySchema>;
 export type CommerceSettlementRequest = z.infer<typeof commerceSettlementRequest>;
 const commerceSettlementSchema = z.object({
   kind: z.literal('settlement'), operationId: uuid, quoteId: uuid,
@@ -269,7 +297,7 @@ function quoteScope(quote: CommerceQuote) {
   return { subscriptionId: quote.subscriptionId, subject: quote.subject, expectedVersion: quote.stateVersion, expectedRevisionId: quote.expectedRevisionId };
 }
 
-async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal, body?: unknown): Promise<T> {
+async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal, body?: unknown, headers?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal?.aborted) controller.abort();
@@ -280,16 +308,14 @@ async function request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSign
     const response = await ssoClient.fetch(`/api/subscriptions${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       cache: 'no-store', signal: controller.signal,
-      headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     });
     if (response.status === 409) {
       const rejected = rejectionSchema.safeParse(await response.json().catch(() => null));
       if (rejected.success) throw new SubscriptionRejection(rejected.data.reason);
     }
-    if (!response.ok) throw new Error(response.status === 503
-      ? 'The subscription service is temporarily unavailable (503). Try again shortly.'
-      : `Subscription request failed (${response.status}).`);
+    if (!response.ok) throw new SubscriptionRequestError(response.status);
     const parsed = schema.safeParse(await response.json());
     if (!parsed.success) throw new Error('Subscription service returned an invalid response.');
     return parsed.data;
@@ -357,8 +383,16 @@ export const subscriptionExecutionService = {
       || ('paymentId' in settlementRequest && s.providerPaymentId !== settlementRequest.paymentId)) throw new Error('Commerce settlement scope differs.');
     return receipt;
   },
+  voidOrder: async (operationId: string, quote: CommerceQuote, signal?: AbortSignal) => {
+    const receipt = await request('/commerce', z.object({ kind: z.literal('voided_unpaid'), operationId: uuid, quoteId: uuid, voidedAt: z.number().int().nonnegative() }).strict(), signal,
+      { operationId: uuid.parse(operationId), request: { ...quoteScope(quote), kind: 'void_order', quoteId: quote.id } });
+    if (receipt.operationId !== operationId || receipt.quoteId !== quote.id) throw new Error('Commerce void scope differs.');
+    return receipt;
+  },
+  recovery: (signal?: AbortSignal) => request('/checkout-recovery', checkoutRecoverySchema, signal),
   discover: (signal?: AbortSignal, cursor?: string) => request(cursorPath('', cursor), discoverySchema, signal),
-  catalog: (signal?: AbortSignal, cursor?: string) => request(cursorPath('/catalog', cursor), catalogSchema, signal),
+  catalog: (signal?: AbortSignal, cursor?: string) =>
+    request(cursorPath('/catalog', cursor), catalogSchema, signal, undefined, { [catalogViewHeader]: featureTermsView }),
   // PRD R16/R17: the only call that ever commits promo quota. Re-derives the live offer fresh
   // on the server and atomically snapshots it; calling again once already accepted just returns
   // the same immutable snapshot.

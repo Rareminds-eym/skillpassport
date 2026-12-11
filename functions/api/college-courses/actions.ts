@@ -1,6 +1,7 @@
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+import type { PagesEnv } from '../../lib/types';
 import { apiSuccess, apiError } from '../../lib/response';
 import { parseCollegeCourseRequest } from '../../lib/college-course-request';
 import { publishCollegeCourseNotifications } from '../../lib/college-course-notifications';
@@ -12,8 +13,15 @@ export const onRequestPost = withAuth(async context => {
   catch { return apiError(400, 'VALIDATION_ERROR', 'Invalid course request. Check required fields and import limits.', context.request); }
   const user = getContextUser(context);
   const db = getServiceClient(context.env);
-  if (operation.action === 'import' && !(await hasFeatureEntitlement(db, user.id, 'curriculum_builder'))) {
-    return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder access is required.', context.request);
+  if (operation.action === 'import') {
+    const orgId = (user as { org_id?: string }).org_id;
+    const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request, actorId: user.id,
+      subject: orgId ? { kind: 'organization', id: orgId } : { kind: 'user', id: user.id },
+      mode: 'read', feature: { key: 'curriculum_builder' } });
+    if (access instanceof Response) {
+      if (access.status === 403) return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder access is required.', context.request);
+      return access;
+    }
   }
   if (operation.action === 'rareminds-content') {
     const access = await db.rpc('college_course_workflow', { p_actor: user.id, p_action: 'courses', p_payload: {} });
@@ -26,10 +34,10 @@ export const onRequestPost = withAuth(async context => {
     return apiSuccess(content.data || [], context.request);
   }
   if (operation.action === 'create-assessment-type') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const name = operation.payload.name.trim();
       const desc = (operation.payload.description || '').trim();
 
@@ -67,10 +75,10 @@ export const onRequestPost = withAuth(async context => {
   }
 
   if (operation.action === 'admin-overview') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const org = actor.organizationId;
       const { data: mappingsData, error: mapErr } = await db
         .from('college_course_mappings')
@@ -190,10 +198,10 @@ export const onRequestPost = withAuth(async context => {
   }
 
   if (operation.action === 'review') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const org = actor.organizationId;
       const { requestId, decision, notes } = operation.payload;
       if (!['approved', 'rejected'].includes(decision)) {
@@ -371,10 +379,10 @@ export const onRequestPost = withAuth(async context => {
   }
 
   if (operation.action === 'set-access') {
-    const { data: actor, error: actorError } = await db.from('users').select('organizationId,role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await db.from('users').select('organizationId,isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
 
-    if (!actorError && actor?.isActive && (actor.role === 'college_admin' || jwtIsCollegeAdmin) && actor.organizationId) {
+    if (!actorError && actor?.isActive && jwtIsCollegeAdmin && actor.organizationId) {
       const { mappingId, access } = operation.payload;
       if (!['read', 'edit'].includes(access)) {
         return apiError(400, 'VALIDATION_ERROR', 'Invalid permission', context.request);

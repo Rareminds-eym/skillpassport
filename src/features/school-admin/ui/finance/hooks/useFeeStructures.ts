@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { apiPost } from '@/shared/api/apiClient';
 import toast from "react-hot-toast";
-import { FeeStructure } from '@/features/learner-profile/model';
+import type { FeeStructure } from '../types';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('useFeeStructures');

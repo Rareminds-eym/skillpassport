@@ -298,11 +298,6 @@ BEGIN
  WHERE id='851403af-f1a6-5d48-94e2-0a4b6e2e47ae';
 END $tracks$;
 
--- OPTIONAL EXISTING LOCAL SUBSCRIPTION CACHE GRANT; APPLY SSO COUNTERPART FIRST
--- LOCAL ROHAN DEMO ONLY. Apply the SSO counterpart first, then mirror its grant.
-
-
-UPDATE public.subscription_cache SET features=coalesce(features,'[]'::jsonb)||jsonb_build_array('ai_job_matching'),synced_at=now(),auth_updated_at=now()
-WHERE id='af3e7e1f-92a5-535a-aecd-3f5b628beb84' AND user_id='02f0a43d-3c0a-5026-b44f-5d0696e75f19' AND plan_code='premium' AND status='active' AND subscription_end_date>now()
-AND NOT coalesce(features,'[]'::jsonb) ? 'ai_job_matching';
+-- LOCAL ROHAN DEMO ONLY. The ai_job_matching grant now comes from the SSO-side
+-- subscription counterpart (Career Builder/Accelerator plans); no local mirror exists.
 COMMIT;

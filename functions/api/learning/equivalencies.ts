@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { withAuth,getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import { apiSuccess,apiError,apiDbError } from '../../lib/response';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
 import { LearningError,readLearningSnapshot,refreshLearningCatalog,learningEvaluationPolicy } from '../../lib/learning-eligibility';
 import {presentLearningEvidence} from '../../lib/learning-evidence';
 import {evaluateIndependentEvidence} from '../../lib/learning-ai-equivalency';
@@ -34,7 +34,8 @@ export const onRequestPost=withAuth(async context=>{
   if(error?.code==='P0002')return apiError(404,'NOT_FOUND','Evidence request not found.',context.request);
   return error?apiDbError(error,context.request):apiSuccess({item:presentLearningEvidence(data)},context.request);
  }
- if(!await hasFeatureEntitlement(db,user.id,'ai_job_matching'))return apiError(403,'FEATURE_ACCESS_DENIED','Your plan does not include learning equivalency requests.',context.request);
+ const equivalencyAccess=await requireSubscriptionAccess({env:context.env as never,request:context.request,actorId:user.id,subject:{kind:'user',id:user.id},mode:'read',feature:{key:'ai_job_matching'}});
+ if(equivalencyAccess instanceof Response)return apiError(403,'FEATURE_ACCESS_DENIED','Your plan does not include learning equivalency requests.',context.request);
  if(body?.action==='retry-ai'||body?.action==='requeue-ai'){
   const id=z.string().uuid().safeParse(body.id);if(!id.success)return apiError(400,'VALIDATION_ERROR','Invalid evidence request.',context.request);
   const owner=await db.from('learners').select('id').eq('user_id',user.id).maybeSingle();

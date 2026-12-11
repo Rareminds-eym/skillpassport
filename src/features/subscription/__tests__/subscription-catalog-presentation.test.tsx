@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ascendingPlans, featureValue, formatPrice } from '../lib/subscriptionPresentation';
-import { catalogSchema, type FeatureGrant } from '../api/subscriptionExecutionService';
+import { catalogSchema, type Catalog, type FeatureGrant } from '../api/subscriptionExecutionService';
 import SubscriptionWorkspace from '../ui/SubscriptionWorkspace';
 import SubscriptionCatalogSummary from '../ui/SubscriptionCatalogSummary';
 
@@ -17,7 +17,7 @@ vi.mock('../ui/AddOnMarketplace', () => ({ default: ({ role }: { role: string })
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const features: FeatureGrant[] = Array.from({ length: 7 }, (_, index) => ({ key: `configured_feature_${index}`, type: 'numeric_limit', enabled: true, limit: { kind: 'finite', value: index + 1 } }));
 const offer = { plan: { id: id(3), code: 'configured-offer', productId: id(2) }, revisionId: id(4), revisionNumber: 1,
-  name: 'Configured membership', audiences: ['learner'], purchaseMode: 'self_service', features,
+  name: 'Configured membership', audiences: ['learner'], purchaseMode: 'self_service', features, creditTerms: [] as Catalog['plans'][number]['creditTerms'],
   prices: [{ id: id(5), currency: 'INR', minorUnit: 2, amountMinor: 456789, intervalUnit: 'year', intervalCount: 1, quantityBasis: 'subscription', audiences: ['learner'] }],
   presentation: { priceLabel: 'starting_at', taxInclusive: false, badge: 'Configured badge', copy: null } };
 const catalog = { schemaVersion: 1, actorId: id(1), productId: id(2), audience: 'learner', subjectKind: 'user',
@@ -50,15 +50,23 @@ describe('restored QA catalog presentation', () => {
       throw new Error('Unexpected synthetic request');
     });
   }
-  it('formats published enum terms and acronyms consistently in cards and comparison cells', async () => {
+  it('formats published enum terms, acronyms and scoped credit quantities on cards and comparison', async () => {
     const terms = [
       {key: 'career_roadmap', type: 'enum', enabled: true, value: 'advanced_roadmap_with_milestone_tracking'},
       {key: 'profile_review', type: 'enum', enabled: true, value: 'ai_expert_assisted_review_as_add_on_included_by_policy'},
-      {key: 'ai_credits', type: 'numeric_limit', enabled: true, limit: {kind: 'finite', value: 12}},
+      {key: 'ai_credits', type: 'metered', enabled: true, limit: {kind: 'allocation_policy'}},
       {key: 'course_lte_assignments', type: 'numeric_limit', enabled: true, limit: {kind: 'finite', value: 25}},
+      {key: 'recruiter_contact_unlocks', type: 'metered', enabled: true, limit: {kind: 'allocation_policy'}},
+      {key: 'candidate_invites', type: 'metered', enabled: true, limit: {kind: 'allocation_policy'}},
+    ];
+    const creditTerms = [
+      { featureKey: 'ai_credits', recipient: 'managed_learner', quantity: { kind: 'finite', value: 12 }, cadence: 'monthly', rollover: 'none' },
+      { featureKey: 'recruiter_contact_unlocks', recipient: 'organization', quantity: { kind: 'finite', value: 0 }, cadence: 'subscription_period', rollover: 'none' },
+      { featureKey: 'candidate_invites', recipient: 'organization', quantity: { kind: 'finite', value: 100 }, cadence: 'subscription_period', rollover: 'none' },
     ];
     fetchMock.mockImplementation((url: string) => response(url === '/api/subscriptions/catalog'
-      ? {...catalog, plans: [{...offer, features: terms}]} : emptyDiscovery));
+      ? {...catalog, plans: [{...offer, prices: offer.prices.map(price => ({ ...price, intervalUnit: 'year', intervalCount: 1 })),
+        features: terms, creditTerms}]} : emptyDiscovery));
     render(<SubscriptionWorkspace view="catalog" />);
     const card = await screen.findByRole('article', {name: offer.name});
     const comparison = screen.getByRole('region', {name: 'Plan comparison'});
@@ -66,6 +74,9 @@ describe('restored QA catalog presentation', () => {
       expect(container).toHaveTextContent('Advanced roadmap with milestone tracking');
       expect(container).toHaveTextContent('AI expert assisted review as add on included by policy');
       expect(container).toHaveTextContent('AI Credits');
+      expect(container).toHaveTextContent('12 credits per learner per month · no rollover');
+      expect(container).toHaveTextContent('0 included');
+      expect(container).toHaveTextContent('100 credits per organization per year');
       expect(container).toHaveTextContent('Course LTE Assignments');
       expect(container.textContent).not.toContain('_');
     }
@@ -91,7 +102,10 @@ describe('restored QA catalog presentation', () => {
       throw new Error('Unexpected request');
     });
     render(<SubscriptionWorkspace view="catalog" />);
-    fireEvent.click(await screen.findByRole('button', { name: /Pay / }, { timeout: 10000 }));
+    // Pay can render before checkout recovery settles; it is enabled once recovery finishes.
+    const pay = await screen.findByRole('button', { name: /Pay / }, { timeout: 10000 });
+    await waitFor(() => expect(pay).toBeEnabled());
+    fireEvent.click(pay);
     await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options.method === 'POST')).toBe(true));
     const [, options] = fetchMock.mock.calls.find(([, init]) => init.method === 'POST')!;
     expect(JSON.parse(options.body).request).toMatchObject({ purpose: 'upgrade', subscriptionId: row.id, expectedVersion: 1,
@@ -179,6 +193,60 @@ describe('restored QA catalog presentation', () => {
     const enterprise = screen.getByRole('article', { name: sales.name });
     expect(within(enterprise).getByRole('link', { name: 'Talk to Sales' })).toHaveAttribute('href', '/contact');
     expect(within(enterprise).queryByRole('button', { name: /Get Started/ })).not.toBeInTheDocument();
+  });
+  it('shows published Enterprise starting money and negotiated capacity without offering checkout', async () => {
+    const sales = { ...offer, purchaseMode: 'contact_sales', prices: [], features: [
+      { key: 'included_learner_capacity', type: 'numeric_limit', enabled: true, limit: { kind: 'contract_required' } } satisfies FeatureGrant,
+    ], presentation: { ...offer.presentation, salesStartingPrice: {
+      currency: 'INR', minorUnit: 2, amountMinor: 1234500, intervalUnit: 'year',
+    } } };
+    visibleCatalog = { ...catalog, plans: [sales] };
+    render(<SubscriptionWorkspace view="catalog" />);
+    const card = await screen.findByRole('article', { name: sales.name });
+    const comparison = screen.getByRole('region', { name: 'Plan comparison' });
+    for (const container of [card, comparison]) {
+      expect(container).toHaveTextContent('From ₹12,345');
+      expect(container).toHaveTextContent('/ year');
+      expect(container).toHaveTextContent('+18% GST');
+      expect(container).toHaveTextContent('Custom — agreed with Sales');
+    }
+    expect(within(card).getByRole('link', { name: 'Talk to Sales' })).toHaveAttribute('href', '/contact');
+    expect(within(card).queryByRole('button', { name: /^Pay / })).not.toBeInTheDocument();
+    expect(catalogSchema.safeParse({ ...catalog, plans: [{ ...sales, purchaseMode: 'self_service', prices: offer.prices }] }).success).toBe(false);
+  });
+  it('shows preview-only learning terms and per-learner assessment allocations in both buyer views', async () => {
+    const plan = { ...offer, features: [
+      { key: 'course_lte_assignments', type: 'numeric_limit', enabled: false, limit: { kind: 'finite', value: 0 } },
+      { key: 'assessment_attempts', type: 'numeric_limit', enabled: true, limit: { kind: 'finite', value: 3 } },
+    ] satisfies FeatureGrant[], presentation: { ...offer.presentation, courseLtePreview: 'sample_listing', assessmentQuotaPeriod: 'billing_period',
+      featureDisclosures: [{ featureKey: 'assessment_attempts', description: '3 assessments/learner/year or custom' }] } };
+    visibleCatalog = { ...catalog, plans: [plan] };
+    render(<SubscriptionWorkspace view="catalog" />);
+    const card = await screen.findByRole('article', { name: plan.name });
+    const comparison = screen.getByRole('region', { name: 'Plan comparison' });
+    for (const container of [card, comparison]) {
+      expect(container).toHaveTextContent('Sample listing only · no assignments');
+      expect(container).toHaveTextContent('3 assessments/learner/year or custom');
+    }
+    const incompatible = { ...plan, features: plan.features.map(feature => ({ ...feature, enabled: true })) };
+    expect(catalogSchema.safeParse({ ...catalog, plans: [incompatible] }).success).toBe(false);
+  });
+  it('discloses add-on-only terms without presenting them as included or purchasable', async () => {
+    const plan = { ...offer, purchaseMode: 'free', prices: [], features: [
+      { key: 'institution_recruiter_access', type: 'enum', enabled: false, value: null },
+      { key: 'lms_api_integration', type: 'enum', enabled: false, value: null },
+      { key: 'course_lte_assignments', type: 'numeric_limit', enabled: true, limit: { kind: 'finite', value: 25 } },
+    ] satisfies FeatureGrant[], presentation: { ...offer.presentation,
+      addOnFeatureKeys: ['institution_recruiter_access', 'lms_api_integration', 'course_lte_assignments'],
+      featureDisclosures: [{ featureKey: 'course_lte_assignments', description: 'Up to 25 courses/LTE tracks/year; additional by add-on' }] } };
+    visibleCatalog = { ...catalog, plans: [plan] };
+    render(<SubscriptionWorkspace view="catalog" />);
+    const card = await screen.findByRole('article', { name: plan.name });
+    for (const view of [card, screen.getByRole('region', { name: 'Plan comparison' })]) {
+      expect(within(view).getAllByText('Not included · add-on only')).toHaveLength(2);
+      expect(view).toHaveTextContent('Up to 25 courses/LTE tracks/year; additional by add-on');
+      expect(within(view).queryByRole('button', { name: /buy|purchase|pay/i })).not.toBeInTheDocument();
+    }
   });
   it.each([['learner', '/learner/dashboard'], ['educator', '/educator/dashboard'], ['school_admin', '/school-admin/dashboard']])('takes free-access %s users to their dashboard without a purchase', async (role, route) => {
     identity.role = role;

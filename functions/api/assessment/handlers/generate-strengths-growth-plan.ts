@@ -7,7 +7,7 @@
 
 import { getServiceClient } from '../../../lib/supabase';
 import { callOpenRouterWithRetry, repairAndParseJSON, getAPIKeys } from '../../shared/ai-config';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 export async function generateStrengthsGrowthPlanHandler(context: AuthenticatedContext) {
   const env = context.env as Record<string, string>;

@@ -1,26 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import {
-  FileText,
-  Download,
-  Calendar,
-  Filter,
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
-  Users,
-  Building2,
-  CreditCard,
-  Clock,
-  CheckCircle,
-  AlertTriangle,
-  BarChart3,
-  PieChart,
-  LineChart,
-  Eye,
-  RefreshCw,
-  Search,
-  Settings
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { FileText, Download, Calendar, TrendingUp, TrendingDown, DollarSign, Building2, Clock, CheckCircle, AlertTriangle, BarChart3, PieChart, RefreshCw } from 'lucide-react';
 
 interface ReportData {
   id: string;

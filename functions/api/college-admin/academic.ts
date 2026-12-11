@@ -1,7 +1,8 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { publishErpNotification } from '../../lib/college-erp-notifications';
 
 
 async function getUserCollegeId(userId: string, supabase: any): Promise<string | null> {
@@ -30,9 +31,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
 
   if (!action.startsWith('get-') && !action.startsWith('is-') && !action.startsWith('validate-')) {
-    const { data: actor, error: actorError } = await supabase.from('users').select('role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await supabase.from('users').select('isActive').eq('id', user.id).maybeSingle();
     const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
-    if (actorError || !actor?.isActive || (actor.role !== 'college_admin' && !jwtIsCollegeAdmin)) {
+    if (actorError || !actor?.isActive || !jwtIsCollegeAdmin) {
       return apiError(403, 'FORBIDDEN', 'Only a college administrator can change course mappings.', context.request);
     }
   }
@@ -876,9 +877,18 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         if (error) return apiDbError(error, context.request, { startTime });
 
-        // If HOD specified in metadata, assign
+        // If HOD specified in metadata, assign and notify — same pattern as
+        // the dedicated assign-hod action. If assignHodInternal throws, this
+        // line is never reached, so no notification is sent for a failed
+        // assignment; if metadata.hod_id is empty, the condition above is
+        // already false, so nothing is sent for "no faculty selected" either.
         if (data && metadata?.hod_id) {
           await assignHodInternal(supabase, data.id, metadata.hod_id, user.id);
+          context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_assigned', {
+            lecturer_ids: [metadata.hod_id],
+            department_name: data.name,
+            is_hod: true,
+          }));
         }
 
         return apiSuccess(data, context.request, { startTime });
@@ -1028,7 +1038,25 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'department_id and lecturer_id are required', context.request, { startTime });
         }
 
+        const { data: currentHod } = await supabase
+          .from('department_faculty_assignments')
+          .select('lecturer_id')
+          .eq('department_id', department_id)
+          .eq('is_hod', true)
+          .eq('is_active', true)
+          .maybeSingle();
+
         await assignHodInternal(supabase, department_id, lecturer_id, user.id);
+
+        if (currentHod?.lecturer_id !== lecturer_id) {
+          const { data: dept } = await supabase.from('departments').select('name').eq('id', department_id).maybeSingle();
+          context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_assigned', {
+            lecturer_ids: [lecturer_id],
+            department_name: dept?.name || 'your department',
+            is_hod: true,
+          }));
+        }
+
         return apiSuccess({ success: true }, context.request, { startTime });
       }
 
@@ -1037,6 +1065,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!department_id || !lecturer_ids || !Array.isArray(lecturer_ids)) {
           return apiError(400, 'VALIDATION_ERROR', 'department_id and lecturer_ids array are required', context.request, { startTime });
         }
+
+        const { data: beforeState } = await supabase
+          .from('department_faculty_assignments')
+          .select('lecturer_id')
+          .eq('department_id', department_id)
+          .eq('is_active', true);
+        const previousLecturerIds: string[] = (beforeState || []).map((row: { lecturer_id: string }) => row.lecturer_id);
 
         // Deactivate existing
         await supabase
@@ -1062,6 +1097,21 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             });
 
           if (error) return apiDbError(error, context.request, { startTime });
+        }
+
+        const addedLecturerIds = lecturer_ids.filter((lid: string) => !previousLecturerIds.includes(lid));
+        const removedLecturerIds = previousLecturerIds.filter((lid: string) => !lecturer_ids.includes(lid));
+
+        if (addedLecturerIds.length > 0 || removedLecturerIds.length > 0) {
+          const { data: dept } = await supabase.from('departments').select('name').eq('id', department_id).maybeSingle();
+          const department_name = dept?.name || 'your department';
+
+          if (addedLecturerIds.length > 0) {
+            context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_assigned', { lecturer_ids: addedLecturerIds, department_name }));
+          }
+          if (removedLecturerIds.length > 0) {
+            context.waitUntil(publishErpNotification(supabase, context.env, 'faculty_unassigned', { lecturer_ids: removedLecturerIds, department_name }));
+          }
         }
 
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -1417,14 +1467,38 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('status', 'active');
 
         if (sectionsError) return apiDbError(sectionsError, context.request, { startTime });
-        if (!sections || sections.length === 0) {
+
+        // Also include learners allocated to this lecturer as a mentor
+        let mentoredLearnerIds: string[] = [];
+        const { data: lecturer } = await supabase
+          .from('college_lecturers')
+          .select('id')
+          .eq('user_id', targetUserId)
+          .maybeSingle();
+
+        if (lecturer?.id) {
+          const { data: mentoredAllocations } = await supabase
+            .from('college_mentor_learner_allocations')
+            .select('learner_id')
+            .eq('mentor_id', lecturer.id)
+            .in('status', ['active', 'pending']);
+          mentoredLearnerIds = Array.from(
+            new Set((mentoredAllocations || []).map((a: any) => a.learner_id).filter(Boolean))
+          );
+        }
+
+        const orParts = (sections || []).map(
+          (s: any) => `and(program_id.eq.${s.program_id},semester.eq.${s.semester},section.eq.${s.section})`
+        );
+        if (mentoredLearnerIds.length > 0) {
+          orParts.push(`id.in.(${mentoredLearnerIds.join(',')})`);
+        }
+        if (orParts.length === 0) {
           return apiSuccess([], context.request, { startTime });
         }
 
-        // Build OR conditions: (program_id=X AND semester=Y AND section=Z) OR ...
-        const orConditions = sections
-          .map((s: any) => `and(program_id.eq.${s.program_id},semester.eq.${s.semester},section.eq.${s.section})`)
-          .join(',');
+        // Build OR conditions: (program_id=X AND semester=Y AND section=Z) OR id.in.(...)
+        const orConditions = orParts.join(',');
 
         const { data, error } = await supabase
           .from('learners')

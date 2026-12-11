@@ -4,7 +4,7 @@
  * Uses API endpoints to query SSO-Worker database
  */
 
-import { useAuthStore } from '@/shared/model/authStore';
+
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 import type { OrgContext, UserOrgContexts } from '../model/types';
@@ -265,53 +265,3 @@ export const isCurrentUserAdmin = async (): Promise<boolean> => {
     }
 };
 
-/**
- * Check if current user has specific permission
- * Uses client-side permission checking based on role
- * For server-side permission checking, use has_recruitment_permission() database function
- */
-export const checkPermission = async (permission: string): Promise<boolean> => {
-    try {
-        const context = await getOrgContext();
-
-        if (!context || !context.recruitmentRole) return false;
-
-        // Import permissions to check
-        const { ROLE_PERMISSIONS } = await import('../model/types');
-        const permissions = ROLE_PERMISSIONS[context.recruitmentRole] || [];
-
-        return permissions.includes(permission as any);
-    } catch (error) {
-        logger.error('Failed to check permission', { error, permission });
-        return false;
-    }
-};
-
-/**
- * Check if user has specific permission in organization using backend API
- * This is the authoritative permission check that queries the database via the API
- */
-export const hasRecruitmentPermission = async (
-    userId: string,
-    orgId: string,
-    permission: string
-): Promise<boolean> => {
-    try {
-        const response: any = await apiPost('/recruiter/actions', {
-            action: 'has-recruitment-permission',
-            p_user_id: userId,
-            p_org_id: orgId,
-            p_required_permission: permission,
-        });
-
-        return response?.data?.hasPermission === true;
-    } catch (error: any) {
-        logger.error('Failed to check recruitment permission', {
-            error: error.message,
-            userId,
-            orgId,
-            permission,
-        });
-        return false;
-    }
-};

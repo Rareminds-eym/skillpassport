@@ -1,8 +1,8 @@
 import { lazy } from "react";
 import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
-import EducatorLayout from "../layouts/EducatorLayout";
-import ExternalEducatorGate from '@/features/external-teaching/ui/ExternalEducatorGate';
+const EducatorLayout = lazy(() => import("../layouts/EducatorLayout"));
+const ExternalEducatorGate = lazy(() => import('@/features/external-teaching/ui/ExternalEducatorGate'));
 import EducatorStatusGate from '@/features/educator/ui/EducatorStatusGate';
 
 const EDUCATOR_ROLES = ["educator", "school_educator", "college_educator"];
@@ -89,11 +89,13 @@ export const educatorRoutes = (
     <Route path="browse-courses" element={<EducatorBrowseCourses />} />
     <Route path="courses/:courseId/analytics" element={<CourseAnalytics />} />
     <Route path="course-analytics" element={<CourseAnalyticsDashboard />} />
+    <Route path="exams" element={<Navigate to="/educator/mark-attendance?tab=exams" replace />} />
     <Route path="assessment-results" element={<EducatorAssessmentResults />} />
     <Route path="assignments" element={<EducatorAssessments />} />
     <Route path="college-assignments" element={<CollegeAssignments />} />
     <Route path="mentor-notes" element={<EducatorMentorNotes />} />
     <Route path="mentees" element={<EducatorMyMentees />} />
+    <Route path="my-mentees" element={<EducatorMyMentees />} />
     <Route path="digital-portfolio" element={<EducatorDigitalPortfolio />} />
     <Route path="settings" element={<EducatorSettings />} />
     <Route path="subscription/manage" element={<SubscriptionManage />} />

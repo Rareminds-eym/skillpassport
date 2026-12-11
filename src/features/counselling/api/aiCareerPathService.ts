@@ -1,30 +1,9 @@
-import OpenAI from 'openai';
+import { APIError } from 'openai/error';
 import { getLogger } from '@/shared/config/logging';
 import { ssoClient } from '@/shared/api/ssoClient';
+import { careerPathCompletion } from './careerPathCompletion';
 
 const logger = getLogger('ai-career-path');
-
-// Lazy initialization of OpenAI client to avoid errors when API key is not set
-let openaiInstance: OpenAI | null = null;
-
-function getOpenAIClient(): OpenAI {
-  if (!openaiInstance) {
-    const apiKey = import.meta.env.VITE_OPENAI_API_KEY || import.meta.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
-      throw new Error('OpenAI/OpenRouter API key is not configured. Please add VITE_OPENAI_API_KEY or OPENROUTER_API_KEY to your .env file.');
-    }
-    openaiInstance = new OpenAI({
-      apiKey,
-      baseURL: 'https://openrouter.ai/api/v1',
-      dangerouslyAllowBrowser: true,
-      defaultHeaders: {
-        'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : '',
-        'X-Title': 'Career Path Generator',
-      },
-    });
-  }
-  return openaiInstance;
-}
 
 export interface LearnerProfile {
   id: string;
@@ -205,9 +184,6 @@ function parseCareerPathResponse(content: string): CareerPathResponse {
 
 export async function generateCareerPath(learner: LearnerProfile): Promise<CareerPathResponse> {
   try {
-    // Get OpenAI client (will throw if API key not configured)
-    const client = getOpenAIClient();
-
     const profileContext = buildlearnerProfileContext(learner);
     
     const userPrompt = `Based on the following learner profile, generate a comprehensive career development path with focus on:
@@ -243,9 +219,7 @@ Generate a detailed JSON response with:
 Be specific with Indian job market context if the college is in India. Include realistic salary ranges based on 2024-2025 market rates.
 Ensure all arrays are properly formatted and the JSON is valid.`;
 
-    const completion = await client.chat.completions.create({
-      model: 'openai/gpt-4o-mini',
-      messages: [
+    const completion = await careerPathCompletion('career-path', [
         {
           role: 'system',
           content: CAREER_PATH_SYSTEM_PROMPT,
@@ -254,10 +228,7 @@ Ensure all arrays are properly formatted and the JSON is valid.`;
           role: 'user',
           content: userPrompt,
         },
-      ],
-      max_tokens: 1500,
-      temperature: 0.7,
-    });
+      ]);
 
     const responseContent = completion.choices[0]?.message?.content || '';
     
@@ -283,12 +254,12 @@ Ensure all arrays are properly formatted and the JSON is valid.`;
   } catch (error) {
     logger.error('Career path generation failed', error instanceof Error ? error : new Error(String(error)));
     
-    if (error instanceof OpenAI.APIError) {
+    if (error instanceof APIError) {
       if (error.status === 402) {
         throw new Error('Insufficient credits. Please add credits at https://openrouter.ai/settings/credits');
       }
       if (error.status === 401) {
-        throw new Error('Invalid API key. Please check your VITE_OPENAI_API_KEY in .env file.');
+        throw new Error('Your session has expired. Please sign in again.');
       }
       throw new Error(`API Error: ${error.message}`);
     }
@@ -408,9 +379,6 @@ export async function generateRoleResponsibilities(
   }
 
   try {
-    // Get OpenAI client (will throw if API key not configured)
-    const client = getOpenAIClient();
-
     const prompt = `Generate exactly 3 key job responsibilities for a ${roleName} role in the ${clusterTitle} career cluster.
 
 Requirements:
@@ -422,9 +390,7 @@ Requirements:
 Return ONLY a JSON array of 3 strings, nothing else. Example format:
 ["Design and implement...", "Collaborate with...", "Analyze and optimize..."]`;
 
-    const completion = await client.chat.completions.create({
-      model: 'openai/gpt-4o-mini',
-      messages: [
+    const completion = await careerPathCompletion('responsibilities', [
         {
           role: 'system',
           content: 'You are a career advisor that generates concise, action-oriented job responsibilities. Always respond with a valid JSON array of exactly 3 strings.',
@@ -433,10 +399,7 @@ Return ONLY a JSON array of 3 strings, nothing else. Example format:
           role: 'user',
           content: prompt,
         },
-      ],
-      max_tokens: 300,
-      temperature: 0.7,
-    });
+      ]);
 
     const responseContent = completion.choices[0]?.message?.content || '';
     
@@ -454,7 +417,6 @@ Return ONLY a JSON array of 3 strings, nothing else. Example format:
 export async function generateCareerPathStreaming(
   learner: LearnerProfile
 ): Promise<AsyncGenerator<string, void, unknown>> {
-  const client = getOpenAIClient();
   const profileContext = buildlearnerProfileContext(learner);
   
   const userPrompt = `Based on the following learner profile, generate a comprehensive career development path. Consider their skills, interests, background, and market demands.
@@ -474,9 +436,7 @@ Generate a detailed JSON response with:
 
 Ensure all arrays are properly formatted and the JSON is valid.`;
 
-  const stream = await client.chat.completions.create({
-    model: 'openai/gpt-4o-mini',
-    messages: [
+  const stream = await careerPathCompletion('career-path', [
       {
         role: 'system',
         content: CAREER_PATH_SYSTEM_PROMPT,
@@ -485,11 +445,7 @@ Ensure all arrays are properly formatted and the JSON is valid.`;
         role: 'user',
         content: userPrompt,
       },
-    ],
-    max_tokens: 1500,
-    temperature: 0.7,
-    stream: true,
-  });
+    ], true);
 
   return (async function* () {
     for await (const chunk of stream) {
@@ -593,9 +549,6 @@ export async function generateIndustryDemand(
   }
 
   try {
-    // Get OpenAI client (will throw if API key not configured)
-    const client = getOpenAIClient();
-
     const prompt = `Analyze the current job market demand for a ${roleName} role in the ${clusterTitle} career cluster.
 
 IMPORTANT: Be realistic and accurate. Assess based on actual market data.
@@ -614,9 +567,7 @@ Guidelines:
 Return ONLY a JSON object with these exact keys:
 {"description": "...", "demandLevel": "...", "demandPercentage": ...}`;
 
-    const completion = await client.chat.completions.create({
-      model: 'openai/gpt-4o-mini',
-      messages: [
+    const completion = await careerPathCompletion('industry-demand', [
         {
           role: 'system',
           content: 'You are a job market analyst providing accurate demand assessments. Base your analysis on real 2024-2025 market trends. Vary your responses - use the full range from Low to Very High based on actual demand.',
@@ -625,10 +576,7 @@ Return ONLY a JSON object with these exact keys:
           role: 'user',
           content: prompt,
         },
-      ],
-      max_tokens: 200,
-      temperature: 0.7,
-    });
+      ]);
 
     const responseContent = completion.choices[0]?.message?.content || '';
     

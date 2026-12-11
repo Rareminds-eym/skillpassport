@@ -28,7 +28,8 @@ export const getInitials = (name) => {
 };
 
 /**
- * Capitalizes the first letter of each word in a name
+ * Capitalizes the first letter of each word in a name, keeping the rest of
+ * each word as typed (so "QA" and "McDonald" are preserved).
  * @param {string} name - The name to capitalize
  * @returns {string} - The name with first letter of each word capitalized
  */
@@ -36,7 +37,7 @@ export const capitalizeName = (name) => {
   if (!name || typeof name !== 'string') return name;
   return name
     .split(' ')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ');
 };
 

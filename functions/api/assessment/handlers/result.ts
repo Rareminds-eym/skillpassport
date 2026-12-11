@@ -10,7 +10,7 @@
  */
 
 import { getServiceClient } from '../../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 const UNIVERSITY_GRADES = new Set(['after12', 'college', 'university']);
 const SCHOOL_GRADES = new Set(['middle', 'middle_school', 'middleschool', 'high', 'high_school', 'highschool', 'higher_secondary', 'after10']);

@@ -1,9 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  UserPlus, Upload, CheckCircle, XCircle, DollarSign, 
-  FileText, Search, Filter, Download 
-} from 'lucide-react';
-import { admissionService } from '@/features/learner-profile/api';
+import React, { useState } from 'react';
+
+
 import type { AdmissionApplication } from '@/features/school-admin';
 
 const AdmissionsWorkflow: React.FC = () => {

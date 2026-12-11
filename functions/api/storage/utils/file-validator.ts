@@ -137,17 +137,17 @@ const FILE_SIGNATURES = {
     signature: [0x50, 0x4B, 0x03, 0x04], // PK..
     length: 4
   },
-  'application/vnd.ms-excel': { // XLS (older format, but also ZIP-based in newer versions)
-    signature: [0x50, 0x4B, 0x03, 0x04], // PK..
-    length: 4
+  'application/vnd.ms-excel': { // Legacy XLS: OLE Compound File Binary container
+    signature: [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1],
+    length: 8
   },
-  'application/vnd.ms-powerpoint': { // PPT (older format, but also ZIP-based in newer versions)
-    signature: [0x50, 0x4B, 0x03, 0x04], // PK..
-    length: 4
+  'application/vnd.ms-powerpoint': { // Legacy PPT: OLE Compound File Binary container
+    signature: [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1],
+    length: 8
   },
-  'application/msword': { // DOC (older format, but also ZIP-based in newer versions)
-    signature: [0x50, 0x4B, 0x03, 0x04], // PK..
-    length: 4
+  'application/msword': { // Legacy DOC: OLE Compound File Binary container
+    signature: [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1],
+    length: 8
   },
   
   // Video formats
@@ -298,7 +298,7 @@ export function validateFileSignature(
     case 'application/vnd.ms-excel': // XLS
     case 'application/vnd.ms-powerpoint': // PPT
     case 'application/msword': { // DOC
-      // ZIP-based Office documents: Check for PK\x03\x04 signature
+      // Match the declared container: ZIP for OOXML, OLE Compound File for legacy Office.
       const sig = (signatureDef as { signature: number[]; length: number }).signature;
       const isValid = matchesSignature(magicNumber, sig);
       if (!isValid) {

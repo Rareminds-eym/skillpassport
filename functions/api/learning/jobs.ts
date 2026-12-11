@@ -1,7 +1,7 @@
 import {withAuth,getContextUser} from '../../lib/auth';
 import {getServiceClient} from '../../lib/supabase';
 import {apiSuccess,apiError,apiDbError} from '../../lib/response';
-import {requireSubscriptionAccess} from '../../shared/lib/subscription-access';
+import {requireSubscriptionAccess,MATCHED_OPPORTUNITY_ACCESS} from '../../shared/lib/subscription-access';
 import {LearningError,readLearningSnapshot,evaluateLearning,requirementsSchema,learningEvaluationPolicy,readLearningEquivalents} from '../../lib/learning-eligibility';
 export const onRequestGet=withAuth(async context=>{
  const db=getServiceClient(context.env as any),user=getContextUser(context),url=new URL(context.request.url);
@@ -10,8 +10,7 @@ export const onRequestGet=withAuth(async context=>{
   return apiError(400,'VALIDATION_ERROR','Invalid learning jobs filter.',context.request);
  // Published opportunity_access enum values from the BRD runtime contract.
  const access = await requireSubscriptionAccess({env: context.env, request: context.request, actorId: user.id,
-  subject: {kind: 'user', id: user.id}, mode: 'read', feature: {key: 'opportunity_access',
-   acceptedValues: ['matched_opportunities', 'priority_matching_and_advanced_alerts']}});
+  subject: {kind: 'user', id: user.id}, mode: 'read', feature: MATCHED_OPPORTUNITY_ACCESS});
  if(access instanceof Response)return access;
  const {data:learner,error:learnerError}=await db.from('learners').select('id').eq('user_id',user.id).maybeSingle();
  if(learnerError||!learner)return apiError(503,'LEARNING_UNAVAILABLE','Your learner profile could not be verified.',context.request);

@@ -7,17 +7,10 @@
 
 // Individual Subscription UI
 export {
-  SubscriptionDashboard,
-  SubscriptionDetails,
   AddOnMarketplace,
   AddOnCard,
   BundleCard,
-  ReceiptCard,
-  TransactionList,
-  TransactionGrid,
-  UpgradePrompt,
   SubscriptionPlans,
-  MySubscription,
   AddOns
 } from './ui/individual';
 
@@ -25,7 +18,6 @@ export {
 export {
   OrganizationSubscriptionDashboard,
   LicensePoolManager,
-  BulkPurchaseWizard,
   InvitationManager,
   MemberAssignments,
   BillingDashboard,
@@ -46,23 +38,12 @@ export {
 
 // Shared Subscription UI
 export {
-  SubscriptionGate,
   SubscriptionProtectedRoute,
-  SubscriptionStatusWidget,
   FeatureGate,
+  AdminFeatureLockedState,
   SubscriptionBanner,
-  SubscriptionRouteGuard,
   SubscriptionSettingsSection,
-  AdminFeatureLockedState
 } from './ui/shared';
-
-// Lazy-loaded components for better performance
-export { LazyFeatureLockOverlay } from './ui/shared/LazyFeatureLockOverlay';
-export { LazyUpgradePrompt } from './ui/shared/LazyUpgradePrompt';
-
-// Direct exports for when lazy loading is not needed
-export { FeatureLockOverlay } from './ui/shared/FeatureLockOverlay';
-export { UpgradePrompt as UpgradePromptDirect } from './ui/shared/UpgradePrompt';
 
 // DatePicker (default export)
 export { default as DatePicker } from './ui/shared/DatePicker';
@@ -72,73 +53,23 @@ export { default as AddOnCardRoot } from './ui/AddOnCard';
 export { default as AddOnCheckout } from './ui/AddOnCheckout';
 export { default as AddOnMarketplaceRoot } from './ui/AddOnMarketplace';
 export { default as BundleCardRoot } from './ui/BundleCard';
-export { default as ReceiptCardRoot } from './ui/ReceiptCard';
 export { default as SubscriptionBannerRoot } from './ui/SubscriptionBanner';
-export { default as SubscriptionDashboardRoot } from './ui/SubscriptionDashboard';
-export { default as SubscriptionDetailsRoot } from './ui/SubscriptionDetails';
-export { default as SubscriptionGateRoot } from './ui/SubscriptionGate';
 export { default as SubscriptionPurchaseHeader } from './ui/SubscriptionPurchaseHeader';
-export { default as SubscriptionRouteGuardRoot } from './ui/SubscriptionRouteGuard';
 export { default as SubscriptionSettingsSectionRoot } from './ui/SubscriptionSettingsSection';
-export { default as SubscriptionStatusWidgetRoot } from './ui/SubscriptionStatusWidget';
 export { default as SuccessHeader } from './ui/SuccessHeader';
-export { default as TransactionGridRoot } from './ui/TransactionGrid';
-export { default as TransactionListRoot } from './ui/TransactionList';
-export { default as UpgradePromptRoot } from './ui/UpgradePrompt';
 
 // State Management (Hooks)
 export {
   useOrganizationSubscription,
-  usePaymentVerification,
-  useSubscriptionPlansData,
   useSubscriptionQuery,
   useFeatureGate,
-  clearFeatureAccessCache,
-  useOptimisticSubscription
+  clearFeatureAccessCache
 } from './model';
-
-// Optimistic Updates Utilities
-export {
-  createOptimisticSubscription,
-  mergeSubscriptionData,
-  isOptimisticSubscription,
-  createOptimisticSubscriptionHandler,
-  debounce
-} from './lib/optimisticUpdates';
 
 // API Services
 export {
-  getActiveSubscription,
-  getUserSubscriptions,
-  getSubscriptionPayments,
-  getUserPayments,
-  checkActiveSubscription
-} from './api/subscriptionService';
-
-export {
-  verifyPaymentSignature,
-  extractPaymentParams,
-  validatePaymentParams,
-  clearVerificationCache,
-  logFailedTransaction
-} from './api/paymentVerificationService';
-
-export {
-  loadRazorpayScript,
-  createRazorpayOrder
+  loadRazorpayScript
 } from './api/razorpayService';
-
-export {
-  getOrganizationSubscription,
-  getOrganizationMembers,
-  getUserLicenseAssignment
-} from './api/organizationService';
-
-export {
-  getLicensePools,
-  getLicensePoolById,
-  getPoolAssignments
-} from './api/licensePoolService';
 
 export { default as entitlementService, EntitlementService } from './api/entitlementService';
 

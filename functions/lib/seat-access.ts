@@ -1,4 +1,5 @@
-import type { AuthenticatedContext, VerifiedAuthUser } from '@rareminds-eym/auth-core';
+import type { VerifiedAuthUser } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from './types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { apiDbError, apiError } from './response';
 

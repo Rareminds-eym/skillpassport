@@ -1,12 +1,14 @@
 import { SKILLPASSPORT_PRODUCT_ID } from '../../subscription-config';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readRecruiterContactPermissions, readRecruiterInterviewViews, recruiterCandidateView, requireSubscriptionAccess, unlockRecruiterCandidateContact } from '../../../shared/lib/subscription-access';
+import { boostRecruiterOpportunity, readRecruiterContactPermissions, readRecruiterInterviewViews, recruiterCandidateView, requireSubscriptionAccess, unlockRecruiterCandidateContact } from '../../../shared/lib/subscription-access';
 import { createOwnedAttempt, readAttemptStart } from '../../assessment-start';
 import type { AuthenticatedPagesContext, PagesEnv } from '../../types';
 import { authorizeSubscriptionAction, reserveSubscriptionQuota, SubscriptionActionDenied, type ActionScope, type QuotaCommand } from '../action';
 import type { ApplicationPlanProjection } from '../publication';
+import { refreshSubscriptionCredits } from '../credit-refresh';
 const io = vi.hoisted(() => ({ current: vi.fn(), discover: vi.fn(), action: vi.fn(), projection: vi.fn(), database: vi.fn(), service: vi.fn(), prepare: vi.fn(), inventory: vi.fn(), retake: vi.fn() }));
+vi.mock('../credit-refresh', () => ({ refreshSubscriptionCredits: vi.fn().mockResolvedValue({ receipts: [] }) }));
 vi.mock('../publication', () => ({ readApplicationPlanProjection: io.projection }));
 vi.mock('../catalog-inventory', () => ({
   catalogInventoryDatabase: io.database, readApplicationFeatureInventory: io.inventory,
@@ -156,6 +158,17 @@ describe('signed owner adapter used by assessment routes', () => {
   it('rejects crossed actor and broken pagination without a legacy substitution', async () => {
     io.discover.mockReset().mockResolvedValue({ ...discovery(), actorId: other });
     expect(await access()).toMatchObject({ status: 503 }); expect(io.current).not.toHaveBeenCalled();
+  });
+  it.each([1, 49, 50])('treats a null cursor as the end only on a short page (%i items)', async count => {
+    // Only the first row belongs to the scoped subject; the others are a different subject.
+    const items = Array.from({ length: count }, (_, index) => ({ ...discovery().items[0],
+      id: `f0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      ...(index ? { subject: { kind: 'organization', id: other } } : {}) }));
+    io.discover.mockReset().mockResolvedValue({ ...discovery(), items, nextCursor: null });
+    const result = await access('read');
+    if (count === 50) { expect(result).toMatchObject({ status: 503 }); expect(io.current).not.toHaveBeenCalled(); }
+    else expect(io.current).toHaveBeenCalledTimes(1);
+    expect(io.discover).toHaveBeenCalledTimes(1);
   });
   it('surfaces owner transport failures as unavailable', async () => {
     io.discover.mockReset().mockRejectedValue(new Error('synthetic unavailable'));
@@ -337,15 +350,18 @@ describe('authoritative recruiter contact consent', () => {
     const terms = projection(); terms.bundle.draft.features = [{ key: 'synthetic_feature', type: 'metered', enabled: true, limit: { kind: 'allocation_policy' } }];
     io.projection.mockResolvedValue({ projection: terms });
   });
-  it('reveals only explicitly consented fields after a paid unlock and verification', async () => {
+  it('reveals only explicitly consented fields after a paid unlock', async () => {
     const permissions = await read(); expect(permissions).toBeInstanceOf(Map);
     if (permissions instanceof Response) throw new Error('Unexpected denial');
     const view = recruiterCandidateView(candidate, permissions.get(plan)!);
     expect(view).toMatchObject({ name: candidate.name, email: candidate.email, contact_number: null });
     expect(JSON.stringify(view)).not.toContain('never-disclose'); expect(view).not.toHaveProperty('profile'); expect(view).not.toHaveProperty('resumeUrl');
   });
-  it.each(['pending', 'rejected', null])('denies unverified organization state %s', async status => {
-    verification = status; expect(await read()).toMatchObject({ status: 403 });
+  it.each(['pending', 'rejected', null])('does not require company verification approval (state %s)', async status => {
+    verification = status; unlocked = false;
+    const permissions = await read();
+    if (permissions instanceof Response) throw new Error('Unexpected denial');
+    expect(permissions.get(plan)).toMatchObject({ visible: true, unlocked: false, email: false, phone: false });
   });
   it.each(['missing', 'private', 'contact_revoked', 'malformed'])('does not infer consent from %s settings', async defect => {
     if (defect === 'missing') settings = null;
@@ -375,7 +391,7 @@ describe('authoritative recruiter contact consent', () => {
     if (permissions instanceof Response) throw new Error('Unexpected transport denial');
     expect(permissions.get(plan)?.visible).toBe(false);
   });
-  it('denies failed consent and verification reads', async () => {
+  it('denies failed consent reads', async () => {
     unavailable = true; expect(await read()).toMatchObject({ status: 503 });
   });
   it('permits previously paid contact reads during owner read-only retention', async () => {
@@ -402,6 +418,14 @@ describe('authoritative recruiter contact consent', () => {
   });
 });
 describe('scoped recruiter debit and resource transaction adapter', () => {
+  const creditPage = () => ({ kind: 'refresh', schemaVersion: 1, actorId: actor, productId: product,
+    subscriptionId: subscription, planId: plan, revisionId: revision, ruleId: plan, audience: 'synthetic',
+    recipient: { kind: 'organization', id: other }, asOf: 500, nextCursor: null, occurrences: [{
+      schemaVersion: 1, referenceId: 'sc1_' + 'a'.repeat(64),
+      planId: plan, revisionId: revision, ruleId: plan, policyId: other, productId: product, subscriptionId: subscription,
+      audience: 'synthetic', recipient: { kind: 'organization', id: other }, poolKey: 'synthetic_pool', featureKey: 'synthetic_feature',
+      startsAt: 100, endsAt: 1000, expiresAt: 1000, quantity: 7, rollover: { kind: 'none' }, timePolicies: [],
+    }] });
   const command = () => ({
     productId: product, subscriptionId: subscription, recipient: { kind: 'organization', id: other },
     featureKey: 'synthetic_feature', poolKey: 'synthetic_pool', operationId: revision,
@@ -413,6 +437,7 @@ describe('scoped recruiter debit and resource transaction adapter', () => {
     database: { rpc } as unknown as SupabaseClient
   }, plan, revision);
   beforeEach(() => {
+    vi.mocked(refreshSubscriptionCredits).mockClear();
     io.discover.mockReset().mockResolvedValueOnce({ ...discovery(), items: [{ ...discovery().items[0], subject: { kind: 'organization', id: other } }] })
       .mockResolvedValue({ ...discovery(), items: [], nextCursor: null });
     io.action.mockResolvedValue({
@@ -422,14 +447,19 @@ describe('scoped recruiter debit and resource transaction adapter', () => {
     const terms = projection(); terms.bundle.draft.features = [{ key: 'synthetic_feature', type: 'metered', enabled: true, limit: { kind: 'allocation_policy' } }];
     terms.bundle.includedCredits.rules = [{
       id: plan, featureKey: 'synthetic_feature', poolKey: 'synthetic_pool', recipient: 'organization', audiences: ['synthetic'],
-      quantity: { kind: 'finite', value: 7 }, cadence: { kind: 'subscription_period' }, expiry: { kind: 'subscription_end' }, rollover: { kind: 'none' }
+      quantity: { kind: 'finite', value: 7 }, cadence: { kind: 'subscription_period' }, expiry: { kind: 'allocation_period_end' }, rollover: { kind: 'none' }
     }];
     io.projection.mockResolvedValue({ projection: terms }); io.inventory.mockResolvedValue([{ key: 'synthetic_feature', type: 'metered' }]);
-    io.prepare.mockResolvedValue({ kind: 'consume', actorId: actor, command: command() });
+    io.prepare.mockResolvedValueOnce({ kind: 'consume', actorId: actor, command: command() })
+      .mockResolvedValue(creditPage());
     rpc = vi.fn().mockResolvedValue({ data: { candidate: { id: plan, name: 'Synthetic learner', email: null, phone: null }, alreadyUnlocked: false }, error: null });
   });
   it('preserves the owner tariff and invokes one combined debit/unlock RPC', async () => {
     expect(await unlock()).toMatchObject({ candidate: { id: plan } });
+    expect(io.prepare).toHaveBeenNthCalledWith(1, expect.anything(), product,
+      expect.objectContaining({ kind: 'resource_consume', actionKey: 'recruiter.contact.unlock' }), expect.anything());
+    expect(io.prepare).toHaveBeenNthCalledWith(2, expect.anything(), product,
+      expect.objectContaining({ kind: 'resource_refresh', actionKey: 'recruiter.contact.unlock', ruleId: plan }), expect.anything());
     expect(rpc).toHaveBeenCalledExactlyOnceWith('unlock_subscription_candidate_contact', {
       p_actor_id: actor, p_organization_id: other,
       p_candidate_id: plan, p_credit_command: command(), p_authorization: {
@@ -438,13 +468,48 @@ describe('scoped recruiter debit and resource transaction adapter', () => {
       }
     });
     expect(io.projection).toHaveBeenCalledTimes(1);
+    expect(refreshSubscriptionCredits).toHaveBeenCalledWith(expect.anything(), creditPage(),
+      { actorId: actor, productId: product, subscriptionId: subscription, recipientId: other, ruleId: plan, cursor: null });
+    expect(vi.mocked(refreshSubscriptionCredits).mock.invocationCallOrder.at(-1)).toBeLessThan(rpc.mock.invocationCallOrder[0]);
   });
   it.each(['recipient', 'operation', 'feature', 'actor'])('rejects owner-prepared %s scope mismatch before any debit', async defect => {
     const prepared = command(); if (defect === 'recipient') prepared.recipient.id = actor;
     if (defect === 'operation') prepared.operationId = other;
     if (defect === 'feature') prepared.featureKey = 'foreign_feature';
-    io.prepare.mockResolvedValue({ kind: 'consume', actorId: defect === 'actor' ? other : actor, command: prepared });
+    io.prepare.mockReset().mockResolvedValue({ kind: 'consume', actorId: defect === 'actor' ? other : actor, command: prepared });
     expect(await unlock()).toMatchObject({ status: 503 }); expect(rpc).not.toHaveBeenCalled();
+  });
+  it('does not refresh or unlock from a different published revision', async () => {
+    io.prepare.mockResolvedValue({ ...creditPage(), revisionId: other });
+    expect(await unlock()).toMatchObject({ status: 503 });
+    expect(refreshSubscriptionCredits).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('does not apply a prepared allowance from a different pool', async () => {
+    const page = creditPage();
+    page.occurrences[0].poolKey = 'other_pool';
+    io.prepare.mockResolvedValue(page);
+    expect(await unlock()).toMatchObject({ status: 503 });
+    expect(refreshSubscriptionCredits).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('routes boost charges through the signed scoped command and an atomic resource RPC', async () => {
+    const actionKey = 'recruiter.job.boost';
+    const raw = await io.action();
+    raw.actions.bindings[0].actionKey = actionKey;
+    const boostCommand = { ...command(), actionKey };
+    io.prepare.mockReset().mockResolvedValueOnce({ kind: 'consume', actorId: actor, command: boostCommand })
+      .mockResolvedValue(creditPage());
+    const receipt = { opportunity: { id: plan, boosted_until: '2026-12-12T00:00:00Z', featured_until: null }, credits_remaining: 5 };
+    rpc.mockResolvedValue({ data: receipt, error: null });
+    const boost = boostRecruiterOpportunity({
+      env: env(), request: request(), actorId: actor, organizationId: other, database: { rpc } as unknown as SupabaseClient,
+    }, plan, revision);
+    expect(await boost).toEqual(receipt);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('boost_subscription_opportunity', expect.objectContaining({
+      p_actor_id: actor, p_organization_id: other, p_opportunity_id: plan,
+      p_credit_command: boostCommand, p_authorization: expect.objectContaining({ actionKey, validUntil: 1000 }),
+    }));
   });
   it('denies a read-only lifecycle before preparing a new contact debit', async () => {
     const raw = await io.action(); io.action.mockResolvedValue({ ...raw, access: 'read_only' });

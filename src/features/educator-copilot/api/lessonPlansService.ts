@@ -1,6 +1,6 @@
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
-import { useAuthStore } from '@/shared/model/authStore';
+
 
 
 const logger = getLogger('lesson-plans');
@@ -26,6 +26,7 @@ export interface LessonPlanFormData {
 
 export interface ResourceFile {
   id: string;
+  title?: string;
   name: string;
   size: number;
   type: string;
@@ -46,7 +47,7 @@ export interface EvaluationCriteria {
 
 export interface LessonPlan {
   id: string;
-  educator_id: string;
+  educator_id: string | null;
   class_id: string;
   title: string;
   subject: string;
@@ -93,32 +94,8 @@ export async function getCurrentEducatorId(): Promise<string | null> {
 
 export async function getLessonPlans(): Promise<{ data: LessonPlan[] | null; error: any }> {
   try {
-    const educatorId = await getCurrentEducatorId();
-    let schoolId: string | null = null;
-
-    if (!educatorId) {
-      try {
-        const storedUser = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"));
-        if (storedUser) {
-          const userData = JSON.parse(storedUser);
-          if (userData.role === 'school_admin' && userData.schoolId) {
-            schoolId = userData.schoolId;
-          }
-        }
-        if (!schoolId) {
-          const orgResult: any = await apiPost('/educator-copilot/actions', {
-            action: 'getCurrentEducatorId',
-          });
-          schoolId = null;
-        }
-      } catch { }
-    }
-
-    const result: any = await apiPost('/educator-copilot/actions', {
-      action: 'getLessonPlans',
-      educatorId,
-      schoolId,
-    });
+    // The API resolves school/educator scope from the authenticated session.
+    const result: any = await apiPost('/educator-copilot/actions', { action: 'getLessonPlans' });
 
     return { data: result?.data as LessonPlan[] || [], error: null };
   } catch (error) {
@@ -145,14 +122,9 @@ export async function createLessonPlan(
   classId: string | null
 ): Promise<{ data: LessonPlan | null; error: any }> {
   try {
-    const educatorId = await getCurrentEducatorId();
-    if (!educatorId) {
-      return { data: null, error: new Error("Educator not found") };
-    }
-
+    // The server resolves educator access; school admins do not need an educator record.
     const result: any = await apiPost('/educator-copilot/actions', {
       action: 'createLessonPlan',
-      educatorId,
       formData,
       classId,
     });

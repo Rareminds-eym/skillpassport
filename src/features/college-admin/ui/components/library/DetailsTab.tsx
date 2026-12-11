@@ -1,6 +1,7 @@
 import { MagnifyingGlassIcon, Squares2X2Icon, TableCellsIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { LibraryBook } from '@/features/library';
+import { LibraryPagination } from './LibraryTabs';
 
 interface DetailsTabProps {
   books: LibraryBook[];
@@ -13,9 +14,6 @@ interface DetailsTabProps {
   setCurrentPage: (value: number) => void;
   booksPerPage: number;
   loadBooks: (filters?: { search?: string; status?: string; page?: number }) => Promise<void>;
-  setActiveTab: (tab: string) => void;
-  setIssueFormBookId: (bookId: string) => void;
-  setReturnFormBookId: (bookId: string) => void;
   onIssueBookClick: (bookId: string) => void;
   onReturnBookClick: (bookId: string) => void;
 }
@@ -31,9 +29,6 @@ export function DetailsTab({
   setCurrentPage,
   booksPerPage,
   loadBooks,
-  setActiveTab,
-  setIssueFormBookId,
-  setReturnFormBookId,
   onIssueBookClick,
   onReturnBookClick,
 }: DetailsTabProps) {
@@ -300,11 +295,13 @@ export function DetailsTab({
                         Issue
                       </button>
                       <button 
-                        className="px-3 py-1 bg-gray-600 text-white rounded-lg text-sm font-medium hover:bg-gray-700 transition"
-                        onClick={() => {
-                          setActiveTab("return");
-                          setReturnFormBookId(book.id);
-                        }}
+                        className={`px-3 py-1 rounded-lg text-sm font-medium transition ${
+                          book.total_copies - book.available_copies > 0
+                            ? 'bg-gray-600 text-white hover:bg-gray-700'
+                            : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                        }`}
+                        disabled={book.total_copies - book.available_copies === 0}
+                        onClick={() => onReturnBookClick(book.id)}
                       >
                         Return
                       </button>
@@ -317,73 +314,14 @@ export function DetailsTab({
         </div>
       )}
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex justify-center items-center gap-2 mt-6">
-          <button
-            onClick={() => {
-              const newPage = Math.max(1, currentPage - 1);
-              setCurrentPage(newPage);
-              loadBooks({ search: bookSearch, status: bookFilter, page: newPage });
-            }}
-            disabled={currentPage === 1}
-            className={`px-4 py-2 rounded-lg font-medium ${
-              currentPage === 1
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : 'bg-blue-600 text-white hover:bg-blue-700'
-            }`}
-          >
-            ←
-          </button>
-          
-          <div className="flex gap-1">
-            {Array.from({ length: Math.min(totalPages, 10) }, (_, i) => {
-              let pageNum;
-              if (totalPages <= 10) {
-                pageNum = i + 1;
-              } else {
-                const start = Math.max(1, currentPage - 4);
-                const end = Math.min(totalPages, start + 9);
-                pageNum = start + i;
-                if (pageNum > end) return null;
-              }
-              
-              return (
-                <button
-                  key={pageNum}
-                  onClick={() => {
-                    setCurrentPage(pageNum);
-                    loadBooks({ search: bookSearch, status: bookFilter, page: pageNum });
-                  }}
-                  className={`px-3 py-2 rounded-lg font-medium ${
-                    currentPage === pageNum
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                  }`}
-                >
-                  {pageNum}
-                </button>
-              );
-            })}
-          </div>
-          
-          <button
-            onClick={() => {
-              const newPage = Math.min(totalPages, currentPage + 1);
-              setCurrentPage(newPage);
-              loadBooks({ search: bookSearch, status: bookFilter, page: newPage });
-            }}
-            disabled={currentPage === totalPages}
-            className={`px-4 py-2 rounded-lg font-medium ${
-              currentPage === totalPages
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : 'bg-blue-600 text-white hover:bg-blue-700'
-            }`}
-          >
-            →
-          </button>
-        </div>
-      )}
+      <LibraryPagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        onPageChange={(newPage) => {
+          setCurrentPage(newPage);
+          loadBooks({ search: bookSearch, status: bookFilter, page: newPage });
+        }}
+      />
     </div>
   );
 }

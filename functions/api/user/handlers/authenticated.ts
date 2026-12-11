@@ -1,6 +1,5 @@
-import { HYBRID_PLAN_ID } from '../../../lib/subscription-config';
 import { resolveAdmissionsScope, type AdmissionsActor } from '../../../lib/admissions-scope';
-import { requireAdminRequestFeature } from '../../../lib/admin-feature-request';
+import { requireAdminRequestFeature } from '../../../lib/admin-gate';
 /**
  * Authenticated handlers (Admin creates users)
  * - Create learner (admin adds learner)
@@ -75,13 +74,16 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
   } catch {
     return apiError(403, 'FORBIDDEN', 'Unable to authorize the enrollment organization', request);
   }
+  const gateHeaders = new Headers({ 'Content-Type': 'application/json' });
+  const authorization = request.headers.get('Authorization');
+  if (authorization) gateHeaders.set('Authorization', authorization);
   const gateRequest = new Request(new URL('/api/college-admin/admissions', request.url), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: gateHeaders,
     body: JSON.stringify({ action: 'create-application' }),
   });
-  const denied = await requireAdminRequestFeature(supabaseAdmin, gateRequest, {
+  const denied = await requireAdminRequestFeature(env, gateRequest, {
     sub: actor.id, roles: actor.roles, org_id: scope.organizationId,
-  }, HYBRID_PLAN_ID);
+  });
   if (denied) return denied;
   const userId = actor.id;
   const institutionType = scope.type;
@@ -129,6 +131,9 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
     });
 
     if (!ssoResult.success) {
+      if ((ssoResult as { errorCode?: string }).errorCode === 'SEAT_LIMIT_EXCEEDED') {
+        return apiError(403, 'SEAT_LIMIT_EXCEEDED', ssoResult.error || 'Seat limit reached. Please upgrade or purchase additional seats.', request);
+      }
       // SSO rejects an email that already has an account; surface it as a clear 409, not a 500.
       if (/already exists/i.test(ssoResult.error || '')) {
         return apiError(409, 'LEARNER_ALREADY_EXISTS', `A learner with email ${learner.email.toLowerCase()} already exists.`, request);
@@ -241,7 +246,21 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
     return apiError(400, 'VALIDATION_ERROR', 'Admin organization not found in session', request);
   }
 
-  const teacherPassword = generatePassword();
+  // Guard: email delivery must be available before we create any account.
+  // This matches the college admin staff onboarding behaviour — no account is
+  // created when the email service is absent so the admin knows to retry.
+  if (!env.EMAIL_SERVICE) {
+    return apiError(503, 'EMAIL_UNAVAILABLE', 'Email delivery is not configured. No account was created.', request);
+  }
+
+  let loginUrl: string;
+  try {
+    loginUrl = facultyLoginUrl(env, request.url);
+  } catch {
+    return apiError(503, 'EMAIL_UNAVAILABLE', 'The application email URL is not configured correctly. No account was created.', request);
+  }
+
+  const teacherPassword = generateFacultyPassword();
 
   // ── Create the AUTH user in the SSO worker (never Supabase Auth) ──
   // This makes the teacher a real, active SSO member of the school's org with
@@ -275,7 +294,6 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
       email: teacher.email.toLowerCase(),
       firstName: teacher.first_name,
       lastName: teacher.last_name,
-      role: 'school_educator',
       organizationId: schoolId,
       isActive: true,
       metadata: {
@@ -314,10 +332,13 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
       state: teacher.state || null,
       country: teacher.country || null,
       pincode: teacher.pincode || null,
+      // Credential delivery tracking — mirrors college_lecturers pattern
+      credentials_email_status: 'sending',
+      credentials_email_attempted_at: new Date().toISOString(),
       metadata: {
-        temporary_password: teacherPassword,
         created_by: user.id,
         source: 'school_admin_added',
+        // temporary_password intentionally NOT stored — email delivery is authoritative
       },
     };
 
@@ -336,14 +357,28 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
 
     console.log('✅ Teacher record created successfully:', teacherRecord);
 
+    // Send credentials email — password is never returned to the browser.
+    const teacherFullName = `${teacher.first_name} ${teacher.last_name}`;
+    const emailStatus = await sendFacultyCredentials(env, teacher.email.toLowerCase(), teacherFullName, teacherPassword, loginUrl);
+
+    // Persist delivery status so the admin can see if it failed and retry.
+    try {
+      await supabaseAdmin
+        .from('school_educators')
+        .update({ credentials_email_status: emailStatus })
+        .eq('id', teacherRecord.id);
+    } catch {
+      // Status write failure is non-fatal; the account and email attempt stand.
+    }
+
     return apiSuccess({
-      message: `Teacher ${teacher.first_name} ${teacher.last_name} created successfully`,
+      message: `Teacher ${teacherFullName} created successfully`,
       authUserId: ssoUserId,
       teacherId: teacherRecord.id,
       email: teacher.email,
-      name: `${teacher.first_name} ${teacher.last_name}`,
-      password: teacherPassword,
+      name: teacherFullName,
       role: teacher.role,
+      emailStatus,
     }, request);
   } catch (error) {
     // Best-effort rollback of the app-DB profile row. The SSO user already
@@ -386,11 +421,14 @@ export async function handleUpdateLearnerDocuments(request: Request, env: PagesE
     let scope;
     try { scope = await resolveAdmissionsScope(supabaseAdmin, actor); }
     catch { return apiError(403, 'FORBIDDEN', 'Unable to authorize the enrollment organization', request); }
+    const gateHeaders = new Headers({ 'Content-Type': 'application/json' });
+    const authorization = request.headers.get('Authorization');
+    if (authorization) gateHeaders.set('Authorization', authorization);
     const gateRequest = new Request(new URL('/api/college-admin/admissions', request.url), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: gateHeaders,
       body: JSON.stringify({ action: 'create-application' }),
     });
-    const denied = await requireAdminRequestFeature(supabaseAdmin, gateRequest, { ...actor, sub: actor.id }, HYBRID_PLAN_ID);
+    const denied = await requireAdminRequestFeature(env, gateRequest, { ...actor, sub: actor.id, org_id: scope.organizationId });
     if (denied) return denied;
     const { data: existingLearner, error: fetchError } = await supabaseAdmin
       .from('learners').select('id, documents')
@@ -579,7 +617,6 @@ export async function handleCreateCollegeStaff(request: Request, env: PagesEnv, 
       email: staff.email.toLowerCase(),
       firstName,
       lastName,
-      role: ssoRole,
       organizationId: collegeId,
       isActive: true,
       metadata: {

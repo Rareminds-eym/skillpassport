@@ -9,7 +9,6 @@ export * from './memberInvitationService';
 export * from './organizationBillingService';
 export * from './organizationEntitlementService';
 export * from './organizationMemberService';
-export * from './organizationPaymentService';
 export * from './organizationSubscriptionService';
 export * from './organizationService';
 

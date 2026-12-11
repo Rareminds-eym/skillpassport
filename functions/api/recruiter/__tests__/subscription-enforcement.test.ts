@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const io = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), lifecycle: vi.fn(), permissions: vi.fn(), unlock: vi.fn(), view: vi.fn(), interviews: vi.fn() }));
+const io = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), lifecycle: vi.fn(), permissions: vi.fn(), unlock: vi.fn(), view: vi.fn(), interviews: vi.fn(), boost: vi.fn() }));
 const actor = 'a0000000-0000-4000-8000-000000000001', organization = 'b0000000-0000-4000-8000-000000000001';
 const candidate = 'c0000000-0000-4000-8000-000000000001', learnerUser = 'd0000000-0000-4000-8000-000000000001';
 vi.mock('../../../lib/auth', () => ({ withAuth: (handler: unknown) => handler,
   getContextUser: () => ({ id: actor, sub: actor, org_id: organization, roles: ['recruiter'] }) }));
 vi.mock('../../../lib/supabase', () => ({ getServiceClient: () => ({ from: io.from, rpc: io.rpc }) }));
-vi.mock('../../../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: true }), getUserRecruitmentRoles: vi.fn(),
+vi.mock('../../../lib/permissions', () => ({ verifyOrgAccess: async () => ({ allowed: true }), verifyOrgPermission: async () => ({ allowed: true }),
   PERMISSIONS: { VIEW_CANDIDATES: 'view_candidates', MANAGE_CANDIDATES: 'manage_candidates' } }));
 vi.mock('../../../lib/org-ownership', () => ({ getActiveOrgId: async () => organization,
   getOrgMemberUserIds: vi.fn(), getOrgOwnedOpportunityIds: vi.fn(), assertInterviewAccess: vi.fn(), getInterviewRow: vi.fn(),
   ALLOWED_REQUISITION_STATUSES: ['draft', 'open', 'closed'] }));
 vi.mock('../../../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: io.lifecycle,
+  boostRecruiterOpportunity: io.boost,
   readRecruiterContactPermissions: io.permissions, unlockRecruiterCandidateContact: io.unlock, recruiterCandidateView: io.view,
   readRecruiterInterviewViews: io.interviews }));
 import { onRequest as recruiter } from '../actions';
@@ -34,6 +35,77 @@ beforeEach(() => {
   io.from.mockReturnValue(query);
 });
 describe('actual recruiter endpoint subscription enforcement', () => {
+  describe('recruiter quota usage', () => {
+    const productId = 'e0000000-0000-4000-8000-000000000001';
+    const subscriptionId = 'f0000000-0000-4000-8000-000000000001';
+    const audience = 'synthetic';
+    const pool = { key: 'organization_candidate_invites', featureKey: 'candidate_invites', recipient: 'organization', audiences: [audience] };
+    const scope = { productId, subscriptionId, featureKey: pool.featureKey, poolKey: pool.key, recipient: { kind: 'organization', id: organization } };
+    const mockPlan = (pools = [pool], limit: { kind: 'finite'; value: number } | { kind: 'contract_required' } = { kind: 'finite', value: 4 }) => io.lifecycle.mockResolvedValue({
+      current: { state: { id: subscriptionId, productId }, audience, pools },
+      bundle: {
+        draft: { audiences: [audience], features: [{ key: 'active_job_posts', type: 'numeric_limit', enabled: true, limit }] },
+        includedCredits: { rules: [{ ...pool, poolKey: pool.key }] },
+      },
+    });
+    beforeEach(() => {
+      mockPlan();
+      const or = vi.fn().mockResolvedValue({ count: 2, error: null });
+      const eq = vi.fn().mockReturnValue({ or });
+      io.from.mockReturnValue({ select: vi.fn().mockReturnValue({ eq }) });
+    });
+    it('reads and returns only the subscribed organization balance, keeping missing features unknown', async () => {
+      const abortSignal = vi.fn().mockResolvedValue({
+        data: { ...scope, allocated: 25, consumed: 6, remaining: 19, asOf: '2026-12-05T00:00:00Z' }, error: null,
+      });
+      io.rpc.mockReturnValue({ abortSignal });
+      const response = await run(recruiter, 'get-quota-usage', { organizationId: 'foreign' });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(await response.json()).toMatchObject({ data: { used_active_posts: 2, limit_active_posts: 4,
+        credits: { candidate_invites: { allocated: 25, consumed: 6, remaining: 19 } } } });
+      expect(io.rpc).toHaveBeenCalledExactlyOnceWith('get_subscription_credit_usage', { p_scope: scope });
+    });
+    it('fails closed when the ledger returns a foreign subscription rather than substituting zero', async () => {
+      io.rpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue({
+        data: { ...scope, subscriptionId: productId, allocated: 25, consumed: 6, remaining: 19, asOf: '2026-12-05T00:00:00Z' }, error: null,
+      }) });
+      const response = await run(recruiter, 'get-quota-usage');
+      expect(response.status).toBe(503);
+      expect(await response.json()).not.toHaveProperty('data');
+      expect(io.rpc).toHaveBeenCalledTimes(1);
+    });
+    it('keeps usage visible when the active job limit is negotiated', async () => {
+      mockPlan([pool], { kind: 'contract_required' });
+      io.rpc.mockReturnValue({ abortSignal: vi.fn().mockResolvedValue({
+        data: { ...scope, allocated: 25, consumed: 6, remaining: 19, asOf: '2026-12-05T00:00:00Z' }, error: null,
+      }) });
+      const response = await run(recruiter, 'get-quota-usage');
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ data: { used_active_posts: 2, limit_active_posts: null,
+        active_post_limit_kind: 'contract_required', credits: { candidate_invites: { remaining: 19 } } } });
+    });
+    it('refuses ambiguous or unbacked organization pools before querying the ledger', async () => {
+      mockPlan([pool, { ...pool, key: 'foreign_pool' }]);
+      expect((await run(recruiter, 'get-quota-usage')).status).toBe(503);
+      mockPlan([{ ...pool, key: 'foreign_pool' }]);
+      expect((await run(recruiter, 'get-quota-usage')).status).toBe(503);
+      expect(io.rpc).not.toHaveBeenCalled();
+    });
+  });
+  it('uses the active tenant and the stable request ID for the atomic boost adapter', async () => {
+    io.boost.mockResolvedValue({ opportunity: { id: candidate, boosted_until: '2026-12-12T00:00:00Z', featured_until: null }, credits_remaining: 19 });
+    const response = await run(opportunities, 'boost-opportunity', { id: candidate, requestId: learnerUser, organizationId: 'forged' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { boosted: true, credits_remaining: 19 } });
+    expect(io.boost).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actorId: actor, organizationId: organization }), candidate, learnerUser);
+    expect(io.from).not.toHaveBeenCalled();
+    expect(io.rpc).not.toHaveBeenCalled();
+  });
+  it('rejects an invalid boost replay ID without writing', async () => {
+    expect((await run(opportunities, 'boost-opportunity', { id: candidate, requestId: 'malformed' })).status).toBe(400);
+    expect(io.boost).not.toHaveBeenCalled();
+  });
   it.each(['create-requisition', 'update-requisition', 'delete-requisition', 'unlock-candidate-contact', 'import-requisitions'])('blocks %s mutations before resource writes', async action => {
     io.lifecycle.mockResolvedValue(Response.json({ error: 'Subscription request denied' }, { status: 403 }));
     expect((await run(recruiter, action)).status).toBe(403); expect(io.from).not.toHaveBeenCalled(); expect(io.rpc).not.toHaveBeenCalled();

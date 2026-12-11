@@ -4,7 +4,7 @@
  */
 import { withAuth, getContextUser } from '../lib/auth';
 import { getServiceClient } from '../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../lib/response';
 import { getActiveOrgId, getOrgOwnedOpportunityIds } from '../lib/org-ownership';
 import { requireSubscriptionAccess, readRecruiterContactPermissions, recruiterCandidateView, prepareRecruiterSubscriptionCredit } from '../shared/lib/subscription-access';

@@ -1,5 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState } from 'react';
+import toast from 'react-hot-toast';
+import ModalWrapper from '../ModalWrapper';
+import WorkflowNotice from '../WorkflowNotice';
 import { getLogger } from '@/shared/config/logging';
 import {
   ArrowLeftIcon,
@@ -50,6 +53,9 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
   loadData,
   currentUserId 
 }) => {
+  const [moderationError, setModerationError] = useState('');
+  const [confirmViolations, setConfirmViolations] = useState<UIlearnerMark[]>([]);
+  const [showModerationConfirm, setShowModerationConfirm] = useState(false);
   const [moderatingSubjectId, setModeratingSubjectId] = useState<string | null>(null);
   const [moderationData, setModerationData] = useState<UIlearnerMark[]>([]);
   const [viewingSubjectId, setViewingSubjectId] = useState<string | null>(null);
@@ -62,7 +68,7 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
     
     // Count learners with moderation (original_marks different from marks_obtained)
     const moderationCount = subjectMarks?.learnerMarks.filter(s => 
-      s.originalMarks !== null && s.originalMarks !== s.marks && !s.isAbsent
+      (s.moderatedBy || (s.originalMarks != null && s.originalMarks !== s.marks)) && !s.isAbsent
     ).length || 0;
     
     const hasModeration = moderationCount > 0;
@@ -100,9 +106,9 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
       approvalStatus,
       reasonText,
       // Allow moderation even after publishing and approval
-      canModerate: marksEntered,
+      canModerate: marksEntered && exam.status !== "published",
       // Only show approve button if there are actual moderation changes that need approval
-      canApprove: marksEntered && hasModeration && moderationCount > 0 && !subjectMarks?.isModerated
+      canApprove: exam.status !== "published" && marksEntered && hasModeration && moderationCount > 0 && !subjectMarks?.isModerated
     };
   });
 
@@ -115,11 +121,12 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
   };
 
   const startModeration = (subjectId: string) => {
+    setModerationError('');
     const subjectMarks = exam.marks.find(m => m.subjectId === subjectId);
     if (subjectMarks) {
       setModerationData(subjectMarks.learnerMarks.map(s => ({
         ...s,
-        originalMarks: s.originalMarks || s.marks, // Preserve existing original marks
+        originalMarks: s.originalMarks ?? s.marks, // Preserve existing original marks
         moderationType: s.moderationType || "correction",
         moderationReason: s.moderationReason || ""
       })));
@@ -127,8 +134,9 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
     }
   };
 
-  const saveModeration = async () => {
-    if (!moderatingSubjectId || !currentUserId) return;
+  const saveModeration = async (confirmed = false) => {
+    if (loading || !moderatingSubjectId || !currentUserId) return;
+    setModerationError('');
 
     setLoading(true);
     try {
@@ -142,7 +150,8 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
       );
 
       if (changedlearners.length === 0) {
-        alert('ℹ️ No changes detected to moderate');
+        toast('No changes detected to moderate.');
+        setShowModerationConfirm(false);
         setModeratingSubjectId(null);
         return;
       }
@@ -153,7 +162,7 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
       );
       
       if (missingData.length > 0) {
-        alert(`Please provide moderation type and justification for all changed learners:\n${missingData.map(s => `• ${s.learnerName}`).join('\n')}`);
+        setModerationError(`Please provide moderation type and justification for all changed learners:\n${missingData.map(s => `• ${s.learnerName}`).join('\n')}`);
         return;
       }
 
@@ -164,13 +173,10 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
         return diff > tenPercent;
       });
 
-      if (violations.length > 0) {
-        const proceed = confirm(
-          `⚠️ ${violations.length} learner(s) have changes exceeding ±10%:\n\n` +
-          violations.map(s => `• ${s.learnerName}: ${s.originalMarks} → ${s.marks} (${Math.abs(s.marks! - s.originalMarks!)} marks)`).join('\n') +
-          `\n\nThis requires special approval. Continue?`
-        );
-        if (!proceed) return;
+      if (violations.length > 0 && !confirmed) {
+        setConfirmViolations(violations);
+        setShowModerationConfirm(true);
+        return;
       }
 
       // Save moderation for each changed learner
@@ -190,12 +196,13 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
       await Promise.all(moderationPromises);
       await loadData();
       
-      alert(`✅ Moderation saved for ${changedlearners.length} learner(s)`);
+      toast.success(`Moderation saved for ${changedlearners.length} learner(s)`);
       setModeratingSubjectId(null);
+      setShowModerationConfirm(false);
       setModerationData([]);
     } catch (error) {
       logger.error('Failed to save moderation', error as Error);
-      alert('❌ Failed to save moderation. Please try again.');
+      setModerationError(error instanceof Error && error.message.trim() ? error.message : 'Failed to save moderation. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -209,10 +216,10 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
       const subject = exam.subjects.find(s => s.id === subjectId);
       await approveSubjectModeration(exam.id, subjectId, currentUserId);
       await loadData();
-      alert(`✅ Moderation approved for ${subject?.name}`);
+      toast.success(`Moderation approved for ${subject?.name}`);
     } catch (error) {
       logger.error('Failed to approve moderation', error as Error);
-      alert('❌ Failed to approve moderation. Please try again.');
+      toast.error(error instanceof Error && error.message.trim() ? error.message : 'Failed to approve moderation. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -246,6 +253,11 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
 
   return (
     <div className="space-y-6">
+      <ModalWrapper isOpen={showModerationConfirm} onClose={()=>{if(!loading)setShowModerationConfirm(false);}} title="Confirm mark changes" subtitle="These changes exceed 10% of the original marks and require special approval." size="lg">
+        <ul className="divide-y divide-gray-200">{confirmViolations.map(learner=><li key={learner.learnerId} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium text-gray-900">{learner.learnerName}</span><span className="tabular-nums text-gray-600">{learner.originalMarks} &rarr; {learner.marks} marks</span></li>)}</ul>
+        <WorkflowNotice message={moderationError}/>
+        <div className="mt-4 flex justify-end gap-3"><button type="button" disabled={loading} onClick={()=>setShowModerationConfirm(false)} className="min-h-11 rounded-lg border border-gray-300 px-4 text-sm font-medium text-gray-700">Cancel</button><button type="button" disabled={loading} onClick={()=>void saveModeration(true)} className="min-h-11 rounded-lg bg-purple-600 px-4 text-sm font-medium text-white disabled:opacity-50">{loading?'Saving...':'Continue and save'}</button></div>
+      </ModalWrapper>
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -266,7 +278,7 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-blue-700">
               <div>
                 <p className="font-medium mb-1">1. Review Marks</p>
-                <p>Examine submitted marks for accuracy and consistency</p>
+                <p>Review entered marks for accuracy and consistency</p>
               </div>
               <div>
                 <p className="font-medium mb-1">2. Make Changes (Optional)</p>
@@ -456,32 +468,40 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
       </div>
 
       {/* Moderation Modal */}
-      {moderatingSubjectId && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl max-w-7xl w-full max-h-[90vh] overflow-hidden">
-            <div className="p-6 border-b border-gray-200">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">
-                    Moderate Marks - {exam.subjects.find(s => s.id === moderatingSubjectId)?.name}
-                  </h3>
-                  <p className="text-sm text-gray-500 mt-1">
-                    Adjust marks within ±10% with proper justification
-                  </p>
-                </div>
+      {moderatingSubjectId && <ModalWrapper
+        title={`Moderate Marks - ${exam.subjects.find(subject => subject.id === moderatingSubjectId)?.name || ''}`}
+        subtitle="Adjust marks within 10% with proper justification"
+        isOpen size="full"
+        onClose={() => { if (!loading) { setModeratingSubjectId(null); setModerationData([]); } }}
+        footer={
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-sm text-gray-600">
+                Changes: {moderationData.filter(s => s.marks !== s.originalMarks && !s.isAbsent).length} learners
+              </div>
+              <div className="flex gap-3">
                 <button
                   onClick={() => {
                     setModeratingSubjectId(null);
                     setModerationData([]);
                   }}
-                  className="text-gray-400 hover:text-gray-600"
+                  className="px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
                 >
-                  <XMarkIcon className="h-6 w-6" />
+                  Cancel
+                </button>
+                <button
+                  onClick={()=>void saveModeration()}
+                  disabled={loading}
+                  className="px-4 py-2 text-sm text-white bg-purple-600 rounded-lg hover:bg-purple-700 disabled:bg-gray-300 inline-flex items-center gap-2"
+                >
+                  <CheckIcon className="h-4 w-4" />
+                  {loading ? 'Saving...' : 'Save Moderation'}
                 </button>
               </div>
             </div>
-            
-            <div className="p-6 overflow-y-auto max-h-[70vh]">
+        }
+      >
+
+              <div className="mb-4"><WorkflowNotice message={moderationError}/></div>
               {/* Moderation Guidelines */}
               <div className="bg-purple-50 border border-purple-200 rounded-lg p-3 mb-4">
                 <div className="flex items-center gap-2 mb-2">
@@ -489,13 +509,16 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
                   <span className="text-sm font-medium text-purple-900">Moderation Guidelines</span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-purple-700">
-                  {MODERATION_TYPES.map(type => (
-                    <div key={type.value} className="flex items-center gap-2">
-                      <span>{type.icon}</span>
+                  {MODERATION_TYPES.map(type => {
+                    const Icon = type.icon;
+                    return (
+                    <div key={type.value} className="flex items-start gap-2">
+                      <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-purple-600" />
                       <span className="font-medium">{type.label}:</span>
                       <span>{type.description}</span>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -605,35 +628,7 @@ const ModerationStep: React.FC<ModerationStepProps> = ({
                   </tbody>
                 </table>
               </div>
-            </div>
-            
-            <div className="p-6 border-t border-gray-200 flex justify-between">
-              <div className="text-sm text-gray-600">
-                Changes: {moderationData.filter(s => s.marks !== s.originalMarks && !s.isAbsent).length} learners
-              </div>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => {
-                    setModeratingSubjectId(null);
-                    setModerationData([]);
-                  }}
-                  className="px-4 py-2 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={saveModeration}
-                  disabled={loading}
-                  className="px-4 py-2 text-sm text-white bg-purple-600 rounded-lg hover:bg-purple-700 disabled:bg-gray-300 inline-flex items-center gap-2"
-                >
-                  <CheckIcon className="h-4 w-4" />
-                  {loading ? 'Saving...' : 'Save Moderation'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      </ModalWrapper>}
 
       {/* View Details Modal */}
       {viewingSubjectId && (

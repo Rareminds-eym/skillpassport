@@ -1,7 +1,7 @@
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+import type { AuthenticatedPagesContext as AuthenticatedContext, PagesEnv } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
@@ -10,9 +10,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const supabase = getServiceClient(env as any);
 
   // 🔒 Feature Gate: Lock Curriculum Approvals
-  const isEntitled = await hasFeatureEntitlement(supabase, user.id, 'curriculum_builder');
-  if (!isEntitled) {
-    return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder requires an active plan or Curriculum Builder add-on.', context.request);
+  const orgId = (user as { org_id?: string }).org_id;
+  const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request, actorId: user.id,
+    subject: orgId ? { kind: 'organization', id: orgId } : { kind: 'user', id: user.id },
+    mode: 'read', feature: { key: 'curriculum_builder' } });
+  if (access instanceof Response) {
+    if (access.status === 403) return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder requires an active plan or Curriculum Builder add-on.', context.request);
+    return access;
   }
 
   let body: Record<string, any>;
@@ -27,10 +31,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   // Educator edits must go through the mapping-checked proposal workflow.
   if (!["check-affiliation", "get-approval-requests", "get-approval-statistics", "get-pending-approvals", "get-approval-history", "get-curriculum-status"].includes(action)) {
-    const { data: actor, error: actorError } = await supabase.from('users').select('role,isActive').eq('id', user.id).maybeSingle();
+    const { data: actor, error: actorError } = await supabase.from('users').select('isActive').eq('id', user.id).maybeSingle();
     const ADMIN_ROLES = ['college_admin','university_admin','university_admin_dean'];
     const jwtIsAdmin = Array.isArray(user.roles) && ADMIN_ROLES.some(r => user.roles.includes(r));
-    if (actorError || !actor?.isActive || (!ADMIN_ROLES.includes(actor.role) && !jwtIsAdmin)) {
+    if (actorError || !actor?.isActive || !jwtIsAdmin) {
       return apiError(403, 'FORBIDDEN', 'Administrator approval is required. Submit educator edits through Courses.', context.request);
     }
   }
@@ -164,7 +168,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: userData, error: userError } = await supabase
           .from('users')
-          .select('role, organizationId')
+          .select('organizationId')
           .eq('id', user.id)
           .single();
 

@@ -13,44 +13,8 @@ import OpenAI from 'openai';
  * - Query intent and context
  */
 
-export interface ParsedRecruiterQuery {
-  // Core requirements
-  required_skills: string[];
-  preferred_skills: string[];
-  
-  // Experience & Education
-  experience_level: 'fresher' | 'junior' | 'mid' | 'senior' | 'any';
-  experience_years_min?: number;
-  experience_years_max?: number;
-  education_level?: string;
-  specific_institutions?: string[];
-  
-  // Location & Mode
-  locations: string[];
-  work_mode?: 'remote' | 'onsite' | 'hybrid' | 'any';
-  
-  // Job details
-  employment_type?: 'full-time' | 'part-time' | 'internship' | 'contract';
-  job_role?: string;
-  department?: string;
-  
-  // Filters & Criteria
-  min_cgpa?: number;
-  availability?: 'immediate' | 'within_month' | 'flexible';
-  has_certifications?: boolean;
-  has_training?: boolean;
-  has_projects?: boolean;
-  min_projects?: number;
-  
-  // Contextual understanding
-  intent: 'search' | 'match_to_job' | 'analyze_pool' | 'compare' | 'recommend';
-  urgency: 'high' | 'medium' | 'low';
-  specific_opportunity_id?: number;
-  
-  // Original query for reference
-  original_query: string;
-  confidence_score: number;
-}
+export type { ParsedRecruiterQuery } from '../model';
+import type { ParsedRecruiterQuery } from '../model';
 
 class QueryParserService {
   private openaiClient: OpenAI | null = null;

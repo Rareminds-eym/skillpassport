@@ -1,8 +1,9 @@
 import { withAuth, getContextUser, getServiceClient } from '../../lib/auth';
 import { apiSuccess, apiError, apiDbError, apiNotFound } from '../../lib/response';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
 import { z } from 'zod';
+import { courseProgressOwner } from '../../lib/course-progress-access';
 import type { PagesEnv } from '../../lib/types';
 import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
 import { subscriptionActionAuthorization } from '../../lib/subscriptions/action';
@@ -19,6 +20,28 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace('/api/courses', '') || '/';
   const method = request.method;
+
+  let progressLearnerId: string | undefined;
+  if (path.startsWith('/progress/') || path === '/course-complete') {
+    let reference: unknown;
+    if (method === 'POST') {
+      try {
+        const body: unknown = await request.clone().json();
+        const parsed = z.object({ learnerId: z.string().uuid() }).passthrough().safeParse(body);
+        if (!parsed.success) return apiError(400, 'VALIDATION_ERROR', 'A valid learnerId is required', request);
+        reference = parsed.data.learnerId;
+      } catch {
+        return apiError(400, 'VALIDATION_ERROR', 'Invalid request body', request);
+      }
+    } else {
+      if (url.searchParams.getAll('learnerId').length !== 1) return apiError(400, 'VALIDATION_ERROR', 'One learnerId is required', request);
+      reference = url.searchParams.get('learnerId');
+    }
+    const owner = await courseProgressOwner(supabase, user.id, reference, request);
+    if (owner instanceof Response) return owner;
+    progressLearnerId = owner;
+  }
+
 
   // ─── ENROLLMENT ────────────────────────────────────────────────────
 
@@ -138,7 +161,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // GET /api/courses/progress/video-position?learnerId=&courseId=&lessonId=
   if (path === '/progress/video-position' && method === 'GET') {
-    const learnerId = url.searchParams.get('learnerId');
+    const learnerId = progressLearnerId;
     const courseId = url.searchParams.get('courseId');
     const lessonId = url.searchParams.get('lessonId');
     if (!learnerId || !courseId || !lessonId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, lessonId required', request);
@@ -149,7 +172,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
   // POST /api/courses/progress/video-position
   if (path === '/progress/video-position' && method === 'POST') {
     const body = await parseBody(request);
-    const { learnerId, courseId, lessonId, positionSeconds, durationSeconds } = body;
+    const { courseId, lessonId, positionSeconds, durationSeconds } = body;
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId || !lessonId || typeof positionSeconds !== 'number') return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, lessonId, positionSeconds required', request);
     const videoCompleted = durationSeconds > 0 && (positionSeconds / durationSeconds) >= 0.9;
     const { error } = await supabase.from('learner_course_progress').upsert({
@@ -164,7 +188,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/video-completed
   if (path === '/progress/video-completed' && method === 'POST') {
-    const { learnerId, courseId, lessonId } = await parseBody(request);
+    const { courseId, lessonId } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId || !lessonId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, lessonId required', request);
     const { error } = await supabase.from('learner_course_progress').upsert({
       learner_id: learnerId, course_id: courseId, lesson_id: lessonId,
@@ -178,7 +203,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // GET /api/courses/progress/restore-point?learnerId=&courseId=
   if (path === '/progress/restore-point' && method === 'GET') {
-    const learnerId = url.searchParams.get('learnerId');
+    const learnerId = progressLearnerId;
     const courseId = url.searchParams.get('courseId');
     if (!learnerId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId required', request);
     const { data } = await supabase.from('course_enrollments').select('course_id, last_module_index, last_lesson_index, last_lesson_id, last_video_position, progress, last_accessed, status, course_title').eq('learner_id', learnerId).eq('course_id', courseId).maybeSingle();
@@ -190,7 +215,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/restore-point
   if (path === '/progress/restore-point' && method === 'POST') {
-    const { learnerId, courseId, moduleIndex, lessonIndex, lessonId, videoPosition = 0 } = await parseBody(request);
+    const { courseId, moduleIndex, lessonIndex, lessonId, videoPosition = 0 } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId required', request);
     const { error } = await supabase.from('course_enrollments').update({
       last_module_index: moduleIndex, last_lesson_index: lessonIndex, last_lesson_id: lessonId,
@@ -202,7 +228,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // DELETE /api/courses/progress/restore-point?learnerId=&courseId=
   if (path === '/progress/restore-point' && method === 'DELETE') {
-    const learnerId = url.searchParams.get('learnerId');
+    const learnerId = progressLearnerId;
     const courseId = url.searchParams.get('courseId');
     if (!learnerId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId required', request);
     const { error } = await supabase.from('course_enrollments').update({ last_module_index: 0, last_lesson_index: 0, last_lesson_id: null, last_video_position: 0 }).eq('learner_id', learnerId).eq('course_id', courseId);
@@ -214,7 +240,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // GET /api/courses/progress/lesson?learnerId=&courseId=&lessonId=
   if (path === '/progress/lesson' && method === 'GET') {
-    const learnerId = url.searchParams.get('learnerId');
+    const learnerId = progressLearnerId;
     const courseId = url.searchParams.get('courseId');
     const lessonId = url.searchParams.get('lessonId');
     if (!learnerId || !courseId || !lessonId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, lessonId required', request);
@@ -224,7 +250,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/lesson-status
   if (path === '/progress/lesson-status' && method === 'POST') {
-    const { learnerId, courseId, lessonId, status } = await parseBody(request);
+    const { courseId, lessonId, status } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId || !lessonId || !status) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, lessonId, status required', request);
     const updateData: Record<string, unknown> = { learner_id: learnerId, course_id: courseId, lesson_id: lessonId, status, last_accessed: new Date().toISOString() };
     if (status === 'completed') updateData.completed_at = new Date().toISOString();
@@ -235,7 +262,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/time-spent
   if (path === '/progress/time-spent' && method === 'POST') {
-    const { learnerId, courseId, lessonId, additionalSeconds } = await parseBody(request);
+    const { courseId, lessonId, additionalSeconds } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId || !lessonId || typeof additionalSeconds !== 'number') return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, lessonId, additionalSeconds required', request);
     const { data: existing } = await supabase.from('learner_course_progress').select('time_spent_seconds').eq('learner_id', learnerId).eq('course_id', courseId).eq('lesson_id', lessonId).maybeSingle();
     const newTime = (existing?.time_spent_seconds || 0) + additionalSeconds;
@@ -250,7 +278,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/quiz/start
   if (path === '/progress/quiz/start' && method === 'POST') {
-    const { learnerId, courseId, lessonId, quizId, totalQuestions } = await parseBody(request);
+    const { courseId, lessonId, quizId, totalQuestions } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId || !lessonId || !quizId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, lessonId, quizId required', request);
     const { data: existing } = await supabase.from('learner_quiz_progress').select('*').eq('learner_id', learnerId).eq('quiz_id', quizId).eq('status', 'in_progress').order('attempt_number', { ascending: false }).limit(1).maybeSingle();
     if (existing) return apiSuccess({ data: existing, resumed: true }, request);
@@ -266,7 +295,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/quiz/answer
   if (path === '/progress/quiz/answer' && method === 'POST') {
-    const { learnerId, quizId, attemptNumber, questionId, answer } = await parseBody(request);
+    const { quizId, attemptNumber, questionId, answer } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !quizId || attemptNumber == null || !questionId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, quizId, attemptNumber, questionId required', request);
     const { data: current } = await supabase.from('learner_quiz_progress').select('answers, current_question_index').eq('learner_id', learnerId).eq('quiz_id', quizId).eq('attempt_number', attemptNumber).maybeSingle();
     const answers = (current?.answers as Record<string, unknown>) || {};
@@ -278,7 +308,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // GET /api/courses/progress/quiz?learnerId=&quizId=
   if (path === '/progress/quiz' && method === 'GET') {
-    const learnerId = url.searchParams.get('learnerId');
+    const learnerId = progressLearnerId;
     const quizId = url.searchParams.get('quizId');
     if (!learnerId || !quizId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, quizId required', request);
     const { data } = await supabase.from('learner_quiz_progress').select('*').eq('learner_id', learnerId).eq('quiz_id', quizId).eq('status', 'in_progress').order('attempt_number', { ascending: false }).limit(1).maybeSingle();
@@ -287,7 +317,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/quiz/submit
   if (path === '/progress/quiz/submit' && method === 'POST') {
-    const { learnerId, quizId, attemptNumber, correctAnswers, totalQuestions } = await parseBody(request);
+    const { quizId, attemptNumber, correctAnswers, totalQuestions } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !quizId || attemptNumber == null || correctAnswers == null || totalQuestions == null) return apiError(400, 'VALIDATION_ERROR', 'learnerId, quizId, attemptNumber, correctAnswers, totalQuestions required', request);
     const scorePercentage = totalQuestions > 0 ? (correctAnswers / totalQuestions) * 100 : 0;
     const passed = scorePercentage >= 70;
@@ -303,7 +334,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // GET /api/courses/progress/summary?learnerId=&courseId=
   if (path === '/progress/summary' && method === 'GET') {
-    const learnerId = url.searchParams.get('learnerId');
+    const learnerId = progressLearnerId;
     const courseId = url.searchParams.get('courseId');
     if (!learnerId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId required', request);
     const { data: enrollment } = await supabase.from('course_enrollments').select('*').eq('learner_id', learnerId).eq('course_id', courseId).maybeSingle();
@@ -320,7 +351,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // GET /api/courses/progress/all?learnerId=
   if (path === '/progress/all' && method === 'GET') {
-    const learnerId = url.searchParams.get('learnerId');
+    const learnerId = progressLearnerId;
     if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'learnerId required', request);
     const { data } = await supabase.from('course_enrollments').select('course_id, course_title, progress, status, last_accessed, last_module_index, last_lesson_index, total_lessons, completed_lessons').eq('learner_id', learnerId).order('last_accessed', { ascending: false });
     return apiSuccess(data || [], request);
@@ -328,7 +359,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/progress/course-time
   if (path === '/progress/course-time' && method === 'POST') {
-    const { learnerId, courseId, additionalSeconds } = await parseBody(request);
+    const { courseId, additionalSeconds } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId || typeof additionalSeconds !== 'number') return apiError(400, 'VALIDATION_ERROR', 'learnerId, courseId, additionalSeconds required', request);
     const { data: current } = await supabase.from('course_enrollments').select('total_time_spent_seconds').eq('learner_id', learnerId).eq('course_id', courseId).maybeSingle();
     const newTotal = (current?.total_time_spent_seconds || 0) + additionalSeconds;
@@ -451,7 +483,7 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
         .eq('learner_id', learnerId)
         .order('recommended_at', { ascending: false })
         .limit(1);
-      if (latest?.length > 0) {
+      if (latest && latest.length > 0) {
         assessmentResultId = latest[0].assessment_result_id;
       }
     }
@@ -738,7 +770,8 @@ async function handler(context: AuthenticatedContext): Promise<Response> {
 
   // POST /api/courses/course-complete
   if (path === '/course-complete' && method === 'POST') {
-    const { learnerId, courseId } = await parseBody(request);
+    const { courseId } = await parseBody(request);
+    const learnerId = progressLearnerId;
     if (!learnerId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'learnerId and courseId required', request);
     const { error } = await supabase.from('course_enrollments').update({
       status: 'completed', completed_at: new Date().toISOString(), progress: 100,

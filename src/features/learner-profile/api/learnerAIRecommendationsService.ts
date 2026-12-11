@@ -5,6 +5,7 @@
  */
 
 import { ssoClient } from '@/shared/api/ssoClient';
+import { z } from 'zod';
 import { parseRecommendationResponse, recommendationRetryAt } from '@/shared/api/recommendationResponse';
 import { getLogger } from '@/shared/config/logging';
 import { type RecommendationReadiness, type RecommendationEnvelope } from '../../../../shared/contracts/job-recommendations';
@@ -12,6 +13,12 @@ import { type RecommendationReadiness, type RecommendationEnvelope } from '../..
 const logger = getLogger('learner-ai-recommendations-service');
 
 const ORIGIN = typeof window !== 'undefined' ? window.location.origin : '';
+const responseSchema = z.object({
+  success: z.boolean().optional(),
+  data: z.unknown().optional(),
+  error: z.union([z.string(), z.object({ message: z.string().optional(), code: z.string().optional() }).passthrough()]).nullish(),
+  code: z.string().optional(),
+}).passthrough();
 
 export interface AIRecommendation {
   id: string;
@@ -74,12 +81,14 @@ export async function getLearnerRecommendationEnvelope(signal?: AbortSignal) {
   const response = await ssoClient.fetch(`${ORIGIN}/api/learners/ai-recommendations`, {
     method: 'GET', signal, headers: { 'Content-Type': 'application/json' },
   });
-  const result = await response.json().catch(() => ({}));
+  const parsed = responseSchema.safeParse(await response.json().catch(() => ({})));
+  if (!parsed.success) throw Object.assign(new Error('Invalid recommendation response'), { status: response.status });
+  const result = parsed.data;
   if (!response.ok || result.success === false) {
     const detail = result.error;
     const retryAt = recommendationRetryAt(response.headers);
     throw Object.assign(new Error((typeof detail === 'string' ? detail : detail?.message) || `Job recommendations unavailable (${response.status})`), {
-      status: response.status, code: typeof detail === 'object' ? detail?.code : result.code,
+      status: response.status, code: (typeof detail === 'object' ? detail?.code : undefined) ?? result.code,
       retryAt: retryAt,
     });
   }

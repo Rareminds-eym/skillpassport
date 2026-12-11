@@ -1,4 +1,4 @@
-import { Faculty, CollegeClass, Break, ScheduleSlot } from '@/features/learner-profile/model';
+import type { Faculty, CollegeClass, Break, ScheduleSlot } from './types';
 import { FACULTY_COLORS } from "./constants";
 
 // Get faculty color based on index

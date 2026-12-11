@@ -1,5 +1,8 @@
-import { withAuth } from '../../lib/auth';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { EducatorAccessError, authorizeEducatorProfileWrite, authorizeEducatorManagement, selfProfileWrites, authorizeEducatorLearnerRead, educatorLearnerReads, authorizeEducatorAssignment, educatorAssignmentActions } from '../../lib/educator-data-access';
+import { getServiceClient } from '../../lib/supabase';
+import { ROLE_CATEGORIES } from '../../lib/roleCategories';
+import { withAuth, requireRole } from '../../lib/auth';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiError } from '../../lib/response';
 
 import * as coursesHandlers from './handlers/courses';
@@ -53,7 +56,7 @@ const actionMap: Record<string, ActionHandler> = {
   'get-assignment-with-attachments': (params, context, startTime) => assignmentsHandlers.handleGetAssignmentWithAttachments(params, context!, startTime!),
 
   // Attendance
-  'get-educator-info': (params, context, startTime) => attendanceHandlers.handleGetEducatorInfo(context!, startTime!),
+  'get-educator-info': (_params, context, startTime) => attendanceHandlers.handleGetEducatorInfo(context!, startTime!),
   'get-school-timetable-slots': (params, context, startTime) => attendanceHandlers.handleGetSchoolTimetableSlots(params, context!, startTime!),
   'get-college-attendance-sessions': (params, context, startTime) => attendanceHandlers.handleGetCollegeAttendanceSessions(params, context!, startTime!),
   'get-school-attendance-data': (params, context, startTime) => attendanceHandlers.handleGetSchoolAttendanceData(params, context!, startTime!),
@@ -76,8 +79,8 @@ const actionMap: Record<string, ActionHandler> = {
 
   // Mentor Notes
   'save-mentor-note': (params, context, startTime) => mentorHandlers.handleSaveMentorNote(params, context!, startTime!),
-  'get-mentor-learners': (params, context, startTime) => mentorHandlers.handleGetMentorLearners(context!, startTime!),
-  'get-mentor-notes': (params, context, startTime) => mentorHandlers.handleGetMentorNotes(context!, startTime!),
+  'get-mentor-learners': (_params, context, startTime) => mentorHandlers.handleGetMentorLearners(context!, startTime!),
+  'get-mentor-notes': (_params, context, startTime) => mentorHandlers.handleGetMentorNotes(context!, startTime!),
   'list-mentor-notes': (params, context, startTime) => mentorHandlers.handleListMentorNotes(params, context!, startTime!),
   'update-mentor-note': (params, context, startTime) => mentorHandlers.handleUpdateMentorNote(params, context!, startTime!),
 
@@ -110,10 +113,10 @@ const actionMap: Record<string, ActionHandler> = {
   'fetch-organization-by-email': (params, context, startTime) => educatorInfoHandlers.handleFetchOrganizationByEmail(params, context!, startTime!),
   'fetch-user-by-email': (params, context, startTime) => educatorInfoHandlers.handleFetchUserByEmail(params, context!, startTime!),
   'fetch-school-classes': (params, context, startTime) => educatorInfoHandlers.handleFetchSchoolClasses(params, context!, startTime!),
-  'get-educator-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetEducatorByUserId(context!, startTime!),
+  'get-educator-by-user-id': (_params, context, startTime) => educatorInfoHandlers.handleGetEducatorByUserId(context!, startTime!),
   'get-educator-school-and-classes': (params, context, startTime) => educatorInfoHandlers.handleGetEducatorSchoolAndClasses(params, context!, startTime!),
   'get-curriculum-subjects': (params, context, startTime) => educatorInfoHandlers.handleGetCurriculumSubjects(params, context!, startTime!),
-  'get-educator-type-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetEducatorTypeByUserId(context!, startTime!),
+  'get-educator-type-by-user-id': (_params, context, startTime) => educatorInfoHandlers.handleGetEducatorTypeByUserId(context!, startTime!),
 
   // Learners
   'get-user-by-id': (params, context, startTime) => learnersHandlers.handleGetUserById(params, context!, startTime!),
@@ -141,14 +144,14 @@ const actionMap: Record<string, ActionHandler> = {
   'delete-college-assignment': (params, context, startTime) => utilitiesHandlers.handleDeleteCollegeAssignment(params, context!, startTime!),
   'get-assigned-learners': (params, context, startTime) => utilitiesHandlers.handleGetAssignedLearners(params, context!, startTime!),
   'check-club-membership': (params, context, startTime) => utilitiesHandlers.handleCheckClubMembership(params, context!, startTime!),
-  'get-club-participation-report': (params, context, startTime) => utilitiesHandlers.handleGetClubParticipationReport(context!, startTime!),
-  'get-competition-performance-report': (params, context, startTime) => utilitiesHandlers.handleGetCompetitionPerformanceReport(context!, startTime!),
+  'get-club-participation-report': (_params, context, startTime) => utilitiesHandlers.handleGetClubParticipationReport(context!, startTime!),
+  'get-competition-performance-report': (_params, context, startTime) => utilitiesHandlers.handleGetCompetitionPerformanceReport(context!, startTime!),
 
   // Assessment
-  'fetch-educator-assessment-results': (params, context, startTime) => assessmentHandlers.handleFetchEducatorAssessmentResults(context!, startTime!),
+  'fetch-educator-assessment-results': (_params, context, startTime) => assessmentHandlers.handleFetchEducatorAssessmentResults(context!, startTime!),
 };
 
-export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
+export const onRequestPost = withAuth(requireRole([...ROLE_CATEGORIES.educator, ...ROLE_CATEGORIES.admin], async (context: AuthenticatedContext) => {
   let body: Record<string, any>;
   try { body = await context.request.json() as any; } catch { return apiError(400, 'VALIDATION_ERROR', 'Invalid JSON', context.request); }
 
@@ -162,10 +165,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     if (!handler) {
       return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
     }
+    if (action === 'get-educator-school-and-classes') await authorizeEducatorAssignment(getServiceClient(context.env), context, params, 'get-educator-assigned-class-ids');
+    if (educatorAssignmentActions.has(action)) await authorizeEducatorAssignment(getServiceClient(context.env), context, params, action);
+    if (educatorLearnerReads.has(action)) await authorizeEducatorLearnerRead(getServiceClient(context.env), context, params, action);
+    if (selfProfileWrites.has(action)) await authorizeEducatorProfileWrite(getServiceClient(context.env), context, params, action);
+    if (['create-school-educator', 'update-school-educator', 'delete-school-educator'].includes(action)) await authorizeEducatorManagement(getServiceClient(context.env), context, params, action);
     return await handler(params, context, startTime);
   } catch (error: any) {
+    if (error instanceof EducatorAccessError) return apiError(error.status, error.status === 400 ? 'VALIDATION_ERROR' : 'FORBIDDEN', error.message, context.request, { startTime });
     console.error(`[educator/actions] action=${action}:`, error?.message || error);
     const { apiDbError } = await import('../../lib/response');
     return apiDbError(error, context.request, { startTime });
   }
-});
+}));

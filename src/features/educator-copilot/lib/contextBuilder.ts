@@ -1,4 +1,4 @@
-import { EducatorContext } from '@/features/learner-profile/model';
+import type { EducatorContext } from '../model';
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 

@@ -9,7 +9,7 @@ import { apiSuccess, apiError } from '../../lib/response';
 import { handleCorsPreflightRequest } from '../../lib/cors';
 import type { PagesFunction, PagesEnv } from '../../lib/types';
 import { withAuth, getContextUser } from '../../lib/auth';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { handleAnalyzeAssessment } from './handlers/analyze';
 import { handleGenerateProgramCareerPaths } from './handlers/program-career-paths';
 

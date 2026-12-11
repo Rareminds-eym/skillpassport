@@ -3,25 +3,35 @@ import { SKILLPASSPORT_PRODUCT_ID } from '../../lib/subscription-config';
 import { z } from 'zod';
 import { apiError } from '../../lib/response';
 import type { CreditConsumptionCommand } from '../../lib/subscriptions/credits';
+import { refreshSubscriptionCredits } from '../../lib/subscriptions/credit-refresh';
+import { subscriptionCreditOccurrenceSchema } from '../../lib/subscriptions/credits';
+import boostPolicy from './job-boost-policy.json';
 import type { PagesEnv } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getAuthToken } from '../../lib/supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from '../../lib/subscriptions/catalog-inventory';
-import { currentSubscriptionSchema, subscriptionFailure } from '../../lib/subscriptions/current-subscription';
+import { currentSubscriptionSchema, OWNER_PAGE_SIZE, subscriptionFailure } from '../../lib/subscriptions/current-subscription';
 import { readApplicationPlanProjection } from '../../lib/subscriptions/publication';
 import { authorizeSubscriptionAction, SubscriptionActionDenied, type ActionScope } from '../../lib/subscriptions/action';
+import { hasActiveAddonEntitlement } from '../../lib/entitlements';
 
 const uuid = z.string().uuid().transform(value => value.toLowerCase());
+/** Published opportunity tiers that include personalized matching. */
+export const MATCHED_OPPORTUNITY_ACCESS = {
+  key: 'opportunity_access',
+  acceptedValues: ['matched_opportunities', 'priority_matching_and_advanced_alerts'],
+  addonFeatureKey: 'ai_job_matching',
+} as const;
 const forbidden = z.object({ kind: z.literal('forbidden') }).strict();
 const subject = z.object({ kind: z.enum(['user', 'organization']), id: uuid }).strict();
 const pageSchema = z.object({ schemaVersion: z.literal(1), actorId: uuid, productId: uuid,
-  items: z.array(z.object({ id: uuid, subject, productId: uuid, kind: z.enum(['initialized', 'uninitialized']) }).passthrough()).max(50),
+  items: z.array(z.object({ id: uuid, subject, productId: uuid, kind: z.enum(['initialized', 'uninitialized']) }).passthrough()).max(OWNER_PAGE_SIZE),
   nextCursor: uuid.nullable(),
 }).strict();
 interface AccessRequest {
   env: PagesEnv; request: Request; actorId: string; subject: ActionScope['subject']; mode: 'read' | 'write';
   actionKey?: string; assessmentCategory?: string;
-  feature?: { key: string; acceptedValues: readonly string[] };
+  feature?: { key: string; acceptedValues?: readonly string[]; addonFeatureKey?: string };
 }
 function accessFailure(input: AccessRequest, status: number, code: string, message: string) {
   const response = apiError(status, code, message, input.request);
@@ -54,8 +64,10 @@ export async function requireSubscriptionAccess(input: AccessRequest) {
           else uninitialized++;
         }
       }
+      // A null cursor ends the list only on a short page; the owner always sends a
+      // cursor after a full one. Fail closed: a missed subscription could grant access.
       if (current.nextCursor === null) {
-        if (current.items.length) throw new Error('Subscription discovery cursor missing');
+        if (current.items.length >= OWNER_PAGE_SIZE) throw new Error('Subscription discovery cursor missing');
         break;
       }
       cursor = current.nextCursor;
@@ -95,22 +107,189 @@ export async function requireSubscriptionAccess(input: AccessRequest) {
     }
     if (input.feature) {
       const { key, acceptedValues } = input.feature;
-      if (!key || !acceptedValues.length || new Set(acceptedValues).size !== acceptedValues.length) throw new Error('Invalid feature requirement');
+      if (!key) throw new Error('Invalid feature requirement');
       const draft = stored.projection.bundle.draft;
       if (!draft.audiences.includes(current.audience)) throw new Error('Opportunity audience differs');
       const grants = draft.features.filter(grant => grant.key === key);
-      if (grants.length !== 1 || grants[0].type !== 'enum') throw new Error('Typed opportunity terms unavailable');
-      const grant = grants[0];
-      if (!grant.enabled || grant.value === null || !acceptedValues.includes(grant.value)) return accessFailure(input, 403, 'FEATURE_ACCESS_DENIED',
-        'Your current plan does not include matched opportunities. You can still browse all job openings below.');
+      if (acceptedValues !== undefined) {
+        if (!acceptedValues.length || new Set(acceptedValues).size !== acceptedValues.length) throw new Error('Invalid feature requirement');
+        if (grants.length !== 1 || grants[0].type !== 'enum') throw new Error('Typed opportunity terms unavailable');
+        const grant = grants[0];
+        if (!grant.enabled || grant.value === null || !acceptedValues.includes(grant.value)) {
+          const hasAddon = input.feature.addonFeatureKey
+            && await hasActiveAddonEntitlement(catalogInventoryDatabase(input.env), actorId, input.feature.addonFeatureKey,
+              scopedSubject.kind === 'organization' ? scopedSubject.id : undefined);
+          if (!hasAddon) return accessFailure(input, 403, 'FEATURE_ACCESS_DENIED',
+            'Your current plan does not include matched opportunities. You can still browse all job openings below.');
+        }
+      } else {
+        // Boolean feature: an enabled plan grant, or a purchased add-on for
+        // the authenticated buyer, scoped to the checkout organization when applicable.
+        if (grants.length > 1) throw new Error('Ambiguous feature grant');
+        const grant = grants[0];
+        if (grant && grant.type !== 'boolean') throw new Error('Boolean feature terms unavailable');
+        if (!grant?.enabled) {
+          const hasAddon = await hasActiveAddonEntitlement(catalogInventoryDatabase(input.env), actorId, key,
+            scopedSubject.kind === 'organization' ? scopedSubject.id : undefined);
+          if (!hasAddon) return accessFailure(input, 403, 'FEATURE_ACCESS_DENIED',
+            'Your current plan does not include this feature.');
+        }
+      }
     }
-    return { current };
+    return { current, bundle: stored.projection.bundle };
   } catch (error) {
     return subscriptionFailure(error instanceof SubscriptionActionDenied ? 403 : 503);
   }
 }
 
 const candidateReference = z.object({ id: uuid, user_id: uuid }).passthrough();
+
+const serviceEntitlementSchema = z.object({ allowed: z.boolean() }).strict();
+const serviceNumericSchema = z.object({ limit: z.number().int().nullable(), enabled: z.boolean() }).strict();
+const serviceOrgSchema = z.object({ organizationId: uuid, seatCount: z.number().int().nullable() }).strict();
+const serviceCapacitySchema = z.object({
+  subscriptionId: uuid, organizationId: uuid, userId: uuid.nullable(),
+  status: z.string(), isOrganizationSubscription: z.boolean(),
+  seatCount: z.number().int().nullable(), assignedSeats: z.number().int().nullable(),
+  planId: uuid.nullable(), planRevisionId: uuid.nullable(), productId: uuid.nullable(),
+  subscriptionStartDate: z.string().nullable(), subscriptionEndDate: z.string().nullable(),
+  billingCycle: z.string().nullable(), lifecycleVersion: z.number().int().nullable(),
+}).strict();
+export type ServiceSubscriptionCapacity = z.infer<typeof serviceCapacitySchema>;
+const serviceSubSchema = z.object({
+  id: uuid, user_id: uuid.nullable().optional(), organization_id: uuid.nullable().optional(),
+  is_organization_subscription: z.boolean().nullable().optional(), product_id: uuid.nullable().optional(),
+  plan_id: uuid.nullable().optional(), plan_revision_id: uuid.nullable().optional(),
+  status: z.string().nullable().optional(), auto_renew: z.boolean().nullable().optional(),
+  subscription_start_date: z.string().nullable().optional(), subscription_end_date: z.string().nullable().optional(),
+  cancelled_at: z.string().nullable().optional(), plan_amount: z.coerce.number().nullable().optional(),
+  billing_cycle: z.string().nullable().optional(), seat_count: z.number().int().nullable().optional(),
+  plan_code: z.string().nullable().optional(), plan_type: z.string().nullable().optional(),
+  email: z.string().nullable().optional(), plan_name: z.string().nullable().optional(),
+}).passthrough();
+
+export type ServiceSubscriptionRow = z.infer<typeof serviceSubSchema>;
+
+/** Resolve subscription → organization + seat capacity from SSO (service-binding only). */
+export async function getServiceSubscriptionOrg(
+  env: PagesEnv,
+  subscriptionId: string,
+): Promise<{ organizationId: string; seatCount: number | null } | null> {
+  try {
+    const owner = env.SSO_SERVICE;
+    if (!owner || typeof owner.getServiceSubscriptionOrg !== 'function') return null;
+    const raw = await owner.getServiceSubscriptionOrg(uuid.parse(subscriptionId));
+    if (raw === null) return null;
+    return serviceOrgSchema.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Full contracted-capacity snapshot for one subscription from SSO (service-binding only). */
+export async function getServiceSubscriptionCapacity(
+  env: PagesEnv,
+  subscriptionId: string,
+): Promise<ServiceSubscriptionCapacity | null> {
+  try {
+    const owner = env.SSO_SERVICE;
+    if (!owner || typeof owner.getServiceSubscriptionCapacity !== 'function') return null;
+    const raw = await owner.getServiceSubscriptionCapacity(uuid.parse(subscriptionId));
+    if (raw === null) return null;
+    return serviceCapacitySchema.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Refresh the local capacity snapshot row from SSO for one subscription. */
+export async function refreshSubscriptionCapacitySnapshot(
+  env: PagesEnv,
+  subscriptionId: string,
+): Promise<boolean> {
+  const capacity = await getServiceSubscriptionCapacity(env, subscriptionId);
+  if (!capacity) return false;
+  const database = (await import('../../lib/supabase')).getServiceClient(env);
+  const { error } = await database.from('subscription_capacity_snapshots').upsert({
+    subscription_id: capacity.subscriptionId,
+    organization_id: capacity.organizationId,
+    user_id: capacity.userId,
+    status: capacity.status,
+    is_organization_subscription: capacity.isOrganizationSubscription,
+    seat_count: capacity.seatCount,
+    assigned_seats: capacity.assignedSeats ?? 0,
+    plan_id: capacity.planId,
+    plan_revision_id: capacity.planRevisionId,
+    product_id: capacity.productId,
+    subscription_start_date: capacity.subscriptionStartDate,
+    subscription_end_date: capacity.subscriptionEndDate,
+    billing_cycle: capacity.billingCycle,
+    lifecycle_version: capacity.lifecycleVersion,
+    synced_at: new Date().toISOString(),
+  }, { onConflict: 'subscription_id' });
+  return !error;
+}
+
+/** Newest active/pending subscription display row for a user, from SSO. */
+export async function getServiceUserSubscription(
+  env: PagesEnv,
+  userId: string,
+): Promise<ServiceSubscriptionRow | null> {
+  try {
+    const owner = env.SSO_SERVICE;
+    if (!owner || typeof owner.getServiceUserSubscription !== 'function') return null;
+    const raw = await owner.getServiceUserSubscription(uuid.parse(userId), uuid.parse(SKILLPASSPORT_PRODUCT_ID));
+    if (raw === null) return null;
+    return serviceSubSchema.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Backend-only numeric-limit resolution for quota gates. Delegates to the SSO
+ * service-binding RPC (binding-only); resolves the acting USER's own
+ * subscriptions, so organization quota checks must pass a user who owns the
+ * organization subscription (the SSO side resolves their memberships).
+ * Fail-closed: null when no subscription grants the feature or on any failure.
+ */
+export async function getServiceNumericLimit(
+  env: PagesEnv,
+  userId: string,
+  featureKey: string,
+): Promise<{ limit: number | null; enabled: boolean } | null> {
+  try {
+    const owner = env.SSO_SERVICE;
+    if (!owner || typeof owner.getServiceNumericLimit !== 'function') return null;
+    const raw = await owner.getServiceNumericLimit(uuid.parse(userId), uuid.parse(SKILLPASSPORT_PRODUCT_ID), featureKey);
+    if (raw === null) return null;
+    return serviceNumericSchema.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Backend-only entitlement check for cron/batch dispatchers with no user token.
+ * Delegates to the SSO service-binding RPC (binding-only, fail-closed):
+ * any missing binding, malformed response, or owner failure denies.
+ */
+export async function hasServiceFeatureEntitlement(
+  env: PagesEnv,
+  userId: string,
+  featureKey: string,
+  acceptedValues?: readonly string[],
+): Promise<boolean> {
+  try {
+    const owner = env.SSO_SERVICE;
+    if (!owner || typeof owner.getServiceFeatureEntitlement !== 'function') return false;
+    const raw = await owner.getServiceFeatureEntitlement(uuid.parse(userId), uuid.parse(SKILLPASSPORT_PRODUCT_ID),
+      featureKey, acceptedValues ?? null);
+    return serviceEntitlementSchema.parse(raw).allowed;
+  } catch {
+    return false;
+  }
+}
 const privacy = z.object({ profileVisibility: z.enum(['public', 'recruiters', 'private']), allowRecruiterContact: z.boolean(),
   showEmail: z.boolean(), showPhone: z.boolean() }).passthrough();
 export interface CandidateContactPermission { visible: boolean; unlocked: boolean; email: boolean; phone: boolean; location: boolean }
@@ -123,10 +302,8 @@ export async function readRecruiterContactPermissions(input: RecruiterRequest, c
     const decision = await requireSubscriptionAccess({ ...input, subject: { kind: 'organization', id: organizationId },
       mode: 'read', actionKey: 'recruiter.contact.read' });
     if (decision instanceof Response) return decision;
-    const verification = await input.database.from('organization_recruitment_verification')
-      .select('organization_id,verification_status').eq('organization_id', organizationId).maybeSingle();
-    if (verification.error) throw new Error('Recruiter verification unavailable');
-    if (!verification.data || verification.data.organization_id !== organizationId || verification.data.verification_status !== 'approved') return subscriptionFailure(403);
+    // Company verification approval is not required for recruiter access (product decision).
+    // Contact details stay protected by learner consent and paid unlocks below.
     const result = new Map<string, CandidateContactPermission>();
     if (!candidates.length) return result;
     const [settings, unlocks] = await Promise.all([
@@ -216,6 +393,8 @@ export async function readRecruiterInterviewViews(input: RecruiterRequest, value
 }
 
 /** The signed owner derives the tariff; debit, unlock claim and consent recheck commit together in SQL. */
+const contactUnlockAction = 'recruiter.contact.unlock';
+const jobBoostAction = 'recruiter.job.boost';
 export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest, actionKey: string, operationId: string) {
   try {
     operationId = uuid.parse(operationId);
@@ -224,8 +403,12 @@ export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest
       mode: 'write', actionKey });
     if (decision instanceof Response) return decision;
     if (!('binding' in decision) || decision.grant.type !== 'metered') return subscriptionFailure(503);
-    const pools = [...new Set(decision.projection.bundle.includedCredits.rules.filter(rule => rule.featureKey === decision.binding.featureKey
-      && rule.recipient === 'organization' && rule.audiences.includes(decision.context.audience)).map(rule => rule.poolKey))];
+    const { periodEndsAt } = decision.context.state;
+    const { subscriptionEndsAt } = decision.context;
+    if (periodEndsAt === null || subscriptionEndsAt === null) return subscriptionFailure(403);
+    const rules = decision.projection.bundle.includedCredits.rules.filter(rule => rule.featureKey === decision.binding.featureKey
+      && rule.recipient === 'organization' && rule.audiences.includes(decision.context.audience));
+    const pools = [...new Set(rules.map(rule => rule.poolKey))];
     if (pools.length !== 1) return subscriptionFailure(503);
     const features = (await readApplicationFeatureInventory(input.database)).map(item => {
       const { key, type, ...rest } = applicationFeatureDefinition(item);
@@ -233,8 +416,9 @@ export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest
     });
     const token = getAuthToken(input.request);
     if (!token || !input.env.SSO_SERVICE) return subscriptionFailure(503);
+    const isResourceAction = actionKey === contactUnlockAction || actionKey === jobBoostAction;
     const raw = await input.env.SSO_SERVICE.prepareSubscriptionCreditExecution(token, decision.context.state.productId,
-      { kind: 'consume', subscriptionId: decision.context.state.id, recipientId: organizationId,
+      { kind: isResourceAction ? 'resource_consume' : 'consume', subscriptionId: decision.context.state.id, recipientId: organizationId,
         poolKey: pools[0], actionKey: decision.binding.actionKey, operationId }, features);
     if (forbidden.safeParse(raw).success) return subscriptionFailure(403);
     const prepared = z.object({ kind: z.literal('consume'), actorId: uuid, command: z.object({ productId: uuid, subscriptionId: uuid,
@@ -246,10 +430,59 @@ export async function prepareRecruiterSubscriptionCredit(input: RecruiterRequest
       || prepared.command.poolKey !== pools[0] || prepared.command.featureKey !== decision.binding.featureKey
       || prepared.command.operationId !== operationId || prepared.command.actionKey !== decision.binding.actionKey) throw new Error('Recruiter credit preparation scope differs');
     const command: CreditConsumptionCommand = prepared.command;
+    if (isResourceAction) {
+      const [rule] = rules;
+      if (rules.length !== 1 || rule.quantity.kind !== 'finite' || rule.quantity.value === 0
+        || rule.cadence.kind !== 'subscription_period' || rule.expiry.kind !== 'allocation_period_end') return subscriptionFailure(403);
+      const includedQuantity = rule.quantity.value;
+      const refresh = await input.env.SSO_SERVICE.prepareSubscriptionCreditExecution(token, command.productId, {
+        kind: 'resource_refresh', actionKey, subscriptionId: command.subscriptionId, recipientId: organizationId,
+        ruleId: rule.id, cursor: null,
+      }, features);
+      if (forbidden.safeParse(refresh).success) return subscriptionFailure(403);
+      const scopedPage = z.object({ revisionId: uuid, planId: uuid, nextCursor: z.null(),
+        occurrences: z.array(subscriptionCreditOccurrenceSchema).max(1) }).passthrough().parse(refresh);
+      if (scopedPage.revisionId !== decision.context.state.revisionId || scopedPage.planId !== decision.context.state.planId
+        || scopedPage.occurrences.some(occurrence => occurrence.poolKey !== command.poolKey
+          || occurrence.featureKey !== command.featureKey || occurrence.quantity !== includedQuantity
+          || occurrence.startsAt !== decision.context.state.periodStartsAt || occurrence.endsAt !== decision.context.state.periodEndsAt
+          || occurrence.expiresAt !== occurrence.endsAt)) {
+        throw new Error('Recruiter credit refresh scope differs');
+      }
+      await refreshSubscriptionCredits(input.database, refresh, {
+        actorId: input.actorId, productId: command.productId, subscriptionId: command.subscriptionId,
+        recipientId: organizationId, ruleId: rule.id, cursor: null,
+      });
+    }
     return { command, authorization: { actorId: input.actorId, subject: decision.context.state.subject,
       subscriptionId: decision.context.state.id, productId: decision.context.state.productId,
       revisionId: decision.context.state.revisionId, version: decision.context.state.version,
-      actionKey, validUntil: Math.min(decision.context.state.periodEndsAt, decision.context.subscriptionEndsAt) } };
+      actionKey, validUntil: Math.min(periodEndsAt, subscriptionEndsAt) } };
+  } catch { return subscriptionFailure(503); }
+}
+
+export async function boostRecruiterOpportunity(input: RecruiterRequest, opportunityId: string, operationId: string) {
+  try {
+    const target = uuid.parse(opportunityId);
+    const prepared = await prepareRecruiterSubscriptionCredit(input, jobBoostAction, operationId);
+    if (prepared instanceof Response) return prepared;
+    const durationDays = z.number().int().positive().parse(boostPolicy.durationDays);
+    const result = await input.database.rpc('boost_subscription_opportunity', {
+      p_actor_id: input.actorId, p_organization_id: input.organizationId, p_opportunity_id: target,
+      p_credit_command: prepared.command, p_authorization: prepared.authorization, p_duration_days: durationDays,
+    });
+    if (result.error) {
+      if (String(result.error.message).includes('INSUFFICIENT_SUBSCRIPTION_CREDITS')) return subscriptionFailure(402);
+      if (result.error.code === '42501') return subscriptionFailure(403);
+      if (result.error.code === '22023') return subscriptionFailure(409);
+      if (result.error.code === 'P0002') return new Response(null, { status: 404 });
+      throw new Error('Job boost persistence unavailable');
+    }
+    const receipt = z.object({ opportunity: z.object({
+      id: uuid, boosted_until: z.string().datetime({ offset: true }), featured_until: z.string().datetime({ offset: true }).nullable(),
+    }).strict(), credits_remaining: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict().parse(result.data);
+    if (receipt.opportunity.id !== target) throw new Error('Job boost acknowledgement differs');
+    return receipt;
   } catch { return subscriptionFailure(503); }
 }
 
@@ -258,7 +491,7 @@ export async function unlockRecruiterCandidateContact(input: RecruiterRequest, c
   try {
     candidateId = uuid.parse(candidateId);
     const organizationId = uuid.parse(input.organizationId);
-    const prepared = await prepareRecruiterSubscriptionCredit(input, 'recruiter.contact.unlock', operationId);
+    const prepared = await prepareRecruiterSubscriptionCredit(input, contactUnlockAction, operationId);
     if (prepared instanceof Response) return prepared;
     const result = await input.database.rpc('unlock_subscription_candidate_contact', { p_actor_id: input.actorId,
       p_organization_id: organizationId, p_candidate_id: candidateId, p_credit_command: prepared.command,

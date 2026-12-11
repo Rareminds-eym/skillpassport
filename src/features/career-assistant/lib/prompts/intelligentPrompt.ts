@@ -1,4 +1,4 @@
-import { LearnerProfile, Opportunity } from '@/features/learner-profile/model';
+import type { LearnerProfile, Opportunity } from '../../model';
 
 /**
  * Intelligent Prompt System

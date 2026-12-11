@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useCallback, useState, useMemo } from 'react';
+import { useEffect, useCallback } from 'react';
 import { getWSClient } from '@/shared/api/wsRealtimeClient';
 
 import MessageService from '@/shared/api/messageService';

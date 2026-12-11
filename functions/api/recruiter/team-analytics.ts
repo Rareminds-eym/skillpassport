@@ -5,7 +5,6 @@ import {
   scopedRecruitmentQuery,
   RecruitmentAccessError,
 } from "../../lib/recruitment-scope";
-import { PERMISSIONS } from "../../lib/permissions";
 import {
   apiSuccess,
   apiError,
@@ -20,7 +19,7 @@ const handle = withAuth(async (context) => {
       scope = await recruitmentScope(
         db,
         getContextUser(context),
-        PERMISSIONS.MANAGE_TEAM,
+        'recruitment.team_manage',
       );
     const [members, candidates] = await Promise.all([
       db

@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../lib/types';
 import { PDFDocument, rgb } from 'pdf-lib';
 
 import { getContextUser, withAuth } from '../lib/auth';

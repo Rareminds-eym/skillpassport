@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 
-import { getActiveSubscription } from '@/features/subscription/api/subscriptionService';
+import { subscriptionExecutionService } from '@/features/subscription/api/subscriptionExecutionService';
 import { queryLogger } from '@/shared/lib/debug/queryLogger';
 import { isActiveOrPaused } from '@/features/subscription/lib/subscriptionHelpers';
 import { queryKeys } from '@/shared/lib/queryKeys';
@@ -28,59 +28,6 @@ export const subscriptionQueryKey = (userId, scope) => [
 /**
  * Format raw subscription data from API
  */
-export const formatSubscriptionData = (data) => {
-  if (!data) return null;
-
-  // The database `subscription_plans` is the source of truth for the plan code and name.
-  // Fallback to legacy `plan_type` text on the `subscriptions` table only if join data is missing.
-  const planId = data.subscription_plans?.plan_code || data.plan_code || data.plan_type;
-  const planName = data.subscription_plans?.name || data.plan_name || data.plan_type;
-
-  return {
-    planId: data.plan_id,
-    productId: data.product_id,
-    revisionId: data.plan_revision_id ?? null,
-    lifecycleState: data.lifecycle_state ?? null,
-    lifecycleAccess: data.lifecycle_access ?? null,
-    isOrganizationSubscription: data.is_organization_subscription === true,
-    id: data.id, // Subscription ID for cancellation
-    plan: planId,
-    status: data.status,
-    startDate: data.subscription_start_date,
-    endDate: data.subscription_end_date,
-    features: data.features || [], // Features will be fetched from plans API
-    autoRenew: typeof data.auto_renew === 'boolean' ? data.auto_renew : null,
-    // Keep both subscription presentations explicit when the source omits renewal.
-    reportedAutoRenew: typeof data.auto_renew === 'boolean' ? data.auto_renew : null,
-    nextBillingDate: data.subscription_end_date,
-    paymentStatus: data.payment_status ?? null,
-    planName,
-    planPrice: data.plan_amount,
-    fullName: data.full_name,
-    email: data.email,
-    phone: data.phone,
-    billingCycle: data.billing_cycle,
-    razorpaySubscriptionId: data.razorpay_subscription_id,
-    // Used by receipt download flows in MySubscription / PaymentSuccess
-    razorpayPaymentId: data.razorpay_payment_id,
-    // Used by receipt download flows in MySubscription / PaymentSuccess
-    razorpayOrderId: data.razorpay_order_id,
-    // Used by receipt download flows in MySubscription / PaymentSuccess
-    receiptUrl: data.receipt_url,
-    cancelledAt: data.cancelled_at,
-    cancellationReason: data.cancellation_reason,
-    // role column uses user_role enum type with values like school_admin, learner, etc.
-    userRole: data.users?.role || null,
-    // Organization license fields
-    isOrganizationLicense: data.is_organization_license || false,
-    organizationId: data.organization_id || null,
-    organizationType: data.organization_type || null,
-    organizationName: data.organization_name || null,
-    organizationEmail: data.organization_email || null,
-    organizationPhone: data.organization_phone || null,
-    licenseAssignmentId: data.license_assignment_id || null,
-  };
-};
 
 /**
  * Compute access state from subscription data
@@ -172,31 +119,79 @@ export const computeAccessState = (sub) => {
 };
 
 /**
- * Fetch subscription data
- * Returns null if no subscription exists (user should be redirected to subscription page)
+ * Map a Gen2 current-subscription read into the legacy formatted shape consumed
+ * by layouts/guards (status, planName, organization fields, lifecycleAccess).
  */
-const fetchSubscription = async (userId, scope) => {
+const formatGen2Current = (current) => {
+  if (!current) return null;
+  const { state } = current;
+  const toIso = (ms) => (ms == null ? null : new Date(ms).toISOString());
+  const endDate = toIso(state.periodEndsAt ?? state.trialEndsAt ?? current.subscriptionEndsAt);
+  return {
+    planId: state.planId,
+    productId: state.productId,
+    revisionId: state.revisionId,
+    lifecycleState: state,
+    lifecycleAccess: current.access,
+    isOrganizationSubscription: state.subject.kind === 'organization',
+    isHybrid: current.plan?.name === 'Hybrid',
+    id: state.id,
+    plan: current.plan?.code ?? null,
+    status: state.status,
+    startDate: toIso(state.periodStartsAt),
+    endDate,
+    features: (current.features || []).map((f) => f.key),
+    autoRenew: state.renewalEnabled,
+    reportedAutoRenew: state.renewalEnabled,
+    nextBillingDate: endDate,
+    paymentStatus: null,
+    planName: current.plan?.name ?? null,
+    planPrice: null,
+    fullName: null,
+    email: null,
+    phone: null,
+    billingCycle: null,
+    razorpaySubscriptionId: null,
+    razorpayPaymentId: null,
+    razorpayOrderId: null,
+    receiptUrl: null,
+    cancelledAt: toIso(state.cancelledAt),
+    cancellationReason: null,
+    userRole: null,
+    isOrganizationLicense: false,
+    organizationId: state.subject.kind === 'organization' ? state.subject.id : null,
+    organizationType: state.subject.kind === 'organization' ? current.audience : null,
+    organizationName: null,
+    organizationEmail: null,
+    organizationPhone: null,
+    licenseAssignmentId: null,
+  };
+};
+
+/**
+ * Fetch subscription data via the Gen2 execution service.
+ * Returns null if no subscription exists (user should be redirected to subscription page).
+ * Scope is retained only as a query-key separator; discovery returns the actor's
+ * subscriptions and the first initialized one is used.
+ */
+const fetchSubscription = async (userId) => {
   if (!userId) return null;
 
-  const result = await getActiveSubscription(scope);
-
-  if (!result.success) {
-    // Carry the HTTP status / error code on the thrown error so the graded
+  try {
+    const discovery = await subscriptionExecutionService.discover();
+    const row = discovery.items.find((item) => item.kind === 'initialized') ?? null;
+    if (!row) return null;
+    const current = await subscriptionExecutionService.current(row, discovery);
+    return formatGen2Current(current);
+  } catch (error) {
+    // Carry the HTTP status on the thrown error so the graded
     // fail-open/fail-closed classification in SubscriptionProtectedRoute can
     // distinguish 4xx (auth — fail closed) from 5xx/network (fail open).
-    const fetchError = new Error(result.error || 'Failed to fetch subscription');
-    if (result.status != null) fetchError.status = result.status;
-    if (result.code != null) fetchError.code = result.code;
+    const fetchError = error instanceof Error ? error : new Error('Failed to fetch subscription');
+    const statusMatch = /failed \((\d{3})\)/.exec(fetchError.message);
+    if (statusMatch) fetchError.status = Number(statusMatch[1]);
     throw fetchError;
   }
-
-  if (result.data) {
-    return formatSubscriptionData(result.data);
-  }
-
-  // No subscription found - return null instead of throwing
-  // Frontend will handle showing subscription purchase page
-  return null;
 };
 
 /**

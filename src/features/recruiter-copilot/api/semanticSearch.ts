@@ -1,5 +1,5 @@
 import { apiPost } from '@/shared/api/apiClient';
-import { CandidateSummary } from '@/features/learner-profile/model';
+import type { CandidateSummary } from '../model';
 import { ParsedRecruiterQuery } from './queryParser';
 
 export interface SemanticSearchOptions {

@@ -13,9 +13,12 @@ import { useOnboarding } from './OnboardingContext';
 import { INDUSTRIES, COMPANY_SIZES } from './types';
 import { useAuthStore } from '@/shared/model/authStore';
 import { apiPost } from '@/shared/api/apiClient';
+import { useQueryClient } from '@tanstack/react-query';
+import { recruitmentQueryKeys } from '@/shared/lib/queryKeys/recruitment';
 
 export default function OnboardingStep1() {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const { data, updateCompanyDetails } = useOnboarding();
     const user = useAuthStore(state => state.user);
 
@@ -124,6 +127,12 @@ export default function OnboardingStep1() {
             });
 
             console.log('[OnboardingStep1] Recruitment settings created successfully');
+
+            // Recruitment is now enabled for this company. Drop the cached org context (which still
+            // says "no access") so the dashboard guard fetches a fresh one instead of sending the
+            // user back to onboarding. removeQueries, not invalidateQueries: the app sets
+            // refetchOnMount: false globally, so a stale cache would otherwise be reused on mount.
+            queryClient.removeQueries({ queryKey: recruitmentQueryKeys.orgContext(user?.id || 'current') });
 
             // Save to context
             updateCompanyDetails(formData);

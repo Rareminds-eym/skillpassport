@@ -1,21 +1,24 @@
 import react from '@vitejs/plugin-react';
-import path from 'path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+import { validateFrontendEnvironment } from './scripts/frontend-env.mjs';
 
 // https://vitejs.dev/config/
-export default defineConfig(({ command }) => ({
+export default defineConfig({
   base: '/',
-  plugins: [react()],
-  // Keep warnings/errors available; remove debug logging without dropping
-  // argument side effects (unlike esbuild's drop: ['console']).
-  esbuild: command === 'build' ? {
-    pure: ['console.log', 'console.debug', 'console.info'],
-    drop: ['debugger'],
-  } : undefined,
+  plugins: [
+    {
+      name: 'validate-frontend-environment',
+      configResolved(config) {
+        validateFrontendEnvironment(config.env);
+      },
+    },
+    react(),
+  ],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
-      'jose': path.resolve(__dirname, './node_modules/jose'),
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      'jose': fileURLToPath(new URL('./node_modules/jose', import.meta.url)),
     },
   },
   optimizeDeps: {
@@ -38,10 +41,10 @@ export default defineConfig(({ command }) => ({
   },
   build: {
     sourcemap: false,
-    minify: 'esbuild',
+    minify: 'oxc',
     chunkSizeWarningLimit: 1000,
     target: 'esnext',
-    rollupOptions: {
+    rolldownOptions: {
       onwarn(warning, warn) {
         // Suppress "use client" directive warnings from third-party libraries
         if (warning.code === 'MODULE_LEVEL_DIRECTIVE') return;
@@ -49,82 +52,96 @@ export default defineConfig(({ command }) => ({
         warn(warning);
       },
       output: {
+        // Remove unused debug calls while preserving argument side effects,
+        // used return values, and warning/error diagnostics.
+        minify: {
+          compress: {
+            dropDebugger: true,
+            treeshake: {
+              manualPureFunctions: ['console.log', 'console.debug', 'console.info'],
+            },
+          },
+        },
         entryFileNames: 'assets/[name]-[hash].js',
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash].[ext]',
-        manualChunks(id) {
-          if (id.includes('commonjsHelpers')) {
-            return 'vendor-react';
-          }
-          if (id.includes('vite/preload-helper')) {
-            return 'vendor';
-          }
-          if (!id.includes('node_modules')) return undefined;
+        codeSplitting: {
+          groups: [{
+            name(id) {
+              if (id.includes('commonjsHelpers')) {
+                return 'vendor-react';
+              }
+              if (id.includes('vite/preload-helper')) {
+                return 'vendor';
+              }
+              if (!id.includes('node_modules')) return undefined;
 
-          // Extract package name from node_modules path
-          const parts = id.split('node_modules/')[1]?.split('/') ?? [];
-          if (!parts.length) return 'vendor';
+              // Extract package name from node_modules path
+              const parts = id.split('node_modules/')[1]?.split('/') ?? [];
+              if (!parts.length) return 'vendor';
 
-          // Get the actual package name (handle scoped packages like @supabase/supabase-js)
-          const packageName = parts[0].startsWith('@') && parts.length > 1
-            ? `${parts[0]}/${parts[1]}`
-            : parts[0];
+              // Get the actual package name (handle scoped packages like @supabase/supabase-js)
+              const packageName = parts[0].startsWith('@') && parts.length > 1
+                ? `${parts[0]}/${parts[1]}`
+                : parts[0];
 
-          // React core - keep together to avoid circular deps
-          if (packageName === 'react' || packageName === 'react-dom' ||
-            packageName === 'react-router-dom' || packageName === 'react-is' ||
-            packageName === 'scheduler') {
-            return 'vendor-react';
-          }
+              // React core - keep together to avoid circular deps
+              if (packageName === 'react' || packageName === 'react-dom' ||
+                packageName === 'react-router-dom' || packageName === 'react-is' ||
+                packageName === 'scheduler') {
+                return 'vendor-react';
+              }
 
-          // Supabase - group together
-          if (packageName.startsWith('@supabase/')) {
-            return 'vendor-supabase';
-          }
+              // Supabase - group together
+              if (packageName.startsWith('@supabase/')) {
+                return 'vendor-supabase';
+              }
 
-          // Charts share dependencies with other vendor modules. Keeping them
-          // together avoids circular chunk initialization at application startup.
-          if (packageName.startsWith('victory') || packageName === 'victory-vendor' ||
-            packageName.startsWith('d3-') || packageName === 'recharts' ||
-            packageName === 'apexcharts' || packageName === 'react-apexcharts') {
-            return 'vendor';
-          }
+              // Charts share dependencies with other vendor modules. Keeping them
+              // together avoids circular chunk initialization at application startup.
+              if (packageName.startsWith('victory') || packageName === 'victory-vendor' ||
+                packageName.startsWith('d3-') || packageName === 'recharts' ||
+                packageName === 'apexcharts' || packageName === 'react-apexcharts') {
+                return 'vendor';
+              }
 
-          // UI/Animation libraries - group together
-          if (packageName === 'framer-motion' || packageName === 'gsap' ||
-            packageName === 'lottie-react' || packageName.startsWith('@tsparticles/') ||
-            packageName.startsWith('@lottiefiles/')) {
-            return 'vendor-animation';
-          }
+              // UI/Animation libraries - group together
+              if (packageName === 'framer-motion' || packageName === 'gsap' ||
+                packageName === 'lottie-react' || packageName.startsWith('@tsparticles/') ||
+                packageName.startsWith('@lottiefiles/')) {
+                return 'vendor-animation';
+              }
 
-          // PDF/Document libraries - group together
-          if (packageName === 'jspdf' || packageName === 'jspdf-autotable' ||
-            packageName === 'pdfjs-dist' || packageName === 'pdf-lib' ||
-            packageName === 'html2canvas' || packageName === 'docx') {
-            return 'vendor-pdf';
-          }
+              // PDF/Document libraries - group together
+              if (packageName === 'jspdf' || packageName === 'jspdf-autotable' ||
+                packageName === 'pdfjs-dist' || packageName === 'pdf-lib' ||
+                packageName === 'html2canvas' || packageName === 'docx') {
+                return 'vendor-pdf';
+              }
 
-          // Icons - group together
-          if (packageName === 'react-icons' || packageName === '@heroicons/react' ||
-            packageName === 'lucide-react') {
-            return 'vendor-icons';
-          }
+              // Icons - group together
+              if (packageName === 'react-icons' || packageName === '@heroicons/react' ||
+                packageName === 'lucide-react') {
+                return 'vendor-icons';
+              }
 
-          // Split large data libraries into separate chunks to stay under 25MB limit
-          if (packageName === 'country-state-city') {
-            return 'vendor-geo-data';
-          }
+              // Split large data libraries into separate chunks to stay under 25MB limit
+              if (packageName === 'country-state-city') {
+                return 'vendor-geo-data';
+              }
 
-          if (packageName === 'xlsx') {
-            return 'vendor-xlsx';
-          }
+              if (packageName === 'xlsx') {
+                return 'vendor-xlsx';
+              }
 
-          if (packageName === 'papaparse' || packageName === 'csv-parse') {
-            return 'vendor-csv';
-          }
+              if (packageName === 'papaparse' || packageName === 'csv-parse') {
+                return 'vendor-csv';
+              }
 
-          // Everything else
-          return 'vendor';
+              // Everything else
+              return 'vendor';
+            },
+          }],
         },
       },
     },
@@ -167,4 +184,4 @@ export default defineConfig(({ command }) => ({
       },
     },
   },
-}));
+});

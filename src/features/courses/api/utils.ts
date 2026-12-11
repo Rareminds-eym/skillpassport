@@ -3,9 +3,7 @@
  * Helper functions for parsing, scoring, and matching.
  */
 
-import { getLogger } from '@/shared/config/logging';
-
-const logger = getLogger('course-utils');
+import type { CourseMatchText, CourseMatchProfile, SkillReference } from './matchingTypes';
 
 /**
  * Parse embedding from database format to array.
@@ -14,7 +12,7 @@ const logger = getLogger('course-utils');
  * @param {string|Array} embedding - Embedding in database format
  * @returns {number[]|null} - Parsed embedding array or null
  */
-export const parseEmbedding = (embedding) => {
+export const parseEmbedding = (embedding: unknown) => {
   if (!embedding) return null;
   
   // If already an array, return as-is
@@ -29,7 +27,7 @@ export const parseEmbedding = (embedding) => {
     } catch {
       // Try parsing without JSON (raw pgvector format)
       try {
-        const cleaned = embedding.replace(/[\[\]]/g, '');
+        const cleaned = embedding.replace(/[[\]]/g, '');
         return cleaned.split(',').map(Number);
       } catch {
         return null;
@@ -49,7 +47,7 @@ export const parseEmbedding = (embedding) => {
  * 
  * Requirements: 3.4
  */
-export const calculateRelevanceScore = (similarity) => {
+export const calculateRelevanceScore = (similarity: number) => {
   // Cosine similarity ranges from -1 to 1
   // Convert to 0-100 scale where 1 = 100, 0 = 50, -1 = 0
   const score = Math.round(((similarity + 1) / 2) * 100);
@@ -64,7 +62,7 @@ export const calculateRelevanceScore = (similarity) => {
  * @param {Object} assessmentResults - Assessment results
  * @returns {string[]} - Array of match reasons
  */
-export const generateMatchReasons = (course, assessmentResults) => {
+export const generateMatchReasons = (course: CourseMatchText, assessmentResults: CourseMatchProfile) => {
   const reasons = [];
   
   const courseSkills = course.skills || [];
@@ -120,8 +118,8 @@ export const generateMatchReasons = (course, assessmentResults) => {
  * @param {Object} assessmentResults - Assessment results
  * @returns {string[]} - Array of skill gap names addressed
  */
-export const identifySkillGapsAddressed = (course, assessmentResults) => {
-  const addressed = [];
+export const identifySkillGapsAddressed = (course: CourseMatchText, assessmentResults: CourseMatchProfile) => {
+  const addressed: string[] = [];
   const courseSkills = (course.skills || []).map(s => s.toLowerCase());
   const courseDesc = (course.description || '').toLowerCase();
   const courseTitle = (course.title || '').toLowerCase();
@@ -165,7 +163,7 @@ export const identifySkillGapsAddressed = (course, assessmentResults) => {
  * 
  * Requirements: 5.4
  */
-export const generateWhyThisCourse = (course, skillGap) => {
+export const generateWhyThisCourse = (course: CourseMatchText, skillGap: SkillReference) => {
   const skillName = skillGap.skill;
   const courseSkills = course.skills || [];
   const matchedSkill = course.matched_skill;

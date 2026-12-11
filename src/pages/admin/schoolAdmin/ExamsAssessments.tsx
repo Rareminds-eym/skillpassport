@@ -14,7 +14,7 @@ import {
   ArrowDownTrayIcon,
   EyeIcon,
 } from "@heroicons/react/24/outline";
-import { SearchBar } from '@/shared/ui';
+import SearchBar from '@/shared/ui/SearchBar';
 import toast from 'react-hot-toast';
 import { useExams, UIExam, UIlearnerMark } from '@/features/exams';
 
@@ -23,6 +23,7 @@ import { apiPost } from '@/shared/api/apiClient';
 // Import components
 import { StatsCard, TypeBadge, ModalWrapper, ExamCard, CreateExamForm, ExamWorkflowManager, PerformanceTrends, EXAM_STATUSES } from '@/features/exams';
 
+import { downloadExamResults } from '@/features/exams/model/resultsExport';
 import { useUser } from '@/shared/model/authStore';
 // Types
 type LearnerMark = UIlearnerMark;
@@ -45,7 +46,7 @@ const ExamsAssessments: React.FC = () => {
     try {
       setLoadingSchoolId(true);
       
-      const resp: any = await apiPost('/school-admin/actions', { action: 'fetchSchoolId' });
+      const resp = await apiPost<{ data: { schoolId?: string } }>('/school-admin/actions', { action: 'fetchSchoolId' });
       if (resp.data?.schoolId) {
         setSchoolId(resp.data.schoolId);
       } else {
@@ -70,15 +71,18 @@ const ExamsAssessments: React.FC = () => {
     rooms,
     allSchoolRooms,
     grades,
+    academicYears,
     loading,
     error,
     loadlearners,
     createExam,
+    createAssessmentType,
     updateExam,
     createTimetableEntry,
     deleteTimetableEntry,
     createInvigilationAssignment,
     deleteInvigilationAssignment,
+    saveInvigilation,
     saveMarks,
     moderateMarks,
     approveSubjectModeration,
@@ -179,30 +183,35 @@ const ExamsAssessments: React.FC = () => {
       if (editingExam) {
         await updateExam(editingExam.id, examData);
       } else {
-        await createExam(examData, user?.id);
+        const created = await createExam(examData, user?.id);
+        setManagingExam(created);
       }
       
       setEditingExam(null);
       setShowCreateModal(false);
+      toast.success(editingExam ? 'Exam updated.' : 'Exam created. Continue with the timetable.');
     } catch (error: unknown) {
       logger.error('Error saving exam', error as Error);
       const message = error instanceof Error ? error.message : 'Unknown error';
       toast.error(`Failed to save exam: ${message}. Please try again.`);
+      throw error;
     }
   }, [checkDateOverlap, editingExam, updateExam, createExam, user?.id]);
 
   const handleUpdateExam = useCallback(async (updatedExam: Exam) => {
     try {
       await updateExam(updatedExam.id, updatedExam);
+      toast.dismiss(`exam-update-${updatedExam.id}`);
       setManagingExam(updatedExam);
     } catch (error: unknown) {
       logger.error('Error updating exam', error as Error);
       const message = error instanceof Error ? error.message : 'Unknown error';
-      toast.error(`Failed to update exam: ${message}. Please try again.`);
+      toast.error(`Failed to update exam: ${message}`, { id: `exam-update-${updatedExam.id}` });
+      throw error;
     }
   }, [updateExam]);
 
-  const handleCreateInvigilationAssignment = useCallback(async (examId: string, assignment: unknown) => {
+  const handleCreateInvigilationAssignment = useCallback(async (examId: string, assignment: Parameters<typeof createInvigilationAssignment>[1]) => {
     return createInvigilationAssignment(examId, assignment, user?.id);
   }, [createInvigilationAssignment, user?.id]);
 
@@ -222,19 +231,7 @@ const ExamsAssessments: React.FC = () => {
     setEditingExam(null);
   }, []);
 
-  const handleExportCSV = useCallback((exam: Exam) => {
-    const csvData = exam.marks.map(sm => 
-      sm.learnerMarks.map(learner => 
-        `${learner.rollNumber},${learner.learnerName},${sm.subjectName},${learner.marks || "Absent"}`
-      ).join('\n')
-    ).join('\n');
-    
-    const blob = new Blob([`Roll No,Learner Name,Subject,Marks\n${csvData}`], { type: 'text/csv' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${exam.name.replace(/\s+/g, '_')}_results.csv`;
-    link.click();
-  }, []);
+  const handleExportCSV = downloadExamResults;
 
   return (
     <div className="space-y-6 p-4 sm:p-6 lg:p-8">
@@ -266,6 +263,7 @@ const ExamsAssessments: React.FC = () => {
           </div>
           {activeView === "exams" && (
             <button
+              disabled={loading || loadingSchoolId || !schoolId || !!error}
               onClick={() => setShowCreateModal(true)}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors font-medium shadow-lg shadow-indigo-200"
             >
@@ -323,13 +321,22 @@ const ExamsAssessments: React.FC = () => {
             />
             <StatsCard 
               label="Average Pass Rate" 
-              value={`${Math.round(exams.filter(e => e.status === "published").length > 0 ? 75 : 0)}%`} 
+              value={`${(() => {
+                let total = 0, passed = 0;
+                exams.filter(e => e.status === 'published').forEach(exam => exam.marks.forEach(subject => {
+                  const pass = exam.subjects.find(s => s.id === subject.subjectId)?.passingMarks;
+                  subject.learnerMarks.filter(mark => !mark.isExempt).forEach(mark => {
+                    total++; if (!mark.isAbsent && mark.marks != null && pass != null && mark.marks >= pass) passed++;
+                  });
+                }));
+                return total ? Math.round(passed / total * 100) : 0;
+              })()}%`}
               icon={CheckCircleIcon} 
               color="green" 
             />
             <StatsCard 
               label="Exams This Month" 
-              value={exams.filter(e => new Date(e.startDate).getMonth() === new Date().getMonth()).length} 
+              value={exams.filter(e => new Date(e.startDate).getMonth() === new Date().getMonth() && new Date(e.startDate).getFullYear() === new Date().getFullYear()).length}
               icon={CalendarIcon} 
               color="purple" 
             />
@@ -391,14 +398,11 @@ const ExamsAssessments: React.FC = () => {
                         View Details
                       </button>
                       <button 
-                        onClick={() => {
-                          // Generate report card
-                          toast.success("📄 Report card generation feature\n\nThis will generate:\n- Individual learner report cards\n- Class performance summary\n- Subject-wise analysis\n- Export to PDF");
-                        }}
+                        onClick={() => setManagingExam(exam)}
                         className="px-3 py-1.5 text-xs font-medium text-green-700 bg-green-50 rounded-lg hover:bg-green-100"
                       >
                         <DocumentTextIcon className="h-4 w-4 inline mr-1" />
-                        Generate Report Cards
+                        View Report Cards
                       </button>
                       <button 
                         onClick={() => handleExportCSV(exam)}
@@ -488,7 +492,7 @@ const ExamsAssessments: React.FC = () => {
             {loadingSchoolId ? "Loading user data..." : "Loading exams..."}
           </span>
         </div>
-      ) : activeView === "exams" && filteredExams.length > 0 ? (
+      ) : error || !schoolId ? null : activeView === "exams" && filteredExams.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
           {filteredExams.map(exam => (
             <ExamCard
@@ -525,6 +529,7 @@ const ExamsAssessments: React.FC = () => {
             <div>
               <h4 className="text-sm font-medium text-red-800">Error loading data</h4>
               <p className="text-sm text-red-700 mt-1">{error}</p>
+              <button onClick={() => loadData()} className="mt-2 text-sm font-medium text-red-800 underline">Retry</button>
             </div>
           </div>
         </div>
@@ -558,8 +563,10 @@ const ExamsAssessments: React.FC = () => {
           onCancel={handleCloseModal}
           editExam={editingExam}
           assessmentTypes={assessmentTypes}
+          onCreateAssessmentType={createAssessmentType}
           subjects={subjects}
           grades={grades}
+          academicYears={academicYears}
           getSections={getSections}
         />
       </ModalWrapper>
@@ -578,6 +585,7 @@ const ExamsAssessments: React.FC = () => {
           deleteTimetableEntry={deleteTimetableEntry}
           createInvigilationAssignment={handleCreateInvigilationAssignment}
           deleteInvigilationAssignment={deleteInvigilationAssignment}
+          saveInvigilation={saveInvigilation}
           saveMarks={handleSaveMarks}
           moderateMarks={moderateMarks}
           approveSubjectModeration={approveSubjectModeration}

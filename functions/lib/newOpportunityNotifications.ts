@@ -55,8 +55,8 @@ export async function notifyLearnersOfNewOpportunity(
   try {
     const { data, error } = await supabase
       .from('learners')
-      .select('user_id, users!inner(role)')
-      .eq('users.role', 'learner')
+      .select('user_id, users!inner(user_roles_shadow!inner(role_name))')
+      .eq('users.user_roles_shadow.role_name', 'learner')
       .not('user_id', 'is', null);
 
     if (error) {

@@ -10,6 +10,7 @@ import { getFileSizeLimit } from '@/shared/config/fileSizeLimits'
 import { getLogger } from '@/shared/config/logging'
 import { useAuthStore } from '@/shared/model/authStore'
 import { learnerAdmissionService, type BulkUploadError } from '@/features/college-admin/api/learnerAdmissionService';
+import { matchSchoolClass, placeLearnersInSchoolClasses, type SchoolClassSeats } from '@/shared/lib/schoolClassPlacement'
 
 
 interface DocumentUploadProgress {
@@ -44,11 +45,30 @@ interface ValidatedLearner {
   errors: string[]
 }
 
+export interface SeatAvailability {
+  limited: boolean
+  used: number
+  limit: number | null
+  remaining: number | null
+  message?: string
+}
+
+function getSeatLimitError(avail: SeatAvailability | null | undefined, count: number): string | null {
+  if (!avail?.limited || avail.limit === null || avail.remaining === null || count <= avail.remaining) return null
+  return avail.message || (
+    avail.remaining <= 0
+      ? `Seat limit reached (${avail.used}/${avail.limit} seats used). Please upgrade or purchase additional seats.`
+      : `Seat limit reached (${avail.remaining} of ${avail.limit} seats remaining). Please upgrade or purchase additional seats.`
+  )
+}
+
 interface Props {
   isOpen: boolean
   onClose: () => void
   // For CSV imports the page may return a promise that resolves once the imported learners are visible.
-  onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | Promise<void>
+  // Resolving to false means they did not all appear in time, so the modal does not report success.
+  onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | boolean | Promise<void | boolean>
+  seatAvailability?: SeatAvailability | null
 }
 
 interface LearnerFormData {
@@ -77,8 +97,12 @@ interface LearnerFormData {
 
 const logger = getLogger('add-learner-modal')
 
-const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
+const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvailability: initialSeatAvailability = null }) => {
   const [loading, setLoading] = useState(false)
+  const [seatAvailability, setSeatAvailability] = useState<SeatAvailability | null>(initialSeatAvailability)
+  useEffect(() => {
+    setSeatAvailability(initialSeatAvailability)
+  }, [initialSeatAvailability, isOpen])
   const [enrollment, setEnrollment] = useState<PendingEnrollment | null>(null)
   const enrollmentRef = useRef<PendingEnrollment | null>(null)
   const submitting = useRef(false)
@@ -374,10 +398,15 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
         throw new Error('You are not logged in. Please login and try again.')
       }
 
-      const context = await apiPost<{ data: { id: string; organization_type: string } }>('/college-admin/admissions', {
+      const context = await apiPost<{ data: { id: string; organization_type: string; seat_availability?: SeatAvailability | null } }>('/college-admin/admissions', {
         action: 'get-admission-context',
       })
       if (!context?.data?.id) throw new Error('Your enrollment organization could not be verified.')
+      if (context.data.seat_availability) {
+        setSeatAvailability(context.data.seat_availability)
+        const seatErr = !enrollmentRef.current ? getSeatLimitError(context.data.seat_availability, 1) : null
+        if (seatErr) throw new Error(seatErr)
+      }
       const schoolId = context.data.organization_type === 'school' ? context.data.id : null
       const collegeId = context.data.organization_type === 'college' ? context.data.id : null
 
@@ -699,11 +728,15 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
             return
           }
 
-          const context = await apiPost<{ data: { id: string; organization_type: string } }>('/college-admin/admissions', {
+          const context = await apiPost<{ data: { id: string; organization_type: string; seat_availability?: SeatAvailability | null } }>('/college-admin/admissions', {
             action: 'get-admission-context',
           })
           if (!current()) return
           if (!context?.data?.id) throw new Error('Your enrollment organization could not be verified.')
+          if (context.data.seat_availability) {
+            setSeatAvailability(context.data.seat_availability)
+          }
+          const latestSeatAvailability = context.data.seat_availability ?? seatAvailability
           const schoolId = context.data.organization_type === 'school' ? context.data.id : null
           const collegeId = context.data.organization_type === 'college' ? context.data.id : null
 
@@ -723,15 +756,17 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
           // Check which classes exist in database and store their IDs
           const existingClasses = new Set<string>()
           const classIdMap = new Map<string, string>() // Map of "grade-section" to class_id
+          let schoolClasses: SchoolClassSeats[] = []
 
           if ((schoolId || collegeId) && classesToCheck.size > 0) {
             // Use college or school endpoint based on which ID we have
-            const classResult = await apiPost<{ data: Array<{ id: string; grade: string; section: string }> }>('/college-admin/admissions', {
+            const classResult = await apiPost<{ data: SchoolClassSeats[] }>('/college-admin/admissions', {
               action: 'get-admission-classes',
               organization_id: context.data.id,
             })
             if (!current()) return
             const classes = classResult?.data || []
+            schoolClasses = classes
 
             classes.forEach((cls) => {
               const key = `${cls.grade}-${cls.section}`
@@ -765,7 +800,11 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
             const section = learner.section || learner.division
             let schoolClassId: string | null = null
 
-            if (grade && section) {
+            if (schoolId) {
+              // School classes are matched on grade, section and academic year; seats are checked below.
+              const placement = matchSchoolClass({ grade, section, academicYear: learner.academicyear }, schoolClasses)
+              if (placement.error) errors.push(placement.error)
+            } else if (grade && section) {
               const classKey = `${grade}-${section}`
               const exists = existingClasses.has(classKey)
               if (!exists) {
@@ -799,8 +838,26 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
             }
           })
 
+          if (schoolId) {
+            // Seats go to the rows that are otherwise valid, in CSV order; the rest are rejected as full.
+            const valid = validated.filter(row => row.isValid)
+            const placements = placeLearnersInSchoolClasses(valid.map(row => ({
+              grade: row.data.grade, section: row.data.section, academicYear: row.data.academicyear,
+            })), schoolClasses)
+            valid.forEach((row, i) => {
+              const placement = placements[i]
+              row.data.schoolClassId = placement.classId
+              if (placement.error) {
+                row.errors.push(placement.error)
+                row.isValid = false
+              }
+            })
+          }
+
           setValidatedlearners(validated)
           setShowEnhancedPreview(true)
+          const seatErr = getSeatLimitError(latestSeatAvailability, validated.filter(s => s.isValid).length)
+          if (seatErr) setError(seatErr)
         } catch (err: unknown) {
           if (current()) setError(`Error validating CSV: ${err instanceof Error ? err.message : String(err)}`)
         } finally {
@@ -828,7 +885,7 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
     setSuccess(null)
 
     try {
-      const context = await apiPost<{ data: { id: string } }>('/college-admin/admissions', {
+      const context = await apiPost<{ data: { id: string; seat_availability?: SeatAvailability | null } }>('/college-admin/admissions', {
         action: 'get-admission-context',
       })
       if (!current()) return
@@ -838,6 +895,11 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
       // Submit exactly the rows shown as importable; the worker validates them again.
       const importable = validatedlearners.filter(row => row.isValid).map(row => row.data)
       if (!importable.length) throw new Error('There are no valid rows to import. Correct the CSV and validate it again.')
+      if (context.data.seat_availability) {
+        setSeatAvailability(context.data.seat_availability)
+        const seatErr = getSeatLimitError(context.data.seat_availability, importable.length)
+        if (seatErr) throw new Error(seatErr)
+      }
       const csvText = Papa.unparse(importable)
 
       // Queue bulk upload
@@ -888,39 +950,66 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
 
           if (s.status === 'completed' || s.status === 'failed') {
             let errorList: string[] = []
+            const failedRowsByEmail = new Map<string, number>()
             if (s.failed_count > 0) {
               const errResult = await learnerAdmissionService.getBulkErrors(batchId)
               if (!current()) return
               if (errResult.success) {
                 errorList = errResult.data.errors.map((e: BulkUploadError) => `Row ${e.row}: ${e.error}`)
+                for (const e of errResult.data.errors) {
+                  const email = String(e.email || '').trim().toLowerCase()
+                  if (email) failedRowsByEmail.set(email, (failedRowsByEmail.get(email) ?? 0) + 1)
+                }
               }
             }
+            // One learner per email: an email counts as imported while it has more rows than failed rows.
+            // A repeated email in the file fails only its extra row, so the first row's learner is still waited for.
+            const rowsByEmail = new Map<string, number>()
+            for (const row of importable) {
+              const email = String(row.email || '').trim().toLowerCase()
+              if (email) rowsByEmail.set(email, (rowsByEmail.get(email) ?? 0) + 1)
+            }
+            const importedEmails = [...rowsByEmail]
+              .filter(([email, rows]) => rows > (failedRowsByEmail.get(email) ?? 0))
+              .map(([email]) => email)
             setUploadProgress(null)
 
             // Imported accounts reach the learner list through the sync queue, a few at a time.
             // Stay on the loading screen until the page reports they are visible.
+            let allVisible = true
             if (s.success_count > 0) {
               setFinalizingImport(true)
               try {
-                await onSuccess?.({
+                allVisible = (await onSuccess?.({
                   bulk: true,
-                  emails: importable.map(row => String(row.email || '').trim().toLowerCase()).filter(Boolean),
-                  expected: s.success_count,
+                  // Only the learners that were imported: a failed row's email may already be on the list
+                  // (e.g. "Already a member"), which would otherwise count as arrived.
+                  emails: importedEmails,
+                  // Count emails, not rows, so the target matches what the list can show; never above the worker's count.
+                  expected: Math.min(importedEmails.length, s.success_count),
                   partial: s.failed_count > 0,
-                })
+                })) !== false
               } finally {
                 if (current()) setFinalizingImport(false)
               }
               if (!current()) return
             }
             setLoading(false)
+            // This CSV has been processed; clear its preview so the same rows cannot be imported again.
+            setCsvFile(null)
+            setValidatedlearners([])
+            setShowEnhancedPreview(false)
 
-            if (s.success_count > 0 && s.failed_count === 0) {
+            const failedRows = `${s.failed_count} failed:\n${errorList.slice(0, 5).join('\n')}${errorList.length > 5 ? `\n...and ${errorList.length - 5} more` : ''}`
+            if (s.success_count > 0 && !allVisible) {
+              // Not every imported learner is on the list yet, so this is not reported as a success.
+              setError(`${s.success_count} learner${s.success_count > 1 ? 's were' : ' was'} imported but ${s.success_count > 1 ? 'are' : 'is'} still being added to your list. Please check again in a minute.${s.failed_count > 0 ? `\n${failedRows}` : ''}`)
+            } else if (s.success_count > 0 && s.failed_count === 0) {
               setSuccess(`Successfully imported ${s.success_count} learner${s.success_count > 1 ? 's' : ''}!`)
               setTimeout(() => { if (current()) onClose() }, 2000)
             } else if (s.success_count > 0 && s.failed_count > 0) {
               setSuccess(`Imported ${s.success_count} learner${s.success_count > 1 ? 's' : ''} successfully`)
-              setError(`${s.failed_count} failed:\n${errorList.slice(0, 5).join('\n')}${errorList.length > 5 ? `\n...and ${errorList.length - 5} more` : ''}`)
+              setError(failedRows)
             } else {
               setError(`All imports failed. Errors:\n${errorList.slice(0, 10).join('\n')}${errorList.length > 10 ? `\n...and ${errorList.length - 10} more` : ''}`)
             }
@@ -945,6 +1034,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
 
   if (!isOpen) return null
 
+  const validCsvCount = validatedlearners.filter(s => s.isValid).length
+
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto">
       <div className="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
@@ -962,6 +1053,26 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
           </div>
 
           {enrollment && !enrollment.complete && !loading && <p role="status" className="mb-4 text-sm text-amber-800">The account for {enrollment.name} was created, but enrollment is not finished. Retry documents here; do not enroll this learner again. Keep this page open until document linking completes.</p>}
+          {seatAvailability?.limited && seatAvailability.limit !== null && (
+            <div
+              role="status"
+              className={`mb-4 rounded-md border px-4 py-2.5 text-sm ${
+                (seatAvailability.remaining ?? 0) <= 0
+                  ? 'border-red-200 bg-red-50 text-red-800'
+                  : 'border-blue-200 bg-blue-50 text-blue-800'
+              }`}
+            >
+              {(seatAvailability.remaining ?? 0) <= 0 ? (
+                <span>
+                  Seat limit reached: <strong>{seatAvailability.used} / {seatAvailability.limit}</strong> seats used (0 remaining). Please upgrade or purchase additional seats.
+                </span>
+              ) : (
+                <span>
+                  Seats used: <strong>{seatAvailability.used} / {seatAvailability.limit}</strong> ({seatAvailability.remaining} remaining)
+                </span>
+              )}
+            </div>
+          )}
           {/* Mode Selection */}
           <div className="flex space-x-2 mb-6">
             <button
@@ -1022,7 +1133,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
           )}
 
           {mode === 'manual' ? (
-            <fieldset disabled={loading || Boolean(enrollment)} className="max-h-[60vh] px-2 overflow-y-auto">
+            <fieldset disabled={loading || Boolean(enrollment)} className="min-w-0">
+              {/* Scroll in a div, not the fieldset: Chrome mis-measures inputs inside a scrolling fieldset and jumps on typing. */}
+              <div className="max-h-[60vh] px-2 overflow-y-auto">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Basic Information */}
                 <div className="md:col-span-2">
@@ -1439,6 +1552,7 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
                   )}
                 </div>
               </div>
+              </div>
             </fieldset>
           ) : (
             <div>
@@ -1538,6 +1652,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
                     <input
                       type="file"
                       accept=".csv"
+                      // Lets the admin pick the same (corrected) file again after an import cleared the preview.
+                      onClick={(e) => { e.currentTarget.value = '' }}
                       onChange={handleCSVUpload}
                       className="hidden"
                     />
@@ -1790,7 +1906,13 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
             </button>
             <button
               onClick={mode === 'manual' ? handleSubmit : handleCSVSubmit}
-              disabled={loading || Boolean(enrollment?.complete) || Boolean(enrollment && !enrollment.userId) || (mode === 'csv' && !csvFile) || (mode === 'csv' && showEnhancedPreview && validatedlearners.filter(s => s.isValid).length === 0)}
+              disabled={
+                loading ||
+                Boolean(enrollment?.complete) ||
+                Boolean(enrollment && !enrollment.userId) ||
+                (mode === 'manual' && !enrollment && Boolean(getSeatLimitError(seatAvailability, 1))) ||
+                (mode === 'csv' && (!csvFile || (showEnhancedPreview && (validCsvCount === 0 || Boolean(getSeatLimitError(seatAvailability, validCsvCount))))))
+              }
               className="px-4 py-2 text-sm font-medium text-white bg-primary-600 border border-transparent rounded-md hover:bg-primary-700 disabled:bg-gray-300 disabled:cursor-not-allowed inline-flex items-center"
             >
               {loading ? (
@@ -1806,7 +1928,7 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess }) => {
                   <UserPlusIcon className="h-4 w-4 mr-1" />
                   {mode === 'manual' ? (enrollment ? (enrollment.complete ? 'Enrollment complete' : 'Retry documents') : 'Add Learner') : (
                     showEnhancedPreview && validatedlearners.length > 0
-                      ? `Import ${validatedlearners.filter(s => s.isValid).length} Valid Learner${validatedlearners.filter(s => s.isValid).length !== 1 ? 's' : ''}`
+                      ? `Import ${validCsvCount} Valid Learner${validCsvCount !== 1 ? 's' : ''}`
                       : 'Upload CSV'
                   )}
                 </>

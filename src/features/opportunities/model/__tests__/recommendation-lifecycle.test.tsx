@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useRecommendationSaveBridge } from '@/shared/model/recommendations/useRecommendationQuery';
 import { recommendationKeys } from '@/shared/lib/queryKeys/recommendations';
@@ -23,7 +23,48 @@ let client:QueryClient;
 function Wrapper({children}:{children:React.ReactNode}) {useRecommendationSaveBridge(client);return <QueryClientProvider client={client}>{children}</QueryClientProvider>;}
 const semanticKey=(learner='A',org='org-A',limit=3)=>recommendationKeys.result('user-A',org,learner,'semantic',{limit,profileRevision:''});
 beforeEach(()=>{vi.resetAllMocks();f.revision.mockResolvedValue({ inputRevision: '42', catalogRevision: '7' });f.user={id:'user-A',orgId:'org-A'};client=new QueryClient({defaultOptions:{queries:{retry:1,refetchOnMount:false}}});});
-afterEach(()=>{cleanup();client.clear();vi.useRealTimers();});
+afterEach(()=>{cleanup();client.clear();focusManager.setFocused(undefined);onlineManager.setOnline(true);vi.useRealTimers();});
+
+it('pauses failed revision polling including focus and reconnect, then resumes after explicit recovery', async () => {
+  vi.useFakeTimers();
+  f.dashboard.mockResolvedValue(envelope('current'));
+  f.revision.mockRejectedValue(Object.assign(new Error('Learning verification unavailable'), { status: 503, code: 'LEARNING_UNAVAILABLE' }));
+  let r = renderHook(() => useLearnerAIRecommendations({ learnerId: 'A' }), { wrapper: Wrapper });
+  await tick(1);
+  expect(r.result.current.errorDetails).toEqual({ message: 'Learning verification unavailable', status: 503, code: 'LEARNING_UNAVAILABLE' });
+  await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); onlineManager.setOnline(false); onlineManager.setOnline(true); });
+  await tick(90000);
+  expect(f.revision).toHaveBeenCalledTimes(1);
+  r.unmount();
+  r = renderHook(() => useLearnerAIRecommendations({ learnerId: 'A' }), { wrapper: Wrapper });
+  await tick(1);
+  expect(f.revision).toHaveBeenCalledTimes(1);
+  f.revision.mockResolvedValue({ inputRevision: '42', catalogRevision: '7' });
+  await act(async () => { await r.result.current.refreshRecommendations(); });
+  await tick(1);
+  expect(r.result.current.errorDetails).toBeNull();
+  await tick(30000);
+  expect(f.revision).toHaveBeenCalledTimes(3);
+  focusManager.setFocused(undefined);
+});
+
+it('stops revision reads after access denial and preserves the primary error when revision also fails', async () => {
+  vi.useFakeTimers();
+  f.dashboard.mockRejectedValue(Object.assign(new Error('Matching requires an active plan'), { status: 403, code: 'FEATURE_ACCESS_DENIED' }));
+  f.revision.mockRejectedValue(Object.assign(new Error('Context unavailable'), { status: 503 }));
+  const r = renderHook(() => useLearnerAIRecommendations({ learnerId: 'A' }), { wrapper: Wrapper });
+  await tick(1); await tick(90000);
+  expect(f.dashboard).toHaveBeenCalledTimes(1);
+  expect(f.revision).toHaveBeenCalledTimes(1);
+  expect(r.result.current.errorDetails?.code).toBe('FEATURE_ACCESS_DENIED');
+  expect(r.result.current.recommendations).toEqual([]);
+  f.dashboard.mockResolvedValue(envelope('access-restored'));
+  f.revision.mockResolvedValue({ inputRevision: '42', catalogRevision: '7' });
+  await act(async () => { await r.result.current.refreshRecommendations(); });
+  await tick(1);
+  expect(r.result.current.errorDetails).toBeNull();
+  expect(r.result.current.recommendations).toEqual([{ id: 'access-restored' }]);
+});
 
 it('refreshes a server-side approval change using metadata without a browser save event', async () => {
   vi.useFakeTimers();
@@ -266,6 +307,40 @@ it('keeps shared regeneration alive for a remaining manual-only dashboard observ
 
 const waitingJobs = (seconds=3, retryAt?:number) => ({matches:[],envelope:{...envelope(),state:'index_building',provenance:'none',cached:false,retry_after_seconds:seconds,retry_at:retryAt}});
 async function tick(ms:number) {await act(async()=>{await vi.advanceTimersByTimeAsync(ms);});}
+it('rechecks a failed revision on explicit retry while recommendations are pending',async()=>{
+  vi.useFakeTimers();f.match.mockResolvedValue(waitingJobs());
+  f.revision.mockRejectedValue(Object.assign(new Error('revision unavailable'),{status:503}));
+  const r=renderHook(()=>useAIJobMatching({id:'A'}),{wrapper:Wrapper});await tick(1);
+  expect(r.result.current.error).toBe('revision unavailable');expect(f.revision).toHaveBeenCalledTimes(1);
+  await act(async()=>{await r.result.current.refreshMatches();});await tick(1);
+  expect(f.revision).toHaveBeenCalledTimes(2);expect(f.refresh).not.toHaveBeenCalled();expect(r.result.current.error).toBe('revision unavailable');
+  f.revision.mockResolvedValue({inputRevision:'42',catalogRevision:'7'});f.refresh.mockResolvedValueOnce(jobs('recovered'));
+  await act(async()=>{await r.result.current.refreshMatches();});await tick(1);
+  expect(f.revision).toHaveBeenCalledTimes(3);expect(f.refresh).toHaveBeenCalledTimes(1);
+  expect(r.result.current.matchedJobs).toEqual(jobs('recovered').matches);expect(r.result.current.error).toBeNull();
+});
+it.each([401,403])('prioritizes revision status %i over a recommendation outage and restores both surfaces on retry',async status=>{
+  client.setQueryData(semanticKey(),jobs('cached'),{updatedAt:Date.now()-31000});
+  const dashboardKey=recommendationKeys.result('user-A','org-A','A','dashboard',{limit:20,profileRevision:''});
+  client.setQueryData(dashboardKey,envelope('cached-dashboard'),{updatedAt:Date.now()-31000});
+  f.match.mockRejectedValue(Object.assign(new Error('backend unavailable'),{status:503}));
+  f.dashboard.mockRejectedValue(Object.assign(new Error('backend unavailable'),{status:503}));
+  f.revision.mockRejectedValue(Object.assign(new Error('access denied'),{status,code:'ACCESS_DENIED'}));
+  const one=renderHook(()=>useAIJobMatching({id:'A'}),{wrapper:Wrapper});
+  const two=renderHook(()=>useLearnerAIRecommendations({learnerId:'A'}),{wrapper:Wrapper});
+  await waitFor(()=>expect(client.getQueryState(semanticKey())?.error).toMatchObject({status:503}));
+  await waitFor(()=>expect(client.getQueryState(dashboardKey)?.error).toMatchObject({status:503}));
+  await waitFor(()=>expect(one.result.current.errorDetails).toEqual({message:'access denied',status,code:'ACCESS_DENIED'}));
+  expect(two.result.current.errorDetails).toEqual({message:'access denied',status,code:'ACCESS_DENIED'});
+  expect(one.result.current.matchedJobs).toEqual([]);expect(one.result.current.envelope).toBeNull();expect(one.result.current.readiness).toBeNull();
+  expect(two.result.current.recommendations).toEqual([]);expect(two.result.current.data).toBeNull();expect(two.result.current.readiness).toBeNull();
+  f.revision.mockResolvedValue({inputRevision:'42',catalogRevision:'7'});
+  f.refresh.mockResolvedValue(jobs('recovered'));f.dashboard.mockResolvedValue(envelope('recovered-dashboard'));
+  await act(async()=>{await Promise.all([one.result.current.refreshMatches(),two.result.current.refreshRecommendations()]);});
+  await waitFor(()=>expect(one.result.current.matchedJobs).toEqual(jobs('recovered').matches));
+  await waitFor(()=>expect(two.result.current.recommendations).toEqual([{id:'recovered-dashboard'}]));
+  expect(one.result.current.errorDetails).toBeNull();expect(two.result.current.errorDetails).toBeNull();
+});
 it('waits for the advertised interval then publishes a terminal result',async()=>{
   vi.useFakeTimers();f.match.mockResolvedValueOnce(waitingJobs()).mockResolvedValueOnce(jobs('done'));
   const r=renderHook(()=>useAIJobMatching({id:'A'}),{wrapper:Wrapper});await tick(1);

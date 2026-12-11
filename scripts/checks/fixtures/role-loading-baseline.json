@@ -1,0 +1,39 @@
+{
+  "routes": [
+    {
+      "file": "adminRoutes.jsx",
+      "module": "/src/app/layouts/AdminLayout.tsx",
+      "before": "68b40f0605c25bc891b6343ca1c37cf45b7e82247f34b999c2306560c39d3d2a",
+      "after": "da0514357e32fef5bd9a6a3d72e7529d2c21b7c1d31550e2e17b6b2d0d38d613"
+    },
+    {
+      "file": "learnerRoutes.jsx",
+      "module": "/src/app/layouts/LearnerLayout.jsx",
+      "before": "abb85b1528d057a9652dfc70ae54c9c2727ac36bc8023e507b4fc7eb4604d395",
+      "after": "6b176608fd5a83801e8dfafe4b3173de874f6397e2f08cd5c55b40a2919aaaca"
+    },
+    {
+      "file": "educatorRoutes.jsx",
+      "module": "/src/app/layouts/EducatorLayout.tsx",
+      "before": "5be795042b9f4b96b98887c1eebb8ec586ee6bffacd4ec5b4e5c5148076338b8",
+      "after": "e1195e23008f9f3b882d571c67ac2a1f649d4ec3a0b4346475e84b0620102587"
+    },
+    {
+      "file": "recruiterRoutes.jsx",
+      "module": "/src/app/layouts/RecruiterLayout.tsx",
+      "before": "1c0a2860e0d2c9a05c950d1c2418570548f96ea7e99254197ee2d8a20751cecb",
+      "after": "5b77343cdc3c82d28fd85233ccb1e6a5f08b76a4e557b41ad51f3516d4ffa135"
+    }
+  ],
+  "measured": {
+    "chunks": 103,
+    "javaScriptBytes": 6971233,
+    "summedGzipBytes": 1791778,
+    "initialLayouts": [
+      "adminRoutes.jsx",
+      "learnerRoutes.jsx",
+      "educatorRoutes.jsx",
+      "recruiterRoutes.jsx"
+    ]
+  }
+}

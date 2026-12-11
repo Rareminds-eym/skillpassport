@@ -2,25 +2,8 @@
 import { apiPost } from '@/shared/api/apiClient';
 import { useNavigate } from 'react-router-dom';
 // src/components/Recruiter/components/CandidateProfileDrawer.tsx
-import React, { useEffect, useState } from 'react';
-import {
-  XMarkIcon,
-  StarIcon,
-  MapPinIcon,
-  AcademicCapIcon,
-  PhoneIcon,
-  EnvelopeIcon,
-  BookmarkIcon,
-  CalendarDaysIcon,
-  DocumentArrowDownIcon,
-  ChatBubbleLeftRightIcon,
-  ShieldCheckIcon,
-  TrophyIcon,
-  BriefcaseIcon,
-  BeakerIcon,
-  DevicePhoneMobileIcon,
-  LockClosedIcon
-} from '@heroicons/react/24/outline';
+import { useEffect, useState } from 'react';
+import { XMarkIcon, StarIcon, MapPinIcon, AcademicCapIcon, PhoneIcon, EnvelopeIcon, CalendarDaysIcon, DocumentArrowDownIcon, ChatBubbleLeftRightIcon, ShieldCheckIcon, BriefcaseIcon, BeakerIcon, DevicePhoneMobileIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import AddToShortlistModal from './modals/AddToShortlistModal';
 import ScheduleInterviewModal from './modals/ScheduleInterviewModal';
 import { QRCodeSVG } from 'qrcode.react';

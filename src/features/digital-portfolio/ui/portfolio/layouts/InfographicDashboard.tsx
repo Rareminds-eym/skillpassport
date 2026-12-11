@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Code, GraduationCap, Briefcase, Award, TrendingUp, Star, Github, ExternalLink, Calendar, MapPin, Mail, Phone, Target, BookOpen, Zap, Trophy, Sparkles } from 'lucide-react';
+import { Code, GraduationCap, Briefcase, Award, TrendingUp, Star, Github, ExternalLink, Calendar, MapPin, Mail, Phone, Target, BookOpen, Zap, Trophy } from 'lucide-react';
 import { Learner, AnimationType, DisplayPreferences } from '@/shared/types/learner';
 
 interface InfographicDashboardProps {

@@ -5,7 +5,7 @@
  * aptitude/knowledge percentages, and links adaptive aptitude data.
  */
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RIASECScores, AdaptiveAptitudeData, StudentProfile } from '../../types';
 import { getTopCategories, getTopScores } from '../../lib/analysis-helpers';

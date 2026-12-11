@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { apiPost } from '@/shared/api/apiClient';
+
 import { 
   collegeTimetableSlotsService, 
   collegeBreaksService, 
@@ -7,7 +7,7 @@ import {
 } from "@/features/college-admin";
 
 // Types
-import { CollegeClass, ScheduleSlot, Break, TimePeriod, SlotFormData, BreakFormData, SelectedCell } from '@/features/learner-profile/model';
+import type { CollegeClass, ScheduleSlot, Break, TimePeriod, SlotFormData, BreakFormData, SelectedCell } from './types';
 
 // Constants
 import { DAYS } from "./constants";

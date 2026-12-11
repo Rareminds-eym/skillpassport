@@ -30,8 +30,8 @@ export async function handleSavedMaterials(context: Context) {
       return apiSuccess(result.data, request);
     }
     const courseId = uuid.parse(body.courseId);
-    const profile = await db.from('users').select('role').eq('id', user.id).single();
-    const educator = !profile.error && ['educator','school_educator','college_educator'].includes(profile.data?.role);
+    // Educator scope from the verified JWT roles (not the users.role shadow).
+    const educator = ['educator','school_educator','college_educator'].some((r) => user.roles?.includes(r));
     if (body.action === 'deliveries') {
       const query = db.from('ai_assignment_learners').select('id,assigned_by,learner_id,due_at,assigned_at,assignment:ai_assignments!inner(id,title,course_id,content,created_at),learner:learners!inner(id,user_id,name),submissions:ai_assignment_submissions(id,file_name,submitted_at,results:ai_assignment_results(id,status,total_marks,maximum_marks,feedback,question_results,reviewed_by,released_at))').eq('assignment.course_id', courseId).order('assigned_at', { ascending: false }).limit(500);
       if (educator) query.eq('assigned_by', user.id); else query.eq('learner.user_id', user.id);

@@ -48,8 +48,9 @@ describe('add-on verification transport', () => {
       (await addOnPaymentService.reconcileAddonPayment('order_existing'))
         .success,
     ).toBe(true);
-    expect(f.fetch.mock.calls[0][0]).toContain('/reconcile-addon-payment');
+    expect(f.fetch.mock.calls[0][0]).toContain('/api/subscriptions/addons');
     expect(JSON.parse(f.fetch.mock.calls[0][1].body)).toEqual({
+      kind: 'reconcile-addon-payment',
       razorpay_order_id: 'order_existing',
     });
   });

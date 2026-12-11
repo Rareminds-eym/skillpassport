@@ -5,8 +5,9 @@
 
 import { withAuth, getContextUser } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { verifyOrgAccess} from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 /**
  * GET /api/recruitment/organization/billing
@@ -27,7 +28,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has admin access (only admins can view billing)
-    const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
     if (!access.allowed) {
         console.error('[billing API] Admin access required');
         return access.error!;
@@ -115,7 +116,7 @@ export const onRequestPut = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, org_id, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, org_id, 'recruitment.team_manage');
     if (!access.allowed) {
         console.error('[billing API] Admin access required');
         return access.error!;
@@ -237,7 +238,7 @@ export const onRequest_generateInvoice = withAuth(async (context: AuthenticatedC
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, org_id, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, org_id, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }

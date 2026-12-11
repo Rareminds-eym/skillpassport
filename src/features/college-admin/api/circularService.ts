@@ -1,5 +1,5 @@
 import { apiPost } from '@/shared/api/apiClient';
-import { useAuthStore } from '@/shared/model/authStore';
+
 
 
 export interface Circular {

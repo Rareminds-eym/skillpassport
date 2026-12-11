@@ -1,8 +1,7 @@
 -- Disposable fixture using the actual projection/control-plane table definitions.
 CREATE FUNCTION pg_temp.context_snapshot(p_target uuid,p_operation uuid,p_subscription uuid,p_email text,p_role text,p_external text) RETURNS jsonb
 LANGUAGE sql AS $$
- -- Reuse the existing canonical freemium catalog ID; a new ID with the same
- -- plan_code would correctly violate the real cache uniqueness constraint.
+ -- Reuse the existing canonical freemium catalog ID so plan versions converge.
  SELECT jsonb_set(replace(replace(replace(replace(fixture.snapshot(),
   '10000000-0000-4000-8000-000000000002',p_target::text),
   '10000000-0000-4000-8000-000000000001',p_operation::text),
@@ -85,7 +84,7 @@ BEGIN
  ASSERT EXISTS(SELECT 1 FROM public.zoho_source_suppressions WHERE source_org_id='1234' AND external_id='41001');
  ASSERT (SELECT to_jsonb(u)=original FROM public.users u WHERE id=target);
  ASSERT (SELECT to_jsonb(l)=learner_original FROM public.learners l WHERE user_id=target);
- ASSERT EXISTS(SELECT 1 FROM public.subscription_cache WHERE id=subscription AND user_id=target AND status='active');
+ ASSERT EXISTS(SELECT 1 FROM public.zoho_projection_versions WHERE entity_kind='subscription' AND entity_id=subscription AND payload->>'user_id'=target::text AND payload->>'status'='active');
  -- Already signed snapshots with a different operation still cannot cross the active source fence.
  PERFORM pg_temp.reject_context_projection(jsonb_set(body,'{operationId}',to_jsonb(gen_random_uuid())));
  page:=receipt||jsonb_build_object('erasedOperationIds',jsonb_build_array(second_page),'moreErasedOperations',false);

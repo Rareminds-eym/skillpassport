@@ -10,6 +10,7 @@
 
 import { PagesEnv } from '../../lib/types';
 import { createLogger } from '../../lib/logger';
+import type { CareerPathOperation } from '../../../shared/career-path';
 
 const logger = createLogger('ai-config');
 
@@ -68,6 +69,13 @@ export const AI_MODELS = {
     // Specialized Models
     EMBEDDING_SMALL: 'openai/text-embedding-3-small',
 } as const;
+
+/** Existing career-path service profiles, now enforced by the server boundary. */
+export const CAREER_PATH_COMPLETION_PROFILES = {
+    'career-path': { model: AI_MODELS.GPT_4O_MINI, maxTokens: 1500, temperature: 0.7 },
+    responsibilities: { model: AI_MODELS.GPT_4O_MINI, maxTokens: 300, temperature: 0.7 },
+    'industry-demand': { model: AI_MODELS.GPT_4O_MINI, maxTokens: 200, temperature: 0.7 },
+} as const satisfies Record<CareerPathOperation, { model: string; maxTokens: number; temperature: number }>;
 
 /**
  * Model profiles organized by use case
