@@ -369,13 +369,16 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
             ? completedLessonIds.length
             : rows.filter((r) => r.status === 'completed' || r.video_completed).length;
 
+        // Calculate average progress without defensive clamping
+        // This ensures data integrity: if scroll_position_percent > 100, it will be visible
+        // allowing us to identify and fix the data source rather than hiding the problem
         const progressSum = rows.reduce((sum, r) => {
           const pct = r.status === 'completed' || r.video_completed ? 100 : (Number(r.scroll_position_percent) || 0);
-          return sum + Math.min(100, Math.max(0, pct));
+          return sum + pct;
         }, 0);
         const avgProgress =
           totalCourseLessons > 0
-            ? Math.min(100, Math.round(progressSum / totalCourseLessons))
+            ? Math.round(progressSum / totalCourseLessons)
             : undefined;
         const allCompleted = totalCourseLessons > 0 && completedCount >= totalCourseLessons;
         const anyStarted = rows.some(
