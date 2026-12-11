@@ -463,6 +463,12 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
           update({ status: 'pending', stage: 'status' });
           const result = await inspectCheckout(journal, signal);
           journal = result.journal;
+          if (result.status === 'unpaid' && journal.order && journal.quote) {
+            // Void the unpaid order on the server as well. Without this the open-checkout
+            // fence rejects a fresh purchase until this quote expires. The owner refuses
+            // the void if a capture appeared meanwhile, which keeps this checkout locked.
+            await api.voidOrder(journal.orderOperationId, journal.quote, signal);
+          }
           if (result.status === 'unpaid' || result.status === 'expired' || result.status === 'not_issued') {
             release(journal);
             update({ status: 'idle' });
