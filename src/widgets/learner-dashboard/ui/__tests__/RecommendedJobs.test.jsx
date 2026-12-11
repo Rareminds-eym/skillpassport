@@ -1,5 +1,6 @@
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render as renderUI, screen, fireEvent } from '@testing-library/react';
 const f = vi.hoisted(() => ({ result: {}, refresh: vi.fn() }));
 vi.mock('@/features/opportunities', () => ({
   useAIJobMatching: () => ({ ...f.result, refreshMatches: f.refresh }),
@@ -9,6 +10,7 @@ vi.mock('@/features/subscription/ui/shared/FeatureGate', () => ({
   FeatureGate: ({ children }) => children,
 }));
 import RecommendedJobs from '../RecommendedJobs';
+const render = element => renderUI(<MemoryRouter>{element}</MemoryRouter>);
 const props = {
   learnerProfile: { id: 'fixture-learner' },
   onSelectJob: vi.fn(),
@@ -40,7 +42,7 @@ it.each(['needs_profile', 'limited_context'])('shows actionable %s without a ret
   f.result.readiness = { state };
   render(<RecommendedJobs {...props} sidebar />);
   expect(screen.getByRole('status')).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'Add a skill' }).getAttribute('href')).toBe('/learner/my-skills');
+  expect(screen.getByRole('link', { name: 'Add a skill' }).getAttribute('href')).toBe('/learner/dashboard?edit=skills');
   expect(screen.queryByRole('button', { name: 'Retry suggestions' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Refresh suggestions' }).disabled).toBe(true);
   expect(screen.queryByRole('article')).toBeNull();

@@ -47,7 +47,7 @@ export default function RecommendationProfilePrompt({ readiness }) {
   return <RecommendationState
     title={limited ? 'Add more career details for personalized matches.' : 'Add career context to get personalized job recommendations.'}
     message="A skill, a specific study field or a described project can help. Work experience is optional.">
-    <Link to="/learner/my-skills" className="recommendation-state__action recommendation-state__action--primary">Add a skill</Link>
-    <Link to="/learner/dashboard?edit=education" className="recommendation-state__action">Review education</Link>
+    <Link to="/learner/dashboard?edit=skills" className="recommendation-state__action recommendation-state__action--primary">Add a skill</Link>
+    <Link to="/learner/settings" state={{ activeTab: 'profile', activeSubTab: 'institution' }} className="recommendation-state__action">Review education</Link>
   </RecommendationState>;
 }

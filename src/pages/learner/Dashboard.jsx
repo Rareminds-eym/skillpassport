@@ -916,10 +916,18 @@ const LearnerDashboard = () => {
 
   const [activeModal, setActiveModal] = useState(null);
   React.useEffect(() => {
-    if (!isViewingOthersProfile && new URLSearchParams(location.search).get('edit') === 'education') {
-      setActiveModal('education');
+    if (isViewingOthersProfile) return;
+    const params = new URLSearchParams(location.search);
+    const editor = params.get('edit');
+    if (editor === 'education') {
+      navigate('/learner/settings', { replace: true, state: { activeTab: 'profile', activeSubTab: 'institution' } });
+    } else if (editor === 'skills') {
+      setActiveModal('skills');
+      // Consume the action so closing and opening the same dialog works again.
+      params.delete('edit');
+      navigate({ pathname: location.pathname, search: params.toString() ? `?${params}` : '' }, { replace: true });
     }
-  }, [location.search, isViewingOthersProfile]);
+  }, [location.pathname, location.search, isViewingOthersProfile, navigate]);
   const [userData, setUserData] = useState({
     education: educationData,
     training: [],
@@ -2488,7 +2496,7 @@ const LearnerDashboard = () => {
         </CardHeader>
         <CardContent className="p-5 space-y-4">
           {/* No Assessment CTA - TOP (only show when not expanded) */}
-          {!hasAssessment && !aiLoading && !showAllTraining && (
+          {!hasAssessment && !assessmentLoading && !showAllTraining && (
             <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-lg p-4 border-2 border-dashed border-blue-300 shadow-sm">
               <div className="flex items-start gap-3">
                 <div

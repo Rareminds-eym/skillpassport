@@ -7,7 +7,7 @@ import { transformSync } from '@babel/core';
 import transformJSX from '@babel/plugin-transform-react-jsx';
 import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import RecommendationProfilePrompt, { RecommendationReadinessGate } from '../RecommendationProfilePrompt';
 
 // Exercise the actual dashboard actions without its unrelated providers.
@@ -30,7 +30,7 @@ traverse(parse(source, { sourceType: 'module', plugins: ['jsx'] }), {
 if (!assessmentButton || !editorEffect) throw new Error('Dashboard recovery actions missing');
 const buttonCode = transformSync(`module.exports = (${assessmentButton});`, { configFile: false, babelrc: false, plugins: [transformJSX] }).code;
 const assessment = new Function('React', 'Button', 'navigate', `const module={exports:null}; ${buttonCode}; return module.exports;`);
-const openEditor = new Function('React', 'location', 'isViewingOthersProfile', 'setActiveModal', editorEffect);
+const openEditor = new Function('React', 'location', 'isViewingOthersProfile', 'setActiveModal', 'navigate = () => {}', editorEffect);
 afterEach(cleanup);
 
 it('starts the existing assessment flow from the Training CTA', () => {
@@ -40,18 +40,21 @@ it('starts the existing assessment flow from the Training CTA', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Start assessment' }));
   expect(navigate).toHaveBeenCalledWith('/learner/assessment/test');
 });
-it('opens the Education editor through the profile guidance link', () => {
+it('opens the Skills editor through the profile guidance link', () => {
   const setActiveModal = vi.fn();
   function Editor() {
     const location = useLocation();
-    openEditor(React, location, false, setActiveModal);
+    openEditor(React, location, false, setActiveModal, useNavigate());
     return <output>{location.pathname + location.search}</output>;
   }
   render(<MemoryRouter initialEntries={['/learner/dashboard']}><RecommendationProfilePrompt readiness={{ state: 'needs_profile' }} /><Editor /></MemoryRouter>);
   expect(setActiveModal).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('link', { name: 'Review education' }));
-  expect(screen.getByText('/learner/dashboard?edit=education')).toBeTruthy();
-  expect(setActiveModal).toHaveBeenCalledWith('education');
+  fireEvent.click(screen.getByRole('link', { name: 'Add a skill' }));
+  expect(screen.getByText('/learner/dashboard')).toBeTruthy();
+  expect(setActiveModal).toHaveBeenCalledWith('skills');
+  setActiveModal.mockClear();
+  fireEvent.click(screen.getByRole('link', { name: 'Add a skill' }));
+  expect(setActiveModal).toHaveBeenCalledWith('skills');
 });
 
 function CurrentRoute() {
@@ -75,7 +78,7 @@ it.each([
 it('routes to skills inside the application', () => {
   render(<MemoryRouter><RecommendationProfilePrompt readiness={{state:'needs_profile'}} /><CurrentRoute /></MemoryRouter>);
   fireEvent.click(screen.getByRole('link', {name:'Add a skill'}));
-  expect(screen.getByText('/learner/my-skills')).toBeTruthy();
+  expect(screen.getByText('/learner/dashboard?edit=skills')).toBeTruthy();
 });
 it('does not open a private editor when viewing another profile', () => {
   const setActiveModal = vi.fn();
@@ -86,4 +89,17 @@ it('ignores unsupported editor requests', () => {
   const setActiveModal = vi.fn();
   renderHook(() => openEditor(React, { search: '?edit=unknown' }, false, setActiveModal));
   expect(setActiveModal).not.toHaveBeenCalled();
+});
+
+it('routes education guidance to profile institution settings', () => {
+ function Destination() { const location=useLocation(); return <output>{JSON.stringify({path:location.pathname,state:location.state})}</output>; }
+ render(<MemoryRouter><RecommendationProfilePrompt readiness={{state:'needs_profile'}} /><Destination /></MemoryRouter>);
+ fireEvent.click(screen.getByRole('link',{name:'Review education'}));
+ expect(screen.getByText(JSON.stringify({path:'/learner/settings',state:{activeTab:'profile',activeSubTab:'institution'}}))).toBeTruthy();
+});
+it('redirects the old education deep link to settings without opening a dialog', () => {
+ const navigate=vi.fn(),setActiveModal=vi.fn();
+ renderHook(()=>openEditor(React,{pathname:'/learner/dashboard',search:'?edit=education'},false,setActiveModal,navigate));
+ expect(navigate).toHaveBeenCalledWith('/learner/settings',{replace:true,state:{activeTab:'profile',activeSubTab:'institution'}});
+ expect(setActiveModal).not.toHaveBeenCalled();
 });

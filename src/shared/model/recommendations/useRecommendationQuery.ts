@@ -166,7 +166,7 @@ export function useRecommendationQuery<T>({ actorId, orgId, learnerId, surface, 
         const catalog = data?.envelope?.catalog_revision ?? data?.catalog_revision;
         return Boolean((previous && /^\d+$/.test(previous) && BigInt(previous) < BigInt(latest.inputRevision)) || (catalog && /^\d+$/.test(catalog) && BigInt(catalog) < BigInt(latest.catalogRevision)));
       } });
-      if (stale.length) await client.resetQueries({ predicate: entry => stale.some(old => hashKey(entry.queryKey.slice(0, 7)) === hashKey(old.queryKey)) });
+      if (stale.length) await client.invalidateQueries({ predicate: entry => stale.some(old => hashKey(entry.queryKey.slice(0, 7)) === hashKey(old.queryKey)) });
       return latest;
     },
   });
@@ -217,7 +217,7 @@ export function useRecommendationQuery<T>({ actorId, orgId, learnerId, surface, 
   return {
     pollingExhausted: allowed && exhausted && !query.error && !revision.error && !coolingDown,
     data: allowed && !denied ? query.data : undefined,
-    loading: allowed && (query.isFetching || Boolean(waiting)),
+    loading: allowed && ((!query.data && query.isFetching) || Boolean(waiting)),
     processing: allowed ? waiting?.state || null : null,
     error: allowed && error ? error.message : null,
     errorDetails: allowed && error ? {
