@@ -95,6 +95,17 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     const found = await query.maybeSingle();
     if (found.error) throw found.error;
     check(found.data, 'Profile not available in your authorized scope');
+    
+    // If non-admin educator, restrict to assigned classes only
+    if (!admin && !administrator && scope.kind === 'school') {
+      const classColumn = found.data?.school_class_id;
+      check(classColumn, 'Learner class assignment required');
+      const assignment = await db.from('school_educator_class_assignments')
+        .select('id').eq('educator_id', actor).eq('class_id', classColumn).maybeSingle();
+      if (assignment.error) throw assignment.error;
+      check(assignment.data, 'Learner is not in your assigned classes');
+    }
+    
     return found.data;
   }
 

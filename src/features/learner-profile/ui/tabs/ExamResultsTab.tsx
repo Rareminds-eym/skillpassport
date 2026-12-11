@@ -104,7 +104,7 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
         );
         const publishedTt = assessment?.published_timetable?.find(
           (tt: any) =>
-            tt.subject_id === entry.subject_id ||
+            (entry.subject_id && tt.subject_id === entry.subject_id) ||
             (syllabusSubject?.name && tt.course_name === syllabusSubject.name)
         );
         const singleTimetableSubject = subjects.length === 1 ? subjects[0] : undefined;

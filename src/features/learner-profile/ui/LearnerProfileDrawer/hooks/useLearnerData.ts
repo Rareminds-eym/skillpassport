@@ -274,6 +274,11 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
       const trainings = unwrapSettledList(trainingsRes, 'fetch-trainings');
       const enrollments = unwrapSettledList(enrollmentsRes, 'fetch-course-enrollments');
       const progressRows = unwrapSettledList(progressRes, 'fetch-learner-course-progress');
+      
+      // Check if all 3 requests completely failed
+      if (trainingsRes.status === 'rejected' && enrollmentsRes.status === 'rejected' && progressRes.status === 'rejected') {
+        throw new Error('Failed to load course data');
+      }
 
       const coursesData = (trainings || []).map((training: any) => {
         const enrollment = (enrollments || []).find((e: any) => e.training_id === training.id);
@@ -467,6 +472,9 @@ export const useLearnerData = (learner: Learner | null, isOpen: boolean) => {
     if (!learner) return;
     
     setLoadingCurriculum(true);
+    // Reset state at start to avoid stale data when learner changes
+    setLearnerClassInfo(null);
+    setCurriculumData([]);
     try {
       let schoolClassId = learner.school_class_id;
       

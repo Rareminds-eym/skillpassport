@@ -208,8 +208,10 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
       }
 
       const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
-      // Never render HTML or SVG inline to avoid same-origin XSS.
-      if (contentType.includes('text/html') || contentType.includes('svg')) {
+      // Only allow safe MIME types: PDFs and images. Everything else downloads.
+      const isAllowedType = contentType.includes('application/pdf') || 
+                            contentType.startsWith('image/');
+      if (!isAllowedType) {
         await openFile(document.url, document.name, (msg) => setDownloadError(msg));
         return;
       }

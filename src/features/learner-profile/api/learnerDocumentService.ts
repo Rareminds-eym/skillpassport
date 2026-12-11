@@ -93,13 +93,20 @@ export const deletelearnerDocument = async (
       (doc: LearnerDocument) => doc.url !== documentUrl
     );
 
-    await apiPost<LearnerDocument[]>('/learner-profile/actions', {
+    const updateResult = await apiPost<LearnerDocument[]>('/learner-profile/actions', {
       action: 'update-learner-documents',
       learnerId,
       documents: updatedDocuments,
     });
+    
+    if (!updateResult?.data) {
+      throw new Error('Failed to update document list');
+    }
 
-    await deleteFile(documentUrl);
+    const deleteResult = await deleteFile(documentUrl);
+    if (!deleteResult) {
+      throw new Error('Failed to delete file from storage');
+    }
 
     return true;
   } catch (error) {
