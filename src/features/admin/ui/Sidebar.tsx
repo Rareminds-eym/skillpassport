@@ -122,6 +122,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Attendance & Reports",
               path: "/school-admin/learners/attendance-reports",
               icon: ChartBarIcon,
+              disabled: true,
             },
             {
               name: "Assessment Results",
@@ -133,7 +134,12 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               path: "/school-admin/learners/verifications",
               icon: ChartBarIcon,
             },
-            { name: "Artifact Reviews", path: "/school-admin/artifact-reviews", icon: ClipboardDocumentListIcon },
+            {
+              name: "Artifact Reviews",
+              path: "/school-admin/artifact-reviews",
+              icon: ClipboardDocumentListIcon,
+              disabled: true,
+            },
           ],
         },
         {
@@ -154,6 +160,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Timetable",
               path: "/school-admin/teachers/timetable",
               icon: CalendarDaysIcon,
+              disabled: true,
             },
           ],
         },
@@ -191,6 +198,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Parent Portal",
               path: "/school-admin/communication/parents",
               icon: UserGroupIcon,
+              disabled: true,
             },
             // {
             //   name: "Message Center",
@@ -201,6 +209,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Parent Communication",
               path: "/school-admin/communication/circulars",
               icon: ClipboardDocumentListIcon,
+              disabled: true,
             },
             {
               name: "Learner Communication",
@@ -217,6 +226,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Fee Setup & Payments",
               path: "/school-admin/finance/fees",
               icon: BanknotesIcon,
+              disabled: true,
             },
             {
               name: "Library & Assets",
@@ -227,6 +237,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Maintenance",
               path: "/school-admin/infrastructure/maintenance",
               icon: WrenchScrewdriverIcon,
+              disabled: true,
             },
           ],
         },

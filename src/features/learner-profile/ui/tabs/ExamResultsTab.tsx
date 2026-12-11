@@ -96,80 +96,65 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
       // Process mark entries to create exam results
       const results: ExamResult[] = [];
       
-      (markEntries || []).forEach((entry: any, index: number) => {
+      (markEntries || []).forEach((entry: any) => {
         const assessment = entry.assessments;
         const subjects = assessmentSubjectsMap.get(entry.assessment_id) || [];
-        
-        const marksObtained = entry.is_absent ? 0 : (entry.marks_obtained ? Number(entry.marks_obtained) : 0);
-        const totalMarks = entry.total_marks ? Number(entry.total_marks) : 100;
-        const percentage = entry.is_absent ? 0 : 
-          (entry.percentage ? Number(entry.percentage) : 
-           (marksObtained && totalMarks ? Math.round((marksObtained / totalMarks) * 100) : 0));
-        const calculatedGrade = entry.is_absent ? 'Absent' : calculateGrade(percentage);
-        
-        if (subjects.length === 0) {
-          // No timetable data - single entry
-          results.push({
-            id: entry.id,
-            learner_id: learnerId,
-            exam_id: entry.assessment_id,
-            subject: 'General',
-            exam_name: assessment?.assessment_code || 'Unknown Exam',
-            exam_type: assessment?.type || 'exam',
-            marks_obtained: marksObtained,
-            total_marks: totalMarks,
-            percentage: percentage,
-            grade: calculatedGrade,
-            exam_date: assessment?.start_date || entry.created_at,
-            academic_year: assessment?.academic_year || 'Current',
-            class_name: assessment?.target_classes?.grade ? `Class ${assessment.target_classes.grade}${assessment.target_classes.sections?.[0] ? `-${assessment.target_classes.sections[0]}` : ''}` : '',
-            remarks: entry.is_absent ? 'Learner was absent' : (entry.remarks || ''),
-            created_at: entry.created_at
-          });
-        } else if (subjects.length === 1) {
-          // Single subject exam
-          const subject = subjects[0];
-          results.push({
-            id: entry.id,
-            learner_id: learnerId,
-            exam_id: entry.assessment_id,
-            subject: subject.course_name,
-            exam_name: `${assessment?.assessment_code} - ${subject.course_name}`,
-            exam_type: assessment?.type || 'exam',
-            marks_obtained: marksObtained,
-            total_marks: totalMarks,
-            percentage: percentage,
-            grade: calculatedGrade,
-            exam_date: subject.exam_date || assessment?.start_date || entry.created_at,
-            academic_year: assessment?.academic_year || 'Current',
-            class_name: assessment?.target_classes?.grade ? `Class ${assessment.target_classes.grade}${assessment.target_classes.sections?.[0] ? `-${assessment.target_classes.sections[0]}` : ''}` : '',
-            remarks: entry.is_absent ? 'Learner was absent' : (entry.remarks || ''),
-            created_at: entry.created_at
-          });
-        } else {
-          // Multi-subject exam - assign each mark_entry to a specific subject
-          // Use modulo to cycle through subjects for each mark entry
-          const subjectIndex = index % subjects.length;
-          const subject = subjects[subjectIndex];
-          
-          results.push({
-            id: entry.id,
-            learner_id: learnerId,
-            exam_id: entry.assessment_id,
-            subject: subject.course_name,
-            exam_name: `${assessment?.assessment_code} - ${subject.course_name}`,
-            exam_type: assessment?.type || 'exam',
-            marks_obtained: marksObtained,
-            total_marks: totalMarks,
-            percentage: percentage,
-            grade: calculatedGrade,
-            exam_date: subject.exam_date || assessment?.start_date || entry.created_at,
-            academic_year: assessment?.academic_year || 'Current',
-            class_name: assessment?.target_classes?.grade ? `Class ${assessment.target_classes.grade}${assessment.target_classes.sections?.[0] ? `-${assessment.target_classes.sections[0]}` : ''}` : '',
-            remarks: entry.is_absent ? 'Learner was absent' : (entry.remarks || ''),
-            created_at: entry.created_at
-          });
-        }
+        const syllabusSubject = assessment?.syllabus_coverage?.subjects?.find(
+          (s: any) => s.id === entry.subject_id
+        );
+        const publishedTt = assessment?.published_timetable?.find(
+          (tt: any) =>
+            (entry.subject_id && tt.subject_id === entry.subject_id) ||
+            (syllabusSubject?.name && tt.course_name === syllabusSubject.name)
+        );
+        const singleTimetableSubject = subjects.length === 1 ? subjects[0] : undefined;
+        const subjectName =
+          syllabusSubject?.name ||
+          publishedTt?.course_name ||
+          singleTimetableSubject?.course_name ||
+          assessment?.course_name ||
+          'General';
+
+        const isAbsentOrExempt = Boolean(entry.is_absent || entry.is_exempt);
+        const marksObtained = isAbsentOrExempt ? 0 : (entry.marks_obtained != null ? Number(entry.marks_obtained) : 0);
+        const totalMarks = [entry.total_marks, syllabusSubject?.totalMarks, assessment?.total_marks]
+          .map((v) => (v != null ? Number(v) : NaN))
+          .find((n) => Number.isFinite(n) && n > 0) ?? 100;
+        const percentage = isAbsentOrExempt
+          ? 0
+          : entry.percentage != null
+            ? Number(entry.percentage)
+            : (totalMarks > 0 ? Math.round((marksObtained / totalMarks) * 100) : 0);
+        const calculatedGrade = entry.is_absent
+          ? 'Absent'
+          : entry.is_exempt
+            ? 'Exempt'
+            : calculateGrade(percentage);
+
+        const hasSpecificSubject = Boolean(syllabusSubject?.name || publishedTt?.course_name || singleTimetableSubject?.course_name);
+        const examName = hasSpecificSubject && assessment?.assessment_code
+          ? `${assessment.assessment_code} - ${subjectName}`
+          : (assessment?.assessment_code || subjectName || 'Unknown Exam');
+
+        results.push({
+          id: entry.id,
+          learner_id: learnerId,
+          exam_id: entry.assessment_id,
+          subject: subjectName,
+          exam_name: examName,
+          exam_type: assessment?.type || 'exam',
+          marks_obtained: marksObtained,
+          total_marks: totalMarks,
+          percentage,
+          grade: calculatedGrade,
+          exam_date: publishedTt?.exam_date || singleTimetableSubject?.exam_date || subjects[0]?.exam_date || assessment?.start_date || entry.created_at,
+          academic_year: assessment?.academic_year || 'Current',
+          class_name: assessment?.target_classes?.grade
+            ? `Class ${assessment.target_classes.grade}${assessment.target_classes.sections?.[0] ? `-${assessment.target_classes.sections[0]}` : ''}`
+            : '',
+          remarks: entry.is_absent ? 'Learner was absent' : entry.is_exempt ? 'Exempt' : (entry.remarks || ''),
+          created_at: entry.created_at
+        });
       });
 
       setExamResults(results);
@@ -184,17 +169,18 @@ const ExamResultsTab: React.FC<ExamResultsTabProps> = ({ learner, loading }) => 
       });
 
       const summaries: SubjectSummary[] = Array.from(subjectSummaryMap.entries()).map(([subject, subjectResults]) => {
-        const sortedResults = subjectResults.sort((a, b) => new Date(a.exam_date).getTime() - new Date(b.exam_date).getTime());
-        const totalPercentage = subjectResults.reduce((sum, result) => sum + result.percentage, 0);
-        const averagePercentage = totalPercentage / subjectResults.length;
-        const bestScore = Math.max(...subjectResults.map(r => r.percentage));
+        const sortedResults = [...subjectResults].sort((a, b) => new Date(a.exam_date).getTime() - new Date(b.exam_date).getTime());
+        const scoredResults = sortedResults.filter((r) => r.grade !== 'Absent' && r.grade !== 'Exempt');
+        const totalPercentage = scoredResults.reduce((sum, result) => sum + result.percentage, 0);
+        const averagePercentage = scoredResults.length > 0 ? totalPercentage / scoredResults.length : 0;
+        const bestScore = scoredResults.length > 0 ? Math.max(...scoredResults.map((r) => r.percentage)) : 0;
         const latestGrade = sortedResults[sortedResults.length - 1]?.grade || 'N/A';
-        
-        // Calculate trend (comparing last 2 results)
+
+        // Calculate trend (comparing last 2 scored results)
         let trend: 'up' | 'down' | 'stable' = 'stable';
-        if (sortedResults.length >= 2) {
-          const latest = sortedResults[sortedResults.length - 1].percentage;
-          const previous = sortedResults[sortedResults.length - 2].percentage;
+        if (scoredResults.length >= 2) {
+          const latest = scoredResults[scoredResults.length - 1].percentage;
+          const previous = scoredResults[scoredResults.length - 2].percentage;
           if (latest > previous) trend = 'up';
           else if (latest < previous) trend = 'down';
         }

@@ -7,7 +7,8 @@ const logger = getLogger('learnerDocumentService');
 export interface LearnerDocument {
   url: string;
   name: string;
-  type: 'resume' | 'certificate' | 'transcript' | 'id_proof' | 'other';
+  type: 'resume' | 'certificate' | 'transcript' | 'id_proof' | 'multimedia' | 'other';
+  mimeType?: string;
   uploadedAt: string;
   size: number;
 }
@@ -34,6 +35,7 @@ export const uploadlearnerDocument = async (
       url: uploadResult.url,
       name: file.name,
       type: documentType,
+      ...(file.type ? { mimeType: file.type } : {}),
       uploadedAt: new Date().toISOString(),
       size: file.size
     };
@@ -91,13 +93,20 @@ export const deletelearnerDocument = async (
       (doc: LearnerDocument) => doc.url !== documentUrl
     );
 
-    await apiPost<LearnerDocument[]>('/learner-profile/actions', {
+    const updateResult = await apiPost<LearnerDocument[]>('/learner-profile/actions', {
       action: 'update-learner-documents',
       learnerId,
       documents: updatedDocuments,
     });
+    
+    if (!updateResult?.data) {
+      throw new Error('Failed to update document list');
+    }
 
-    await deleteFile(documentUrl);
+    const deleteResult = await deleteFile(documentUrl);
+    if (!deleteResult) {
+      throw new Error('Failed to delete file from storage');
+    }
 
     return true;
   } catch (error) {
@@ -153,7 +162,9 @@ export const validatelearnerDocument = (
   documentType: LearnerDocument['type']
 ): { valid: boolean; error?: string } => {
   const maxSize = 10;
-  const allowedTypes = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'];
+  const imageTypes = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+  const documentTypes = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv'];
+  const allowedTypes = [...documentTypes, ...imageTypes];
 
   if (file.size > maxSize * 1024 * 1024) {
     return { valid: false, error: `File size must be less than ${maxSize}MB` };
@@ -161,7 +172,7 @@ export const validatelearnerDocument = (
 
   const fileExtension = file.name.split('.').pop()?.toLowerCase();
   if (!fileExtension || !allowedTypes.includes(fileExtension)) {
-    return { valid: false, error: `File type must be one of: ${allowedTypes.join(', ')}` };
+    return { valid: false, error: `Unsupported file type. Allowed: ${allowedTypes.join(', ')}` };
   }
 
   if (documentType === 'resume' && !['pdf', 'doc', 'docx'].includes(fileExtension)) {
@@ -170,6 +181,10 @@ export const validatelearnerDocument = (
 
   if (documentType === 'id_proof' && !['pdf', 'jpg', 'jpeg', 'png'].includes(fileExtension)) {
     return { valid: false, error: 'ID proof must be in PDF or image format' };
+  }
+
+  if (documentType === 'multimedia' && !imageTypes.includes(fileExtension)) {
+    return { valid: false, error: 'Images category only supports image files (JPG, PNG, GIF, WebP)' };
   }
 
   return { valid: true };
