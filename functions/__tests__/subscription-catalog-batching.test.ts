@@ -89,8 +89,8 @@ describe('batched application catalog verification through the real PostgREST cl
   it.each([1, 22, 50])('verifies %i projections with one projection request and one inventory traversal', async count => {
     const f = fixture(count);
     f.rows.reverse();
-    await expect(verifyPublishedTermsAgainstProjections(f.database, f.plans, product)).resolves.toBeUndefined();
-    expect(f.transport).toHaveBeenCalledTimes(3); // Two inventory pages, independent of plan count.
+    await expect(verifyPublishedTermsAgainstProjections(f.database, f.plans, product)).resolves.toBeInstanceOf(Map);
+    expect(f.transport).toHaveBeenCalledTimes(2); // One (short) inventory page, independent of plan count.
     const urls = f.transport.mock.calls.map(([input]) => new URL(String(input)));
     const queries = urls.filter(url => url.pathname.endsWith('/subscription_plan_projections'));
     expect(queries).toHaveLength(1);
@@ -193,11 +193,7 @@ describe('customer and administrative catalog route integration', () => {
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toEqual(admin ? page : { ...page, eligiblePlanId: null, offerAccepted: false });
     expect(owner).toHaveBeenCalledTimes(1);
-    expect(f.transport).toHaveBeenCalledTimes(admin ? 3 : 5);
-    if (!admin) {
-      const hit = await run();
-      expect(hit.status).toBe(200); expect(await hit.json()).toEqual(admin ? page : { ...page, eligiblePlanId: null, offerAccepted: false });
-      expect(owner).toHaveBeenCalledTimes(1); expect(f.transport).toHaveBeenCalledTimes(6);
-    }
+    // One inventory page and one projection query; the read cache is retired, so nothing else.
+    expect(f.transport).toHaveBeenCalledTimes(2);
   });
 });
