@@ -147,7 +147,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         if (!ids.length) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId or userId', context.request, { startTime });
         const { data, error } = await supabase
           .from('learner_course_progress')
-          .select('*, course:courses(id, title, code), lesson:lessons(lesson_id, title)')
+          .select('*, course:courses(title, code, duration), lesson:lessons(lesson_id, title)')
           .in('learner_id', ids)
           .order('last_accessed', { ascending: false })
           .limit(50);

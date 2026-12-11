@@ -100,8 +100,13 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     if (!admin && !administrator && scope.kind === 'school') {
       const classColumn = found.data?.school_class_id;
       check(classColumn, 'Learner class assignment required');
+      // Lookup educator profile ID (educator_id refs school_educators.id, not user UUID)
+      const educator = await db.from('school_educators').select('id')
+        .eq('user_id', actor).eq('school_id', scope.id).maybeSingle();
+      if (educator.error) throw educator.error;
+      check(educator.data, 'Educator profile not found');
       const assignment = await db.from('school_educator_class_assignments')
-        .select('id').eq('educator_id', actor).eq('class_id', classColumn).maybeSingle();
+        .select('id').eq('educator_id', educator.data!.id).eq('class_id', classColumn).maybeSingle();
       if (assignment.error) throw assignment.error;
       check(assignment.data, 'Learner is not in your assigned classes');
     }
