@@ -119,6 +119,11 @@ describe('subscription discovery and published catalog HTTP owner contracts', ()
     io.list.mockResolvedValue({ ...discovery(), items: [], nextCursor: null }); expect((await run(list, '?cursor=' + id)).status).toBe(200);
     expect(io.projection).not.toHaveBeenCalled();
   });
+  it.each([[1, 200], [49, 200], [50, 503]])('ends discovery at a null cursor only on a short page (%i items: %i)', async (count, status) => {
+    const items = Array.from({ length: count }, (_, index) => ({ ...binding(), id: `b0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}` }));
+    io.list.mockResolvedValue({ ...discovery(), items, nextCursor: null });
+    expect((await run(list)).status).toBe(status);
+  });
   it('returns complete published terms only after independent app projection verification', async () => {
     const response = await run(catalog);
     expect(response.status).toBe(200); expect(await response.json()).toEqual({ ...catalogPage(), eligiblePlanId: null, offerAccepted: false });

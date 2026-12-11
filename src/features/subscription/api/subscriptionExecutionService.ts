@@ -243,7 +243,7 @@ export type CheckoutStatus = z.infer<typeof checkoutStatusSchema>;
 
 /** Mirrors the owner's deterministic commerce rejection codes (functions/lib/subscriptions/commerce.ts). */
 const rejectionReason = z.enum(['order_unavailable', 'operation_pending', 'existing_subscription', 'quote_expired',
-  'state_changed', 'reconciliation_required', 'checkout_released', 'operation_conflict']);
+  'state_changed', 'reconciliation_required', 'checkout_released', 'operation_conflict', 'upgrade_unavailable']);
 export type RejectionReason = z.infer<typeof rejectionReason>;
 const rejectionMessages: Record<RejectionReason, string> = {
   order_unavailable: 'We could not find the payment order for this checkout. No new payment was started. Contact support with the references below.',
@@ -254,6 +254,7 @@ const rejectionMessages: Record<RejectionReason, string> = {
   reconciliation_required: 'This checkout needs review by support before another payment. No new payment was started.',
   checkout_released: 'This checkout was closed without a payment. Choose a plan again.',
   operation_conflict: 'This checkout operation was already used with different details. Start a new checkout instead of retrying this one.',
+  upgrade_unavailable: 'This plan is not available as an upgrade from your current plan. No payment was started. Contact support to change plans.',
 };
 const rejectionSchema = z.object({ error: z.string(), reason: rejectionReason }).strict();
 /** A deterministic owner rejection. Retrying the same request cannot change it. */

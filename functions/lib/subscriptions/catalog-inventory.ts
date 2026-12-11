@@ -43,17 +43,18 @@ export function catalogInventoryDatabase(env: PagesEnv): SupabaseClient {
   return createSupabaseAdminClient(env);
 }
 
+const FEATURE_PAGE_SIZE = 200;
 export async function readApplicationFeatureInventory(database: SupabaseClient) {
   const features: z.infer<typeof feature>[] = [];
   const keys = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 100; page++) {
     let query = database.from('features').select('id,feature_key,display_name,feature_type,category,value_options')
-      .order('id', { ascending: true }).limit(200);
+      .order('id', { ascending: true }).limit(FEATURE_PAGE_SIZE);
     if (cursor !== undefined) query = query.gt('id', cursor);
     const { data, error } = await query.abortSignal(AbortSignal.timeout(15000));
     if (error) throw new Error('Application feature inventory is unavailable');
-    const rows = z.array(feature).max(200).parse(data);
+    const rows = z.array(feature).max(FEATURE_PAGE_SIZE).parse(data);
     for (const item of rows) {
       const id = item.id.toLowerCase();
       if ((cursor !== undefined && id <= cursor) || keys.has(item.feature_key)) {
@@ -63,8 +64,9 @@ export async function readApplicationFeatureInventory(database: SupabaseClient) 
       features.push({ ...item, id });
       cursor = id;
     }
-    // A short page can reflect a server row cap, rather than the end of the registry.
-    if (rows.length === 0) return features;
+    // A page shorter than the request is the last one: the project's PostgREST row cap (max_rows,
+    // 1000 by default) is far above this page size. Keep the page size below max_rows.
+    if (rows.length < FEATURE_PAGE_SIZE) return features;
   }
   throw new Error('Application feature inventory pagination budget exceeded');
 }

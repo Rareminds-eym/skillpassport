@@ -102,7 +102,10 @@ describe('restored QA catalog presentation', () => {
       throw new Error('Unexpected request');
     });
     render(<SubscriptionWorkspace view="catalog" />);
-    fireEvent.click(await screen.findByRole('button', { name: /Pay / }, { timeout: 10000 }));
+    // Pay can render before checkout recovery settles; it is enabled once recovery finishes.
+    const pay = await screen.findByRole('button', { name: /Pay / }, { timeout: 10000 });
+    await waitFor(() => expect(pay).toBeEnabled());
+    fireEvent.click(pay);
     await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options.method === 'POST')).toBe(true));
     const [, options] = fetchMock.mock.calls.find(([, init]) => init.method === 'POST')!;
     expect(JSON.parse(options.body).request).toMatchObject({ purpose: 'upgrade', subscriptionId: row.id, expectedVersion: 1,

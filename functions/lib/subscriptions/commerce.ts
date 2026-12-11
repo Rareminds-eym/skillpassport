@@ -79,7 +79,7 @@ const quoteSchema = z.object({
 const settlementSchema = z.object({ id: reference, quoteId: reference, subscriptionId: reference, productId: reference, subject, purpose: z.enum(['purchase', 'renew', 'upgrade', 'retake']), referenceId: reference.nullable(), providerPaymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/), amountMinor: amount, currency: z.string(), settledAt: z.number().int().nonnegative() }).strict();
 const orderReceipt = z.object({ kind: z.literal('order'), operationId: reference, quoteId: reference, order: z.object({ id: z.string().regex(/^order_[A-Za-z0-9]+$/), amount, currency: z.string(), receipt: z.string(), status: z.string(), notes: z.record(z.string()), key_id: z.string().optional() }).passthrough() }).strict();
 /** Mirrors the SSO owner's COMMERCE_REJECTION_REASONS (sso-worker/src/lib/subscriptions/commerce.ts). */
-export const commerceRejectionReasons = ['order_unavailable', 'operation_pending', 'existing_subscription', 'quote_expired', 'state_changed', 'reconciliation_required', 'checkout_released', 'operation_conflict'] as const;
+export const commerceRejectionReasons = ['order_unavailable', 'operation_pending', 'existing_subscription', 'quote_expired', 'state_changed', 'reconciliation_required', 'checkout_released', 'operation_conflict', 'upgrade_unavailable'] as const;
 const rejectionSchema = z.object({ kind: z.literal('rejected'), reason: z.enum(commerceRejectionReasons) }).strict();
 const receiptSchema = z.union([
   z.object({ kind: z.literal('activation'), operationId: reference, contractId: reference, subscriptionId: reference, productId: reference, subject, revisionId: reference }).strict(),

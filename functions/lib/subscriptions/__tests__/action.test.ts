@@ -159,6 +159,17 @@ describe('signed owner adapter used by assessment routes', () => {
     io.discover.mockReset().mockResolvedValue({ ...discovery(), actorId: other });
     expect(await access()).toMatchObject({ status: 503 }); expect(io.current).not.toHaveBeenCalled();
   });
+  it.each([1, 49, 50])('treats a null cursor as the end only on a short page (%i items)', async count => {
+    // Only the first row belongs to the scoped subject; the others are a different subject.
+    const items = Array.from({ length: count }, (_, index) => ({ ...discovery().items[0],
+      id: `f0000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      ...(index ? { subject: { kind: 'organization', id: other } } : {}) }));
+    io.discover.mockReset().mockResolvedValue({ ...discovery(), items, nextCursor: null });
+    const result = await access('read');
+    if (count === 50) { expect(result).toMatchObject({ status: 503 }); expect(io.current).not.toHaveBeenCalled(); }
+    else expect(io.current).toHaveBeenCalledTimes(1);
+    expect(io.discover).toHaveBeenCalledTimes(1);
+  });
   it('surfaces owner transport failures as unavailable', async () => {
     io.discover.mockReset().mockRejectedValue(new Error('synthetic unavailable'));
     expect(await access()).toMatchObject({ status: 503 });
