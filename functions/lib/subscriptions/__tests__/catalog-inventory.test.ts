@@ -53,13 +53,13 @@ describe('owner-backed subscription catalog inventory', () => {
     expect(new URL(String(transport.mock.calls[1][0])).searchParams.get('id')).toBe(`gt.${id(200)}`);
   });
 
-  it('continues when the application server caps a page below the requested size', async () => {
-    transport.mockResolvedValueOnce(new Response(JSON.stringify([item(1)])))
-      .mockResolvedValueOnce(new Response(JSON.stringify([item(2)])))
-      .mockResolvedValueOnce(new Response('[]'));
+  it('continues after a full page and stops at a short page', async () => {
+    const full = Array.from({ length: 200 }, (_, index) => item(index + 1));
+    transport.mockResolvedValueOnce(new Response(JSON.stringify(full)))
+      .mockResolvedValueOnce(new Response(JSON.stringify([item(201)])));
     const result = await loadSubscriptionCatalogInventory(binding(), catalogInventoryDatabase(env));
-    expect(result.features.map(feature => feature.id)).toEqual([id(1), id(2)]);
-    expect(transport).toHaveBeenCalledTimes(3);
+    expect(result.features.map(feature => feature.id)).toEqual([...full.map(feature => feature.id), id(201)]);
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it.each([

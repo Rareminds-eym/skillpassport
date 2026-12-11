@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, creditTermsView, featureTermsView, learningPresentationFields, learningPresentationMatchesFeatures, salesStartingPriceMatchesOffer, salesStartingPriceSchema } from '../../../shared/contracts/subscription-catalog';
-import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, type PromoOfferSnapshot } from '../../api/payments/lib/promoCode';
+import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, readPromoCodeRow, type PromoOfferSnapshot, type PromoRedemptionResult } from '../../api/payments/lib/promoCode';
 import { getServiceClient } from '../supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from './catalog-inventory';
 import { OWNER_PAGE_SIZE, subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
@@ -168,7 +168,16 @@ async function findEligiblePromoOffer(
     const supabase = getServiceClient(env);
     const { referralCode, role } = await getStoredReferralCodeAndRole(supabase, actorId);
     if (!referralCode || !role) return null;
-    const eligibility = await checkPromoEligibility(supabase, role, referralCode);
+    return eligiblePromoOfferFrom(page, role, await checkPromoEligibility(supabase, role, referralCode));
+  } catch {
+    return null;
+  }
+}
+
+/** The plan and price a promo eligibility result selects on this page (no IO). */
+function eligiblePromoOfferFrom(page: z.infer<typeof catalog>, role: string, eligibility: PromoRedemptionResult | null): EligiblePromoOffer | null {
+  if (page.audience === null) return null;
+  try {
     if (!eligibility) return null;
     const eligiblePlan = page.plans.find(plan => isDidacAllowedPlan(role, { plan_code: plan.plan.code, name: plan.name }, eligibility.targetPlanCode));
     if (!eligiblePlan) return null;
@@ -265,6 +274,9 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
     return page;
   };
   const cacheInput = view === null ? { cursor: input.cursor } : { cursor: input.cursor, view };
+  // The promo state depends only on the signed actor, so it is read while the catalog loads.
+  // Every promo read already fails soft (no promo), so starting it early changes no outcome.
+  const promoState = readCatalogPromoState(context.env as Parameters<typeof getServiceClient>[0], context.actorId);
   const page = await readThroughSubscription(database, context, 'catalog', cacheInput, async () => {
     const inventory = await atSubscriptionReadStage('feature-inventory', () => readApplicationFeatureInventory(database));
     const features = await atSubscriptionReadStage('feature-inventory', () => inventory.map(item => {
@@ -300,13 +312,9 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
   }, raw => validateScope((view === null ? catalog : catalogWithCreditTerms).parse(raw)));
   // R16/R17: once an offer has been explicitly accepted, the catalog must show the exact,
   // immutable accepted price forever â€” never recompute a fresh live adjustment for it again.
-  const env = context.env as Parameters<typeof getServiceClient>[0];
-  let supabase;
-  try { supabase = getServiceClient(env); } catch {
-    return Response.json({ ...page, eligiblePlanId: null, offerAccepted: false }, { headers: subscriptionResponseHeaders });
-  }
-  const { referralCode, role } = await getStoredReferralCodeAndRole(supabase, context.actorId).catch(() => ({ referralCode: '', role: null }));
-  const accepted = referralCode && role ? await getAcceptedOfferSnapshot(supabase, context.actorId, role, referralCode) : null;
+  const promo = await promoState;
+  if (!promo) return Response.json({ ...page, eligiblePlanId: null, offerAccepted: false }, { headers: subscriptionResponseHeaders });
+  const { accepted } = promo;
   if (accepted) {
     const acceptedPlan = page.plans.find(plan => plan.plan.id === accepted.offer.planId);
     if (acceptedPlan && (acceptedPlan.revisionId !== accepted.offer.revisionId || !acceptedPlan.prices.some(price => price.id === accepted.offer.priceId))) {
@@ -318,7 +326,7 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
 
   // Server-to-server only: SkillPassport decides the promo discount itself, from its own stored
   // referralCode/role/quota state â€” the browser never sees or supplies this value.
-  const adjustment = await findEligiblePromoOffer(env, context.actorId, page);
+  const adjustment = promo.role ? eligiblePromoOfferFrom(page, promo.role, await promo.eligibility()) : null;
   if (!adjustment) return Response.json({ ...page, eligiblePlanId: null, offerAccepted: false }, { headers: subscriptionResponseHeaders });
 
   const adjustedPage = applyAcceptedOfferToPage(page, {
@@ -326,6 +334,26 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
   });
   return Response.json({ ...adjustedPage, eligiblePlanId: adjustment.planId, offerAccepted: false }, { headers: subscriptionResponseHeaders });
 }, 'catalog');
+
+/**
+ * The actor's promo state for the catalog: referral code and role, the accepted offer, and a
+ * read-only eligibility preview. One promo_codes read serves both checks. Null when the service
+ * client is unavailable (no promo, as before). Never rejects.
+ */
+async function readCatalogPromoState(env: Parameters<typeof getServiceClient>[0], actorId: string) {
+  let supabase: ReturnType<typeof getServiceClient>;
+  try { supabase = getServiceClient(env); } catch { return null; }
+  try {
+    const { referralCode, role } = await getStoredReferralCodeAndRole(supabase, actorId).catch(() => ({ referralCode: '', role: null }));
+    if (!referralCode || !role) return { role: null, accepted: null, eligibility: async () => null };
+    const promoRow = readPromoCodeRow(supabase, referralCode);
+    const accepted = await getAcceptedOfferSnapshot(supabase, actorId, role, referralCode, promoRow);
+    // The eligibility preview (quota counts) is read only when no offer is accepted, as before.
+    return { role, accepted, eligibility: () => checkPromoEligibility(supabase, role, referralCode, promoRow) };
+  } catch {
+    return { role: null, accepted: null, eligibility: async () => null };
+  }
+}
 
 /** Every surface shows terms the application independently stored for the same revision (single catalog source). */
 export async function verifyPublishedTermsAgainstProjections(database: SupabaseClient, plans: readonly z.infer<typeof listedPlanSchema>[], productId: string,
