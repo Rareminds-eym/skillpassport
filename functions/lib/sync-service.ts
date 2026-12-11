@@ -212,9 +212,7 @@ export class SyncService {
       updatePayload.lastName = userMetadata.last_name;
     }
 
-    if (userMetadata.role !== undefined) {
-      updatePayload.role = userMetadata.role;
-    }
+    // Roles are not stored on users: syncMembershipBase writes them to user_roles_shadow.
 
     if (userMetadata.contact_number !== undefined) {
       updatePayload.phone = userMetadata.contact_number;
