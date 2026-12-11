@@ -46,7 +46,7 @@ interface RecordedPurchase extends Record<string, unknown> {
 }
 export interface AddonEnvironment extends PaymentWorkerEnv {
   SSO_SERVICE: {
-    getAddonByFeatureKey(key: string): Promise<AddonCatalog>;
+    getAddonByFeatureKey(key: string): Promise<AddonCatalog | null>;
     getAddonCheckout(id: string): Promise<RecordedPurchase | null>;
     getUserMemberships(userId: string): Promise<{ memberships: Membership[] }>;
     getRecordedAddonPurchase(
@@ -257,6 +257,8 @@ export async function fulfillCapturedAddon(
     const current = await env.SSO_SERVICE.getAddonByFeatureKey(
       notes.feature_key,
     );
+    if (!current)
+      throw new AddonCheckoutError(409, 'ADDON_UNAVAILABLE', 'The original checkout catalog entry is unavailable. Contact support to review this payment.');
     addon = current;
     const matches = current.billing_options.filter(
       (o) =>

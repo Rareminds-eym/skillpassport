@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
@@ -8,7 +8,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
-  const jwtIsCollegeAdmin = (Array.isArray(user.roles) && user.roles.includes('college_admin')) || user.role === 'college_admin';
+  const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
   if (jwtIsCollegeAdmin) {
     const { data: actor } = await supabase.from('users').select('organizationId').eq('id', user.id).maybeSingle();
     if (actor?.organizationId) {
@@ -239,15 +239,15 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
 
         if (!isUUID) {
-          const tables = ['school_educators', 'learners', 'recruiters', 'users'];
+          const tables = ['school_educators', 'college_lecturers', 'learners', 'recruiters', 'users'];
           for (const table of tables) {
-            const idField = table === 'school_educators' || table === 'learners' ? 'user_id' : 'id';
+            const idField = table === 'school_educators' || table === 'college_lecturers' || table === 'learners' ? 'user_id' : 'id';
             const { data: row } = await supabase
               .from(table)
               .select(idField)
               .ilike('email', identifier)
               .maybeSingle();
-            if (row) { resolved[identifier] = row[idField]; break; }
+            if (row?.[idField]) { resolved[identifier] = row[idField]; break; }
           }
           if (!resolved[identifier]) resolved[identifier] = null;
           continue;
@@ -259,6 +259,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('id', identifier)
           .maybeSingle();
         if (learnerRow?.user_id) { resolved[identifier] = learnerRow.user_id; continue; }
+
+        const { data: lecturerRow } = await supabase
+          .from('college_lecturers')
+          .select('user_id')
+          .eq('id', identifier)
+          .maybeSingle();
+        if (lecturerRow?.user_id) { resolved[identifier] = lecturerRow.user_id; continue; }
 
         const { data: userRow } = await supabase
           .from('users')
@@ -314,25 +321,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiSuccess({ userId, schoolId: schoolAdmin.school_id, collegeId: null, adminType: 'school_admin' }, context.request);
       }
 
-      const jwtIsCollegeAdmin = (Array.isArray(user.roles) && user.roles.includes('college_admin')) || user.role === 'college_admin';
+      const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
       const { data: collegeAdmin } = await supabase
         .from('users')
-        .select('id, organizationId, role')
+        .select('id, organizationId')
         .eq('id', userId)
         .maybeSingle();
 
-      if ((jwtIsCollegeAdmin || collegeAdmin?.role === 'college_admin') && collegeAdmin?.organizationId) {
+      if (jwtIsCollegeAdmin && collegeAdmin?.organizationId) {
         return apiSuccess({ userId, schoolId: null, collegeId: collegeAdmin.organizationId, adminType: 'college_admin' }, context.request);
       }
 
-      const { data: universityAdmin } = await supabase
-        .from('users')
-        .select('id')
-        .eq('id', userId)
-        .eq('role', 'university_admin')
-        .maybeSingle();
+      const jwtIsUniversityAdmin = Array.isArray(user.roles) && user.roles.includes('university_admin');
 
-      if (universityAdmin) {
+      if (jwtIsUniversityAdmin) {
         return apiSuccess({ userId, schoolId: null, collegeId: null, adminType: 'university_admin' }, context.request);
       }
 

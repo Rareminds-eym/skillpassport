@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { apiPost } from '@/shared/api/apiClient';
 import { useAuthStore } from '@/shared/model/authStore';
-import { FeeStructure } from '@/features/learner-profile/model';
+import type { FeeStructure } from '../types';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('fee-structures');

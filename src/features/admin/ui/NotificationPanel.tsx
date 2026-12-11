@@ -1,5 +1,6 @@
 import { CurriculumNotificationLink } from '@/features/notifications/ui/CurriculumNotificationLink';
 import React, { useState, useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom';
 import {
     BellIcon,
     XMarkIcon,
@@ -12,7 +13,7 @@ import {
     AcademicCapIcon,
     UserGroupIcon,
 } from '@heroicons/react/24/outline'
-import { useAdminNotifications, AdminNotificationType } from '@/features/notifications';
+import { useAdminNotifications, AdminNotificationType, useNewNotificationToast } from '@/features/notifications';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('notification-panel');
@@ -44,11 +45,11 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
 
     const panelRef = useRef<HTMLDivElement>(null);
     const [selectedFilter, setSelectedFilter] = useState<FilterKey>('all')
-
-    // Track new notifications for animation
-    const [newNotificationIds, setNewNotificationIds] = useState<Set<string>>(new Set());
-    const [showNewNotificationToast, setShowNewNotificationToast] = useState(false);
-    const prevIdsRef = useRef<Set<string>>(new Set());
+    const { newNotificationIds, showNewNotificationToast } = useNewNotificationToast(
+        notifications,
+        loading,
+        `admin:${userId || 'default'}`,
+    );
 
 
     // Close when clicking outside
@@ -68,33 +69,22 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         };
     }, [isOpen, onClose]);
 
-    // Detect new notifications and animate them
-    useEffect(() => {
-        const currentIds = new Set(notifications.map((n) => n.id));
-        const prevIds = prevIdsRef.current;
-
-        const newIds = [...currentIds].filter((id) => !prevIds.has(id));
-        if (newIds.length > 0) {
-            setNewNotificationIds(new Set(newIds));
-            setShowNewNotificationToast(true);
-
-            const t1 = setTimeout(() => setShowNewNotificationToast(false), 3000);
-            const t2 = setTimeout(() => setNewNotificationIds(new Set()), 3000);
-
-            prevIdsRef.current = currentIds;
-            return () => { clearTimeout(t1); clearTimeout(t2); };
-        }
-
-        prevIdsRef.current = currentIds;
-    }, [notifications]);
-
     const getNotificationIcon = (type: AdminNotificationType) => {
         const base = 'h-5 w-5'
         switch (type) {
             case 'curriculum_change_submitted':
             case 'training_submitted':
+            case 'training_approval':
             case 'experience_submitted':
+            case 'experience_approval':
             case 'project_submitted':
+            case 'project_approval':
+            case 'submission_approval':
+            case 'technical_skill_approval':
+            case 'soft_skill_approval':
+            case 'skill_approval':
+            case 'education_approval':
+            case 'certificate_approval':
                 return <ClockIcon className={`${base} text-amber-500`} />
             case 'training_approved':
             case 'experience_approved':
@@ -106,7 +96,10 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                 return <XMarkIcon className={`${base} text-red-500`} />
             case 'learner_enrolled':
             case 'learner_achievement':
+            case 'intervention_response_submitted':
                 return <UserGroupIcon className={`${base} text-blue-500`} />
+            case 'intervention_escalated':
+                return <ExclamationTriangleIcon className={`${base} text-red-500`} />
             case 'assignment_submitted':
             case 'class_activity_pending':
             case 'assessment_completed':
@@ -149,87 +142,60 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
         await remove(id);
     }
 
-    const filteredNotifications = notifications.filter((n) => {
-        switch (selectedFilter) {
-            case 'unread':
-                return !n.read
-            case 'approvals':
-                return [
-                    'curriculum_change_submitted',
-                    'training_submitted',
-                    'experience_submitted',
-                    'project_submitted',
-                    'approval_required',
-                    'verification_required'
-                ].includes(n.type)
-            case 'learners':
-                return [
-                    'learner_enrolled',
-                    'learner_achievement',
-                    'assignment_submitted',
-                    'class_activity_pending',
-                    'assessment_completed',
-                    'assessment_submitted'
-                ].includes(n.type)
-            case 'system':
-                return [
-                    'system_alert',
-                    'training_approved',
-                    'training_rejected',
-                    'experience_approved',
-                    'experience_rejected',
-                    'project_approved',
-                    'project_rejected'
-                ].includes(n.type)
-            default:
-                return true
-        }
-    })
+    const LEARNER_PROFILE_APPROVAL_TYPES = [
+        'training_submitted',
+        'training_approval',
+        'experience_submitted',
+        'experience_approval',
+        'project_submitted',
+        'project_approval',
+        'submission_approval',
+        'technical_skill_approval',
+        'soft_skill_approval',
+        'skill_approval',
+        'education_approval',
+        'certificate_approval',
+    ];
 
-    const getFilterCount = (filterKey: FilterKey): number => {
-        switch (filterKey) {
-            case 'all':
-                return notifications.length
-            case 'unread':
-                return notifications.filter((n) => !n.read).length
-            case 'approvals':
-                return notifications.filter((n) =>
-                    [
-                        'curriculum_change_submitted',
-                        'training_submitted',
-                        'experience_submitted',
-                        'project_submitted',
-                        'approval_required',
-                        'verification_required'
-                    ].includes(n.type)
-                ).length
-            case 'learners':
-                return notifications.filter((n) =>
-                    [
-                        'learner_enrolled',
-                        'learner_achievement',
-                        'assignment_submitted',
-                        'class_activity_pending',
-                        'assessment_completed',
-                        'assessment_submitted'
-                    ].includes(n.type)
-                ).length
-            case 'system':
-                return notifications.filter((n) =>
-                    [
-                        'system_alert',
-                        'training_approved',
-                        'training_rejected',
-                        'experience_approved',
-                        'experience_rejected',
-                        'project_approved',
-                        'project_rejected'
-                    ].includes(n.type)
-                ).length
-            default:
-                return 0
-        }
-    }
+    const FILTER_TYPES: Record<Exclude<FilterKey, 'all' | 'unread'>, string[]> = {
+        approvals: [
+            'curriculum_change_submitted',
+            ...LEARNER_PROFILE_APPROVAL_TYPES,
+            'approval_required',
+            'verification_required',
+        ],
+        learners: [
+            ...LEARNER_PROFILE_APPROVAL_TYPES,
+            'learner_enrolled',
+            'learner_achievement',
+            'assignment_submitted',
+            'class_activity_pending',
+            'assessment_completed',
+            'assessment_submitted',
+            'intervention_response_submitted',
+            'intervention_escalated',
+        ],
+        system: [
+            'system_alert',
+            'training_approved',
+            'training_rejected',
+            'experience_approved',
+            'experience_rejected',
+            'project_approved',
+            'project_rejected',
+        ],
+    };
+
+    const matchesFilter = (n: (typeof notifications)[number], filterKey: FilterKey): boolean => {
+        if (filterKey === 'all') return true;
+        if (filterKey === 'unread') return !n.read;
+        return FILTER_TYPES[filterKey].includes(n.type);
+    };
+
+    const filteredNotifications = notifications.filter((n) => matchesFilter(n, selectedFilter));
+
+    const getFilterCount = (filterKey: FilterKey): number =>
+        filterKey === 'all' ? notifications.length : notifications.filter((n) => matchesFilter(n, filterKey)).length;
 
     if (!isOpen) {
         return null;
@@ -383,6 +349,18 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                                         </p>
 
                                         <CurriculumNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
+                                        {['intervention_response_submitted', 'intervention_escalated'].includes(notification.type) && (
+                                            <Link
+                                                to={notification.action_url || '/college-admin/mentors'}
+                                                onClick={() => {
+                                                    if (!notification.read) void markRead(notification.id);
+                                                    onClose();
+                                                }}
+                                                className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-indigo-700 hover:underline"
+                                            >
+                                                View Mentor Interventions
+                                            </Link>
+                                        )}
                                         {/* Footer */}
                                         <div className="flex items-center justify-between mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-gray-200/50">
                                             <span className="text-[11px] text-gray-400">

@@ -3,7 +3,7 @@ import toast from "react-hot-toast";
 import { apiPost } from '@/shared/api/apiClient';
 import { useAuthStore } from '@/shared/model/authStore';
 import { getLogger } from '@/shared/config/logging';
-import { CollegeEvent } from '@/features/learner-profile/model';
+import type { CollegeEvent } from '../types';
 import { collegeEventsService, organizationsService } from "@/features/college-admin";
 
 const logger = getLogger('college-admin:useEvents');

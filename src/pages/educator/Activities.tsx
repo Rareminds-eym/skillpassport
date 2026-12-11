@@ -614,8 +614,8 @@ const Activities = () => {
       const learnerMap: Record<string, string> = {};
       const learnerIds = new Set<string>();
       learners?.forEach((learner: any) => {
-        learnerMap[learner.user_id] = learner.name || `Learner ${learner.id.substring(0, 8)}`;
-        learnerIds.add(learner.user_id);
+        learnerMap[learner.id] = learner.name || `Learner ${learner.id.substring(0, 8)}`;
+        learnerIds.add(learner.id);
       });
 
       const learnerIdsArr = Array.from(learnerIds);
@@ -715,12 +715,12 @@ const Activities = () => {
         learners = [];
       }
 
-      // Create a mapping of user_id to learner name
+      // Map the learner record ID used by activity foreign keys to its display name
       const learnerMap: Record<string, string> = {};
       const learnerIds = new Set<string>();
       learners?.forEach((learner: any) => {
-        learnerMap[learner.user_id] = learner.name || `Learner ${learner.id.substring(0, 8)}`;
-        learnerIds.add(learner.user_id);
+        learnerMap[learner.id] = learner.name || `Learner ${learner.id.substring(0, 8)}`;
+        learnerIds.add(learner.id);
       });
 
       // Fetch activities only for learners in this school

@@ -10,7 +10,7 @@ vi.mock('../lib/supabase',()=>({getServiceClient:()=>({from:mocks.from,rpc:mocks
 vi.mock('../lib/subscriptions/publication',()=>({readApplicationPlanProjection:mocks.projection}));
 vi.mock('../lib/subscriptions/catalog-inventory',()=>({catalogInventoryDatabase:()=>({}),
  readApplicationFeatureInventory:async()=>[{key:'contact_unlocks',type:'metered'}],applicationFeatureDefinition:(value:unknown)=>value}));
-vi.mock('../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),PERMISSIONS:{VIEW_CANDIDATES:'view_candidates',MANAGE_CANDIDATES:'manage_candidates'}}));
+vi.mock('../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),verifyOrgPermission:async()=>({allowed:true})}));
 vi.mock('../lib/pipelineNotifications',()=>({notifyLearnerOfPipelineChange:mocks.notify}));
 vi.mock('../lib/org-ownership',()=>({getActiveOrgId:async()=>org,getOrgMemberUserIds:async()=>[actor],getOrgOwnedOpportunityIds:async()=>['job'],assertInterviewAccess:vi.fn(),getInterviewRow:vi.fn(),ALLOWED_REQUISITION_STATUSES:['draft','open','closed','on_hold']}));
 
@@ -88,9 +88,9 @@ describe('Copilot current candidate disclosure',()=>{
   const response=await request(onRequestPost,{action:'fetch-pipeline-with-learners',opportunity_ids:['job']});
   const body=await response.json();expect(body.data[0].learners.email).toBeNull();expect(JSON.stringify(body)).not.toContain('cached');
  });
- it('denies unverified recruiters before disclosing candidates',async()=>{
-  verified=false;const response=await request(onRequestPost,{action:'fetch-learners'});expect(response.status).toBe(403);
-  expect(await response.text()).not.toContain(legacy.name);
+ it('allows unverified recruiters but keeps contacts locked without an unlock',async()=>{
+  verified=false;const response=await request(onRequestPost,{action:'fetch-learners'});expect(response.status).toBe(200);
+  expect((await response.json()).data).toEqual([expect.objectContaining({id:legacy.id,email:null,contact_number:null})]);
  });
  it('surfaces identity/consent query failure',async()=>{
   failure=true;const response=await request(onRequestPost,{action:'fetch-learners'});expect(response.status).toBeGreaterThanOrEqual(400);

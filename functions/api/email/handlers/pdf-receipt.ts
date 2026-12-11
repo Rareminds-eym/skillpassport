@@ -9,12 +9,20 @@ import type { Env } from '../../../lib/types';
 import type { PreRegistration } from '../types';
 import { corsHeaders } from '../../../lib/cors';
 import { apiError } from '../../../lib/response';
+import { ROLE_CATEGORIES } from '../../../lib/roleCategories';
 import { getPreRegistrationByOrderId } from '../services/database';
+
+interface ReceiptRequestUser {
+  id?: string;
+  email?: string;
+  roles?: readonly string[];
+}
 
 export async function handlePDFReceipt(
   orderId: string,
   _env: Env,
-  supabase: SupabaseClient
+  supabase: SupabaseClient,
+  user?: ReceiptRequestUser | null
 ): Promise<Response> {
   if (!orderId) {
     return apiError(400, 'VALIDATION_ERROR', 'Order ID is required');
@@ -34,6 +42,18 @@ export async function handlePDFReceipt(
 
     if (!data) {
       return apiError(404, 'NOT_FOUND', 'Receipt not found');
+    }
+
+    // Receipts contain personal/payment data: only the registration owner
+    // (matching account email) or a platform administrator may download.
+    // Order IDs are widely shared identifiers, not credentials.
+    const roles: readonly string[] = user?.roles ?? [];
+    const isPlatformAdmin = roles.some((role) => (ROLE_CATEGORIES.system as readonly string[]).includes(role));
+    const ownsReceipt = !!user?.email
+      && !!data.email
+      && user.email.toLowerCase() === data.email.toLowerCase();
+    if (!isPlatformAdmin && !ownsReceipt) {
+      return apiError(403, 'FORBIDDEN', 'You can only download your own receipts');
     }
 
     // Generate PDF
@@ -209,15 +229,14 @@ async function generatePDF(data: PreRegistration, orderId: string): Promise<Uint
   });
 
   let py = y - 58;
-  const amount = data.amount || 499;
 
   page.drawText('Amount Paid', { x: rowX, y: py, size: 11, font: regular, color: medGray });
-  const amountStr = `Rs. ${amount.toLocaleString('en-IN')}`;
+  const amountStr = data.amount != null ? `Rs. ${Number(data.amount).toLocaleString('en-IN')}` : 'Rs. —';
   page.drawText(amountStr, { x: rowX + valGap, y: py - 2, size: 20, font: bold, color: blue });
 
   py -= 32;
 
-  const status = (data.payment_status || 'completed').toLowerCase();
+  const status = (data.payment_status || 'unknown').toLowerCase();
   const isCompleted = status === 'completed';
   const badgeColor = isCompleted ? emerald : red;
   const badgeBg = isCompleted ? emeraldBg : redBg;

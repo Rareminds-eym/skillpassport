@@ -3,7 +3,8 @@ import { apiError, apiSuccess } from '../../../lib/response';
 import { getCorsHeaders } from '../../../lib/cors';
 import type { PagesEnv } from '../../../lib/types';
 import { requireCourseAccess } from '../utils/course-index';
-import { pcmWave, speechParts, VOICE_CONFIG } from '../utils/voice-model';
+import { speechParts, VOICE_CONFIG } from '../utils/voice-model';
+import { createLogger } from '../../../lib/logger';
 
 type Context = { request: Request; env: PagesEnv; data?: Parameters<typeof getContextUser>[0]['data'] };
 const ROOT = 'https://openrouter.ai/api/v1/audio';
@@ -13,6 +14,7 @@ export async function handleVoice(context: Context) {
   const { request, env } = context; const user = getContextUser(context);
   if (request.method === 'GET') return apiSuccess({ available: Boolean(env.OPENROUTER_API_KEY) }, request);
   if (!env.OPENROUTER_API_KEY) return apiError(503, 'VOICE_UNAVAILABLE', 'Voice conversation is currently unavailable.', request);
+  const logger = createLogger('ai-tutor-voice', env.ENVIRONMENT);
   const model = VOICE_CONFIG; const db = getServiceClient(env);
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60000)]);
   const authorization = { Authorization: `Bearer ${env.OPENROUTER_API_KEY}` };
@@ -24,10 +26,17 @@ export async function handleVoice(context: Context) {
           !['audio/webm','audio/ogg','audio/mp4','audio/wav','audio/mpeg'].includes(file.type.split(';')[0])) return apiError(400, 'VOICE_INPUT', 'Please record a short audio question.', request);
       if (!await requireCourseAccess(db, user.id, courseId)) return apiError(403, 'FORBIDDEN', 'Course access denied.', request);
       const upstream = new FormData(); upstream.set('file', file, file.name); upstream.set('model', model.transcriptionModel);
+      upstream.set('language', model.language);
+      upstream.set('prompt', 'The speaker is asking a question in English about a course lesson. Transcribe the spoken English accurately.');
+      upstream.set('temperature', '0');
+      upstream.set('response_format', 'verbose_json');
       const response = await fetch(`${ROOT}/transcriptions`, { method: 'POST', headers: authorization, body: upstream, signal });
       if (!response.ok) return providerError(response.status, request);
-      const result = await response.json() as { text?: unknown };
-      if (typeof result.text !== 'string' || !result.text.trim() || result.text.length > 20000) return apiError(422, 'VOICE_INPUT', 'I could not hear a clear question. Please try again.', request);
+      const result = await response.json() as { text?: unknown; language?: unknown } | null;
+      if (!result || typeof result.text !== 'string' || !result.text.trim() || result.text.length > 20000 ||
+          result.language !== undefined && (typeof result.language !== 'string' || !['en','english'].includes(result.language.toLowerCase().trim()))) {
+        return apiError(422, 'VOICE_INPUT', 'I could not hear a clear English question. Please speak in English and try again.', request);
+      }
       return apiSuccess({ text: result.text.trim() }, request);
     }
     const body = await request.json() as { conversationId?: unknown; messageId?: unknown; part?: unknown } | null;
@@ -40,25 +49,26 @@ export async function handleVoice(context: Context) {
     if (message.content.length > 30000) return apiError(400,'VOICE_INPUT','This reply is too long for voice. Ask for a shorter explanation.',request);
     const parts = speechParts(message.content); const part = body.part ?? 0;
     if (typeof part !== 'number' || !Number.isInteger(part) || part < 0 || part >= parts.length) return apiError(400,'VOICE_INPUT','No readable reply is available.',request);
-    const payload=JSON.stringify({model:model.model,input:parts[part],voice:model.voice,response_format:model.format});
+    // Use the server-selected Sarah voice consistently across chunks and retries.
+    const payload=JSON.stringify({model:model.model,input:parts[part],voice:model.voice,response_format:model.format,instructions:'Read the supplied answer in English exactly as written. Do not translate it or add other speech.',provider:{only:['fish-audio']}});
     let response:Response|undefined;
     for(let attempt=1;attempt<=2;attempt++) {
       const started=Date.now();
       response=await fetch(`${ROOT}/speech`,{method:'POST',headers:{...authorization,'Content-Type':'application/json'},signal,body:payload});
       if(response.ok)break;
       // Never log provider bodies, credentials or course/conversation content.
-      console.warn('Voice speech provider rejected request',{status:response.status,attempt,durationMs:Date.now()-started,model:model.model,providerRequestId:response.headers.get('x-request-id')});
+      logger.warn('Voice speech provider rejected request',{status:response.status,attempt,durationMs:Date.now()-started,model:model.model,providerRequestId:response.headers.get('x-request-id')});
       if(attempt===2||![502,503,504].includes(response.status)||signal.aborted)break;
       await response.body?.cancel();
     }
     if(!response)throw new Error('Missing speech response');
     if (!response.ok) return providerError(response.status, request);
-    if (!response.headers.get('Content-Type')?.startsWith('audio/')) throw new Error('Invalid audio response');
+    const contentType=response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    if (!contentType || !['audio/mpeg','audio/mp3'].includes(contentType)) throw new Error('Invalid audio response');
     const audio = await response.arrayBuffer(); if (!audio.byteLength || audio.byteLength > 24*1024*1024) throw new Error('Invalid audio size');
-    const content = model.format === 'pcm' ? pcmWave(audio,model.sampleRate) : audio;
-    return new Response(content,{headers:{...getCorsHeaders(request.headers.get('Origin')),'Content-Type':model.format==='pcm'?'audio/wav':'audio/mpeg','Cache-Control':'private, no-store','X-Voice-Parts':String(parts.length),'Access-Control-Expose-Headers':'X-Voice-Parts','X-Content-Type-Options':'nosniff'}});
+    return new Response(audio,{headers:{...getCorsHeaders(request.headers.get('Origin')),'Content-Type':'audio/mpeg','Cache-Control':'private, no-store','X-Voice-Parts':String(parts.length),'Access-Control-Expose-Headers':'X-Voice-Parts','X-Content-Type-Options':'nosniff'}});
   } catch(error) {
-    console.warn('Voice request failed',{operation:new URL(request.url).pathname.endsWith('/speak')?'speech':'transcription',errorType:error instanceof Error?error.name:'UnknownError'});
+    logger.warn('Voice request failed',{operation:new URL(request.url).pathname.endsWith('/speak')?'speech':'transcription',errorType:error instanceof Error?error.name:'UnknownError'});
     return apiError(503,'VOICE_UNAVAILABLE','Voice could not complete. Please try again or continue in text chat.',request);
   }
 }

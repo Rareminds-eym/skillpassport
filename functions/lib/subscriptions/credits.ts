@@ -72,6 +72,17 @@ export async function allocateSubscriptionCredits(database: SubscriptionCreditDa
   }
   return stored;
 }
+export async function ensureOrganizationSubscriptionCredit(database: SubscriptionCreditDatabase, value: unknown,
+  actorId: string): Promise<CreditAllocationReceipt> {
+  const input = occurrence.parse(value), actor = uuid.parse(actorId);
+  if (input.recipient.kind !== 'organization' || input.rollover.kind !== 'none') throw new Error('Invalid organization allocation');
+  const stored = allocationReceipt.parse(await rpc(database, 'ensure_organization_subscription_credit', { p_occurrence: input, p_actor_id: actor }));
+  if (!equal(input, stored.occurrence) || (input.quantity === 0) !== (stored.ledgerId === null)
+    || Date.parse(stored.allocatedAt) < input.startsAt || Date.parse(stored.allocatedAt) >= input.expiresAt) {
+    throw new Error('Organization allocation acknowledgement differs');
+  }
+  return stored;
+}
 export async function consumeSubscriptionCredits(database: SubscriptionCreditDatabase, value: unknown, actorId: string): Promise<CreditConsumptionReceipt> {
   const input = command.parse(value), actor = uuid.parse(actorId);
   const stored = consumptionReceipt.parse(await rpc(database, 'consume_subscription_credits', { p_command: input, p_actor_id: actor }));

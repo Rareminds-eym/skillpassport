@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { XMarkIcon, MagnifyingGlassIcon, UserGroupIcon } from '@heroicons/react/24/outline';
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
@@ -14,6 +14,8 @@ interface Learner {
     college_school_name: string;
     registration_number: string;
     approval_status: string;
+    grade?: string;
+    section?: string;
 }
 
 interface LearnerSelectionModalProps {
@@ -39,6 +41,7 @@ const LearnerSelectionModal: React.FC<LearnerSelectionModalProps> = ({
     const [loading, setLoading] = useState(false);
     const [assigning, setAssigning] = useState(false);
     const [classNames, setClassNames] = useState<string[]>([]);
+    const [classDataMap, setClassDataMap] = useState<Record<string, { grade: string; section: string }>>({});
     const [filters, setFilters] = useState({
         department: 'all',
         year: 'all',
@@ -60,6 +63,12 @@ const LearnerSelectionModal: React.FC<LearnerSelectionModalProps> = ({
             const data = res?.data || [];
             const names = data.map(cls => cls.name || `Grade ${cls.grade} - ${cls.section || 'General'}`);
             setClassNames(names);
+            // Build classId → {grade, section} map so learners can be enriched
+            const map: Record<string, { grade: string; section: string }> = {};
+            data.forEach(cls => {
+                if (cls.id) map[cls.id] = { grade: cls.grade ? String(cls.grade) : '', section: cls.section || '' };
+            });
+            setClassDataMap(map);
         } catch (error) {
             logger.error('Failed to fetch class names', error as Error);
         }
@@ -77,7 +86,7 @@ const LearnerSelectionModal: React.FC<LearnerSelectionModalProps> = ({
         if (isOpen) {
             fetchlearners();
         }
-    }, [isOpen, filters, schoolId, classIds]);
+    }, [isOpen, filters, schoolId, classIds, classDataMap]);
 
     // Fetch learners already assigned to this assignment
     const fetchAssignedlearners = async () => {
@@ -101,12 +110,8 @@ const fetchlearners = async () => {
         } else if (schoolId) {
             filtersPayload.school_id = schoolId;
         }
-        if (filters.department !== 'all') {
-            filtersPayload.branch_field = filters.department;
-        }
-        if (filters.year !== 'all') {
-            filtersPayload.grade = filters.year;
-        }
+        // Grade/section filtering is done client-side using enriched class data
+        // Only pass search to the backend if needed
         if (filters.search) {
             filtersPayload.search = filters.search;
         }
@@ -115,6 +120,8 @@ const fetchlearners = async () => {
         const data = res?.data || [];
 
         const transformedlearners = data.map(learner => {
+            // grade/section are null on learner — derive from class data instead
+            const classInfo = learner.school_class_id ? classDataMap[learner.school_class_id] : null;
             return {
                 id: learner.id || learner.user_id,
                 user_id: learner.user_id,
@@ -126,6 +133,8 @@ const fetchlearners = async () => {
                 college_school_name: learner.college_school_name || '',
                 registration_number: learner.registration_number || learner.learner_id || '',
                 approval_status: learner.approval_status || 'pending',
+                grade: classInfo?.grade || (learner.grade ? String(learner.grade) : ''),
+                section: classInfo?.section || learner.section || '',
                 contact_number: learner.contact_number || learner.contactNumber || '',
                 city: learner.city || '',
                 gender: learner.gender || '',
@@ -143,37 +152,28 @@ const fetchlearners = async () => {
     }
 };
 
-    // Get unique departments and years for filters
-    const [departments, setDepartments] = useState<string[]>([]);
-    const [years, setYears] = useState<string[]>([]);
+    // Get unique grades and sections for filters (school context)
+    const grades = useMemo(() => [...new Set(learners.map(l => l.grade).filter(Boolean))].sort(), [learners]);
+    const sections = useMemo(() => [...new Set(learners.map(l => l.section).filter(Boolean))].sort(), [learners]);
 
-    useEffect(() => {
-        if (isOpen) {
-            fetchFiltersData();
-        }
-    }, [isOpen]);
-
-    const fetchFiltersData = async () => {
-        try {
-            const res = await apiPost('/educator/actions', { action: 'fetch-learner-profiles-data', schoolId, classIds });
-            const data = res?.data || {};
-            setDepartments(data.departments || []);
-            setYears(data.years || []);
-
-            const years = learnersData?.map(s => s.profile?.yearOfPassing).filter(Boolean) || [];
-            const uniqueYears = [...new Set(years)];
-            setYears(uniqueYears as string[]);
-
-        } catch (error) {
-            logger.error('Failed to fetch filter data', error as Error);
-        }
-    };
+    // Client-side filtered learners — grade/section come from class data, not learner rows
+    const filteredLearners = useMemo(() => {
+        return learners.filter(l => {
+            if (filters.department !== 'all' && l.grade !== filters.department) return false;
+            if (filters.year !== 'all' && l.section !== filters.year) return false;
+            if (filters.search) {
+                const q = filters.search.toLowerCase();
+                if (!l.name.toLowerCase().includes(q) && !l.email.toLowerCase().includes(q)) return false;
+            }
+            return true;
+        });
+    }, [learners, filters]);
 
     const handleSelectAll = () => {
-        if (selectedIds.length === learners.length) {
-            setSelectedIds([]);
+        if (filteredLearners.every(l => selectedIds.includes(l.id))) {
+            setSelectedIds(prev => prev.filter(id => !filteredLearners.find(l => l.id === id)));
         } else {
-            setSelectedIds(learners.map(s => s.id));
+            setSelectedIds(prev => [...new Set([...prev, ...filteredLearners.map(l => l.id)])]);
         }
     };
 
@@ -264,9 +264,9 @@ const fetchlearners = async () => {
                             onChange={(e) => setFilters({ ...filters, department: e.target.value })}
                             className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                         >
-                            <option value="all">All Departments</option>
-                            {departments.map(dept => (
-                                <option key={dept} value={dept}>{dept}</option>
+                            <option value="all">All Grades</option>
+                            {grades.map(grade => (
+                                <option key={grade} value={grade}>Grade {grade}</option>
                             ))}
                         </select>
 
@@ -275,9 +275,9 @@ const fetchlearners = async () => {
                             onChange={(e) => setFilters({ ...filters, year: e.target.value })}
                             className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                         >
-                            <option value="all">All Universities</option>
-                            {years.map(univ => (
-                                <option key={univ} value={univ}>{univ}</option>
+                            <option value="all">All Sections</option>
+                            {sections.map(sec => (
+                                <option key={sec} value={sec}>Section {sec}</option>
                             ))}
                         </select>
                     </div>
@@ -289,14 +289,14 @@ const fetchlearners = async () => {
                         <label className="flex items-center gap-2 cursor-pointer">
                             <input
                                 type="checkbox"
-                                checked={learners.length > 0 && selectedIds.length === learners.length}
+                checked={filteredLearners.length > 0 && filteredLearners.every(l => selectedIds.includes(l.id))}
                                 onChange={handleSelectAll}
                                 className="rounded text-emerald-600 focus:ring-emerald-500"
                             />
                             <span className="text-sm font-medium text-gray-700">Select All</span>
                         </label>
                         <span className="text-sm text-gray-600">
-                            ({learners.length} learners found)
+                            ({filteredLearners.length} learners found)
                         </span>
                     </div>
                     <div className="text-sm font-medium text-emerald-600">
@@ -313,7 +313,7 @@ const fetchlearners = async () => {
                                 <p className="mt-2 text-gray-600">Loading learners...</p>
                             </div>
                         </div>
-                    ) : learners.length === 0 ? (
+                    ) : filteredLearners.length === 0 ? (
                         <div className="text-center py-12">
                             <UserGroupIcon className="h-16 w-16 text-gray-300 mx-auto mb-4" />
                             <h3 className="text-lg font-medium text-gray-900 mb-2">No learners found</h3>
@@ -321,7 +321,7 @@ const fetchlearners = async () => {
                         </div>
                     ) : (
                         <div className="space-y-2">
-                            {learners.map(learner => {
+                            {filteredLearners.map(learner => {
                                 const isAlreadyAssigned = initiallyAssignedIds.includes(learner.id);
                                 return (
                                     <label

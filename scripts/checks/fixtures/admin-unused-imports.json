@@ -1,0 +1,1544 @@
+{
+  "files": {
+    "src/features/college-admin/api/LibraryServicetest.ts": {
+      "sourceSha256": "8ec123b2b621525eaa36469fded2d3863ca5fed665e76cef1988f0c4760b6782",
+      "runtimeSha256": "8161211cb374f1b71c496d6373ddc044514940d3b28d138bc8d57eeb09f4af2a",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { apiGet, apiPost } from '@/shared/api/apiClient';",
+          "after": "import { apiPost } from '@/shared/api/apiClient';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'apiGet' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/api/circularService.ts": {
+      "sourceSha256": "6549b7301933cba48b2eb7be8e1f1a9ba2379f9ea03f5983fbe21cb2ed6175ec",
+      "runtimeSha256": "84c510e1a3cdc811469a04bde745c6f09563628724796a4ec94b8659f806805a",
+      "edits": [
+        {
+          "start": 50,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/api/curriculumChangeFallbackService.ts": {
+      "sourceSha256": "cbfba7b45b87e38ad6758cdf1608de2673f741e5b66166bc35ebf4ef8f694531",
+      "runtimeSha256": "1ad540cf47e12585f5302621c293ae6021124be30755792bfc81e64e141a0d16",
+      "edits": [
+        {
+          "start": 50,
+          "before": "import { AdminNotificationService } from '@/features/admin';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'AdminNotificationService' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/CollegeGradingModal.tsx": {
+      "sourceSha256": "3850b3518b9fdb39b3c1b913b84cb44f7d2337574a5302816b435d520c4b6d65",
+      "runtimeSha256": "589ba7f8bccc49a864531735ee42e773d2740ff8f383d5c89af82224d2ad9144",
+      "edits": [
+        {
+          "start": 61,
+          "before": "import {\n  X,\n  GraduationCap,\n  Users,\n  CheckCircle2,\n  Clock,\n  AlertCircle,\n  FileText,\n  Download,\n  ExternalLink,\n  MessageSquare,\n  Search,\n  Award,\n  Loader2,\n  Calendar,\n  BookOpen\n} from 'lucide-react';",
+          "after": "import { X, GraduationCap, Users, CheckCircle2, Clock, FileText, ExternalLink, Search, Award, Loader2, Calendar, BookOpen } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'AlertCircle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Download' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'MessageSquare' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/CollegeLessonPlanReviewDrawer.tsx": {
+      "sourceSha256": "7e532393d2b6e6860789d6abdf52c688be412f452a09f8cfa8c9e80de76de309",
+      "runtimeSha256": "ed84d65002f896f9f802acff2891799cce630d0b7592b21339071897a2ac2bf5",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect, useRef } from 'react';",
+          "after": "import { useState, useEffect, useRef } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/CreateCircularModal.tsx": {
+      "sourceSha256": "4f90036522f649565ad3d9407ae2d2ccf0bb4175e9af1145e520bc4f808d3e76",
+      "runtimeSha256": "214ef7e75ed2fb05e7d32c7e42cb8383805dd0695ecd2626f17e6c528a740176",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import {\n  XMarkIcon,\n  PaperClipIcon,\n  TrashIcon,\n  CalendarIcon,\n  UserGroupIcon,\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, PaperClipIcon, TrashIcon, CalendarIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'UserGroupIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/InterventionModal.tsx": {
+      "sourceSha256": "cd9656dba55e6a6eb08e9fbb56bfd39485c8de830c88a095535e40f801182938",
+      "runtimeSha256": "1dada7ffa2c953bb7c298091f2027bd246640bd5526135ea6b86c032bf1d9894",
+      "edits": [
+        {
+          "start": 27,
+          "before": "import {\n  XMarkIcon,\n  ExclamationTriangleIcon,\n  UserCircleIcon,\n  ClockIcon,\n  FlagIcon,\n  DocumentTextIcon,\n  CheckCircleIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, ExclamationTriangleIcon, UserCircleIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ClockIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'FlagIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'DocumentTextIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'CheckCircleIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/SwapRequestCard.tsx": {
+      "sourceSha256": "09fe7774158222f6bc16520069a8fd9ec4ff31420037a6866e883adb0746f8b2",
+      "runtimeSha256": "26e977de55345c317c0e69b14969140c1457e42dad1bda70dda604a86e3b68e1",
+      "edits": [
+        {
+          "start": 42,
+          "before": "import { \r\n  Calendar, \r\n  Clock, \r\n  MapPin, \r\n  Users, \r\n  CheckCircle, \r\n  XCircle, \r\n  AlertCircle,\r\n  RefreshCw,\r\n  Eye,\r\n  Ban,\r\n  User\r\n} from 'lucide-react';",
+          "after": "import { Calendar, MapPin, CheckCircle, XCircle, AlertCircle, Eye, Ban, User } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Clock' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Users' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'RefreshCw' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/__tests__/CurriculumApprovalFlow.test.tsx": {
+      "sourceSha256": "6305d7402bb1b9977e217e78eff9a4577cfcb8a745e1ab4d76f7e9a397aab878",
+      "runtimeSha256": "bb4864151201e59cd2c5ec305eb686d7058ddd107da9f78f7254f2d574374208",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React from 'react';",
+          "after": "import 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/__tests__/CurriculumForms.test.tsx": {
+      "sourceSha256": "bcca9afb3816612f5c6bbe5bd8bf3540232cb638430d2fa815721b59cbae97ea",
+      "runtimeSha256": "851cc33239c06ccda62bdd6de0b704db25dac4003d5c0209392cd01e624f97e9",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React from 'react';",
+          "after": "import 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/components/FacultyTimetable.tsx": {
+      "sourceSha256": "e6a4e4ff4dbb93ef6add2787acd26d369eb85e0d92b59b15645e8a80a4c795a8",
+      "runtimeSha256": "87b027aff97f9ea62fd2f2f03c3692da2392b867c775822bb17407244753b91a",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import { Sparkles, Save, Send, AlertTriangle, Building2, Filter } from \"lucide-react\";",
+          "after": "import { Save, Send, Building2 } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Sparkles' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AlertTriangle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Filter' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/components/MarkEntryGrid.tsx": {
+      "sourceSha256": "a386db4e9198524202a23e8fa3fb70c78d1b2490ec1b3f1026dbfd8022bb202d",
+      "runtimeSha256": "e2200f1fa1c558662eab1a8e0e891de01d0972745b8b6e26283124a56ec14c63",
+      "edits": [
+        {
+          "start": 53,
+          "before": "import { XMarkIcon, ArrowUpTrayIcon, LockClosedIcon, CheckCircleIcon } from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, LockClosedIcon, CheckCircleIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ArrowUpTrayIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/components/Timetable/index.tsx": {
+      "sourceSha256": "915b1aeff58225d7c8548996be39f3f4c7f299ae69d4937e6beb7637054cc07c",
+      "runtimeSha256": "0cb278f0b7477ff9ad32429d2e4a34ad55b5bd17d37cf4a55bf44ff781bd4aa3",
+      "edits": [
+        {
+          "start": 62,
+          "before": "import { apiPost } from '@/shared/api/apiClient';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'apiPost' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/components/TimetableScheduler.tsx": {
+      "sourceSha256": "6064c3fc833f93fdb2c938056e03475b3d56b8991406ff1a0db69cf1a8523560",
+      "runtimeSha256": "01817fdcbd273f9fd97ea04167b89ba6d0a61ebc684358c8f9044abacf3cc146",
+      "edits": [
+        {
+          "start": 136,
+          "before": "import { Calendar, Clock, MapPin, Users, AlertCircle } from 'lucide-react';",
+          "after": "import { Calendar, Clock, MapPin, Users } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'AlertCircle' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/finance/components/DepartmentBudgetsTab.tsx": {
+      "sourceSha256": "8aa12ecf9b814d45772df823ae5f785f984e81a5d7ebe460197ba866c8c2fa7d",
+      "runtimeSha256": "5bad5ee9c9e6a4a6b7be870f70f46ff78e9bb531998ced1cab5804b36ccbb8b0",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import { Search, TrendingUp, DollarSign, Building, AlertCircle, CheckCircle } from \"lucide-react\";",
+          "after": "import { Search, TrendingUp, DollarSign, Building, CheckCircle } from \"lucide-react\";"
+        },
+        {
+          "start": 140,
+          "before": "import { DepartmentBudget, BudgetCategory } from '@/shared/lib/hooks/useDepartmentBudgets';",
+          "after": "import { DepartmentBudget } from '@/shared/lib/hooks/useDepartmentBudgets';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'AlertCircle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'BudgetCategory' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/finance/components/ExpenditureReportsTab.tsx": {
+      "sourceSha256": "3637046bf8cf0b0ac68111b00c1bafd9b0ae9438fdead00118b052eef5258d3d",
+      "runtimeSha256": "ab37d3d661050b0330e80ab7c32eee5a18b4083407da122bb0ab43c1d753f088",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import { \n  Download, \n  Filter, \n  Search, \n  RefreshCw, \n  TrendingUp, \n  TrendingDown, \n  Users, \n  AlertCircle,\n  CheckCircle,\n  Clock,\n  IndianRupee,\n  Eye,\n  Calendar,\n  Building2,\n  GraduationCap\n} from 'lucide-react';",
+          "after": "import { Download, Filter, Search, RefreshCw, TrendingUp, TrendingDown, Users, AlertCircle, CheckCircle, Clock, IndianRupee, Building2, GraduationCap } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Eye' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Calendar' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/finance/components/FeeTrackingTab.tsx": {
+      "sourceSha256": "951fe772f7b9f5fe0fe14c84ba8f55a3e5c74a0fb27cf2c226910cfc09601ad1",
+      "runtimeSha256": "4bb2db5bef5bef184c7eee4bc7da3b86992c0f48a1874f63f2219ae67098f2ce",
+      "edits": [
+        {
+          "start": 51,
+          "before": "import { Search, Eye, CreditCard, AlertTriangle, CheckCircle, Clock, Users, Filter, Download } from \"lucide-react\";",
+          "after": "import { Search, Eye, AlertTriangle, CheckCircle, Clock, Users, Filter, Download } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CreditCard' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/modals/FacultyDocumentViewerModal.tsx": {
+      "sourceSha256": "72284fa3eca5d22353be08ed66af041a37c638981ceae1e37e8c61baa2c59134",
+      "runtimeSha256": "5f00cf6a59d38b2522fe796e1fb82eddc3e1efc1d671a2fde14c56fee50345e4",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from \"react\";",
+          "after": "import React, { useState } from \"react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/college-admin/ui/modals/MentorResponseModal.tsx": {
+      "sourceSha256": "15686ae9a12a2516d344f84f913add1908cf7e3beb2b2a443548193141596091",
+      "runtimeSha256": "1a712faaf4ba6233f35cb6becea3deb9f7e1647e9ee48237acdde17c7d7698ff",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import {\n  XMarkIcon,\n  ExclamationTriangleIcon,\n  CheckCircleIcon,\n  LockClosedIcon,\n  ChatBubbleLeftRightIcon,\n  CalendarIcon,\n  ShieldExclamationIcon,\n  ClockIcon,\n  DocumentTextIcon,\n  PencilSquareIcon,\n  ArrowPathIcon,\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, ExclamationTriangleIcon, CheckCircleIcon, LockClosedIcon, ChatBubbleLeftRightIcon, CalendarIcon, ClockIcon, DocumentTextIcon, PencilSquareIcon, ArrowPathIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ShieldExclamationIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/school-admin/api/schoolService.ts": {
+      "sourceSha256": "9523e65901ff2ec1b2009fed69eaa703ee6bc2939aec7f1bcd0f2aaa6a74f52f",
+      "runtimeSha256": "a7acbe731d0e9e8de27b32ba93314adfe17de8d7239a3b85df6c8e08ff6b4f91",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        },
+        {
+          "start": 57,
+          "before": "import { apiPost, apiGet } from '@/shared/api/apiClient';",
+          "after": "import { apiPost } from '@/shared/api/apiClient';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'apiGet' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/school-admin/ui/components/DocumentVerificationWorkflow.tsx": {
+      "sourceSha256": "f102533c687f62e7c22ca9536a573941831e4a443a1a8d18123d2dbe3d4d7c6e",
+      "runtimeSha256": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": ""
+        },
+        {
+          "start": 53,
+          "before": "import { \r\n  FileText, CheckCircle, XCircle, Eye, Download, \r\n  AlertCircle, Clock, User, Mail, Phone \r\n} from 'lucide-react';",
+          "after": ""
+        },
+        {
+          "start": 181,
+          "before": "import { getTeachers, updateTeacherStatus } from '@/entities/teacher';",
+          "after": ""
+        },
+        {
+          "start": 255,
+          "before": "import { useUserRole } from \"@/entities/user\";",
+          "after": ""
+        },
+        {
+          "start": 305,
+          "before": "import { useUser } from '@/shared/model/authStore';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        },
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        },
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        },
+        {
+          "code": 6133,
+          "message": "'useUserRole' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'useUser' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/school-admin/ui/components/TeacherPerformanceAnalytics.tsx": {
+      "sourceSha256": "aab05a025a16838731240ef2c5ca5680aa16a3fdfebf452332df872562009222",
+      "runtimeSha256": "5ab2f1a707a7cd351d48cdbc9ba410949bebd9e8711568eb02ca8ada8c8ae1bd",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import { \n  TrendingUp, Users, BookOpen, FileText, Award, \n  Calendar, Clock, Target, BarChart3 \n} from 'lucide-react';",
+          "after": "import { Users, BookOpen, FileText, Award } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'TrendingUp' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Calendar' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Clock' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Target' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'BarChart3' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/school-admin/ui/finance/components/FeeStructureFormModal.tsx": {
+      "sourceSha256": "ee5143357ec8777c5bf6e9a65e3951291b4c9d63d4b6cb6f64dae1dda60d04ce",
+      "runtimeSha256": "337ef81d21c03d0b254a54ae63658eaac015400bb4c56d282de5ab3f8d608e6e",
+      "edits": [
+        {
+          "start": 53,
+          "before": "import { X, IndianRupee, Calendar, FileText, AlertCircle } from \"lucide-react\";",
+          "after": "import { X, IndianRupee, Calendar, AlertCircle } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'FileText' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/school-admin/ui/modals/DocumentViewerModal.tsx": {
+      "sourceSha256": "6393f514caa31170ad74241822a3066e5169c9cf24043be5472027d097213f6c",
+      "runtimeSha256": "ace571246a9fddd907452f143eaf552e5a6159887ccdfd4025c1b3b237338289",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useMemo } from 'react';",
+          "after": "import React, { useState } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useMemo' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/university-admin/ui/ResultsComponents.tsx": {
+      "sourceSha256": "6eaa98606e53909a9799c878b419d7c907aed4c4064941ff88c8188a19337f0c",
+      "runtimeSha256": "da7f0e7bcc8e291e86a11719718514beb10bb398b27abfddf31fd01d321a22b0",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import {\n  ChartBarIcon,\n  DocumentArrowDownIcon,\n  CalendarIcon,\n  UserGroupIcon,\n  AcademicCapIcon,\n  CheckCircleIcon,\n  XCircleIcon,\n  ClockIcon,\n  ExclamationTriangleIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { CheckCircleIcon, XCircleIcon, ClockIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ChartBarIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'DocumentArrowDownIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'CalendarIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'UserGroupIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AcademicCapIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/AcademicCoverageTracker.tsx": {
+      "sourceSha256": "236d3cde32a7ccf85a9c9c776c3d723966f300127375bff0adfec887f01098bf",
+      "runtimeSha256": "e5129ea4f8822a0e758e9bf78c4d580b77b48ac3071afd571a5715c6c5c05616",
+      "edits": [
+        {
+          "start": 108,
+          "before": "import {\n  BookOpenIcon,\n  ChartBarIcon,\n  CheckCircleIcon,\n  ClockIcon,\n  ExclamationTriangleIcon,\n  AcademicCapIcon,\n  CalendarIcon,\n  FunnelIcon,\n} from \"@heroicons/react/24/outline\";",
+          "after": "import { BookOpenIcon, ChartBarIcon, CheckCircleIcon, ExclamationTriangleIcon, FunnelIcon } from \"@heroicons/react/24/outline\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ClockIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AcademicCapIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'CalendarIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/Attendancetracking.tsx": {
+      "sourceSha256": "4dce277ff5ffa24b6880a9f84adf6ddbb46fb29cbde4b2edecabf5925e004fe1",
+      "runtimeSha256": "c35fcb54372f961be5adfe8e2c88f7ce722ab7f0c9349f4f392dfe3d4a038bdf",
+      "edits": [
+        {
+          "start": 945,
+          "before": "import {\n  ArrowDownTrayIcon,\n  ArrowUpTrayIcon,\n  BellAlertIcon,\n  BookOpenIcon,\n  CalendarIcon,\n  ChartBarIcon,\n  ChartPieIcon,\n  CheckCircleIcon,\n  ChevronDownIcon,\n  ClipboardDocumentCheckIcon,\n  ClipboardDocumentListIcon,\n  ClockIcon,\n  EllipsisVerticalIcon,\n  ExclamationCircleIcon,\n  FunnelIcon,\n  PlusCircleIcon,\n  ShieldCheckIcon,\n  SparklesIcon,\n  Squares2X2Icon,\n  TableCellsIcon,\n  TrashIcon,\n  UserGroupIcon,\n  XCircleIcon,\n  XMarkIcon,\n} from \"@heroicons/react/24/outline\";",
+          "after": "import { ArrowDownTrayIcon, ArrowUpTrayIcon, BellAlertIcon, BookOpenIcon, CalendarIcon, ChartBarIcon, ChartPieIcon, CheckCircleIcon, ChevronDownIcon, ClipboardDocumentCheckIcon, ClipboardDocumentListIcon, ClockIcon, ExclamationCircleIcon, FunnelIcon, PlusCircleIcon, ShieldCheckIcon, SparklesIcon, Squares2X2Icon, TableCellsIcon, UserGroupIcon, XCircleIcon, XMarkIcon } from \"@heroicons/react/24/outline\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'EllipsisVerticalIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TrashIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/CourseManagement.tsx": {
+      "sourceSha256": "8157b3dff5c95c7ccee4aed6a94267a91f31b36c387ad0223770e569e98f9cc2",
+      "runtimeSha256": "3b2469be646efd3fa18083eb3e349297cd48752c5c0eb845c7c744b803967dd6",
+      "edits": [
+        {
+          "start": 109,
+          "before": "import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';",
+          "after": "import { useQuery, useQueryClient } from '@tanstack/react-query';"
+        },
+        {
+          "start": 188,
+          "before": "import { Plus, Edit, Trash2, Search, BookOpen } from 'lucide-react';",
+          "after": "import { Plus, Edit, Search, BookOpen } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useMutation' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Trash2' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/Courses.tsx": {
+      "sourceSha256": "f422fa3a583207fbd8ea1542ea6adc8d403f5376fe1a1b25c15255b4d73a76ae",
+      "runtimeSha256": "24269f835450b2b29b10b03dcce8f0b074d07ade5d535527938f750c0db6abe1",
+      "edits": [
+        {
+          "start": 126,
+          "before": "import {\n  PlusIcon,\n  BookOpenIcon,\n  UsersIcon,\n  CheckCircleIcon,\n  ClockIcon,\n  AcademicCapIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { BookOpenIcon, UsersIcon, CheckCircleIcon, ClockIcon, AcademicCapIcon } from '@heroicons/react/24/outline';"
+        },
+        {
+          "start": 603,
+          "before": "import {\n  getCoursesByEducator,\n  getAllCourses,\n  createCourse,\n  updateCourse\n} from '@/features/educator';",
+          "after": "import { getAllCourses, createCourse, updateCourse } from '@/features/educator';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'PlusIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'getCoursesByEducator' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/Dashboard.tsx": {
+      "sourceSha256": "2ec001da66ce0aab3b9a61c29f26f4985d98789547ff98d179f8e090bdf1d3c1",
+      "runtimeSha256": "7eedc4ac7c95f7ae95bb2accdde8c75d290489caf4c68ba15f2b820af6bde446",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import {\n  Users,\n  Building2,\n  GraduationCap,\n  Briefcase,\n  TrendingUp,\n  Award,\n  ChevronRight,\n  Clock,\n  BookOpen,\n  FileText,\n  DollarSign,\n  Download,\n  Filter,\n  Bell,\n  CheckCircle,\n  AlertCircle,\n  Loader2,\n} from \"lucide-react\";",
+          "after": "import { Users, Building2, Briefcase, Award, BookOpen, FileText, CheckCircle } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'GraduationCap' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TrendingUp' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ChevronRight' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Clock' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'DollarSign' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Download' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Filter' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Bell' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AlertCircle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Loader2' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/ExaminationManagement.tsx": {
+      "sourceSha256": "1fa46867931bbf8e8f7238f4961a2df8f2c0daa473ab88d552a275fa4cfc6f50",
+      "runtimeSha256": "18e079dbd9432b58b663a7859f5f0bee16ceb171ee1bba4bda8d10f15f3b1820",
+      "edits": [
+        {
+          "start": 157,
+          "before": "import {\n  FileText,\n  Calendar,\n  Users,\n  CheckCircle,\n  Clock,\n  Plus,\n  Search,\n  Filter,\n  Download,\n  Edit,\n  Send,\n  Eye,\n  ClipboardList,\n  UserCheck,\n  ExternalLink,\n  BookOpen,\n} from \"lucide-react\";",
+          "after": "import { Calendar, CheckCircle, Plus, Search, Download, Edit, Send, ClipboardList, UserCheck } from \"lucide-react\";"
+        },
+        {
+          "start": 546,
+          "before": "import { assessmentService } from '@/features/assessment';",
+          "after": ""
+        },
+        {
+          "start": 605,
+          "before": "import { markEntryService } from '@/features/college-admin';",
+          "after": ""
+        },
+        {
+          "start": 666,
+          "before": "import { transcriptService } from '@/features/college-admin';",
+          "after": ""
+        },
+        {
+          "start": 728,
+          "before": "import { departmentService } from '@/entities/department';",
+          "after": ""
+        },
+        {
+          "start": 1588,
+          "before": "import { apiGet, apiPost } from '@/shared/api/apiClient';",
+          "after": "import { apiPost } from '@/shared/api/apiClient';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'FileText' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Users' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Clock' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Filter' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Eye' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ExternalLink' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'BookOpen' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'assessmentService' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'markEntryService' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'transcriptService' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'departmentService' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'apiGet' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/Settings.tsx": {
+      "sourceSha256": "a98fde0aead570bf9ab17fc29e3d22d5bd45e09360c54efb13d377c2a02446de",
+      "runtimeSha256": "d356e92e76c7a881090fdc80a8b29ec645f87575c3bf0286b7a587458830ddca",
+      "edits": [
+        {
+          "start": 56,
+          "before": "import {\n  AcademicCapIcon,\n  ArrowPathIcon,\n  ChartBarIcon,\n  CheckIcon,\n  CreditCardIcon,\n  PencilSquareIcon,\n  PlusCircleIcon,\n  ShieldCheckIcon,\n  TrashIcon,\n  UserGroupIcon,\n  XMarkIcon,\n  ExclamationTriangleIcon\n} from \"@heroicons/react/24/outline\";",
+          "after": "import { AcademicCapIcon, ArrowPathIcon, CheckIcon, CreditCardIcon, PencilSquareIcon, PlusCircleIcon, ShieldCheckIcon, TrashIcon, UserGroupIcon, XMarkIcon, ExclamationTriangleIcon } from \"@heroicons/react/24/outline\";"
+        },
+        {
+          "start": 625,
+          "before": "import {\n  getRolesWithPermissions,\n  getAvailableModules,\n  getAvailablePermissions,\n  saveRolePermissions,\n  getModulesForRole,\n  getDepartments,\n  getPrograms,\n  type Role,\n  type Module,\n  type Permission,\n  type ModuleAccess,\n  type ScopeRule\n} from '@/shared/api';",
+          "after": "import { getRolesWithPermissions, getAvailableModules, getAvailablePermissions, saveRolePermissions, getDepartments, getPrograms, type Role, type Module, type Permission, type ModuleAccess, type ScopeRule } from '@/shared/api';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ChartBarIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'getModulesForRole' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/SkillDevelopment.tsx": {
+      "sourceSha256": "5baab3be544b89415e0638b8f2cdb3047e248fcd2b78ffa25d61d2e5c59725f2",
+      "runtimeSha256": "9609ed3f0d13163b0e490b4c9a438291eea3a667ec4cd000b6c371e47c4010b0",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import {\n  Award,\n  BookOpen,\n  Users,\n  TrendingUp,\n  Plus,\n  Search,\n  Filter,\n  Download,\n  CheckCircle,\n  Edit,\n  Eye,\n  ToggleLeft,\n  ToggleRight,\n  X,\n  UserPlus,\n  GraduationCap,\n  Target,\n  AlertTriangle,\n  RefreshCw,\n  Trash2,\n  BarChart3,\n  Clock,\n  Upload,\n  FileSpreadsheet,\n  CheckSquare,\n  XCircle,\n  AlertCircle,\n  MessageSquare,\n  Star,\n  FileText,\n  Send,\n  ThumbsUp,\n  ThumbsDown,\n  Archive,\n} from \"lucide-react\";",
+          "after": "import { Award, BookOpen, Users, TrendingUp, Plus, Search, Filter, Download, CheckCircle, Edit, Eye, ToggleLeft, ToggleRight, X, UserPlus, GraduationCap, Target, AlertTriangle, RefreshCw, Trash2, BarChart3, Clock, Upload, FileSpreadsheet, CheckSquare, XCircle, AlertCircle, MessageSquare, Star, FileText, Send } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ThumbsUp' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ThumbsDown' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Archive' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/TasksAssignments.tsx": {
+      "sourceSha256": "caaf5208afd16b331faa5e78ee73f9726ef4bfb09d889b4d5ef543f4b675f08e",
+      "runtimeSha256": "2e7a7f328a88e904994e86d95277d1460492e4c8e54eac4becf71a14b9a8ece6",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect, useMemo, useCallback } from \"react\";",
+          "after": "import { useState, useEffect, useMemo, useCallback } from \"react\";"
+        },
+        {
+          "start": 74,
+          "before": "import {\n  ClipboardList,\n  Search,\n  Users,\n  CheckCircle2,\n  Clock,\n  Award,\n  Calendar,\n  Building2,\n  BookOpen,\n  GraduationCap,\n  RefreshCw,\n  AlertCircle,\n  FileText,\n  ChevronDown,\n  ChevronUp,\n  MessageSquare,\n  ExternalLink,\n  Download,\n  X,\n  Sparkles,\n  Link as LinkIcon,\n  Filter,\n} from \"lucide-react\";",
+          "after": "import { ClipboardList, Search, Users, CheckCircle2, Clock, Award, Calendar, Building2, BookOpen, GraduationCap, RefreshCw, AlertCircle, FileText, ChevronDown, ChevronUp, MessageSquare, ExternalLink, X, Sparkles, Link as LinkIcon, Filter } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Download' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/__tests__/CurriculumBuilder.test.tsx": {
+      "sourceSha256": "b08ea2089c31fbe1c0449ba5cf6bde32aa9e4cb6d42a9ecadb76a02c99e3ea3b",
+      "runtimeSha256": "33dea538bfd40beb5a6ddd679edf089ee83114c9ef7945c5488b9ef8ce3f1d9a",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React from 'react';",
+          "after": "import 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/collegeAdmin/placement/ApplicationTracking.tsx": {
+      "sourceSha256": "fc8c026039ea6e9a09826981d4985274e6e861ac069cd6361cd600deee01b78f",
+      "runtimeSha256": "3ccea611cad969ef6be8be9c3dc580e1402b1a4432948cb4da8a7014a534f5c7",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import {\n  Users,\n  Search,\n  Filter,\n  Eye,\n  Download,\n  UserCheck,\n  Clock,\n  CheckCircle,\n  X,\n  Edit,\n  User,\n  GraduationCap,\n  Award,\n  AlertCircle,\n  CheckCircle2,\n  Calendar,\n  Bell,\n  Video,\n} from \"lucide-react\";",
+          "after": "import { Users, Search, Filter, Eye, Download, UserCheck, Clock, CheckCircle, X, User, GraduationCap, Award, AlertCircle, CheckCircle2, Calendar, Bell, Video } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Edit' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/schoolAdmin/AdmissionsWorkflow.tsx": {
+      "sourceSha256": "b055ae63fa13c84909a411f5cc55cf8137f9b087a6340cac77f653454a32c97a",
+      "runtimeSha256": "86d897f1e0ca7e6eafb1c23466b0c743c36a8b4a6f36c8d582046657422ec8cf",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": "import React, { useState } from 'react';"
+        },
+        {
+          "start": 52,
+          "before": "import { \n  UserPlus, Upload, CheckCircle, XCircle, DollarSign, \n  FileText, Search, Filter, Download \n} from 'lucide-react';",
+          "after": ""
+        },
+        {
+          "start": 178,
+          "before": "import { admissionService } from '@/features/learner-profile/api';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        },
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        },
+        {
+          "code": 6133,
+          "message": "'admissionService' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/schoolAdmin/Courses.tsx": {
+      "sourceSha256": "cadb0c16d1e30a0ff13382210a257a76cc4c3a6a49ed0d44e3f74de28912d834",
+      "runtimeSha256": "741f467ad016456e6ccf3e36c57fcbe1691cdfe9f79b36deddc85ca6851c6c5e",
+      "edits": [
+        {
+          "start": 185,
+          "before": "import {\r\n  PlusIcon,\r\n  BookOpenIcon,\r\n  UsersIcon,\r\n  CheckCircleIcon,\r\n  ClockIcon,\r\n  AcademicCapIcon\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { BookOpenIcon, UsersIcon, CheckCircleIcon, ClockIcon, AcademicCapIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'PlusIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/schoolAdmin/EducatorCommunication.tsx": {
+      "sourceSha256": "08c54c798994298d3438e764df1930b28dd5b67507221c56582dc6cd529d6c2d",
+      "runtimeSha256": "3195fd5c6fd9d584b1991a5b8bc40a77bd316af4751fd8d83b5a5768e40ad852",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        },
+        {
+          "start": 224,
+          "before": "import {\n  MagnifyingGlassIcon,\n  PaperAirplaneIcon,\n  EllipsisVerticalIcon,\n  PhoneIcon,\n  VideoCameraIcon,\n  PaperClipIcon,\n  FaceSmileIcon,\n  ArchiveBoxIcon,\n  ChevronRightIcon,\n  ArrowUturnLeftIcon,\n  ChevronLeftIcon,\n  TrashIcon,\n  AcademicCapIcon,\n  ChatBubbleLeftRightIcon,\n  XMarkIcon,\n  UserGroupIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { MagnifyingGlassIcon, PaperAirplaneIcon, EllipsisVerticalIcon, PhoneIcon, VideoCameraIcon, PaperClipIcon, FaceSmileIcon, ArchiveBoxIcon, ChevronRightIcon, ChevronLeftIcon, AcademicCapIcon, ChatBubbleLeftRightIcon, XMarkIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ArrowUturnLeftIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TrashIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'UserGroupIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/schoolAdmin/FeeStructureSetup.tsx": {
+      "sourceSha256": "130fa24ad07cdaa3cd7679aaf387d7b406f04dfc3640e84adc198bd112491c06",
+      "runtimeSha256": "1b949533634930b8528fecfda8ebbb9ef176d44d908cdfefe6796dd603feee0f",
+      "edits": [
+        {
+          "start": 26378,
+          "before": "import { Pencil, Trash2, Plus, AlertCircle, Calendar, Percent, Save, X, GraduationCap, Search, ChevronDown } from \"lucide-react\";",
+          "after": "import { Pencil, Trash2 } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Plus' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AlertCircle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Calendar' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Percent' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Save' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'X' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'GraduationCap' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Search' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ChevronDown' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/schoolAdmin/LearnerAdmissions.tsx": {
+      "sourceSha256": "b2039b7fbfcb3023f866ebef653c21f26316d8115df336d1ba8ec4566c8c0df2",
+      "runtimeSha256": "3f7e593b858ed064124cd198e6753367429c54a705f5865051177e9c5e8f8797",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect, useMemo } from 'react';",
+          "after": "import { useState, useEffect, useMemo } from 'react';"
+        },
+        {
+          "start": 62,
+          "before": "import {\r\n  FunnelIcon,\r\n  TableCellsIcon,\r\n  Squares2X2Icon,\r\n  EyeIcon,\r\n  ChevronDownIcon,\r\n  StarIcon,\r\n  XMarkIcon,\r\n  PencilSquareIcon,\r\n  EnvelopeIcon,\r\n  PhoneIcon,\r\n  SparklesIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { FunnelIcon, TableCellsIcon, Squares2X2Icon, EyeIcon, ChevronDownIcon, StarIcon, PencilSquareIcon, SparklesIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'XMarkIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'EnvelopeIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'PhoneIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/schoolAdmin/ParentPortal.tsx": {
+      "sourceSha256": "626e57b5b4aada9671823bdce40f089e4433271a3a7e31a94f6915e68f5bef03",
+      "runtimeSha256": "62769ed950092da7b1f14e3ff317959bc169a8959935c430f336fb54864c05c6",
+      "edits": [
+        {
+          "start": 108,
+          "before": "import {\r\n  UserGroupIcon,\r\n  MagnifyingGlassIcon,\r\n  FunnelIcon,\r\n  DocumentArrowDownIcon,\r\n  ChartBarIcon,\r\n  AcademicCapIcon,\r\n  CalendarDaysIcon,\r\n  BanknotesIcon,\r\n  BellAlertIcon,\r\n  CheckCircleIcon,\r\n  XCircleIcon,\r\n  ClockIcon,\r\n  EnvelopeIcon,\r\n  PhoneIcon,\r\n  EyeIcon,\r\n  ChevronDownIcon,\r\n  ExclamationTriangleIcon,\r\n} from \"@heroicons/react/24/outline\";",
+          "after": "import { UserGroupIcon, DocumentArrowDownIcon, ChartBarIcon, AcademicCapIcon, CalendarDaysIcon, BanknotesIcon, BellAlertIcon, CheckCircleIcon, XCircleIcon, ClockIcon, EnvelopeIcon, EyeIcon } from \"@heroicons/react/24/outline\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'MagnifyingGlassIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'FunnelIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'PhoneIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ChevronDownIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ExclamationTriangleIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/schoolAdmin/Verifications.tsx": {
+      "sourceSha256": "d5da2ebdf193dd1e10bcd1185598103447a58b172e10650d0b77ea8dd1f40ac4",
+      "runtimeSha256": "2b286ab2ee017439813ec2f7648a7962664949a9e0a7adc04c65b7439248f0b9",
+      "edits": [
+        {
+          "start": 324,
+          "before": "import { \n  Clock, \n  User, \n  BookOpen, \n  Briefcase,\n  GraduationCap,\n  Building2,\n  Calendar,\n  Timer,\n  Eye,\n  AlertCircle,\n  ChevronLeft,\n  ChevronRight,\n  Search,\n  Grid3X3,\n  List,\n  Mail,\n  Award,\n  FileText,\n  Zap,\n  Menu\n} from 'lucide-react';",
+          "after": "import { Clock, User, BookOpen, Briefcase, Building2, Calendar, Timer, Eye, AlertCircle, ChevronLeft, ChevronRight, Search, Grid3X3, List, Mail, Award, FileText, Zap, Menu } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'GraduationCap' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/AICounselling.tsx": {
+      "sourceSha256": "760080d39567a57d3517174caa5c66a90382c83ad176600755ca7baef144b4c7",
+      "runtimeSha256": "7fc4540a06be90ff5056d9e83f07c00f7cc5caea6aeb8c103d7d951b8752aa7e",
+      "edits": [
+        {
+          "start": 43,
+          "before": "import React from 'react';",
+          "after": "import 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/CollegeRegistration.tsx": {
+      "sourceSha256": "b05a4ca4ba74ef08cecdad0e1b48c2c7cef651ae432e6e74dedf655a7a17e106",
+      "runtimeSha256": "e08d817d773655ec38b242821a54ce055e5c5dce06eac7016524960238cb5ced",
+      "edits": [
+        {
+          "start": 619,
+          "before": "import {\r\n    getCollegesByUniversity,\r\n    addCollegeToUniversity,\r\n    getAvailableColleges,\r\n    updateUniversityCollege,\r\n    removeCollegeFromUniversity,\r\n    checkCollegeCodeUnique,\r\n    getUniversityCollegeStats\r\n} from '@/features/university-ai';",
+          "after": "import { getCollegesByUniversity, addCollegeToUniversity, getAvailableColleges, checkCollegeCodeUnique, getUniversityCollegeStats } from '@/features/university-ai';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'updateUniversityCollege' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'removeCollegeFromUniversity' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/DistrictCollegeReports.tsx": {
+      "sourceSha256": "34e987b7e2aab3afa3c749abbc07d5d3e2aca529d492c4e2ef7af0269cf1420c",
+      "runtimeSha256": "74f53e37b4fcb5ece06af7643e99d8eef7688d9f7614a6af1e921d9dd59e5630",
+      "edits": [
+        {
+          "start": 90,
+          "before": "import {\r\n  Building2,\r\n  GraduationCap,\r\n  Users,\r\n  TrendingUp,\r\n  Award,\r\n  CheckCircle,\r\n  AlertTriangle,\r\n  FileText,\r\n  Download,\r\n  Edit2,\r\n  Plus,\r\n  BarChart3,\r\n  Activity,\r\n  MapPin,\r\n  School,\r\n  UserCheck,\r\n  Calendar,\r\n  Filter,\r\n  Search,\r\n  Eye,\r\n  Settings,\r\n  X,\r\n} from \"lucide-react\";",
+          "after": "import { Building2, GraduationCap, Users, TrendingUp, Award, FileText, Download, Plus, BarChart3, Activity, MapPin, School, UserCheck, Filter, Search, Eye, Settings, X } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CheckCircle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AlertTriangle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Edit2' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Calendar' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/FacultyEmpanelment.tsx": {
+      "sourceSha256": "53543b14972ad28e4ed7786c3e05fa96190287c9b7d2ed5073c03212809190bc",
+      "runtimeSha256": "48cce008bcf81fe5cbdc0cb12ec45c8e63819c8c97d55fd097e5567fd0177949",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import {\n  UserPlusIcon,\n  MagnifyingGlassIcon,\n  FunnelIcon,\n  EllipsisVerticalIcon,\n  PencilIcon,\n  TrashIcon,\n  EyeIcon,\n  CheckIcon,\n  XMarkIcon,\n  DocumentTextIcon,\n  AcademicCapIcon,\n  BuildingOfficeIcon,\n  CalendarIcon,\n  ClockIcon,\n  UserGroupIcon,\n  StarIcon,\n  ChevronDownIcon,\n  ArrowUpTrayIcon,\n  ArrowDownTrayIcon,\n  PrinterIcon,\n  ShareIcon,\n} from '@heroicons/react/24/outline';",
+          "after": "import { UserPlusIcon, MagnifyingGlassIcon, FunnelIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon, EyeIcon, CheckIcon, XMarkIcon, DocumentTextIcon, AcademicCapIcon, BuildingOfficeIcon, ClockIcon, UserGroupIcon, StarIcon, ChevronDownIcon, ArrowUpTrayIcon, ArrowDownTrayIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CalendarIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'PrinterIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ShareIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/Finance.tsx": {
+      "sourceSha256": "d360f2b3e7e1c8cfbf06eeb3e2d516f595577d8b61398243958a3503686f9073",
+      "runtimeSha256": "b95f8aeddc88c7186c55e5a02d8fa9c23c13f3ed4faaa0fb020bcafad6051bb6",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": "import React, { useState } from 'react';"
+        },
+        {
+          "start": 53,
+          "before": "import {\r\n  CreditCard,\r\n  DollarSign,\r\n  TrendingUp,\r\n  AlertTriangle,\r\n  Users,\r\n  Building2,\r\n  FileText,\r\n  Calendar,\r\n  CheckCircle,\r\n  XCircle,\r\n  Clock,\r\n  Search,\r\n  Filter,\r\n  Download,\r\n  Plus,\r\n  Eye,\r\n  Edit,\r\n  Trash2,\r\n  IndianRupee,\r\n  Receipt,\r\n  PieChart\r\n} from 'lucide-react';",
+          "after": "import { CreditCard, DollarSign, AlertTriangle, FileText, CheckCircle, Clock, Search, Download, Plus, Eye, Edit, Trash2, PieChart } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TrendingUp' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Users' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Building2' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Calendar' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'XCircle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Filter' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'IndianRupee' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Receipt' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/FinancialReports.tsx": {
+      "sourceSha256": "d754e6d4c8ace79d575a7d5dc148b287c161a147cf3ebbab605d4d776a0236e4",
+      "runtimeSha256": "baf2963ac3382c80b273f404554266c1e3f78f91a66b177ffdf67da85e7be64c",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": "import React, { useState } from 'react';"
+        },
+        {
+          "start": 52,
+          "before": "import {\n  FileText,\n  Download,\n  Calendar,\n  Filter,\n  TrendingUp,\n  TrendingDown,\n  DollarSign,\n  Users,\n  Building2,\n  CreditCard,\n  Clock,\n  CheckCircle,\n  AlertTriangle,\n  BarChart3,\n  PieChart,\n  LineChart,\n  Eye,\n  RefreshCw,\n  Search,\n  Settings\n} from 'lucide-react';",
+          "after": "import { FileText, Download, Calendar, TrendingUp, TrendingDown, DollarSign, Building2, Clock, CheckCircle, AlertTriangle, BarChart3, PieChart, RefreshCw } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Filter' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Users' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'CreditCard' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'LineChart' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Eye' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Search' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Settings' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/GradeCalculation.tsx": {
+      "sourceSha256": "7e5f60832c18216e3a6fd8eacb81e192c24ee734b1877d30382f52667dcdc499",
+      "runtimeSha256": "cd61d43c49567d63ab9828b8639914185af1f46d531e17402f49b2b5db5f421c",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import {\n  Calculator,\n  Users,\n  CheckCircle,\n  Plus,\n  Search,\n  Download,\n  Edit,\n  Save,\n  Eye,\n  BookOpen,\n  Award,\n  Building2,\n  AlertTriangle,\n  TrendingUp,\n  FileSpreadsheet,\n  Settings,\n  RefreshCw,\n  Clock,\n  Target,\n} from \"lucide-react\";",
+          "after": "import { Calculator, Users, CheckCircle, Search, Download, Edit, Save, Eye, FileSpreadsheet, RefreshCw, Clock } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Plus' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'BookOpen' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Award' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Building2' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AlertTriangle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TrendingUp' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Settings' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Target' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/LearnerEnrollments.tsx": {
+      "sourceSha256": "ec68f1b8ef585d7d3107c2e65b9b19d302e17e2e0af08779465be0bbae9a1da4",
+      "runtimeSha256": "fa1df060df260c8a96d3f8e5e1c304ae3fe801896f6e84b828cbc4d3253b9543",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect, useMemo } from 'react';",
+          "after": "import { useState, useEffect, useMemo } from 'react';"
+        },
+        {
+          "start": 62,
+          "before": "import {\r\n  FunnelIcon,\r\n  TableCellsIcon,\r\n  Squares2X2Icon,\r\n  EyeIcon,\r\n  ChevronDownIcon,\r\n  StarIcon,\r\n  XMarkIcon,\r\n  PencilSquareIcon,\r\n  EnvelopeIcon,\r\n  PhoneIcon,\r\n  SparklesIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { FunnelIcon, TableCellsIcon, Squares2X2Icon, EyeIcon, ChevronDownIcon, StarIcon, PencilSquareIcon, SparklesIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'XMarkIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'EnvelopeIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'PhoneIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/PaymentTracking.tsx": {
+      "sourceSha256": "5f68d4f63f8c8a46551af5c36f94eebd5f5700aa880a912365cbafe015c78efc",
+      "runtimeSha256": "0b3ed6cc238e576559cd1b291037061632f926a32da5e367368788a689cebe37",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": "import React, { useState } from 'react';"
+        },
+        {
+          "start": 52,
+          "before": "import {\n  Search,\n  Filter,\n  Download,\n  Eye,\n  RefreshCw,\n  Calendar,\n  CreditCard,\n  Clock,\n  CheckCircle,\n  XCircle,\n  AlertTriangle,\n  DollarSign,\n  Users,\n  Building2,\n  TrendingUp,\n  ArrowUpDown,\n  FileText,\n  Mail,\n  Phone,\n  MapPin\n} from 'lucide-react';",
+          "after": "import { Search, Download, Eye, RefreshCw, CreditCard, Clock, CheckCircle, XCircle, AlertTriangle, DollarSign, Users, Building2, TrendingUp, ArrowUpDown, Mail } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Filter' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Calendar' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'FileText' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Phone' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'MapPin' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/PlacementReadiness.tsx": {
+      "sourceSha256": "377e404196ac40afaacdf1ddab081b9f49d9c43800f5e5ef8037ebfdc277c649",
+      "runtimeSha256": "48138818feb21cc9a574b9fcbde30e03173e648afafe62e4f7c2cb297fab2b1b",
+      "edits": [
+        {
+          "start": 99,
+          "before": "import {\r\n  Briefcase,\r\n  Building2,\r\n  TrendingUp,\r\n  Award,\r\n  Users,\r\n  Calendar,\r\n  MapPin,\r\n  Search,\r\n  Filter,\r\n  Download,\r\n  Plus,\r\n  Clock,\r\n  CheckCircle,\r\n  XCircle,\r\n  Target,\r\n  BookOpen,\r\n  GraduationCap,\r\n  BarChart3,\r\n  Eye,\r\n  Edit2,\r\n  FileText,\r\n  DollarSign,\r\n  Star,\r\n  TrendingDown,\r\n  Activity,\r\n} from \"lucide-react\";",
+          "after": "import { Briefcase, Building2, TrendingUp, Award, Users, Calendar, MapPin, Search, Download, Plus, Clock, CheckCircle, Target, BookOpen, GraduationCap, BarChart3, Eye, Edit2, FileText, DollarSign, Star, TrendingDown, Activity } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Filter' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'XCircle' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/hr/EmployeeRecords.tsx": {
+      "sourceSha256": "7201fcf5db34fd53340e5f1a75f28330b9142980eb6b66a8da19ebb69d04f39a",
+      "runtimeSha256": "f0a20ef7b193dac0c1dd657b58275e1a896a331c669e86a44203903dac8430ed",
+      "edits": [
+        {
+          "start": 42,
+          "before": "import {\r\n  FolderOpenIcon,\r\n  MagnifyingGlassIcon,\r\n  FunnelIcon,\r\n  DocumentArrowDownIcon,\r\n  EyeIcon,\r\n  PencilIcon,\r\n  DocumentTextIcon,\r\n  UserIcon,\r\n  XMarkIcon,\r\n  UsersIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { DocumentArrowDownIcon, EyeIcon, PencilIcon, DocumentTextIcon, UserIcon, XMarkIcon, UsersIcon } from '@heroicons/react/24/outline';"
+        },
+        {
+          "start": 264,
+          "before": "import {\r\n  Users,\r\n  AlertTriangle,\r\n  Edit2,\r\n  Plus,\r\n  BarChart3,\r\n  Activity,\r\n  Filter,\r\n  Search,\r\n  FileText,\r\n  UserCheck,\r\n  UserX,\r\n  Clock,\r\n} from 'lucide-react';",
+          "after": "import { Users, AlertTriangle, Edit2, Plus, BarChart3, Activity, Filter, Search, FileText, UserCheck } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'FolderOpenIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'MagnifyingGlassIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'FunnelIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'UserX' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Clock' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/pages/admin/universityAdmin/hr/PayrollManagement.tsx": {
+      "sourceSha256": "b7ccb572a357a1a7b6081688638a4537c9a75f9377b3c83dc2270ee0f3d9ec82",
+      "runtimeSha256": "ad09b4be4769b74cd2e5f8d464dd5d98a9a216535ff64dff83b942f8dc37811c",
+      "edits": [
+        {
+          "start": 42,
+          "before": "import {\r\n  CurrencyDollarIcon,\r\n  CalendarDaysIcon,\r\n  DocumentTextIcon,\r\n  EyeIcon,\r\n  PencilIcon,\r\n  DocumentArrowDownIcon,\r\n  CheckCircleIcon,\r\n  ClockIcon,\r\n  ExclamationTriangleIcon,\r\n  XCircleIcon,\r\n  UsersIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { CurrencyDollarIcon, EyeIcon, DocumentArrowDownIcon, CheckCircleIcon, ClockIcon, ExclamationTriangleIcon, XCircleIcon } from '@heroicons/react/24/outline';"
+        },
+        {
+          "start": 426,
+          "before": "import {\r\n  Users,\r\n  AlertTriangle,\r\n  Edit2,\r\n  Plus,\r\n  BarChart3,\r\n  Activity,\r\n  Filter,\r\n  Search,\r\n  FileText,\r\n  DollarSign,\r\n  Calculator,\r\n  TrendingUp,\r\n  Clock,\r\n  CheckCircle,\r\n} from 'lucide-react';",
+          "after": "import { Users, Plus, BarChart3, Activity, Filter, Search, DollarSign, Calculator, TrendingUp, Clock, CheckCircle } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CalendarDaysIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'DocumentTextIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'PencilIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'UsersIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AlertTriangle' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Edit2' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'FileText' is declared but its value is never read."
+        }
+      ]
+    }
+  }
+}

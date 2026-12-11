@@ -211,6 +211,27 @@ describe('learner regression (AC10)', () => {
   });
 });
 
+describe('bulk-imported learner', () => {
+  it.each([
+    ['college', COLLEGE, 'college_id'],
+    ['school', SCHOOL, 'school_id'],
+  ])('reaches the %s list, with the role in user_roles_shadow and not in users', async (_type, organizationId, column) => {
+    const id = 'user-bulk-learner-1';
+    const created = await service().syncUser({
+      id, email: 'asha@example.com',
+      user_metadata: { first_name: 'Asha', last_name: 'Rao', contact_number: '9000000000', role: 'learner' },
+    });
+    const joined = await service().syncMembership({ user_id: id, organization_id: organizationId, roles: ['learner'], status: 'active' });
+
+    expect([created, joined]).toEqual([{ success: true }, { success: true }]);
+    // users.role was dropped: sending it makes the whole save fail.
+    for (const write of fake.writesTo('users')) expect(write.values).not.toHaveProperty('role');
+    expect(fake.rows('users')).toContainEqual(expect.objectContaining({ id, firstName: 'Asha', phone: '9000000000', organizationId }));
+    expect(fake.rows('user_roles_shadow')).toEqual([expect.objectContaining({ user_id: id, organization_id: organizationId, role_name: 'learner' })]);
+    expect(fake.rows('learners')).toEqual([expect.objectContaining({ user_id: id, [column]: organizationId })]);
+  });
+});
+
 describe('non-invite producers are untouched (AC22)', () => {
   const cases = Object.entries(PRODUCER_PAYLOADS);
 

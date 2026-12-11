@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { ensureAppUserAndLearner } from '../../lib/heal-user';
 import { createLogger } from '../../lib/logger';
@@ -128,10 +128,11 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
 
     logger.info('Learner found', { learnerId, userId, userEmail });
 
-    // Also heal subscription_cache if missing even when learners exists (fixes 302 to /subscription/plans)
+    // Heal the app-side learner record if the SSO subscription exists but the local row is missing.
     try {
-      const { data: subCache } = await supabase.from('subscription_cache').select('id').eq('user_id', userId).limit(1).maybeSingle();
-      if (!subCache) {
+      const { getServiceUserSubscription: getSub } = await import('../../shared/lib/subscription-access');
+      const sub = await getSub(context.env as any, userId);
+      if (sub) {
         const { isHealEnabled: isHealEnabledSub } = await import('../../lib/healConfig');
         if (await isHealEnabledSub(context.env as Record<string, unknown>, 'heal-user')) {
           const { ensureAppUserAndLearner: heal2 } = await import('../../lib/heal-user');

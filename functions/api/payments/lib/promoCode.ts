@@ -1,4 +1,5 @@
 import { promoQuotaAvailable } from '../../../shared/lib/promo-quota';
+import { getShadowRoles, pickPrimaryRole } from '../../../lib/user-roles';
 /**
  * DIDAC 2026 promo-code lookups for the subscription/payment handlers.
  *
@@ -54,6 +55,28 @@ export interface PromoOfferSnapshot {
 
 export interface PromoAcceptedRedemptionResult extends PromoRedemptionResult {
   offer: PromoOfferSnapshot;
+}
+
+/**
+ * The single server-side promo delta derivation (fixed promotional price or
+ * plain additive adjustment), bounded exactly as the SSO quote owner bounds
+ * it: safe-integer, result must stay positive, and the adjustment itself is
+ * capped at 1,000,000 minor units. Returns null when no valid adjustment
+ * can be derived — callers treat that as "no discount", never a guess.
+ */
+export function computePromoPriceAdjustmentMinor(input: {
+  fixedPriceMinor?: number | null;
+  priceAdjustment?: number;
+  baseAmountMinor: number;
+  minorUnit: number;
+}): number | null {
+  const adjustmentMinor = input.fixedPriceMinor != null
+    ? input.fixedPriceMinor - input.baseAmountMinor
+    : Math.round((input.priceAdjustment ?? 0) * 10 ** input.minorUnit);
+  if (!Number.isSafeInteger(adjustmentMinor)
+    || input.baseAmountMinor + adjustmentMinor < 1
+    || adjustmentMinor > 1_000_000) return null;
+  return adjustmentMinor;
 }
 
 const normalizePromoCode = (code: unknown): string => String(code || '').trim().toUpperCase();
@@ -147,16 +170,34 @@ export async function getStoredReferralCodeAndRole(
   userId: string | null,
 ): Promise<{ referralCode: string; role: string | null }> {
   if (!userId) return { referralCode: '', role: null };
-  const { data } = await supabase
-    .from('users')
-    .select('metadata, role')
-    .eq('id', userId)
-    .maybeSingle();
+  // The metadata and the roles are independent reads; run them together.
+  const [{ data }, shadowRoles] = await Promise.all([
+    supabase.from('users').select('metadata').eq('id', userId).maybeSingle(),
+    getShadowRoles(supabase, userId).catch(() => []),
+  ]);
   const metadata = (data?.metadata || {}) as Record<string, unknown>;
   return {
     referralCode: normalizePromoCode(metadata.referralCode || metadata.referral_code),
-    role: (data?.role as string) || null,
+    role: pickPrimaryRole(shadowRoles),
   };
+}
+
+/** Every promo_codes column the read-only checks below use. */
+const PROMO_CODE_COLUMNS = 'id, active, starts_at, expires_at, price_adjustment, role_quotas, overall_max_uses, target_plan_code, fixed_price_minor';
+export type PromoCodeRow = Record<string, unknown> | null;
+/**
+ * One promo_codes read that `getAcceptedOfferSnapshot` and `checkPromoEligibility` can share.
+ * Resolves to null for no row or a failed read (both checks then return null, as on their own).
+ */
+export async function readPromoCodeRow(supabase: ReturnType<typeof getServiceClient>, storedReferralCode: unknown): Promise<PromoCodeRow> {
+  const code = normalizePromoCode(storedReferralCode);
+  if (!code) return null;
+  try {
+    const { data } = await supabase.from('promo_codes').select(PROMO_CODE_COLUMNS).eq('code', code).maybeSingle();
+    return (data as PromoCodeRow) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -167,15 +208,16 @@ export async function checkPromoEligibility(
   supabase: ReturnType<typeof getServiceClient>,
   role: string | null,
   storedReferralCode: unknown,
+  promoRow?: Promise<PromoCodeRow>,
 ): Promise<PromoRedemptionResult | null> {
   const code = normalizePromoCode(storedReferralCode);
   if (!code || !isSupportedPromoRole(role)) return null;
   try {
-    const { data: promo } = await supabase
+    const promo = promoRow ? await promoRow : (await supabase
       .from('promo_codes')
-      .select('id, active, starts_at, expires_at, price_adjustment, role_quotas, overall_max_uses, target_plan_code, fixed_price_minor')
+      .select(PROMO_CODE_COLUMNS)
       .eq('code', code)
-      .maybeSingle();
+      .maybeSingle()).data;
     if (!promo || promo.active !== true) return null;
     const now = Date.now();
     if (now < new Date(promo.starts_at as string).getTime() || now > new Date(promo.expires_at as string).getTime()) return null;
@@ -284,21 +326,22 @@ export async function getAcceptedOfferSnapshot(
   userId: string | null,
   role: string | null,
   storedReferralCode: unknown,
+  promoRow?: Promise<PromoCodeRow>,
 ): Promise<PromoAcceptedRedemptionResult | null> {
   const code = normalizePromoCode(storedReferralCode);
   if (!code || !userId || !isSupportedPromoRole(role)) return null;
   try {
-    const { data: promo } = await supabase
+    const promo = promoRow ? await promoRow : (await supabase
       .from('promo_codes')
       .select('id, price_adjustment')
       .eq('code', code)
-      .maybeSingle();
+      .maybeSingle()).data;
     if (!promo) return null;
 
     const { data: redemption } = await supabase
       .from('promo_redemptions')
       .select('role, accepted_plan_id, accepted_revision_id, accepted_revision_number, accepted_price_id, accepted_currency, accepted_minor_unit, accepted_interval_unit, accepted_interval_count, accepted_amount_minor, accepted_at')
-      .eq('promo_code_id', promo.id)
+      .eq('promo_code_id', promo.id as string)
       .eq('user_id', userId)
       .maybeSingle();
     if (!redemption || redemption.role !== role || !redemption.accepted_plan_id) return null;

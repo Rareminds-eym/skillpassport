@@ -8,17 +8,7 @@
 import { ssoClient } from '@/shared/api/ssoClient';
 import { getApiUrl } from '@/shared/api/apiUtils';
 import { getLogger } from '@/shared/config/logging';
-import type {
-  VideoEntry,
-  VideoPortfolioResponse,
-  CreateVideoRequest,
-  UpdateVideoRequest,
-  DeleteVideoRequest,
-  ApproveVideoRequest,
-  RejectVideoRequest,
-  GetPendingVideosRequest,
-  PendingVideoEntry,
-} from '../types/videoPortfolio';
+import type { VideoPortfolioResponse, CreateVideoRequest, UpdateVideoRequest, PendingVideoEntry } from '../types/videoPortfolio';
 
 const logger = getLogger('video-portfolio-service');
 

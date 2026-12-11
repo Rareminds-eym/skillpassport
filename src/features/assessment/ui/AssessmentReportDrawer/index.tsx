@@ -22,6 +22,28 @@ import { CareerTrackModal } from '@/features/assessment';
 import { PrintView } from '@/features/assessment';
 // @ts-ignore - JS file without types
 import { RIASEC_NAMES, RIASEC_COLORS, TRAIT_NAMES, TRAIT_COLORS, PRINT_STYLES } from '@/features/assessment';
+import { MiddleSchoolGrowthMap, ViewToggle, type GrowthMapViewMode } from '../growth-map';
+import type { StageReports } from '../growth-map/growthStageConfig';
+
+/**
+ * Checks whether gemini_results contains Middle School (Grades 6-8) "Beyond Marks"
+ * Growth Map data instead of the High School / College career-fit clusters format.
+ */
+const hasGrowthMapData = (geminiResults: unknown): geminiResults is StageReports => {
+    if (!geminiResults || typeof geminiResults !== 'object') return false;
+    const gr = geminiResults as Record<string, unknown>;
+    return Boolean(
+        (Array.isArray(gr.capability_wheel) && gr.capability_wheel.length > 0) ||
+        (Array.isArray(gr.my_interest_worlds) && gr.my_interest_worlds.length > 0) ||
+        (Array.isArray(gr.character_strengths_descriptions) && gr.character_strengths_descriptions.length > 0) ||
+        gr.self_social ||
+        gr.explorer_map ||
+        (Array.isArray(gr.thinking_styles) && gr.thinking_styles.length > 0) ||
+        gr.what_i_have ||
+        gr.what_i_need ||
+        (Array.isArray(gr.mission_recommendations) && gr.mission_recommendations.length > 0)
+    );
+};
 
 // Development logging utility
 const devLog = (...args: readonly unknown[]): void => {
@@ -220,6 +242,7 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
     const [learnerInfo, setlearnerInfo] = useState<any>(null);
     const [assessmentData, setAssessmentData] = useState<any>(null);
     const [selectedTrack, setSelectedTrack] = useState<any>(null);
+    const [growthMapViewMode, setGrowthMapViewMode] = useState<GrowthMapViewMode>('tabbed');
 
     // Use the assessment recommendations hook (for compatibility)
     const {
@@ -242,6 +265,7 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
         
         // Clear any previous errors when drawer opens
         setError(null);
+        setGrowthMapViewMode('tabbed');
         
         // Process assessment data when drawer opens
         
@@ -857,6 +881,10 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
             return results;
     }, [assessmentData]);
 
+    const activeResult = assessmentData || assessmentResult;
+    const growthMapReports = activeResult?.gemini_results;
+    const isMiddleSchoolGrowthMap = hasGrowthMapData(growthMapReports);
+
     if (!isOpen) return null;
     
     return (
@@ -886,11 +914,13 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
                     <div className="bg-gradient-to-r from-slate-700 to-slate-900 px-6 py-4 text-white">
                         <div className="flex items-center justify-between">
                             <div>
-                                <h1 className="text-xl font-bold">Career Profiling & Skill Development Report</h1>
-                                <p className="text-slate-300 text-sm mt-1">AI-Powered Career Assessment</p>
+                                <h1 className="text-xl font-bold">{isMiddleSchoolGrowthMap ? 'Beyond Marks — Growth Map Report' : 'Career Profiling & Skill Development Report'}</h1>
+                                <p className="text-slate-300 text-sm mt-1">{isMiddleSchoolGrowthMap ? 'AI-Powered Growth Assessment' : 'AI-Powered Career Assessment'}</p>
                             </div>
                             <div className="flex items-center gap-3">
-                                {/* Download Report Button */}
+                                {isMiddleSchoolGrowthMap ? (
+                                    <ViewToggle mode={growthMapViewMode} onChange={setGrowthMapViewMode} />
+                                ) : (
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -900,6 +930,7 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
                                     <Download className="h-4 w-4" />
                                     Download Report
                                 </Button>
+                                )}
                                 {/* Close Button */}
                                 <Button
                                     variant="ghost"
@@ -963,6 +994,24 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
                             </div>
                         ) : (
                             <>
+                                {isMiddleSchoolGrowthMap ? (
+                                    <div className="drawer-growth-map">
+                                        <MiddleSchoolGrowthMap
+                                            key={activeResult?.id || 'growth-map'}
+                                            learnerInfo={{
+                                                name: learnerInfo?.name || 'Learner',
+                                                grade: learnerInfo?.grade || 'Grade 6',
+                                                school: learnerInfo?.school || 'School',
+                                                enrollmentNumber: learnerInfo?.rollNumber || 'N/A',
+                                                assessmentDate:
+                                                    learnerInfo?.assessmentDate || new Date().toLocaleDateString('en-GB'),
+                                            }}
+                                            reports={growthMapReports}
+                                            viewMode={growthMapViewMode}
+                                        />
+                                    </div>
+                                ) : (
+                                <>
                                 {/* Learner Information Grid - Dynamic Data from Props */}
                                 <div className="bg-white p-8 border-b border-gray-200">
                                     <div className="grid grid-cols-3 gap-4">
@@ -1266,13 +1315,15 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
                                         </div>
                                     </div>
                                 )}
+                                </>
+                                )}
                             </>
                         )}
                     </div>
 
                     {/* Hidden Print View for PDF Generation */}
                     <div className="print-view" style={{ position: 'absolute', left: '-9999px', top: '-9999px', width: '210mm' }}>
-                        {printViewResults && (
+                        {!isMiddleSchoolGrowthMap && printViewResults && (
                             <PrintView
                                 results={printViewResults}
                                 learnerInfo={learnerInfo}
@@ -1301,6 +1352,15 @@ const AssessmentReportDrawer: React.FC<AssessmentReportDrawerProps> = React.memo
 
             {/* Custom Scrollbar Styles */}
             <style dangerouslySetInnerHTML={{ __html: `
+                .drawer-growth-map section.sticky {
+                    top: 0 !important;
+                    padding-top: 1.25rem !important;
+                    padding-bottom: 0.75rem !important;
+                }
+                .drawer-growth-map main {
+                    padding-top: 1.25rem !important;
+                }
+
                 /* Custom scrollbar for AssessmentReportDrawer */
                 .assessment-drawer-scrollbar {
                     scrollbar-width: thin;

@@ -144,12 +144,12 @@ export default function LibraryModule() {
 
         // Use API to get school ID
         try {
-          const response = await apiPost<{ schoolId: string }>('/school-admin/actions', {
-            action: 'fetchCommunicationSchoolData'
+          const response = await apiPost<{ data?: { schoolId?: string } }>('/school-admin/actions', {
+            action: 'fetchSchoolId'
           });
 
-          if (response?.schoolId) {
-            setSchoolId(response.schoolId);
+          if (response?.data?.schoolId) {
+            setSchoolId(response.data.schoolId);
           }
         } catch (error) {
           logger.error('Error getting school ID from API', error);
@@ -175,14 +175,15 @@ export default function LibraryModule() {
 
     setLoading(true);
     try {
-      const response = await apiPost<any>('/school-admin/actions', {
+      const response = await apiPost<{ data?: any }>('/school-admin/actions', {
         action: 'fetchLibraryData',
         schoolId
       });
 
-      setBooks(response?.books || []);
-      setBookIssues(response?.issues || []);
-      setLibraryStats(response?.stats || {
+      const libraryData = response?.data;
+      setBooks(Array.isArray(libraryData?.books) ? libraryData.books : []);
+      setBookIssues(Array.isArray(libraryData?.issues) ? libraryData.issues : []);
+      setLibraryStats(libraryData?.stats || {
         total_books: 0,
         total_copies: 0,
         available_copies: 0,
@@ -203,12 +204,12 @@ export default function LibraryModule() {
     if (!schoolId) return;
 
     try {
-      const categoriesData = await apiPost<any[]>('/school-admin/actions', {
+      const categoriesResp = await apiPost<{ data?: any[] }>('/school-admin/actions', {
         action: 'getLibraryCategories',
         schoolId
       });
 
-      setCategories(categoriesData || []);
+      setCategories(Array.isArray(categoriesResp?.data) ? categoriesResp.data : []);
     } catch (error) {
       logger.error('Error fetching categories', error);
     }
@@ -244,6 +245,7 @@ export default function LibraryModule() {
       setShowEditBookModal(false);
       setEditingBook(null);
       fetchLibraryData(); // Refresh data
+      fetchHistoryData(); // Keep History tab in sync
     } catch (error: any) {
       logger.error('Error updating book', error);
       if (error.message?.includes('23505') || error.message?.includes('ISBN')) {
@@ -274,6 +276,7 @@ export default function LibraryModule() {
 
       toast.success('Book deleted successfully!');
       fetchLibraryData(); // Refresh data
+      fetchHistoryData(); // Keep History tab in sync
     } catch (error: any) {
       logger.error('Error deleting book', error);
       if (error.code === '23503') {
@@ -307,12 +310,12 @@ export default function LibraryModule() {
 
     setHistoryLoading(true);
     try {
-      const historyData = await apiPost<any[]>('/school-admin/actions', {
+      const historyResp = await apiPost<{ data?: any[] }>('/school-admin/actions', {
         action: 'getLibraryHistory',
         schoolId
       });
 
-      setHistoryData(historyData || []);
+      setHistoryData(Array.isArray(historyResp?.data) ? historyResp.data : []);
     } catch (error) {
       logger.error('Error fetching history data', error);
       toast.error('Failed to load history data');
@@ -328,13 +331,15 @@ export default function LibraryModule() {
     setOverdueLoading(true);
     try {
       // Fetch overdue books (issued books past due date)
-      const overdueData = await apiPost<any[]>('/school-admin/actions', {
+      const overdueResp = await apiPost<{ data?: any[] }>('/school-admin/actions', {
         action: 'getOverdueBooks',
         schoolId
       });
 
+      const overdueList = Array.isArray(overdueResp?.data) ? overdueResp.data : [];
+
       // Calculate days overdue and fine for each book
-      const overdueWithFines = (overdueData || []).map(issue => ({
+      const overdueWithFines = overdueList.map(issue => ({
         ...issue,
         days_overdue: Math.floor((new Date().getTime() - new Date(issue.due_date).getTime()) / (1000 * 60 * 60 * 24)),
         calculated_fine: Math.floor((new Date().getTime() - new Date(issue.due_date).getTime()) / (1000 * 60 * 60 * 24)) * 10 // ₹10 per day
@@ -398,18 +403,28 @@ export default function LibraryModule() {
     try {
       setLoading(true);
 
-      const issue = overdueBooks.find(b => b.id === issueId);
+      const issue =
+        overdueBooks.find(b => b.id === issueId) ||
+        historyData.find(b => b.id === issueId) ||
+        bookIssues.find(b => b.id === issueId);
       if (!issue) return;
+
+      const daysOverdue = Math.max(
+        0,
+        Math.floor((Date.now() - new Date(issue.due_date).getTime()) / (1000 * 60 * 60 * 24))
+      );
+      const fineAmount = issue.calculated_fine ?? daysOverdue * 10;
 
       await apiPost('/school-admin/actions', {
         action: 'markBookOverdue',
         issueId,
         schoolId,
-        fineAmount: issue.calculated_fine
+        fineAmount
       });
 
       toast.success('Book marked as overdue with fine calculated');
       fetchOverdueBooks(); // Refresh overdue data
+      fetchHistoryData(); // Refresh history data
       fetchLibraryData(); // Refresh main data
     } catch (error: any) {
       logger.error('Error marking book as overdue', error);
@@ -467,6 +482,7 @@ export default function LibraryModule() {
         location_shelf: ''
       });
       fetchLibraryData(); // Refresh data
+      fetchHistoryData(); // Keep History tab in sync
     } catch (error: any) {
       logger.error('Error adding book', error);
       if (error.code === '23505') {
@@ -525,6 +541,7 @@ export default function LibraryModule() {
       setDebouncedlearnerSearch('');
 
       fetchLibraryData(); // Refresh data
+      fetchHistoryData(); // Keep History tab in sync
     } catch (error: any) {
       logger.error('Error issuing book', error);
       toast.error('Failed to issue book');
@@ -546,7 +563,9 @@ export default function LibraryModule() {
       });
 
       toast.success('Book returned successfully');
-      fetchLibraryData(); // Refresh data
+      fetchLibraryData(); // Refresh main & Return tab data
+      fetchHistoryData(); // Keep History tab in sync
+      fetchOverdueBooks(); // Keep Overdue tab in sync
     } catch (error: any) {
       logger.error('Error returning book', error);
       toast.error('Failed to return book');
@@ -1358,7 +1377,7 @@ export default function LibraryModule() {
                             {issue.fine_amount > 0 ? `₹${issue.fine_amount}` : '-'}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                            {issue.status === 'issued' && (
+                            {(issue.status === 'issued' || issue.status === 'overdue') && (
                               <button
                                 onClick={() => handleReturnBook(issue.id)}
                                 disabled={loading}
@@ -1753,22 +1772,27 @@ export default function LibraryModule() {
             </div>
 
             {/* Currently Issued Books */}
+            {(() => {
+              const activeIssuedBooks = bookIssues.filter(
+                (issue) => issue.status === 'issued' || issue.status === 'overdue'
+              );
+              return (
             <div className="bg-white rounded-lg shadow-sm border border-gray-200">
               <div className="px-6 py-4 border-b border-gray-200">
                 <div className="flex items-center">
                   <BookOpenIcon className="h-5 w-5 text-blue-600 mr-2" />
                   <h3 className="text-lg font-semibold text-gray-900">Currently Issued Books</h3>
                 </div>
-                <p className="text-sm text-gray-600 mt-1">Showing {bookIssues.length} issued books</p>
+                <p className="text-sm text-gray-600 mt-1">Showing {activeIssuedBooks.length} issued books</p>
               </div>
 
               {loading ? (
                 <div className="p-6 text-center text-gray-500">Loading issued books...</div>
-              ) : bookIssues.length === 0 ? (
+              ) : activeIssuedBooks.length === 0 ? (
                 <div className="p-6 text-center text-gray-500">No books currently issued</div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 p-6">
-                  {bookIssues.map((issue) => (
+                  {activeIssuedBooks.map((issue) => (
                     <div key={issue.id} className="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow">
                       <h4 className="font-semibold text-gray-900 mb-2">{issue.book?.title || 'Unknown Book'}</h4>
                       <p className="text-sm text-gray-600 mb-2">ISBN: {issue.book?.isbn}</p>
@@ -1810,6 +1834,8 @@ export default function LibraryModule() {
                 </div>
               )}
             </div>
+              );
+            })()}
           </div>
         )}
 

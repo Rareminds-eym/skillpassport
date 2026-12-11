@@ -1,0 +1,1392 @@
+{
+  "files": {
+    "src/entities/learner/model/useLearnerMessages.ts": {
+      "sourceSha256": "1de83923e6f51d10983f48dfcd3ee27d03b2794c7cf0ec89c98db99f402bd5fd",
+      "runtimeSha256": "292e4fdec75663102d8f2b0ad96db2814470890eda1eb65c7de761caa868de4c",
+      "edits": [
+        {
+          "start": 79,
+          "before": "import { useEffect, useCallback, useState, useMemo } from 'react';",
+          "after": "import { useEffect, useCallback } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useState' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'useMemo' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/entities/learner/model/useLearnerTrainings.ts": {
+      "sourceSha256": "710ddd34934e5b4ff905c5ea0c5aa7ec260b0326ce961e4efd1f7d4e78323672",
+      "runtimeSha256": "17a3e8dc7c67e9f49dbb8c45fe95d179b40043006dd95b75871baf727037ba9f",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { useCallback, useEffect } from 'react';",
+          "after": "import { useCallback } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/entities/learner/ui/LearnerProfileDrawer/modals/DocumentsModal.tsx": {
+      "sourceSha256": "ae09d11e88f2f11268f23bb91936d8888e444fea20c5491dda7fc1bb4b2c5163",
+      "runtimeSha256": "3ce7bd2f8c379eb1618fc56ebceefe4971b77d7690be997978a798def6892e72",
+      "edits": [
+        {
+          "start": 17946,
+          "before": "import { XMarkIcon, DocumentIcon, EyeIcon, ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckCircleIcon, ExclamationCircleIcon } from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, DocumentIcon, EyeIcon, ArrowDownTrayIcon, CheckCircleIcon, ExclamationCircleIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ArrowTopRightOnSquareIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/entities/organization/api/mutations.ts": {
+      "sourceSha256": "b8bf709e643413e753dd7e589a946ba560523f1cd4d529c3a70756047e90df5a",
+      "runtimeSha256": "44a0203bf06d72c393d1eda706081c36520e8bdebcc6820a7de20e7282ca0e60",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { apiGet, apiPost, apiDelete } from '@/shared/api/apiClient';",
+          "after": "import { apiGet, apiPost } from '@/shared/api/apiClient';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'apiDelete' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/entities/organization/api/organizationBillingService.ts": {
+      "sourceSha256": "886767a65f95cdff6463821a7750d7965fb2339f1dd7fbc9c271a13607fd810c",
+      "runtimeSha256": "906506c37f3df1938a6bed7c748b8274f102b31315adcdb7d7780616da6a8a6c",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { apiGet, apiPost } from '@/shared/api/apiClient';",
+          "after": "import { apiGet } from '@/shared/api/apiClient';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'apiPost' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/entities/organization/api/organizationPaymentService.ts": {
+      "sourceSha256": "7e5463b2e534a0ea4a71d1c8a5cf8c6c92d7da4beee0179f0050931db23d986f",
+      "runtimeSha256": "2520ef65b8347ed6a491c36ce9701e0da75a8866ed1c8c289bdd0a55845a9c91",
+      "edits": [
+        {
+          "start": 138,
+          "before": "import { getRazorpayKeyId, getRazorpayKeyMode } from '@/shared/config';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        }
+      ]
+    },
+    "src/entities/organization/api/organizationSubscriptionService.ts": {
+      "sourceSha256": "7c31f36ef4ec8eb2e1968114b4c881142cf6a5ef96d195a22087fab37ddc73d6",
+      "runtimeSha256": "365f3139327e840b561964ab3f871fba479d0a8c3a8ac0f55a1943292ed1c0bf",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { apiGet, apiPost } from '@/shared/api/apiClient';",
+          "after": "import { apiGet } from '@/shared/api/apiClient';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'apiPost' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/entities/organization/api/queries.ts": {
+      "sourceSha256": "f271f8cbc3c3de3ee814412b8433e12c7cf32ea5ff3981a2cc97a37dd82bf7ff",
+      "runtimeSha256": "794efc3c89973e773917d4d711eb8dae10783608d4bc24fdb654464de90964d8",
+      "edits": [
+        {
+          "start": 49,
+          "before": "import type { Organization, OrganizationType, OrganizationFilters, OrganizationSubscription, OrganizationMember, FetchMembersOptions, FetchMembersResult } from '../model/types';",
+          "after": "import type { Organization, OrganizationType, OrganizationFilters, OrganizationSubscription, FetchMembersOptions, FetchMembersResult } from '../model/types';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6196,
+          "message": "'OrganizationMember' is declared but never used."
+        }
+      ]
+    },
+    "src/entities/recruitment/api/orgContextService.ts": {
+      "sourceSha256": "345ac7731cdb834c3ae25df1772a8bf5fcc1f877c49f59858ea116e2536dbcd9",
+      "runtimeSha256": "fbff4a72a79f877f83772764bb4be5b5211dbe8b39e79340de519a473f2fdecd",
+      "edits": [
+        {
+          "start": 167,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/entities/user/api/userManagementService.ts": {
+      "sourceSha256": "c264d5e0d6d72fc524f54a05973f144597ffdb029c15f254af0f67738d7d364f",
+      "runtimeSha256": "815e39520e3008b40e1b7e34d6a8a7ce11c6d50bdb77f76480803dc06a2374a6",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/admin/ui/AICounsellingFAB.tsx": {
+      "sourceSha256": "fff6c03ff23dd99e36e9564b7a794b5b9399d882ff9ec2537359cae5f8190c82",
+      "runtimeSha256": "b5868fe24f66432c2207a69c11f114ffaa99b6bfa9e79ec129feca60c3088d10",
+      "edits": [
+        {
+          "start": 159,
+          "before": "import { Bot, Sparkles, X, MessageSquare, GraduationCap } from 'lucide-react';",
+          "after": "import { Bot, Sparkles, MessageSquare, GraduationCap } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'X' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/admin/ui/LearnerProfileDrawer.tsx": {
+      "sourceSha256": "72fcf53f748ec6dd99f3d81407f6432d92cfa13e73c4bd5d6a119700023984d4",
+      "runtimeSha256": "6344b932f686aa069ad4285d58fd9803cc0670390825966c4c9ad8f19d2d10a9",
+      "edits": [
+        {
+          "start": 384,
+          "before": "import jsPDF from 'jspdf';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'jsPDF' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/admin/ui/modals/FacultyDocumentViewerModal.tsx": {
+      "sourceSha256": "07f9a926813a82aeac632de7d84aacd17441446f08fd80fc70a385d359071ff4",
+      "runtimeSha256": "fa06e7148c3eaac6a2708d56467b77cc326d20bbaea1e72c5d4c53487b0eb799",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from \"react\";",
+          "after": "import React, { useState } from \"react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/admin/ui/modals/LearnerHistoryModal.tsx": {
+      "sourceSha256": "a5469b473f8079fa2631fd61b04bed44ef9a85afcf221783a85dae494e4873a1",
+      "runtimeSha256": "fb9e431bb3e29fe1d9605e36b99785220da08ce48b92203929a8613a0a7ae7ac",
+      "edits": [
+        {
+          "start": 372,
+          "before": "import React, { useState } from 'react'",
+          "after": "import { useState } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/assessment/api/geminiApiService.ts": {
+      "sourceSha256": "a54b1ee1a46917cc1865ef174917edd8c545172fee0787bd295295e2be7525ec",
+      "runtimeSha256": "e4db25ee4decfa45c9df7d6b26228167c355d3043700bbc0eeef933552ceec9d",
+      "edits": [
+        {
+          "start": 258,
+          "before": "import { addCourseRecommendations } from './courseIntegrationService';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'addCourseRecommendations' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/assessment/lib/useAdaptiveAptitude.ts": {
+      "sourceSha256": "f99f284e1cceb10412fd7e78ec9226481294273197bd68420c4a766cf7e1b83c",
+      "runtimeSha256": "7486e5967dfdfafd79cabb934846a6df7f69d8c6c5c6fcba42e2da110833b7ce",
+      "edits": [
+        {
+          "start": 440,
+          "before": "import {\n  Question,\n  TestSession,\n  TestResults,\n  GradeLevel,\n  TestPhase,\n  DifficultyLevel,\n  AnswerResult,\n} from '@/shared/types/adaptiveAptitude';",
+          "after": "import { TestResults, GradeLevel, AnswerResult } from '@/shared/types/adaptiveAptitude';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Question' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TestSession' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TestPhase' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'DifficultyLevel' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/assessment/ui/AssessmentTestPage.tsx": {
+      "sourceSha256": "86fc69eb9cb4e21c7ee8dd90874185955082870290352af5aa5c3bb071ccc7ce",
+      "runtimeSha256": "43e36d042dfc94c2df00071f7bc86c7347505ea44995f21350f753902b00b179",
+      "edits": [
+        {
+          "start": 259,
+          "before": "import { Loader2, AlertCircle } from 'lucide-react';",
+          "after": "import { AlertCircle } from 'lucide-react';"
+        },
+        {
+          "start": 524,
+          "before": "import {\n  startAssessment,\n  saveResponse,\n  checkInProgress,\n  abandonAttempt,\n  submitAssessment,\n  analyzeAssessment,\n  StartAssessmentResponse,\n} from '../api/assessmentApiService';",
+          "after": "import { startAssessment, checkInProgress, abandonAttempt, submitAssessment, analyzeAssessment, StartAssessmentResponse } from '../api/assessmentApiService';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Loader2' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'saveResponse' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/assessment/ui/__tests__/courseCardDataCompleteness.property.test.tsx": {
+      "sourceSha256": "45364b3e14ce6d620ebc647ad6694ceff5bc57c62ed16eaf21a68ba1c8abb85c",
+      "runtimeSha256": "7384c038e3e719c475cb84ff6b1f4be4798be29b10b7f9b46410e17d78ed9254",
+      "edits": [
+        {
+          "start": 445,
+          "before": "import { render, screen } from '@testing-library/react';",
+          "after": "import { render } from '@testing-library/react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'screen' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/assessment/ui/test/InstructionsPage.tsx": {
+      "sourceSha256": "385ee1397afde9860abe1518419d44a1eb0e509bb94ceb4ad1e440ddae95cc24",
+      "runtimeSha256": "a9ecf929cb82331285104483cffc17b684d9d542e20361ffe2eb62710b5ebb87",
+      "edits": [
+        {
+          "start": 67,
+          "before": "import {\n  BookOpen,\n  CheckCircle,\n  AlertTriangle,\n  Camera,\n  Mic,\n  MonitorX,\n  Clock,\n  Home,\n  Timer,\n} from \"lucide-react\";",
+          "after": "import { BookOpen, CheckCircle, AlertTriangle, MonitorX, Clock, Home, Timer } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Camera' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Mic' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/auth/lib/authErrorHandler.ts": {
+      "sourceSha256": "b6f7db32865b89ffa52b321cf2be8fa52d4e93ec48ae7736a80c86b5203912b1",
+      "runtimeSha256": "872c281ece81b4ad01f4e647011b8c074c4030e1e8b12c5a533b259637885843",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/auth/model/useAddOnTracking.ts": {
+      "sourceSha256": "2795fd322e5e11cfda8d18c0ba3b81351a559c8e98928e0fd3564701283509c6",
+      "runtimeSha256": "029136864a3a482e3191a7a72c945ceb0916cc636ad4bf4c3c680ec55623bf1b",
+      "edits": [
+        {
+          "start": 301,
+          "before": "import { useAuth } from '@/features/auth';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuth' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/auth/ui/UnifiedSignup.tsx": {
+      "sourceSha256": "696bc96812c6cd92763a5cfe846d6dc28495927265ddd182e9cfa570f520b2eb",
+      "runtimeSha256": "69c8a430e2bc845f8193a95441620401b083239cdb4d2d9d32258117995817be",
+      "edits": [
+        {
+          "start": 60,
+          "before": "import {\r\n  AlertCircle,\r\n  ArrowRight,\r\n  Award,\r\n  CheckCircle,\r\n  ChevronDown,\r\n  Clock,\r\n  Eye, EyeOff,\r\n  Globe,\r\n  Loader2,\r\n  Mail,\r\n  Share2,\r\n  Shield,\r\n  TrendingUp\r\n} from 'lucide-react';",
+          "after": "import { AlertCircle, ArrowRight, Award, CheckCircle, ChevronDown, Clock, Eye, EyeOff, Globe, Loader2, Share2, TrendingUp } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Mail' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Shield' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/career-assistant/lib/responseBuilder.ts": {
+      "sourceSha256": "6306d6d24822f42af917050b8eb0b66d3c1ad25de7ea85b278ac13dffd2878b3",
+      "runtimeSha256": "8130d655db95931e82ac98d04da28421c429bb8bc4f0f90bc2ad52fd92e509dc",
+      "edits": [
+        {
+          "start": 130,
+          "before": "import {\n  EnhancedAIResponse,\n  InteractiveElements,\n  JobCard,\n  SkillCard,\n  CourseCard,\n  InsightCard,\n  ActionButton,\n  SuggestedAction,\n  VisualizationData,\n  JobMatchResponseData,\n  SkillGapResponseData,\n  ProfileAnalysisData\n} from '@/shared/types/interactive';",
+          "after": "import { EnhancedAIResponse, JobCard, SkillCard, CourseCard, InsightCard, ActionButton, SuggestedAction, JobMatchResponseData, SkillGapResponseData, ProfileAnalysisData } from '@/shared/types/interactive';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'InteractiveElements' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'VisualizationData' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/career-assistant/ui/InteractiveCards.tsx": {
+      "sourceSha256": "751132c0aabba2ff7d8afda290246b10ba0e7a2b2210478374d48f7071ac88c1",
+      "runtimeSha256": "1d465809afd6f9949dcb7d6bc2c4749a9bd8960f544eb7eb4ce963a1cc854d64",
+      "edits": [
+        {
+          "start": 67,
+          "before": "import {\n  Briefcase,\n  MapPin,\n  DollarSign,\n  Clock,\n  Target,\n  TrendingUp,\n  BookOpen,\n  Award,\n  ExternalLink,\n  Send,\n  Bookmark,\n  CheckCircle,\n  AlertCircle,\n  Info,\n  Star\n} from 'lucide-react';",
+          "after": "import { Briefcase, MapPin, Clock, Target, BookOpen, Award, ExternalLink, Send, Bookmark, CheckCircle, AlertCircle, Info, Star } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'DollarSign' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TrendingUp' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/counselling/ui/CounsellingChat.tsx": {
+      "sourceSha256": "05ef7821315e22fcbc37f8af49fad8fa89ba52da724a57ca795106fc53f5aad6",
+      "runtimeSha256": "245759c6a552e99acf677164be66904562d688df4c5f772951d9fb3425fd0c42",
+      "edits": [
+        {
+          "start": 203,
+          "before": "import { useCounsellingStore } from '../model';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useCounsellingStore' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/courses/api/__tests__/courseRecommendationIntegration.test.ts": {
+      "sourceSha256": "0e165501e888dd3fdb472248257a8624c3ad288ef2b207a9abfe98e4ba2ffb53",
+      "runtimeSha256": "0aaf419d3f9750ed97f7846e2d0b46aa85eac5fa79c9ecf7695b441e79996999",
+      "edits": [
+        {
+          "start": 874,
+          "before": "import {\n  getRecommendedCourses,\n  buildProfileText,\n  fetchCoursesWithEmbeddings,\n  getCoursesForSkillGap,\n  getCoursesForMultipleSkillGaps\n} from '../courseRecommendationService';",
+          "after": "import { getRecommendedCourses, buildProfileText, getCoursesForSkillGap, getCoursesForMultipleSkillGaps } from '../courseRecommendationService';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'fetchCoursesWithEmbeddings' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/courses/api/__tests__/similaritySearchResultLimit.property.test.ts": {
+      "sourceSha256": "f064376385ce439339af48fb9a851bcad87fc70aa7ea06587fe5b44c582d5012",
+      "runtimeSha256": "496359405dc2ce1fb136c0fecb90a7dc172861ffc8293d1a2a455a27dbc75f10",
+      "edits": [
+        {
+          "start": 307,
+          "before": "import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';",
+          "after": "import { describe, it, expect } from 'vitest';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'vi' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'beforeEach' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'afterEach' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/courses/api/embeddingService.ts": {
+      "sourceSha256": "161b5583aefe35a9fe30b8b4808580e8e56bde8fab37346472eee73c298a1a65",
+      "runtimeSha256": "944d4f66b915c8147ea792270c40fcf2f833548d5c7cf203bf383106a1f18fc3",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/courses/ui/CourseDetailDrawer.tsx": {
+      "sourceSha256": "85d977ede99154d2488b95fe5a46a31c044f5811afbb293fbe8982a3c10780be",
+      "runtimeSha256": "5cb462d20428af1d5fef814f3c03b95d0b7b970bc350fcb43e561aba2efcd24c",
+      "edits": [
+        {
+          "start": 403,
+          "before": "import { Course, CourseModule, Lesson, Resource } from '@/shared/types';",
+          "after": "import { Course, Lesson, Resource } from '@/shared/types';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CourseModule' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/courses/ui/CreateCourseModal.tsx": {
+      "sourceSha256": "816e3fab029fa70cc127ef0831b51da084ae5da9e1566c57655090007345c8cd",
+      "runtimeSha256": "110840601188772113f159dbf9eac088a82f423eb6a10da0ca6da11b71683964",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import {\n  XMarkIcon,\n  PlusIcon,\n  PhotoIcon,\n  CheckIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, PlusIcon, CheckIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'PhotoIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/digital-portfolio/api/videoPortfolioService.ts": {
+      "sourceSha256": "108652855fec1a7ec1bfb8d90e10f5a26e4b1da01e33594f57f9580b3e3e145f",
+      "runtimeSha256": "f1491b12ed0382017bafa50d968c0efce7b97aa6e83feee7125eb502be815d69",
+      "edits": [
+        {
+          "start": 314,
+          "before": "import type {\n  VideoEntry,\n  VideoPortfolioResponse,\n  CreateVideoRequest,\n  UpdateVideoRequest,\n  DeleteVideoRequest,\n  ApproveVideoRequest,\n  RejectVideoRequest,\n  GetPendingVideosRequest,\n  PendingVideoEntry,\n} from '../types/videoPortfolio';",
+          "after": "import type { VideoPortfolioResponse, CreateVideoRequest, UpdateVideoRequest, PendingVideoEntry } from '../types/videoPortfolio';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6196,
+          "message": "'VideoEntry' is declared but never used."
+        },
+        {
+          "code": 6196,
+          "message": "'DeleteVideoRequest' is declared but never used."
+        },
+        {
+          "code": 6196,
+          "message": "'ApproveVideoRequest' is declared but never used."
+        },
+        {
+          "code": 6196,
+          "message": "'RejectVideoRequest' is declared but never used."
+        },
+        {
+          "code": 6196,
+          "message": "'GetPendingVideosRequest' is declared but never used."
+        }
+      ]
+    },
+    "src/features/digital-portfolio/model/videoPortfolioStore.ts": {
+      "sourceSha256": "8e5adda8d9d71a81c238cf8c303095f903e6d8542b179712ac1da1de92418d5b",
+      "runtimeSha256": "cf01dd4bfaea556c8a0467dde438a4918e92052879a35c8635548f5aecc3e828",
+      "edits": [
+        {
+          "start": 240,
+          "before": "import type { VideoEntry, CreateVideoRequest } from '../types/videoPortfolio';",
+          "after": "import type { VideoEntry } from '../types/videoPortfolio';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6196,
+          "message": "'CreateVideoRequest' is declared but never used."
+        }
+      ]
+    },
+    "src/features/digital-portfolio/ui/portfolio/layouts/AIPersonaLayout.tsx": {
+      "sourceSha256": "5f8ecc7578faaf5d3d8c955d05b71d5027cf3ed71118184a93521a7d50b51f38",
+      "runtimeSha256": "a7cd79d574b12f6c2af2c7630819d9a41ebbd3251c531e91cdb80e50740ab8b4",
+      "edits": [
+        {
+          "start": 100,
+          "before": "import { Sparkles, Code, GraduationCap, FolderOpen, Award, TrendingUp, X, Github, Linkedin, Mail, Zap, Bot, Cpu, Brain, Atom } from 'lucide-react';",
+          "after": "import { Sparkles, Code, GraduationCap, FolderOpen, Award, TrendingUp, X, Github, Linkedin, Mail, Bot } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Zap' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Cpu' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Brain' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Atom' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/digital-portfolio/ui/portfolio/layouts/InfographicDashboard.tsx": {
+      "sourceSha256": "eb3b46cd5b8aa5f0d8e76498e806747e31cb7886e307cbdc1324b7ecb04589e1",
+      "runtimeSha256": "0fc1612aedd5a153976664ec5e910ffe79774783a8b3f0e112794cde700416f9",
+      "edits": [
+        {
+          "start": 94,
+          "before": "import { Code, GraduationCap, Briefcase, Award, TrendingUp, Star, Github, ExternalLink, Calendar, MapPin, Mail, Phone, Target, BookOpen, Zap, Trophy, Sparkles } from 'lucide-react';",
+          "after": "import { Code, GraduationCap, Briefcase, Award, TrendingUp, Star, Github, ExternalLink, Calendar, MapPin, Mail, Phone, Target, BookOpen, Zap, Trophy } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Sparkles' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/digital-portfolio/ui/portfolio/layouts/JourneyMapLayout.tsx": {
+      "sourceSha256": "a681abdccb553a46e660ec31cf502978ce3f6031c51bd6ce7bbcf333a8dff9cb",
+      "runtimeSha256": "466b639778d44317d6bcd010f4769c9b65f0f3b0045ff2c75b5520f71f00927f",
+      "edits": [
+        {
+          "start": 100,
+          "before": "import { GraduationCap, Briefcase, Award, Code, Trophy, MapPin, Calendar, Github, ExternalLink, ChevronRight, BookOpen } from 'lucide-react';",
+          "after": "import { GraduationCap, Briefcase, Award, Code, Trophy, Calendar, Github, ExternalLink, ChevronRight, BookOpen } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'MapPin' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator-copilot/api/dataFetcherService.ts": {
+      "sourceSha256": "45a7f934f8863acf54d545110270e67097ca439b42ee677c0fbf0d40092cf375",
+      "runtimeSha256": "3e497e29f6b7224d09bab5a35eeceefc7cac87f952893f041fdc5d0683a507e1",
+      "edits": [
+        {
+          "start": 50,
+          "before": "import { LearnerProfile, Opportunity, Assignment } from './educatorDataService';",
+          "after": "import { LearnerProfile, Opportunity } from './educatorDataService';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Assignment' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator-copilot/api/educatorProfile.ts": {
+      "sourceSha256": "43be2c77c47cbe7fe92ab4b1ea24233a144b3fc7713264667b47553deee2ce85",
+      "runtimeSha256": "60cabdce264da2888bf9181b8043c9c83baa4f42754daf46019a612a3610d2df",
+      "edits": [
+        {
+          "start": 159,
+          "before": "import {\n  AUTH_ERROR_CODES,\n  validateCredentials,\n  validateEmail,\n  mapSupabaseError,\n  handleAuthError,\n  logAuthEvent,\n  withRetry,\n  withTimeout,\n  buildErrorResponse,\n  generateCorrelationId,\n} from \"@/features/auth/lib/authErrorHandler\";",
+          "after": "import { AUTH_ERROR_CODES, validateCredentials, validateEmail, mapSupabaseError, handleAuthError, logAuthEvent, buildErrorResponse, generateCorrelationId } from \"@/features/auth/lib/authErrorHandler\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'withRetry' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'withTimeout' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator-copilot/api/lessonPlansService.ts": {
+      "sourceSha256": "cfa1520741c4b63da74c978e218a90898e300d4c1cf689b79f796efe4f765f9b",
+      "runtimeSha256": "dbca2f079d0fa3eba99f442391ea08c0ab18d9ff85e3d515697eda02bcfc631c",
+      "edits": [
+        {
+          "start": 103,
+          "before": "import { useAuthStore } from '@/shared/model/authStore';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useAuthStore' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator/model/__tests__/useEducatorSchool.assigned-teaching.test.tsx": {
+      "sourceSha256": "53e49b9057af0f45480fe92089d743a0f96ab36f79b0eea61bc1eb39d39958f6",
+      "runtimeSha256": "f1124b2e2e7eb16759767732066ea59e4e953a1b2b6edd15c145926de7ccae31",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import {describe,it,expect,vi} from 'vitest';",
+          "after": "import { it, expect, vi } from 'vitest';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'describe' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator/ui/CreateCourseModal.tsx": {
+      "sourceSha256": "1830623e65bd2d39f937321b2c507e1631fd2252dc5f75ae83bea4ae4e0ef241",
+      "runtimeSha256": "526bb74807c4ff79e22ab6d49cedddfbab125a7f2449f780f6e3df24bb89fac7",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import {\n  XMarkIcon,\n  PlusIcon,\n  PhotoIcon,\n  CheckIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, PlusIcon, CheckIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'PhotoIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator/ui/InterventionResponseModal.tsx": {
+      "sourceSha256": "b1c00592d87817c727485f6601dfe6d5eb2f0b1b4d309783d1514d3df96f6ba2",
+      "runtimeSha256": "b39b22f2d792b321fafb1a0e69eab841f2f4b0c4dd451e938719c95a95df2587",
+      "edits": [
+        {
+          "start": 78,
+          "before": "import {\n  XMarkIcon,\n  ExclamationTriangleIcon,\n  CheckCircleIcon,\n  ClockIcon,\n  ChatBubbleLeftRightIcon,\n  UserCircleIcon,\n  CalendarIcon,\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, CheckCircleIcon, ClockIcon, ChatBubbleLeftRightIcon, UserCircleIcon, CalendarIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ExclamationTriangleIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator/ui/LearnerProfileDrawer.tsx": {
+      "sourceSha256": "a3a510612be43900efa4cad34a70dacf4dbb9214876f7037888f313a825124ab",
+      "runtimeSha256": "2b05473812a4f455b0d190c38e5c18a1e74cbbe0313b7feff9187deba6cf3950",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": "import { useState, useEffect } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/educator/ui/modals/AddLearnerModal.tsx": {
+      "sourceSha256": "aae6cbb532d8975787e2a989de76766ac3cdacdd5f4f874c0a6233da62be377f",
+      "runtimeSha256": "c9d1500219e6e99997886e3f4c8eb7ce70778e2458d2f6c494a17a9e2dadac78",
+      "edits": [
+        {
+          "start": 519,
+          "before": "import { validateFileSize, getValidationErrorMessage } from '@/shared/lib/file-validation'",
+          "after": "import { validateFileSize } from '@/shared/lib/file-validation';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'getValidationErrorMessage' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/learner-profile/model/useLearnerProfile.ts": {
+      "sourceSha256": "1f3fd232de7630c60d7942ed1bc58a6c1e7df6a51b0df02f59eea4e72e149e8d",
+      "runtimeSha256": "072ce4396a5865f9629dbd50d05e86b1076ccf787c136f9146c9dc31fc9d0407",
+      "edits": [
+        {
+          "start": 646,
+          "before": "import {\r\n  getlearnerById,\r\n  getlearnerByEmail,\r\n  updateLearnerProfile,\r\n  addEducation,\r\n  updateEducation,\r\n  deleteEducation,\r\n  addTraining,\r\n  updateTraining,\r\n  deleteTraining,\r\n  addExperience,\r\n  updateExperience,\r\n  deleteExperience,\r\n  addTechnicalSkill,\r\n  updateTechnicalSkill,\r\n  deleteTechnicalSkill,\r\n  addSoftSkill,\r\n  updateSoftSkill,\r\n  deleteSoftSkill\r\n} from '@/features/learner-profile/api';",
+          "after": "import { getlearnerById, getlearnerByEmail, updateLearnerProfile, addEducation, updateEducation, deleteEducation, addExperience, updateExperience, deleteExperience, addTechnicalSkill, updateTechnicalSkill, deleteTechnicalSkill, addSoftSkill, updateSoftSkill } from '@/features/learner-profile/api';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'addTraining' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'updateTraining' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'deleteTraining' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'deleteSoftSkill' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/learner-profile/ui/LearnerProfileDrawer/modals/DocumentsModal.tsx": {
+      "sourceSha256": "8a1c2597867d518f7a6b5976f3a8686fa1c47bf5ca72e152fb245a419a0b2997",
+      "runtimeSha256": "76c915313a24ddf398901db5103a58a955d5601ad269d5f81c649e7d69158271",
+      "edits": [
+        {
+          "start": 17306,
+          "before": "import { XMarkIcon, DocumentIcon, EyeIcon, ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckCircleIcon, ExclamationCircleIcon } from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, DocumentIcon, EyeIcon, ArrowDownTrayIcon, CheckCircleIcon, ExclamationCircleIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ArrowTopRightOnSquareIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/messaging/ui/modals/MessageModal.tsx": {
+      "sourceSha256": "d2053e3c63eaaee056d34ba34042958094504b051718a0103accd5f5548d977a",
+      "runtimeSha256": "f9f73360dd444c9cfac72f983b807ed08141428af61600c5e6790162f9a2ad17",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';",
+          "after": "import React, { useState, useEffect, useRef, useCallback } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useMemo' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/myclass/ui/SchoolMyClass.tsx": {
+      "sourceSha256": "f7878d54c18495bcdc6652cd06a64f672504e1d62d7e872dc2f3bcdec636dc3f",
+      "runtimeSha256": "cb15dccdac531a6cb3d32e7415eccb2779869e46b7a53f519d6004db852a90fe",
+      "edits": [
+        {
+          "start": 232,
+          "before": "import { getApiUrl } from '@/shared/api/apiUtils';",
+          "after": ""
+        },
+        {
+          "start": 283,
+          "before": "import { useLearnerProfile } from '@/features/learner-profile';",
+          "after": ""
+        },
+        {
+          "start": 1068,
+          "before": "import SchoolClassHeader, { SchoolClassInfo } from './SchoolClassHeader';",
+          "after": "import SchoolClassHeader from './SchoolClassHeader';"
+        },
+        {
+          "start": 1219,
+          "before": "import OverviewTab, { AssignmentStats, TimetableSlot } from './tabs/OverviewTab';",
+          "after": "import OverviewTab, { TimetableSlot } from './tabs/OverviewTab';"
+        },
+        {
+          "start": 2225,
+          "before": "import {\n  getlearnerClassInfo,\n  getClassmates,\n  getClassTimetable,\n  getTodaySchedule\n} from '@/features/learner-profile/api';",
+          "after": ""
+        },
+        {
+          "start": 2355,
+          "before": "import {\n  getAssignmentsByLearnerId,\n  getAssignmentStats,\n  updateAssignmentStatus,\n  submitAssignmentWithStagedFiles,\n  getAssignmentWithFiles\n} from '@/features/educator';",
+          "after": ""
+        },
+        {
+          "start": 2531,
+          "before": "import {\n  getGroupedlearnerExams,\n  getlearnerResults,\n  getlearnerResultStats\n} from '@/features/learner-profile/api';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'getApiUrl' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'useLearnerProfile' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'SchoolClassInfo' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'AssignmentStats' is declared but its value is never read."
+        },
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        },
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        },
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        }
+      ]
+    },
+    "src/features/notifications/api/learnerNotificationService.ts": {
+      "sourceSha256": "b565a32d6c5066fa85b31afda4d1c19c59794602abeaabe11dc3c7a063dd6862",
+      "runtimeSha256": "c5cc758af507cf28ccbd275f77bed035f1cdb71703ebf55b65d5c49ecec8d1f4",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import { apiGet, apiPost } from '@/shared/api/apiClient';",
+          "after": "import { apiPost } from '@/shared/api/apiClient';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'apiGet' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/opportunities/ui/SimpleOpportunitiesTest.tsx": {
+      "sourceSha256": "7d06be540ee41f0eeaeb33960e704640287b845d6449df682c5bf6613f2d72e1",
+      "runtimeSha256": "c33e6736ca3758beea7ae88c4805f7f963a2fb8864f03792c420c6ae1e3dea11",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": "import { useState, useEffect } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/org-recruitment/ui/EmployeeList.tsx": {
+      "sourceSha256": "718710999df1792949d1ce404471b8131654827e3ea74c1ccf14b1a45552f84f",
+      "runtimeSha256": "80ca8c80bb5d0454e80bebce662aa551282bf5f1df2d8cda5961bbba3d453791",
+      "edits": [
+        {
+          "start": 148,
+          "before": "import {\r\n    MagnifyingGlassIcon,\r\n    FunnelIcon,\r\n    EllipsisVerticalIcon,\r\n    UserCircleIcon,\r\n    EnvelopeIcon,\r\n    PhoneIcon,\r\n    PencilIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { MagnifyingGlassIcon, UserCircleIcon, EnvelopeIcon, PhoneIcon, PencilIcon } from '@heroicons/react/24/outline';"
+        },
+        {
+          "start": 581,
+          "before": "import { getRoleDisplayName } from '@/entities/recruitment/lib/permissions';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'FunnelIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'EllipsisVerticalIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'getRoleDisplayName' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/org-recruitment/ui/InvitationsList.tsx": {
+      "sourceSha256": "8ea848e46b0a0397d17f1e94e2f5acbd852f27e4820f49fb45de55afd47cb335",
+      "runtimeSha256": "e0c22b802e869e448ebfd3b98a7f08bfb17689480d6ae6bc7790efc20b06c1ed",
+      "edits": [
+        {
+          "start": 141,
+          "before": "import {\r\n    ClockIcon,\r\n    CheckCircleIcon,\r\n    XCircleIcon,\r\n    EnvelopeIcon,\r\n    ArrowPathIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { ClockIcon, CheckCircleIcon, XCircleIcon, EnvelopeIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'ArrowPathIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/org-recruitment/ui/OrgSelector.tsx": {
+      "sourceSha256": "b36b5e9a31c1515a7159f038aef6a17639bcaea791ded40dee18a1f3dff0e510",
+      "runtimeSha256": "b1349c0ceee52a5b920d291f44379fe3e22ae3214305b01e21cca028ec469d64",
+      "edits": [
+        {
+          "start": 327,
+          "before": "import type { OrgContext } from '@/entities/recruitment/model/types';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'OrgContext' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/org-recruitment/ui/tabs/OfferTemplatesTab.tsx": {
+      "sourceSha256": "c9f19cc538ae892628285e737a555d290614b6bb79400fcd18794ace8167a015",
+      "runtimeSha256": "5dab84694dcb74311081fc2cd97dcd81e39a7cf7802be75d7009890a743cf6ea",
+      "edits": [
+        {
+          "start": 72,
+          "before": "import { useState, useEffect } from 'react';",
+          "after": "import { useState } from 'react';"
+        },
+        {
+          "start": 118,
+          "before": "import {\r\n    DocumentTextIcon,\r\n    PlusIcon,\r\n    PencilIcon,\r\n    TrashIcon,\r\n    CheckCircleIcon,\r\n    StarIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { DocumentTextIcon, PlusIcon, PencilIcon, TrashIcon, CheckCircleIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'useEffect' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'StarIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/org-recruitment/ui/tabs/RecruitmentConfigurationTab.tsx": {
+      "sourceSha256": "e935c21adeb490cc0c704d8e4fe30ce73dcb85de744d3be3bb06c39d59fe17e2",
+      "runtimeSha256": "8e368c3e44cad186a290de0bf8b7d934967deddf836987aef425760355e14641",
+      "edits": [
+        {
+          "start": 338,
+          "before": "import {\r\n    useRecruitmentConfiguration,\r\n    useUpdateRecruitmentConfiguration,\r\n    type RecruitmentConfiguration,\r\n} from '@/entities/recruitment';",
+          "after": "import { useRecruitmentConfiguration, useUpdateRecruitmentConfiguration } from '@/entities/recruitment';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'RecruitmentConfiguration' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/placement/ui/ApplicationTracking.tsx": {
+      "sourceSha256": "d86503573a74c1d8b7c2dd3d52be01892b34b62d12e4b64f25affdf23b61910d",
+      "runtimeSha256": "879269f0396a6a5637a676132eb16b073d1d91ea5ffc4af7a5a36ed8cd802776",
+      "edits": [
+        {
+          "start": 52,
+          "before": "import {\n  Users,\n  Search,\n  Filter,\n  Eye,\n  Download,\n  UserCheck,\n  Clock,\n  CheckCircle,\n  X,\n  Edit,\n  User,\n  GraduationCap,\n  Award,\n  AlertCircle,\n  CheckCircle2,\n  Calendar,\n  Bell,\n  Video,\n} from \"lucide-react\";",
+          "after": "import { Users, Search, Filter, Eye, Download, UserCheck, Clock, CheckCircle, X, User, GraduationCap, Award, AlertCircle, CheckCircle2, Calendar, Bell, Video } from \"lucide-react\";"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Edit' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter-copilot/ui/AIThinkingIndicators.examples.tsx": {
+      "sourceSha256": "8aa3e03c187da5767a5fdd6e12c1a48a6947bd4d052e13ac545ed1bf9a22b356",
+      "runtimeSha256": "d351c9eca04df6a87493332b15378b55848f690a1e589ffaba6ef467cdf54dea",
+      "edits": [
+        {
+          "start": 164,
+          "before": "import React, { useState, useEffect } from 'react';",
+          "after": "import { useState, useEffect } from 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter-pipeline/ui/AdvancedFilters.tsx": {
+      "sourceSha256": "1fce3b939aa23f24217f6918fc180164a0c46e1a48e5ab6c101d28c8968471ed",
+      "runtimeSha256": "8aa40a1883b8d15bc41b79eb68e5fb0b9a3fa5706ba0efe8adbeeb8f2ac08e00",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import {\n  FunnelIcon,\n  XMarkIcon,\n  ChevronDownIcon,\n  AdjustmentsHorizontalIcon,\n  CalendarIcon,\n  MapPinIcon,\n  BriefcaseIcon,\n  UserGroupIcon,\n  AcademicCapIcon,\n  SparklesIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { FunnelIcon, XMarkIcon, ChevronDownIcon, AdjustmentsHorizontalIcon, MapPinIcon, BriefcaseIcon, UserGroupIcon, AcademicCapIcon, SparklesIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CalendarIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter-pipeline/ui/CandidateProfile.tsx": {
+      "sourceSha256": "b0c48bb129304f83dadac5da629f7eebc44bc991c495b7f7c390da0bd4f74900",
+      "runtimeSha256": "3be37a5e9a1335ee24e2806fcfcfc9ec38553014c73b0cc1b504f1e358a5cd57",
+      "edits": [
+        {
+          "start": 0,
+          "before": "import React, { useState } from 'react';",
+          "after": "import { useState } from 'react';"
+        },
+        {
+          "start": 42,
+          "before": "import {\r\n  XMarkIcon,\r\n  StarIcon,\r\n  MapPinIcon,\r\n  AcademicCapIcon,\r\n  PhoneIcon,\r\n  EnvelopeIcon,\r\n  BookmarkIcon,\r\n  CalendarDaysIcon,\r\n  DocumentArrowDownIcon,\r\n  ChatBubbleLeftRightIcon,\r\n  ShieldCheckIcon,\r\n  TrophyIcon,\r\n  BriefcaseIcon,\r\n  BeakerIcon,\r\n  DocumentTextIcon,\r\n  VideoCameraIcon,\r\n  ExclamationCircleIcon\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, StarIcon, MapPinIcon, AcademicCapIcon, PhoneIcon, EnvelopeIcon, BookmarkIcon, CalendarDaysIcon, DocumentArrowDownIcon, ChatBubbleLeftRightIcon, ShieldCheckIcon, TrophyIcon, BriefcaseIcon, BeakerIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'DocumentTextIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'VideoCameraIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ExclamationCircleIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter-pipeline/ui/CandidateProfileDrawer.tsx": {
+      "sourceSha256": "027bf2cc7a0dae72352aa388b21a4ec105e8f9dc9447dc7658a62d3f0cad635b",
+      "runtimeSha256": "adbe580147fc78f625682ebc9b18c206d1e79e7048969e9b2bc03700c9883be4",
+      "edits": [
+        {
+          "start": 220,
+          "before": "import React, { useEffect, useState } from 'react';",
+          "after": "import { useEffect, useState } from 'react';"
+        },
+        {
+          "start": 272,
+          "before": "import {\n  XMarkIcon,\n  StarIcon,\n  MapPinIcon,\n  AcademicCapIcon,\n  PhoneIcon,\n  EnvelopeIcon,\n  BookmarkIcon,\n  CalendarDaysIcon,\n  DocumentArrowDownIcon,\n  ChatBubbleLeftRightIcon,\n  ShieldCheckIcon,\n  TrophyIcon,\n  BriefcaseIcon,\n  BeakerIcon,\n  DevicePhoneMobileIcon,\n  LockClosedIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { XMarkIcon, StarIcon, MapPinIcon, AcademicCapIcon, PhoneIcon, EnvelopeIcon, CalendarDaysIcon, DocumentArrowDownIcon, ChatBubbleLeftRightIcon, ShieldCheckIcon, BriefcaseIcon, BeakerIcon, DevicePhoneMobileIcon, LockClosedIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'BookmarkIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'TrophyIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter-pipeline/ui/PipelineAdvancedFilters.tsx": {
+      "sourceSha256": "d0cbfe13634d5a5d6baccbf6f305b8484c71a8645198e386d96bf2934f7d959f",
+      "runtimeSha256": "9711d344845ca312d282a6feb0c60573666a0b8b8eb7b9b79a0543a0f1660b6d",
+      "edits": [
+        {
+          "start": 41,
+          "before": "import {\n  FunnelIcon,\n  XMarkIcon,\n  ChevronDownIcon,\n  AdjustmentsHorizontalIcon,\n  CalendarIcon,\n  MapPinIcon,\n  BriefcaseIcon,\n  UserGroupIcon,\n  SparklesIcon,\n  ChartBarIcon,\n  ClockIcon,\n  UserIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { FunnelIcon, XMarkIcon, ChevronDownIcon, AdjustmentsHorizontalIcon, MapPinIcon, BriefcaseIcon, UserGroupIcon, SparklesIcon, ChartBarIcon, ClockIcon, UserIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CalendarIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter-pipeline/ui/ProjectAtoms.tsx": {
+      "sourceSha256": "6f6db99866bcb87ff4831f66f2d914f858f878cd7238b1a61d6b5468822a3240",
+      "runtimeSha256": "462e7256b125c07156aaac80c519ef4be1f634574dc0dc4c41b5d65017fba427",
+      "edits": [
+        {
+          "start": 28,
+          "before": "import {\r\n  CheckCircleIcon,\r\n  ClockIcon,\r\n  XCircleIcon,\r\n  PauseCircleIcon,\r\n  DocumentTextIcon,\r\n  CurrencyRupeeIcon,\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { CheckCircleIcon, ClockIcon, XCircleIcon, DocumentTextIcon, CurrencyRupeeIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'PauseCircleIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter/ui/filters/PipelineAdvancedFilters.tsx": {
+      "sourceSha256": "105c2e8c2bbf93d681a5648acd24e883b8ea4d84b131e66daf0edc0c138901c2",
+      "runtimeSha256": "6aa80b7c3e0a5edec7699d2002857d44421ba3db39fcfd0878b786d9ad05bc46",
+      "edits": [
+        {
+          "start": 42,
+          "before": "import {\r\n  FunnelIcon,\r\n  XMarkIcon,\r\n  ChevronDownIcon,\r\n  AdjustmentsHorizontalIcon,\r\n  CalendarIcon,\r\n  MapPinIcon,\r\n  BriefcaseIcon,\r\n  UserGroupIcon,\r\n  SparklesIcon,\r\n  ChartBarIcon,\r\n  ClockIcon,\r\n  UserIcon\r\n} from '@heroicons/react/24/outline';",
+          "after": "import { FunnelIcon, XMarkIcon, ChevronDownIcon, AdjustmentsHorizontalIcon, MapPinIcon, BriefcaseIcon, UserGroupIcon, SparklesIcon, ChartBarIcon, ClockIcon, UserIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'CalendarIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter/ui/projects/navigation/QuickActionsMenu.tsx": {
+      "sourceSha256": "22afb436b39a88104f97b1d72f98341ee810fb7632d164507b204dd310177dd4",
+      "runtimeSha256": "2044fb91060406dbda4eb36aa4fefca17d15c8b5ec1b98f2129fc6bd7c6e2980",
+      "edits": [
+        {
+          "start": 60,
+          "before": "import { \n  PlusIcon, \n  DocumentPlusIcon,\n  BriefcaseIcon,\n  ChartBarIcon,\n  Squares2X2Icon,\n  XMarkIcon\n} from '@heroicons/react/24/outline';",
+          "after": "import { PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'DocumentPlusIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'BriefcaseIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'ChartBarIcon' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'Squares2X2Icon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/recruiter/ui/projects/navigation/TabNavigation.tsx": {
+      "sourceSha256": "724decd9120746048dca0a8c405276ec164efe28fde31bd1d2cf6fbdc0add727",
+      "runtimeSha256": "0043a3db5590761788548800fc69087713ca1125f75511ed3e0076a921172ae8",
+      "edits": [
+        {
+          "start": 27,
+          "before": "import { \n  RectangleStackIcon, \n  DocumentTextIcon, \n  BriefcaseIcon,\n  ChartBarIcon,\n  ClockIcon\n} from '@heroicons/react/24/outline';",
+          "after": ""
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6192,
+          "message": "All imports in import declaration are unused."
+        }
+      ]
+    },
+    "src/features/school-admin/api/schoolAdminNotificationService.ts": {
+      "sourceSha256": "0b2b3674ff3a8a7591591ba863030917b95d2a08113725c3ad9088c72d2bed23",
+      "runtimeSha256": "6a3f1aff91e298a9d7370ba3a4203c92ae00566ad75e1d0bddfc4fb58fdfc17e",
+      "edits": [
+        {
+          "start": 164,
+          "before": "import type { \n  PendingItem,\n  PendingTraining,\n  PendingExperience,\n  PendingProject,\n  PendingCertificate,\n  PendingEducation,\n  PendingSkill,\n  PendingAchievement\n} from '../model/types';",
+          "after": "import type { PendingTraining, PendingExperience, PendingProject, PendingCertificate, PendingEducation, PendingSkill, PendingAchievement } from '../model/types';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6196,
+          "message": "'PendingItem' is declared but never used."
+        }
+      ]
+    },
+    "src/features/subscription/__tests__/subscription-validation.test.ts": {
+      "sourceSha256": "f511a4cf02af400233045d7520528bfa1bb131b4a85bfd697be94e7f9cae085f",
+      "runtimeSha256": "330a167271a30684302d57d5b090a55a23b92be3187a3044672848cdc162e938",
+      "edits": [
+        {
+          "start": 317,
+          "before": "import { describe, it, expect, beforeEach, vi } from 'vitest';",
+          "after": "import { describe, it, expect } from 'vitest';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'beforeEach' is declared but its value is never read."
+        },
+        {
+          "code": 6133,
+          "message": "'vi' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/subscription/ui/organization/RecruiterCreditDashboard.tsx": {
+      "sourceSha256": "58126275c16d803700fda1a2bc73790881f06871d4dd70d8f63c02ed06a118ba",
+      "runtimeSha256": "30bfd20d73c06de8b7f5f27f493f2f4f023530d37c99a8b42886427c8ce39bc0",
+      "edits": [
+        {
+          "start": 122,
+          "before": "import { AlertTriangle, Users, Mail, Phone, Briefcase, Zap, ArrowUpRight, RefreshCw } from 'lucide-react';",
+          "after": "import { AlertTriangle, Users, Mail, Phone, Briefcase, ArrowUpRight, RefreshCw } from 'lucide-react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'Zap' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/subscription/ui/shared/AdminFeatureLockedState.tsx": {
+      "sourceSha256": "da61cc3b280f31d10eeefe7dbf365ab073b394a023a41a81cd51929d5ee2a266",
+      "runtimeSha256": "ae259a698e55c8fc4d6997d5fca6011497f1ec0a87f156835595a0916bca4f8e",
+      "edits": [
+        {
+          "start": 618,
+          "before": "import {\n  LockClosedIcon,\n  CheckIcon,\n  ArrowLeftIcon,\n  BuildingOfficeIcon,\n  EnvelopeIcon,\n  XMarkIcon,\n  InformationCircleIcon,\n  CheckCircleIcon,\n} from '@heroicons/react/24/outline';",
+          "after": "import { LockClosedIcon, CheckIcon, ArrowLeftIcon, EnvelopeIcon, XMarkIcon, InformationCircleIcon, CheckCircleIcon } from '@heroicons/react/24/outline';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'BuildingOfficeIcon' is declared but its value is never read."
+        }
+      ]
+    },
+    "src/features/subscription/ui/shared/__tests__/AdminFeatureLockedState.test.tsx": {
+      "sourceSha256": "97f1a443cde2501bd878160a5a22175500f9162f75279d9c962d7aee6cd6dce0",
+      "runtimeSha256": "ee9be4459cd507bd70ac78b51bdcfc9c771841e341022a2e1d7d58af10e86185",
+      "edits": [
+        {
+          "start": 119,
+          "before": "import React from 'react';",
+          "after": "import 'react';"
+        }
+      ],
+      "removedReports": [
+        {
+          "code": 6133,
+          "message": "'React' is declared but its value is never read."
+        }
+      ]
+    }
+  }
+}

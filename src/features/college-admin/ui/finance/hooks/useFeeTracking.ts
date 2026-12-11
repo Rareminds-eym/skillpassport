@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { apiPost } from '@/shared/api/apiClient';
 import { useAuthStore } from '@/shared/model/authStore';
-import { FeePayment, PaymentStatus, LearnerFeeSummary, LearnerLedger } from '@/features/learner-profile/model';
+import type { FeePayment, PaymentStatus, LearnerFeeSummary, LearnerLedger } from '../types';
 import { getExpenditureSummary } from "@/features/college-admin";
 import { getLogger } from '@/shared/config/logging';
 

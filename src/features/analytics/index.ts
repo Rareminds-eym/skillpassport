@@ -21,4 +21,3 @@ export { getRecentActivity } from './api/dashboardService';
 
 export { default as SkillsAnalyticsService } from './api/skillsAnalyticsService';
 
-export { default as usageStatisticsService } from './api/usageStatisticsService';

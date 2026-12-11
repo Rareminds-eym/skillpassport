@@ -1,6 +1,7 @@
 import { MagnifyingGlassIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { OverdueBook } from '@/features/library';
+import { LibraryPagination } from './LibraryTabs';
 
 interface OverdueTabProps {
   overdueBooks: OverdueBook[];
@@ -99,62 +100,11 @@ export function OverdueTab({ overdueBooks }: OverdueTabProps) {
             </table>
           </div>
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex justify-center items-center gap-2 mt-6">
-              <button
-                onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                disabled={currentPage === 1}
-                className={`px-4 py-2 rounded-lg font-medium ${
-                  currentPage === 1
-                    ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                    : 'bg-blue-600 text-white hover:bg-blue-700'
-                }`}
-              >
-                ← Previous
-              </button>
-              
-              <div className="flex gap-1">
-                {Array.from({ length: Math.min(totalPages, 10) }, (_, i) => {
-                  let pageNum;
-                  if (totalPages <= 10) {
-                    pageNum = i + 1;
-                  } else {
-                    const start = Math.max(1, currentPage - 4);
-                    const end = Math.min(totalPages, start + 9);
-                    pageNum = start + i;
-                    if (pageNum > end) return null;
-                  }
-                  
-                  return (
-                    <button
-                      key={pageNum}
-                      onClick={() => setCurrentPage(pageNum)}
-                      className={`px-3 py-2 rounded-lg font-medium ${
-                        currentPage === pageNum
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                      }`}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
-              </div>
-              
-              <button
-                onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
-                disabled={currentPage === totalPages}
-                className={`px-4 py-2 rounded-lg font-medium ${
-                  currentPage === totalPages
-                    ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                    : 'bg-blue-600 text-white hover:bg-blue-700'
-                }`}
-              >
-                Next →
-              </button>
-            </div>
-          )}
+          <LibraryPagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            onPageChange={setCurrentPage}
+          />
         </>
       )}
     </div>

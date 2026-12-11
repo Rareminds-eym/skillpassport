@@ -1,11 +1,9 @@
 /// <reference types="@cloudflare/workers-types" />
-import { HYBRID_PLAN_ID } from './subscription-config';
 import type { VerifiedAuthUser as SSOAuthUser, VerifiedAuthContext } from "@rareminds-eym/auth-core";
 import { createAuth } from "@rareminds-eym/auth-core";
 import { createSsoGateway } from "@rareminds-eym/sso-gateway";
 import { APPROVED_ORIGINS } from "./app-origins";
-import { hasAnyFeature, type FeatureRequirement } from "./entitlements";
-import { requireAdminRequestFeature } from './admin-feature-request';
+import { requireAdminRequestFeature } from './admin-gate';
 import { ADMIN_ROLES } from "./roleCategories";
 import { getServiceClient } from "./supabase";
 import type { PagesEnv } from "./types";
@@ -87,7 +85,7 @@ function requireVerifiedEmail(user: SSOAuthUser): Response | null {
   );
 }
 
-export function withAuth(handler: (context: any) => Promise<Response>) {
+export function withAuth(handler: (context: any) => Response | Promise<Response>) {
   return async (context: any) => {
     const env = context.env as Record<string, unknown>;
     const auth = getAuthInstance(env);
@@ -121,8 +119,27 @@ export function withAuth(handler: (context: any) => Promise<Response>) {
           const { ensureAppUserAndLearner } = await import('./heal-user');
           const svc = getSvc(env as any);
           const { data: u } = await (svc as any).from('users').select('id').eq('id', authedContext.user.sub).maybeSingle();
-          const { data: subCache } = await (svc as any).from('subscription_cache').select('id').eq('user_id', authedContext.user.sub).limit(1).maybeSingle();
-          if (!u || !subCache) {
+          const getSub2 = (await import('../shared/lib/subscription-access')).getServiceUserSubscription;
+          const sub = await getSub2(env as any, authedContext.user.sub);
+          // Membership projection parity: seat/organization endpoints authorize
+          // against organization_members, so a user with a profile + subscription
+          // but no membership row for the token's org (e.g. freshly provisioned
+          // college orgs) must heal too — otherwise they are denied as "not a
+          // member". Org-less tokens (personal accounts) skip this check so they
+          // do not heal-attempt on every request.
+          // Nil-UUID org claims are placeholders for org-less accounts; treat
+          // them as absent so the app-rows check below can still trigger heal.
+          const rawTokenOrgId = (authedContext.user as { org_id?: string }).org_id;
+          const tokenOrgId = rawTokenOrgId && rawTokenOrgId !== '00000000-0000-0000-0000-000000000001' ? rawTokenOrgId : null;
+          const memberRows = tokenOrgId
+            ? (await (svc as any).from('organization_members').select('id').eq('user_id', authedContext.user.sub).eq('organization_id', tokenOrgId).limit(1)).data
+            // Org-less token but app-side rows exist: the SSO membership may be
+            // missing entirely (pre-fix accepts) — heal reverse-backfills it.
+            // No app rows either -> personal account, skip (sentinel below).
+            : (await (svc as any).from('organization_members').select('id').eq('user_id', authedContext.user.sub).limit(1)).data?.length
+              ? null
+              : [{ id: 'org-less' }];
+          if (!u || !sub || !memberRows?.length) {
             await ensureAppUserAndLearner(svc as any, env as any, { sub: authedContext.user.sub, email: authedContext.user.email }, crypto.randomUUID());
           }
         })().catch(() => {});
@@ -133,8 +150,7 @@ export function withAuth(handler: (context: any) => Promise<Response>) {
       }
 
       if (/^\/api\/(college-admin|school-admin|university-admin)(\/|$)/.test(new URL(context.request.url).pathname)) {
-        const featureDenied = await requireAdminRequestFeature(getServiceClient(env as unknown as PagesEnv), context.request, authedContext.user,
-          HYBRID_PLAN_ID);
+        const featureDenied = await requireAdminRequestFeature(env as unknown as PagesEnv, context.request, authedContext.user);
         if (featureDenied) return featureDenied;
       }
 
@@ -178,7 +194,7 @@ export function withAuth(handler: (context: any) => Promise<Response>) {
               userId: authedContext.user.sub,
               accountStatus: lecturer.accountStatus
             });
-            const messages = {
+            const messages: Partial<Record<string, string>> = {
               'deactivated': 'Your account has been deactivated. Please contact your administrator.',
               'suspended': 'Your account has been suspended. Please contact your administrator.',
               'pending': 'Your account is pending approval. Please contact your administrator.',
@@ -245,9 +261,13 @@ export function getContextUser(context: { data?: { user?: SSOAuthUser } }): Auth
   return { ...user, id: user.sub };
 }
 
+type AuthHandler = Parameters<typeof withAuth>[0];
+
+export function requireRole(allowedRoles: string | readonly string[], handler: AuthHandler): AuthHandler;
+export function requireRole(allowedRoles: string | readonly string[]): (handler: AuthHandler) => AuthHandler;
 export function requireRole(
   allowedRoles: string | readonly string[],
-  handler?: (context: any) => Promise<Response>
+  handler?: AuthHandler
 ) {
   const roles = Array.isArray(allowedRoles)
     ? allowedRoles
@@ -255,7 +275,7 @@ export function requireRole(
       ? [allowedRoles]
       : [];
 
-  const run = (ctx: any, fn: (c: any) => Promise<Response>) => {
+  const run = (ctx: Parameters<AuthHandler>[0], fn: AuthHandler) => {
     const user = ctx.data?.user;
     if (!user || !user.roles || !roles.some((r: string) => user.roles.includes(r))) {
       return new Response(JSON.stringify({ error: "Forbidden: insufficient role" }), {
@@ -267,14 +287,16 @@ export function requireRole(
   };
 
   if (handler) {
-    return (context: any) => run(context, handler);
+    return (context: Parameters<AuthHandler>[0]) => run(context, handler);
   }
-  return (fn: (c: any) => Promise<Response>) => (context: any) => run(context, fn);
+  return (fn: AuthHandler) => (context: Parameters<AuthHandler>[0]) => run(context, fn);
 }
 
+export function requireProduct(allowedProducts: string | readonly string[], handler: AuthHandler): AuthHandler;
+export function requireProduct(allowedProducts: string | readonly string[]): (handler: AuthHandler) => AuthHandler;
 export function requireProduct(
   allowedProducts: string | readonly string[],
-  handler?: (context: any) => Promise<Response>
+  handler?: AuthHandler
 ) {
   const products = Array.isArray(allowedProducts)
     ? allowedProducts
@@ -282,7 +304,7 @@ export function requireProduct(
       ? [allowedProducts]
       : [];
 
-  const run = (ctx: any, fn: (c: any) => Promise<Response>) => {
+  const run = (ctx: Parameters<AuthHandler>[0], fn: AuthHandler) => {
     const user = ctx.data?.user;
     if (!user || !user.products || !products.some((p: string) => user.products.includes(p))) {
       return new Response(JSON.stringify({ error: "Forbidden: product access denied" }), {
@@ -294,36 +316,50 @@ export function requireProduct(
   };
 
   if (handler) {
-    return (context: any) => run(context, handler);
+    return (context: Parameters<AuthHandler>[0]) => run(context, handler);
   }
-  return (fn: (c: any) => Promise<Response>) => (context: any) => run(context, fn);
+  return (fn: AuthHandler) => (context: Parameters<AuthHandler>[0]) => run(context, fn);
 }
 
-export function requireAdmin(handler: (context: any) => Promise<Response>) {
+export function requireAdmin(handler: AuthHandler) {
   return requireRole([...ADMIN_ROLES], handler);
 }
 
-async function entitlementCheck(context: any, keys: readonly FeatureRequirement[]): Promise<boolean> {
-  const supabase = getServiceClient(context.env as unknown as PagesEnv);
-  const userId = getContextUser(context).id;
-  return hasAnyFeature(supabase, userId, keys);
+/**
+ * Pure permission check against the verified JWT `permissions[]` claim
+ * (permission-based access plan). Fails closed: tokens minted before the
+ * claim existed carry no permissions and deny. Org scoping is inherent —
+ * the claim is resolved for the token's active org by the sso-worker.
+ */
+export function hasPermission(
+  user: unknown,
+  permission: string,
+): boolean {
+  if (!user || typeof user !== "object") return false;
+  const permissions = (user as { permissions?: unknown }).permissions;
+  return Array.isArray(permissions) && permissions.includes(permission);
 }
 
-export const requireFeatureAccess = (
-  featureKey: FeatureRequirement | FeatureRequirement[],
-  handler: (context: any) => Promise<Response> | Response
-) => {
-  const keys = Array.isArray(featureKey) ? featureKey : [featureKey];
-  return async (context: any) => {
-    const ok = await entitlementCheck(context, keys);
-    if (!ok) {
-      return new Response(JSON.stringify({ error: "Forbidden: feature not available" }), {
+export function requirePermission(permission: string, handler: AuthHandler): AuthHandler;
+export function requirePermission(permission: string): (handler: AuthHandler) => AuthHandler;
+export function requirePermission(permission: string, handler?: AuthHandler) {
+  if (typeof permission !== "string" || permission.length === 0 || permission !== permission.trim()) {
+    throw new TypeError("Permission must be a normalized non-empty string.");
+  }
+  const run = (ctx: Parameters<AuthHandler>[0], fn: AuthHandler) => {
+    const user = ctx.data?.user;
+    if (!hasPermission(user, permission)) {
+      return new Response(JSON.stringify({ error: "Forbidden: insufficient permission" }), {
         status: 403,
         headers: { "Content-Type": "application/json" },
       });
     }
-    return handler(context);
+    return fn(ctx);
   };
-};
+  if (handler) {
+    return (context: Parameters<AuthHandler>[0]) => run(context, handler);
+  }
+  return (fn: AuthHandler) => (context: Parameters<AuthHandler>[0]) => run(context, fn);
+}
 
 export { getServiceClient };

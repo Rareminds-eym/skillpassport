@@ -1,7 +1,7 @@
 -- Test explicit SQL predicates and grants, with RLS disabled and no auth.uid().
 DO $$ BEGIN
  ASSERT NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-  WHERE n.nspname='public' AND (c.relname LIKE 'zoho_%' OR c.relname IN ('learners','users','users_shadow')) AND c.relrowsecurity);
+  WHERE n.nspname='public' AND (c.relname LIKE 'zoho_%' OR c.relname IN ('learners','users','zoho_projection_versions')) AND c.relrowsecurity);
  ASSERT to_regprocedure('public.zoho_candidate_profile_visible(uuid)') IS NULL;
 END $$;
 UPDATE public.learners SET embedding=array_fill(1::real,ARRAY[1536])::extensions.vector

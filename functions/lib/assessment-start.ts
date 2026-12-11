@@ -1,7 +1,7 @@
 import {getServiceClient,getAuthToken} from './supabase';
 import {z} from 'zod';
 import type {AuthenticatedPagesContext} from './types';
-import {requireSubscriptionAccess} from '../shared/lib/subscription-access';
+import {resolveAssessmentSubscriptionAccess} from './assessment-subscription';
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const grades = ['middle','highschool','higher_secondary','after10','after12','college'];
 export const startJson = (body: unknown,status=200) => Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -34,14 +34,53 @@ export async function readAttemptStart(request: Request, legacy=false): Promise<
       ...Object.fromEntries(['operationId','sourceAttemptId','settlementId'].filter(key=>body[key]!==undefined).map(key=>[key,body[key].toLowerCase()]))};
   }catch{return startJson({error:'Invalid JSON'},400);}
 }
+async function executeStartAssessmentRpc(
+  context: AuthenticatedPagesContext,
+  owner: string,
+  body: AttemptStartInput,
+  learnerContext: Record<string, unknown> | null,
+  reuse: boolean,
+  operationId: string,
+  authorization: Record<string, unknown>,
+  quota: Record<string, unknown> | null,
+  proof: z.infer<typeof retakeProofSchema> | null,
+) {
+  const { data, error } = await getServiceClient(context.env).rpc('start_subscription_assessment', {
+    p_owner: owner,
+    p_stream: body.streamId,
+    p_grade: body.gradeLevel,
+    p_reference: body.reference ?? null,
+    p_context: learnerContext,
+    p_reuse: reuse,
+    p_operation: operationId,
+    p_authorization: authorization,
+    p_quota: quota,
+    p_source_attempt: body.sourceAttemptId ?? null,
+    p_retake_proof: proof,
+  });
+  if (error) {
+    if (['22023', '22P02'].includes(error.code)) return startJson({ error: 'Invalid assessment context' }, 400);
+    if (error.code === '42501') return startJson({ error: 'Assessment access denied' }, 403);
+    if (error.code === '54000') return startJson({ error: 'Assessment quota exceeded' }, 402);
+    if (error.code === 'P0002') return startJson({ error: 'A settled payment for the original assessment is required for every retake' }, 402);
+    if (error.code === 'P0001') return startJson({ error: 'Resume or abandon the existing assessment before starting another' }, 409);
+    return startJson({ error: 'Assessment start unavailable' }, 503);
+  }
+  if (!data) return startJson({ error: 'Learner record not found' }, 404);
+  if (typeof data !== 'object' || Array.isArray(data) || typeof data.created !== 'boolean' || (!reuse && data.created !== true) || !uuid(data.attempt?.id)
+    || !uuid(data.attempt?.learner_id) || data.attempt.status !== 'in_progress' || !grades.includes(data.attempt.grade_level)
+    || data.attempt.stream_id !== body.streamId) return startJson({ error: 'Assessment start confirmation unavailable' }, 503);
+  return startJson(data, data.created ? 201 : 200);
+}
+
 export async function createOwnedAttempt(context:AuthenticatedPagesContext,body:AttemptStartInput,learnerContext:Record<string,unknown>|null=null,reuse=false) {
   const owner=context.data.user.sub;
   if(!uuid(owner))return startJson({error:'Authentication required'},401);
   if(body.operationId!==undefined&&!uuid(body.operationId))return startJson({error:'Invalid operation reference'},400);
   const retake=body.sourceAttemptId!==undefined;
   if((retake||body.settlementId!==undefined)&&(!uuid(body.sourceAttemptId)||!uuid(body.settlementId)||!uuid(body.operationId)))return startJson({error:'Invalid retake references'},400);
-  const access=await requireSubscriptionAccess({env:context.env,request:context.request,actorId:owner,
-    subject:{kind:'user',id:owner},mode:'write',actionKey:retake?'assessment.retake':'assessment.start'});
+  const access=await resolveAssessmentSubscriptionAccess({env:context.env,request:context.request,actorId:owner,
+    orgId:context.data.user.org_id??null,mode:'write',actionKey:retake?'assessment.retake':'assessment.start'});
   if(access instanceof Response)return access;
   if(!('binding' in access))return startJson({error:'Assessment subscription configuration unavailable'},503);
   try{
@@ -71,25 +110,10 @@ export async function createOwnedAttempt(context:AuthenticatedPagesContext,body:
       periodEndsAt:period==='subscription'?access.context.subscriptionEndsAt:state.periodEndsAt,
       limit:access.grant.limit.kind==='finite'?access.grant.limit.value:null,
     }:null;
-    const {data,error}=await getServiceClient(context.env).rpc('start_subscription_assessment',{
-      p_owner:owner,p_stream:body.streamId,p_grade:body.gradeLevel,p_reference:body.reference??null,p_context:learnerContext,p_reuse:reuse,
-      p_operation:operationId,p_authorization:{actorId:owner,subject:state.subject,subscriptionId:state.id,productId:state.productId,
-        revisionId:state.revisionId,version:state.version,actionKey:access.binding.actionKey,validUntil},
-      p_quota:quota,p_source_attempt:body.sourceAttemptId??null,p_retake_proof:proof,
-    });
-    if(error){
-      if(['22023','22P02'].includes(error.code))return startJson({error:'Invalid assessment context'},400);
-      if(error.code==='42501')return startJson({error:'Assessment access denied'},403);
-      if(error.code==='54000')return startJson({error:'Assessment quota exceeded'},402);
-      if(error.code==='P0002')return startJson({error:'A settled payment for the original assessment is required for every retake'},402);
-      if(error.code==='P0001')return startJson({error:'Resume or abandon the existing assessment before starting another'},409);
-      return startJson({error:'Assessment start unavailable'},503);
-    }
-    if(!data)return startJson({error:'Learner record not found'},404);
-    if(typeof data!=='object'||Array.isArray(data)||typeof data.created!=='boolean'||(!reuse&&data.created!==true)||!uuid(data.attempt?.id)
-      ||!uuid(data.attempt?.learner_id)||data.attempt.status!=='in_progress'||!grades.includes(data.attempt.grade_level)
-      ||data.attempt.stream_id!==body.streamId)return startJson({error:'Assessment start confirmation unavailable'},503);
-    return startJson(data,data.created?201:200);
+    return await executeStartAssessmentRpc(context,owner,body,learnerContext,reuse,operationId,{
+      actorId:owner,subject:state.subject,subscriptionId:state.id,productId:state.productId,
+      revisionId:state.revisionId,version:state.version,actionKey:access.binding.actionKey,validUntil,
+    },quota,proof);
   }catch{return startJson({error:'Assessment start unavailable'},503);}
 }
 export async function handleAttemptCreate(context:AuthenticatedPagesContext){

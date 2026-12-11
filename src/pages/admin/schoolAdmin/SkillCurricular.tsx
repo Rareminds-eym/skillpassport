@@ -1,25 +1,37 @@
 
 import {
+    AlertTriangle,
+    BookOpen,
     Calendar,
+    CalendarCheck,
     CheckCircle,
     ChevronDown,
     Clock,
+    Cpu,
     Download,
+    Dumbbell,
     Edit,
     Eye,
     FileDown,
+    FlaskConical,
     Info,
     MapPin,
+    MoreVertical,
+    Palette,
     Plus,
     Search,
     Trash2,
     Trophy,
     User,
+    UserMinus,
     UserPlus,
     Users,
     X
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { Club as ClubRecord, Competition, CompetitionRegistration, ClubAttendanceRecord } from "@/features/college-admin";
+import { CLUB_CATEGORIES, COMPETITION_STATUSES, COMPETITION_LEVELS } from "@/features/college-admin";
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import * as clubsService from "@/features/college-admin";
@@ -31,23 +43,44 @@ import { apiPost } from '@/shared/api/apiClient';
 
 const logger = getLogger('school-admin-skill-curricular');
 
-import 'react-datepicker/dist/react-datepicker.css';
+const setNotice = (n: { type: "success" | "error" | "warning" | "info"; text: string } | null) => {
+        if (!n) return;
+        if (n.type === "success") toast.success(n.text);
+        else if (n.type === "error") toast.error(n.text);
+        else toast(n.text, { icon: "ℹ️", duration: 4000 });
+    };
 
-// Helper function to get school_id from logged-in user via API
-async function getSchoolId() {
-    try {
-        const response = await apiPost<{ schoolId: string }>('/school-admin/actions', {
-            action: 'fetchCommunicationSchoolData'
-        });
-        return response?.schoolId || null;
-    } catch (error) {
-        logger.error('Error getting school ID', error);
-        return null;
-    }
+type Club = ClubRecord & { avgAttendance?: number; upcomingCompetitions?: unknown[] };
+type CompetitionView = Competition & { date?: string };
+type AttendanceStatus = ClubAttendanceRecord['status'];
+type Learner = { id: string; email: string; name: string; grade: string; section?: string; rollNumber?: string; school_id?: string };
+type ClubForm = { name: string; category: Club['category']; description: string; capacity: string | number; meeting_day: string; meeting_time: string; location: string };
+type CompetitionForm = { name: string; level: Competition['level']; date: string; description: string; category: string; status: Competition['status']; participatingClubs: string[]; results?: Competition['results'] };
+type RegistrationForm = { learnerEmail: string; teamMembers: string; notes: string };
+type ReportRow = Record<string, string | number | null | undefined>;
+type DeleteConfirmation = { itemLabel: string; itemName: string; onConfirm: () => Promise<void> };
+type ClubSelection = { open: boolean; club: Club | null | undefined };
+type ModalProps = { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode };
+type ClubCardProps = { club: Club; onJoin: (club: Club) => void; onOpenDetails: (club: Club) => void; onEdit: (club: Club) => void; onDelete: (club: Club) => void };
+
+function isClubCategory(value: string): value is Club['category'] {
+    return CLUB_CATEGORIES.some(category => category === value);
+}
+function isCompetitionLevel(value: string): value is Competition['level'] {
+    return COMPETITION_LEVELS.some(level => level === value);
+}
+function isCompetitionStatus(value: string): value is Competition['status'] {
+    return COMPETITION_STATUSES.some(status => status === value);
+}
+function asError(error: unknown): Error {
+    return error instanceof Error ? error : new Error(String(error));
 }
 
+
+import 'react-datepicker/dist/react-datepicker.css';
+
 const categories = [
-    { id: "all", label: "All" },
+    { id: "all", label: "All Categories" },
     { id: "arts", label: "Arts" },
     { id: "sports", label: "Sports" },
     { id: "robotics", label: "Robotics" },
@@ -55,18 +88,32 @@ const categories = [
     { id: "literature", label: "Literature" },
 ];
 
-function formatDate(d) {
+function formatDate(d: string | null | undefined) {
     if (!d) return 'TBD';
     try {
         const dd = new Date(d);
         if (isNaN(dd.getTime())) return 'TBD';
         return dd.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-    } catch (e) {
+    } catch {
         return 'TBD';
     }
 }
 
-function downloadCSV(filename, rows) {
+// Local YYYY-MM-DD for today, used as the <input type="date"> min bound and for past-date checks.
+function getTodayDateStr() {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+function isPastDateStr(dateStr: string | null | undefined) {
+    if (!dateStr) return false;
+    return String(dateStr).slice(0, 10) < getTodayDateStr();
+}
+
+function downloadCSV(filename: string, rows: ReportRow[]) {
     if (!rows || !rows.length) return;
     const header = Object.keys(rows[0]);
     const csv = [header.join("\t")]
@@ -84,162 +131,171 @@ function downloadCSV(filename, rows) {
     link.remove();
 }
 
-function exportTableAsPrint(htmlString, title = "Report") {
-    const w = window.open("", "_blank", "noopener,noreferrer");
-    if (!w) return toast.error("Unable to open export window. Please allow popups.");
-    w.document.write(`
-    <html>
-      <head>
-        <title>${title}</title>
-        <style>
-          body { font-family: Arial, Helvetica, sans-serif; padding: 20px; }
-          table { border-collapse: collapse; width: 100%; }
-          th, td { border: 1px solid #ddd; padding: 8px; }
-          th { background: #f4f4f4; }
-        </style>
-      </head>
-      <body>
-        <h2>${title}</h2>
-        ${htmlString}
-      </body>
-    </html>
-  `);
-    w.document.close();
-    w.focus();
-    setTimeout(() => w.print(), 500);
-}
+const CLUB_CATEGORY_ICON_STYLE = {
+    all: "bg-slate-100 text-slate-700",
+    arts: "bg-blue-50/90 text-blue-700",
+    sports: "bg-emerald-50/90 text-emerald-700",
+    robotics: "bg-slate-100 text-slate-700",
+    science: "bg-indigo-50/90 text-indigo-700",
+    literature: "bg-amber-50/90 text-amber-700",
+};
 
-function ClubCard({ club, isJoined, onJoin, onLeave, onOpenDetails, onEdit, onDelete }) {
+const CLUB_CATEGORY_BADGE_STYLE = {
+    all: "bg-slate-100 text-slate-700",
+    arts: "bg-purple-100 text-purple-700",
+    sports: "bg-emerald-100 text-emerald-700",
+    robotics: "bg-slate-200 text-slate-700",
+    science: "bg-indigo-100 text-indigo-700",
+    literature: "bg-amber-100 text-amber-700",
+};
+
+const CLUB_CATEGORY_BADGE_ICON = {
+    all: Users,
+    arts: Palette,
+    sports: Dumbbell,
+    robotics: Cpu,
+    science: FlaskConical,
+    literature: BookOpen,
+};
+
+function ClubCard({ club, onJoin, onOpenDetails, onEdit, onDelete }: ClubCardProps) {
     const memberCount = club.members?.length ?? 0;
-    const full = memberCount >= club.capacity;
+    const iconStyle = CLUB_CATEGORY_ICON_STYLE[club.category] || CLUB_CATEGORY_ICON_STYLE.all;
+    const badgeStyle = CLUB_CATEGORY_BADGE_STYLE[club.category] || CLUB_CATEGORY_BADGE_STYLE.all;
+
+    const [menuOpen, setMenuOpen] = useState(false);
+    const menuRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!menuOpen) return;
+        const handleClickOutside = (e: MouseEvent) => {
+            if (menuRef.current && !menuRef.current.contains(e.target instanceof Node ? e.target : null)) {
+                setMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [menuOpen]);
 
     return (
-        <div className="group bg-white rounded-xl hover:shadow-lg transition-all duration-300 overflow-hidden shadow-sm">
-            {/* Header with gradient */}
-            <div className="bg-gradient-to-r from-blue-50 to-indigo-50 p-4">
-                <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                        <div className="bg-white rounded-lg p-2 shadow-sm">
-                            <Users size={20} className="text-blue-600" />
+        <article className="group relative flex flex-col bg-white rounded-xl border border-slate-200/85 hover:border-slate-300/90 shadow-[0_1px_2px_rgba(15,23,42,0.025)] hover:shadow-[0_6px_20px_-8px_rgba(15,23,42,0.08)] transition-all duration-150">
+            {/* Main content */}
+            <div className="p-6 flex-1 flex flex-col">
+                {/* Header: icon + title + capacity */}
+                <div className="flex items-start justify-between gap-4">
+                    <div className="flex items-start gap-3.5 min-w-0">
+                        <div className={`h-10 w-10 rounded-lg flex items-center justify-center shrink-0 ${iconStyle}`}>
+                            <Users size={18} />
                         </div>
-                        <div>
-                            <h3 className="font-semibold text-gray-900 text-lg">{club.name}</h3>
-                            <div className="flex items-center gap-2 mt-1">
-                                <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700 capitalize">
-                                    {club.category}
-                                </span>
-                            </div>
+                        <div className="min-w-0 pt-0.5">
+                            <h3 className="text-[15.5px] font-semibold text-slate-900 leading-snug truncate">{club.name}</h3>
                         </div>
                     </div>
-                    <div className="text-right">
-                        <div className="text-sm font-semibold text-gray-900">{memberCount}/{club.capacity}</div>
-                        <div className="text-xs text-gray-500">Members</div>
-                        <div className="w-16 bg-gray-200 rounded-full h-1.5 mt-1">
-                            <div 
-                                className="bg-blue-500 h-1.5 rounded-full transition-all duration-300" 
-                                style={{ width: `${Math.min((memberCount / club.capacity) * 100, 100)}%` }}
-                            ></div>
-                        </div>
-                    </div>
-                </div>
-            </div>
 
-            {/* Content */}
-            <div className="p-4">
-                <p className="text-sm text-gray-600 leading-relaxed mb-4">{club.description}</p>
-
-                {/* Meeting Info */}
-                {(club.meeting_day || club.meeting_time || club.location) && (
-                    <div className="bg-gray-50 rounded-lg p-3 mb-4 space-y-2">
-                        <div className="text-xs font-medium text-gray-700 mb-2">Meeting Details</div>
-                        {club.meeting_day && (
-                            <div className="flex items-center gap-2 text-xs text-gray-600">
-                                <Calendar size={12} />
-                                <span>{club.meeting_day}</span>
-                            </div>
-                        )}
-                        {club.meeting_time && (
-                            <div className="flex items-center gap-2 text-xs text-gray-600">
-                                <Clock size={12} />
-                                <span>{club.meeting_time}</span>
-                            </div>
-                        )}
-                        {club.location && (
-                            <div className="flex items-center gap-2 text-xs text-gray-600">
-                                <MapPin size={12} />
-                                <span>{club.location}</span>
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {club.upcomingCompetitions?.length ? (
-                    <div className="mb-4">
-                        <span className="inline-flex items-center gap-2 bg-amber-50 text-amber-700 px-3 py-1 rounded-full text-xs font-medium">
-                            <Trophy size={12} /> 
-                            {club.upcomingCompetitions.length} Upcoming
+                    <div className="flex items-center gap-1.5 shrink-0" ref={menuRef}>
+                        <span className={`text-[11px] font-medium px-2 py-1 rounded-full capitalize whitespace-nowrap ${badgeStyle}`}>
+                            {club.category}
                         </span>
-                    </div>
-                ) : null}
-
-                {/* Action Buttons */}
-                <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                        <button
-                            onClick={() => onOpenDetails(club)}
-                            className="flex items-center justify-center gap-2 flex-1 text-sm px-3 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-colors"
-                        >
-                            <Eye size={14} />
-                            View Details
-                        </button>
-
-                        {!isJoined ? (
+                        <div className="relative">
                             <button
-                                disabled={full}
-                                onClick={() => onJoin(club)}
-                                className={`flex items-center justify-center gap-2 flex-1 text-sm px-3 py-2 rounded-lg transition-colors ${
-                                    full 
-                                        ? "bg-gray-100 text-gray-400 cursor-not-allowed" 
-                                        : "bg-blue-600 text-white hover:bg-blue-700"
-                                }`}
+                                onClick={() => setMenuOpen((v) => !v)}
+                                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                                aria-label="Club actions"
                             >
-                                <UserPlus size={14} />
-                                {full ? 'Full' : 'Manage'}
+                                <MoreVertical size={16} />
                             </button>
+
+                            {menuOpen && (
+                                <div className="absolute right-0 top-full mt-1 w-36 bg-white rounded-lg shadow-xl border border-gray-200 z-20 overflow-hidden">
+                                    <button
+                                        onClick={() => { setMenuOpen(false); onEdit(club); }}
+                                        className="w-full text-left px-3 py-2 text-[13px] text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                    >
+                                        <Edit size={14} className="text-slate-400" />
+                                        Edit
+                                    </button>
+                                    <button
+                                        onClick={() => { setMenuOpen(false); onDelete(club); }}
+                                        className="w-full text-left px-3 py-2 text-[13px] text-red-600 hover:bg-red-50 flex items-center gap-2"
+                                    >
+                                        <Trash2 size={14} />
+                                        Delete
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                {/* Description */}
+                <p className="mt-4 text-[13.5px] leading-relaxed text-slate-600 line-clamp-2">
+                    {club.description || "No description added yet."}
+                </p>
+
+                {/* Meeting info + member count strip */}
+                <div className="mt-auto pt-5">
+                    <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-100">
+                        <div className="flex items-center gap-3 min-w-0 text-[13px] text-slate-800 truncate">
+                            {club.meeting_day && (
+                                <span className="flex items-center gap-1 shrink-0">
+                                    <Calendar size={14} className="text-slate-400" />
+                                    {club.meeting_day}
+                                </span>
+                            )}
+                            {club.meeting_time && (
+                                <span className="flex items-center gap-1 shrink-0">
+                                    <Clock size={14} className="text-slate-400" />
+                                    {club.meeting_time}
+                                </span>
+                            )}
+                            {club.location && (
+                                <span className="flex items-center gap-1 min-w-0 truncate">
+                                    <MapPin size={14} className="text-slate-400 shrink-0" />
+                                    <span className="truncate">{club.location}</span>
+                                </span>
+                            )}
+                        </div>
+
+                        {club.upcomingCompetitions?.length ? (
+                            <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-700 px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 whitespace-nowrap">
+                                <Trophy size={12} />
+                                {club.upcomingCompetitions.length} Upcoming
+                            </span>
                         ) : (
-                            <button
-                                onClick={() => onLeave(club)}
-                                className="flex items-center justify-center gap-2 flex-1 text-sm px-3 py-2 rounded-lg bg-red-50 text-red-600 border border-red-100 hover:bg-red-100 transition-colors"
-                            >
-                                <X size={14} />
-                                Leave
-                            </button>
+                            <span className="inline-flex items-center gap-1 text-[12px] font-medium text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap">
+                                <Users size={12} />
+                                {memberCount}/{club.capacity} Members
+                            </span>
                         )}
-                    </div>
-                    
-                    <div className="flex items-center gap-2">
-                        <button
-                            onClick={() => onEdit(club)}
-                            className="flex-1 flex items-center justify-center gap-1 text-sm px-3 py-2 border border-blue-200 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
-                        >
-                            <Edit size={14} />
-                            Edit
-                        </button>
-                        <button
-                            onClick={() => onDelete(club)}
-                            className="flex-1 flex items-center justify-center gap-1 text-sm px-3 py-2 border border-red-200 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 transition-colors"
-                        >
-                            <Trash2 size={14} />
-                            Delete
-                        </button>
                     </div>
                 </div>
             </div>
-        </div>
+
+            {/* Action footer */}
+            <div className="px-6 pb-5 pt-1 space-y-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                        onClick={() => onOpenDetails(club)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap"
+                    >
+                        <Eye size={14} className="text-slate-400" />
+                        View Details
+                    </button>
+
+                        <button
+                            onClick={() => onJoin(club)}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                        >
+                            <UserPlus size={14} />
+                            Manage
+                        </button>
+                </div>
+            </div>
+        </article>
     );
 }
 
-function Modal({ open, onClose, title, children }) {
+function Modal({ open, onClose, title, children }: ModalProps) {
     if (!open) return null;
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -260,16 +316,60 @@ function Modal({ open, onClose, title, children }) {
     );
 }
 
-export default function ClubsActivitiesPage() {
-    const currentLearner = useMemo(() => ({ id: "s_new", name: "You" }), []);
+function ConfirmDeleteModal({ open, itemLabel, itemName, onCancel, onConfirm }: { open: boolean; itemLabel?: string; itemName?: string; onCancel: () => void; onConfirm?: () => Promise<void> }) {
+    if (!open) return null;
+    return (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="alertdialog" aria-modal="true">
+            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]" onClick={onCancel} aria-hidden="true" />
+            <div className="relative z-10 w-full max-w-[420px] bg-white rounded-lg border border-slate-200 shadow-xl p-6">
+                <div className="flex items-start gap-3.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-red-50 text-red-600">
+                        <AlertTriangle size={18} />
+                    </div>
+                    <div className="min-w-0">
+                        <h3 className="text-[16px] font-semibold text-slate-900">Delete {itemLabel}?</h3>
+                        <p className="mt-1.5 text-[13.5px] text-slate-600 leading-relaxed">
+                            You are about to remove <span className="font-medium text-slate-900">{itemName}</span>. This action cannot be undone.
+                        </p>
+                    </div>
+                </div>
 
-    const [clubs, setClubs] = useState([]);
-    const [competitions, setCompetitions] = useState([]);
-    const [loading, setLoading] = useState(true);
+                <div className="mt-6 flex items-center justify-end gap-2.5">
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        className="px-3.5 py-2 text-[13px] font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onConfirm}
+                        className="px-3.5 py-2 text-[13px] font-medium text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors"
+                    >
+                        Delete {itemLabel}
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+export default function CurricularPage() {
+    const user = useAuthStore(state => state.user);
+    if (!user?.id) return <div role="alert">Sign in to manage curricular activities.</div>;
+    return <ClubsActivitiesPage key={`${user.id}:${user.orgId ?? ''}`} />;
+}
+
+function ClubsActivitiesPage() {
+
+    const [clubs, setClubs] = useState<Club[]>([]);
+    const [competitions, setCompetitions] = useState<CompetitionView[]>([]);
+    const [, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState("clubs"); // Add tab state
 
     // Enhanced tab switching with keyboard support
-    const handleTabSwitch = (tab) => {
+    const handleTabSwitch = (tab: string) => {
         setActiveTab(tab);
         // Reset pagination when switching tabs
         if (tab === "clubs") {
@@ -281,7 +381,7 @@ export default function ClubsActivitiesPage() {
 
     // Keyboard navigation for tabs
     useEffect(() => {
-        const handleKeyPress = (e) => {
+        const handleKeyPress = (e: KeyboardEvent) => {
             if (e.ctrlKey || e.metaKey) {
                 if (e.key === '1') {
                     e.preventDefault();
@@ -334,7 +434,7 @@ export default function ClubsActivitiesPage() {
                 setClubs(clubsData);
                 setCompetitions(competitionsData);
             } catch (error) {
-                logger.error('Error fetching data', error);
+                logger.error('Error fetching data', asError(error));
                 // Silently handle initial load errors - data will show as empty
             } finally {
                 setLoading(false);
@@ -347,33 +447,39 @@ export default function ClubsActivitiesPage() {
     const [q, setQ] = useState("");
     const [competitionSearchQuery, setCompetitionSearchQuery] = useState("");
     const [categoryFilter, setCategoryFilter] = useState("all");
-    const [showMine, setShowMine] = useState(false);
-    const [selectedClub, setSelectedClub] = useState(null);
+    const [competitionCategoryFilter, setCompetitionCategoryFilter] = useState("all");
+    const [selectedClub, setSelectedClub] = useState<Club | null>(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
-    const [viewComp, setViewComp] = useState(null);
-    const [notice, setNotice] = useState(null);
+    const [viewComp, setViewComp] = useState<CompetitionView | null>(null);
     const [showExportMenu, setShowExportMenu] = useState(false);
-    const [registerCompModal, setRegisterCompModal] = useState(null);
+    const exportMenuRef = useRef<HTMLDivElement | null>(null);
+    const [openCompMenuId, setOpenCompMenuId] = useState<string | null>(null);
+    const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmation | null>(null);
+    const [registerCompModal, setRegisterCompModal] = useState<CompetitionView | null>(null);
     const [addClubModal, setAddClubModal] = useState(false);
     const [addCompModal, setAddCompModal] = useState(false);
-    const [editClubModal, setEditClubModal] = useState(null);
-    const [editClubForm, setEditClubForm] = useState({
+    const [editClubModal, setEditClubModal] = useState<Club | null>(null);
+    const [editClubForm, setEditClubForm] = useState<ClubForm>({
         name: "",
         category: "arts",
         description: "",
         capacity: 30,
-        meeting_day: null,
-        meeting_time: null,
+        meeting_day: "",
+        meeting_time: "",
         location: ""
     });
-    const [learnerDrawer, setlearnerDrawer] = useState({ open: false, club: null });
-    const [alllearners, setAlllearners] = useState([]);
+    const [learnerDrawer, setlearnerDrawer] = useState<ClubSelection>({ open: false, club: null });
+    const [alllearners, setAlllearners] = useState<Learner[]>([]);
     const [loadinglearners, setLoadinglearners] = useState(true);
     const [learnerSearchQuery, setlearnerSearchQuery] = useState("");
-    const [attendanceModal, setAttendanceModal] = useState({ open: false, club: null });
+    const [attendanceModal, setAttendanceModal] = useState<ClubSelection>({ open: false, club: null });
     const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().split('T')[0]);
     const [attendanceTopic, setAttendanceTopic] = useState("");
-    const [attendanceRecords, setAttendanceRecords] = useState({});
+    const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceStatus | ''>>({});
+    const [attendanceLoading, setAttendanceLoading] = useState(false);
+    const [attendanceLoadError, setAttendanceLoadError] = useState(false);
+    const attendanceRequest = useRef(0);
+    useEffect(() => () => { attendanceRequest.current++; }, []);
     const [currentPage, setCurrentPage] = useState(1);
     const [currentCompetitionPage, setCurrentCompetitionPage] = useState(1);
 
@@ -383,79 +489,21 @@ export default function ClubsActivitiesPage() {
             try {
                 setLoadinglearners(true);
                 
-                // Get logged-in user's email
-                const userEmail = (useAuthStore.getState().user?.email || localStorage.getItem("userEmail"));
-                logger.info('Fetching learners for user', { userEmail });
-                
-                if (!userEmail) {
-                    logger.warn('No user email found in localStorage');
-                    setAlllearners([]);
-                    setLoadinglearners(false);
-                    return;
-                }
-                
-                // Try multiple approaches to get school_id
-                let schoolId = null;
-                
-                // 1. Check localStorage for school admin
-                const storedUser = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"));
-                if (storedUser) {
-                    try {
-                        const userData = JSON.parse(storedUser);
-                        if (userData.role === 'school_admin' && userData.schoolId) {
-                            schoolId = userData.schoolId;
-                            logger.info('Found school_id from localStorage', { schoolId });
-                        }
-                    } catch (e) {
-                        logger.error('Error parsing stored user', e);
-                    }
-                }
-                
-                // 2-3. Check school_educators and organizations via API
-                if (!schoolId) {
-                    try {
-                        const { educator, school } = await apiPost<{
-                            educator: any;
-                            school: any;
-                        }>('/school-admin/actions', {
-                            action: 'getEducatorAndSchool',
-                            educatorId: null,
-                            schoolId: null
-                        });
-
-                        if (school?.id) {
-                            schoolId = school.id;
-                            logger.info('Found school_id from API', { schoolId });
-                        }
-                    } catch (apiErr) {
-                        logger.error('Error fetching educator/school from API', apiErr);
-                    }
-                }
-
-                if (!schoolId) {
-                    logger.warn('No school_id found for user', { userEmail });
-                    setAlllearners([]);
-                    setLoadinglearners(false);
-                    return;
-                }
-
-                logger.info('Fetching learners for school_id', { schoolId });
-
                 // Fetch learners from API
-                const data = await apiPost<any[]>('/school-admin/actions', {
-                    action: 'getCurricularLearners',
-                    schoolId
+                const learnersResp = await apiPost<{ data?: { email: string; name?: string; grade?: string; section?: string; roll_number?: string; school_id?: string }[] }>('/school-admin/actions', {
+                    action: 'getCurricularLearners'
                 });
+                const data = learnersResp?.data || [];
 
                 if (!data || data.length === 0) {
-                    logger.info('No learners found for school_id', { schoolId });
+                    logger.info('No learners found for the authenticated school');
                     setAlllearners([]);
                     setLoadinglearners(false);
                     return;
                 }
 
                 // Map learners to the format we need (using email as ID)
-                const mappedlearners = data.map((learner: any) => ({
+                const mappedlearners = data.map(learner => ({
                     id: learner.email,
                     email: learner.email,
                     name: learner.name || learner.email,
@@ -465,11 +513,11 @@ export default function ClubsActivitiesPage() {
                     school_id: learner.school_id
                 }));
                 
-                logger.info('Loaded learners from school', { count: mappedlearners.length, schoolId });
+                logger.info('Loaded learners from school', { count: mappedlearners.length });
                 setAlllearners(mappedlearners);
                 
             } catch (err) {
-                logger.error('Error loading learners', err);
+                logger.error('Error loading learners', asError(err));
                 setAlllearners([]);
             } finally {
                 setLoadinglearners(false);
@@ -478,7 +526,7 @@ export default function ClubsActivitiesPage() {
 
         fetchlearners();
     }, []);
-    const [newCompForm, setNewCompForm] = useState({
+    const [newCompForm, setNewCompForm] = useState<CompetitionForm>({
         name: "",
         level: "district",
         date: "",
@@ -489,24 +537,23 @@ export default function ClubsActivitiesPage() {
         participatingClubs: []
     });
 
-    const [newClubForm, setNewClubForm] = useState({
+    const [newClubForm, setNewClubForm] = useState<ClubForm>({
         name: "",
         category: "arts",
         description: "",
         capacity: 30,
-        meeting_day: null,
-        meeting_time: null,
+        meeting_day: "",
+        meeting_time: "",
         location: ""
     });
-    const [registrationForm, setRegistrationForm] = useState({
+    const [registrationForm, setRegistrationForm] = useState<RegistrationForm>({
         learnerEmail: "",
         teamMembers: "",
-        notes: "",
-        status: "upcoming"
+        notes: ""
     });
     
-    const [editCompModal, setEditCompModal] = useState(null);
-    const [editCompForm, setEditCompForm] = useState({
+    const [editCompModal, setEditCompModal] = useState<CompetitionView | null>(null);
+    const [editCompForm, setEditCompForm] = useState<CompetitionForm>({
         name: "",
         level: "district",
         date: "",
@@ -515,32 +562,52 @@ export default function ClubsActivitiesPage() {
         status: "upcoming",
         participatingClubs: []
     });
-    const [competitionRegistrations, setCompetitionRegistrations] = useState([]);
-    const [loadingRegistrations, setLoadingRegistrations] = useState(false);
-    const [editingRegistration, setEditingRegistration] = useState(null);
+    const [competitionRegistrations, setCompetitionRegistrations] = useState<CompetitionRegistration[]>([]);
+    const [, setLoadingRegistrations] = useState(false);
+    const registrationRequest = useRef({ version: 0 });
+    const registrationSelection = useRef<{ version: number; owner?: string }>({ version: 0 });
+    const activeCompetitionId = registerCompModal?.comp_id ?? viewComp?.comp_id;
+    const registrationViewOpen = registerCompModal !== null;
+    const [editingRegistration, setEditingRegistration] = useState<CompetitionRegistration | null>(null);
     const [registrationTab, setRegistrationTab] = useState("individual"); // "individual" or "bulk"
-    const [bulkUploadFile, setBulkUploadFile] = useState(null);
-    const [bulkUploadProgress, setBulkUploadProgress] = useState(null);
-
-    const joinedClubIds = useMemo(() => {
-        return new Set(clubs.filter((c) => c.members.includes(currentLearner.id)).map((c) => c.club_id));
-    }, [clubs, currentLearner]);
+    const [bulkUploadFile, setBulkUploadFile] = useState<File | null>(null);
+    const [bulkUploadProgress, setBulkUploadProgress] = useState<string | null>(null);
 
     const filteredClubs = useMemo(() => {
         return clubs.filter((c) => {
             if (categoryFilter !== "all" && c.category !== categoryFilter) return false;
-            if (showMine && !c.members.includes(currentLearner.id)) return false;
             if (q && !c.name.toLowerCase().includes(q.toLowerCase())) return false;
             return true;
         });
-    }, [clubs, q, categoryFilter, showMine, currentLearner]);
+    }, [clubs, q, categoryFilter]);
+
+    const competitionCategories = useMemo(() => {
+        // Same fixed set offered in the Add/Edit Competition forms, so the filter always
+        // lists every selectable category regardless of what's actually in use yet.
+        const base = categories.filter((c) => c.id !== "all");
+        const baseIds = new Set(base.map((c) => c.id.toLowerCase()));
+
+        const extras = new Set<string>();
+        competitions.forEach((comp) => {
+            const value = comp.category && comp.category.trim();
+            if (value && !baseIds.has(value.toLowerCase())) extras.add(value);
+        });
+
+        return [
+            ...base,
+            ...Array.from(extras)
+                .sort((a, b) => a.localeCompare(b))
+                .map((value) => ({ id: value, label: value })),
+        ];
+    }, [competitions]);
 
     const filteredCompetitions = useMemo(() => {
         return competitions.filter((comp) => {
+            if (competitionCategoryFilter !== "all" && (comp.category || "").trim().toLowerCase() !== competitionCategoryFilter.toLowerCase()) return false;
             if (competitionSearchQuery && !comp.name.toLowerCase().includes(competitionSearchQuery.toLowerCase())) return false;
             return true;
         });
-    }, [competitions, competitionSearchQuery]);
+    }, [competitions, competitionSearchQuery, competitionCategoryFilter]);
 
     const ITEMS_PER_PAGE = 6;
     const totalPages = Math.ceil(filteredClubs.length / ITEMS_PER_PAGE);
@@ -559,53 +626,65 @@ export default function ClubsActivitiesPage() {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [q, categoryFilter, showMine]);
+    }, [q, categoryFilter]);
 
-    // Reset competition pagination when competitions change or search changes
+    // Reset competition pagination when competitions change, search changes, or category filter changes
     useEffect(() => {
         setCurrentCompetitionPage(1);
-    }, [competitions, competitionSearchQuery]);
+    }, [competitions, competitionSearchQuery, competitionCategoryFilter]);
 
-    const enrollLearner = (club) => {
+    const enrollLearner = (club: Club) => {
         setlearnerDrawer({ open: true, club: club });
     };
 
-    const leaveClub = async (club) => {
-        if (!club.members.includes(currentLearner.id)) {
-            setNotice({ type: "warning", text: "You are not a member of this club." });
-            return;
-        }
-
-        try {
-            await clubsService.removeLearner(club.club_id, currentLearner.id);
-            
-            const updated = clubs.map((c) => (c.club_id === club.club_id ? { ...c, members: c.members.filter((m) => m !== currentLearner.id) } : c));
-            setClubs(updated);
-            setNotice({ type: "info", text: `Left ${club.name}` });
-        } catch (error) {
-            logger.error('Error leaving club', error);
-            setNotice({ type: "error", text: "Failed to leave club. Please try again." });
-        }
-    };
-
-    const openDetails = (club) => {
+    const openDetails = (club: Club) => {
         setSelectedClub(club);
         setDetailsOpen(true);
     };
 
-    const openAttendanceModal = (club) => {
-        setAttendanceModal({ open: true, club });
-        setAttendanceDate(new Date().toISOString().split('T')[0]);
+    const loadAttendanceForDate = async (club: Club, date: string) => {
+        const version = ++attendanceRequest.current;
+        setAttendanceLoading(true);
+        setAttendanceLoadError(false);
+        setAttendanceRecords({});
         setAttendanceTopic("");
-        // Initialize attendance records for all club members
-        const records = {};
-        club.members.forEach(memberId => {
-            records[memberId] = 'present'; // Default to present
-        });
-        setAttendanceRecords(records);
+        try {
+            const existing = await clubsService.getClubAttendance(club.club_id, date);
+            if (version !== attendanceRequest.current) return;
+            const existingByEmail: Record<string, AttendanceStatus> = {};
+            existing.records.forEach(r => { existingByEmail[r.learner_email] = r.status; });
+
+            const records: Record<string, AttendanceStatus | ''> = {};
+            club.members.forEach(memberId => {
+                records[memberId] = existingByEmail[memberId] || ''; // '' = not yet marked, no default status
+            });
+            setAttendanceTopic(existing.session_topic || "");
+            setAttendanceRecords(records);
+        } catch (error) {
+            if (version !== attendanceRequest.current) return;
+            logger.error('Error loading existing attendance', asError(error));
+            setAttendanceLoadError(true);
+            setNotice({ type: 'error', text: 'Failed to load attendance. Select the date again to retry.' });
+        } finally {
+            if (version === attendanceRequest.current) setAttendanceLoading(false);
+        }
     };
 
-    const handleAttendanceStatusChange = (learnerId, status) => {
+    const openAttendanceModal = (club: Club) => {
+        const today = new Date().toISOString().split('T')[0];
+        setAttendanceModal({ open: true, club });
+        setAttendanceDate(today);
+        loadAttendanceForDate(club, today);
+    };
+
+    const handleAttendanceDateChange = (date: string) => {
+        setAttendanceDate(date);
+        if (attendanceModal.club) {
+            loadAttendanceForDate(attendanceModal.club, date);
+        }
+    };
+
+    const handleAttendanceStatusChange = (learnerId: string, status: AttendanceStatus) => {
         setAttendanceRecords(prev => ({
             ...prev,
             [learnerId]: status
@@ -613,16 +692,20 @@ export default function ClubsActivitiesPage() {
     };
 
     const handleSaveAttendance = async () => {
+        if (attendanceLoading || attendanceLoadError) return;
+        if (!attendanceModal.club) { setNotice({ type: "error", text: "No club selected" }); return; }
         if (!attendanceTopic.trim()) {
             setNotice({ type: "error", text: "Please enter a session topic" });
             return;
         }
 
         try {
-            const attendanceRecordsArray = Object.entries(attendanceRecords).map(([learnerEmail, status]) => ({
-                learner_email: learnerEmail,
-                status: status
-            }));
+            const attendanceRecordsArray = Object.entries(attendanceRecords)
+                .filter((entry): entry is [string, AttendanceStatus] => entry[1] !== '')
+                .map(([learnerEmail, status]) => ({
+                    learner_email: learnerEmail,
+                    status: status
+                }));
 
             await clubsService.markClubAttendance(
                 attendanceModal.club?.club_id,
@@ -642,13 +725,13 @@ export default function ClubsActivitiesPage() {
             setAttendanceModal({ open: false, club: null });
             setAttendanceRecords({});
         } catch (error) {
-            logger.error('Error saving attendance', error);
+            logger.error('Error saving attendance', asError(error));
             setNotice({ type: "error", text: "Failed to save attendance. Please try again." });
         }
     };
-   const handlelearnerEnroll = async (learnerId, club) => {
+   const handlelearnerEnroll = async (learnerId: string, club: Club) => {
     if (club.members.includes(learnerId)) {
-        setNotice({ type: "warning", text: "Learner is already enrolled in this club." });
+        setNotice({ type: "error", text: "Learner is already enrolled in this club." });
         return;
     }
 
@@ -669,14 +752,14 @@ export default function ClubsActivitiesPage() {
         setlearnerDrawer({ open: true, club: updated.find(c => c.club_id === club.club_id) });
         setNotice({ type: "success", text: `Learner enrolled in ${club.name}` });
     } catch (error) {
-        logger.error('Error enrolling learner', error);
+        logger.error('Error enrolling learner', asError(error));
         setNotice({ type: "error", text: "Failed to enroll learner. Please try again." });
     }
 };
 
-const handlelearnerLeave = async (learnerId, club) => {
+const handlelearnerLeave = async (learnerId: string, club: Club) => {
     if (!club.members.includes(learnerId)) {
-        setNotice({ type: "warning", text: "Learner is not a member of this club." });
+        setNotice({ type: "error", text: "Learner is not a member of this club." });
         return;
     }
 
@@ -690,17 +773,20 @@ const handlelearnerLeave = async (learnerId, club) => {
         );
         setClubs(updated);
         setlearnerDrawer({ open: true, club: updated.find(c => c.club_id === club.club_id) });
-        setNotice({ type: "info", text: `Learner removed from ${club.name}` });
+        toast("Learner removed successfully", {
+            icon: <UserMinus size={18} className="text-gray-500" />,
+            duration: 5000,
+        });
     } catch (error) {
-        logger.error('Error removing learner', error);
+        logger.error('Error removing learner', asError(error));
         setNotice({ type: "error", text: "Failed to remove learner. Please try again." });
     }
 };
 
-    const buildClubParticipationRows = async () => {
+    const buildClubParticipationRows = async (): Promise<ReportRow[]> => {
         try {
             // Fetch club report from API
-            const data = await apiPost<any[]>('/school-admin/actions', {
+            const data = await apiPost<ReportRow[]>('/school-admin/actions', {
                 action: 'get-club-participation-report'
             });
 
@@ -716,7 +802,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 }));
             }
 
-            return data.map((row: any) => ({
+            return data.map(row => ({
                 "Club Name": row.club_name,
                 "Learner Count": row.learner_count,
                 "Average attendance": row.avg_attendance ? row.avg_attendance + '%' : '--',
@@ -724,7 +810,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 "Participation score": row.participation_score ? row.participation_score + '%' : '--'
             }));
         } catch (err) {
-            logger.error('Error building club report', err);
+            logger.error('Error building club report', asError(err));
             // Fallback to localStorage data
             return clubs.map((c) => ({
                 "Club Name": c.name,
@@ -736,10 +822,10 @@ const handlelearnerLeave = async (learnerId, club) => {
         }
     };
 
-    const buildCompetitionPerformanceRows = async () => {
+    const buildCompetitionPerformanceRows = async (): Promise<ReportRow[]> => {
         try {
             // Fetch competition report from API
-            const data = await apiPost<any[]>('/school-admin/actions', {
+            const data = await apiPost<ReportRow[]>('/school-admin/actions', {
                 action: 'get-competition-performance-report'
             });
 
@@ -754,7 +840,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 }));
             }
 
-            return data.map((row: any) => ({
+            return data.map(row => ({
                 "Competition Name": row.competition_name,
                 "Level": row.level,
                 "Date": row.competition_date,
@@ -764,7 +850,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 "Average Score": row.avg_score || '--'
             }));
         } catch (err) {
-            logger.error('Error building competition report', err);
+            logger.error('Error building competition report', asError(err));
             // Fallback to localStorage data
             return competitions.map((t) => ({
                 "Competition Name": t.name,
@@ -795,84 +881,6 @@ const handlelearnerLeave = async (learnerId, club) => {
         setShowExportMenu(false);
     };
 
-    const exportClubsPDF = async () => {
-        const rows = await buildClubParticipationRows();
-        if (rows && rows.length > 0) {
-            const html = `<table><thead><tr>${Object.keys(rows[0]).map((k) => `<th>${k}</th>`).join("")}</tr></thead><tbody>${rows
-                .map((r) => `<tr>${Object.keys(r).map((k) => `<td>${r[k]}</td>`).join("")}</tr>`)
-                .join("")}</tbody></table>`;
-            exportTableAsPrint(html, "Club Participation Report");
-        } else {
-            setNotice({ type: "error", text: "No data available to export" });
-        }
-        setShowExportMenu(false);
-    };
-
-    const exportCompetitionsPDF = async () => {
-        const rows = await buildCompetitionPerformanceRows();
-        if (rows && rows.length > 0) {
-            const html = `<table><thead><tr>${Object.keys(rows[0]).map((k) => `<th>${k}</th>`).join("")}</tr></thead><tbody>${rows
-                .map((r) => `<tr>${Object.keys(r).map((k) => `<td>${r[k]}</td>`).join("")}</tr>`)
-                .join("")}</tbody></table>`;
-            exportTableAsPrint(html, "Competition Performance Report");
-        } else {
-            setNotice({ type: "error", text: "No data available to export" });
-        }
-        setShowExportMenu(false);
-    };
-
-    const exportClubsExcel = async () => {
-        const rows = await buildClubParticipationRows();
-        if (rows && rows.length > 0) {
-            const worksheet = XLSX.utils.json_to_sheet(rows);
-            const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Club Participation");
-            
-            // Auto-size columns
-            const maxWidth = rows.reduce((w, r) => {
-                return Object.keys(r).reduce((acc, key) => {
-                    const value = r[key]?.toString() || '';
-                    acc[key] = Math.max(acc[key] || 10, value.length);
-                    return acc;
-                }, w);
-            }, {});
-            
-            worksheet['!cols'] = Object.keys(maxWidth).map(key => ({ wch: Math.min(maxWidth[key] + 2, 50) }));
-            
-            XLSX.writeFile(workbook, "club_participation_report.xlsx");
-            setNotice({ type: "success", text: "Excel file downloaded successfully!" });
-        } else {
-            setNotice({ type: "error", text: "No data available to export" });
-        }
-        setShowExportMenu(false);
-    };
-
-    const exportCompetitionsExcel = async () => {
-        const rows = await buildCompetitionPerformanceRows();
-        if (rows && rows.length > 0) {
-            const worksheet = XLSX.utils.json_to_sheet(rows);
-            const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Competition Performance");
-            
-            // Auto-size columns
-            const maxWidth = rows.reduce((w, r) => {
-                return Object.keys(r).reduce((acc, key) => {
-                    const value = r[key]?.toString() || '';
-                    acc[key] = Math.max(acc[key] || 10, value.length);
-                    return acc;
-                }, w);
-            }, {});
-            
-            worksheet['!cols'] = Object.keys(maxWidth).map(key => ({ wch: Math.min(maxWidth[key] + 2, 50) }));
-            
-            XLSX.writeFile(workbook, "competition_performance_report.xlsx");
-            setNotice({ type: "success", text: "Excel file downloaded successfully!" });
-        } else {
-            setNotice({ type: "error", text: "No data available to export" });
-        }
-        setShowExportMenu(false);
-    };
-
     const handleAddClub = async () => {
         if (!newClubForm.name.trim()) {
             setNotice({ type: "error", text: "Club name is required" });
@@ -884,7 +892,7 @@ const handlelearnerLeave = async (learnerId, club) => {
             return;
         }
 
-        if (newClubForm.capacity < 1) {
+        if (!Number.isSafeInteger(Number(newClubForm.capacity)) || Number(newClubForm.capacity) < 1) {
             setNotice({ type: "error", text: "Capacity must be at least 1" });
             return;
         }
@@ -894,7 +902,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 name: newClubForm.name,
                 category: newClubForm.category,
                 description: newClubForm.description,
-                capacity: parseInt(newClubForm.capacity),
+                capacity: Number(newClubForm.capacity),
                 meeting_day: newClubForm.meeting_day || null,
                 meeting_time: newClubForm.meeting_time || null,
                 location: newClubForm.location || null
@@ -905,12 +913,12 @@ const handlelearnerLeave = async (learnerId, club) => {
             setAddClubModal(false);
             setNewClubForm({ name: "", category: "arts", description: "", capacity: 30, meeting_day: "", meeting_time: "", location: "" });
         } catch (error) {
-            logger.error('Error creating club', error);
+            logger.error('Error creating club', asError(error));
             setNotice({ type: "error", text: "Failed to create club. Please try again." });
         }
     };
 
-    const handleEditClub = (club) => {
+    const handleEditClub = (club: Club) => {
         setEditClubForm({
             name: club.name,
             category: club.category,
@@ -924,6 +932,7 @@ const handlelearnerLeave = async (learnerId, club) => {
     };
 
     const handleUpdateClub = async () => {
+        if (!editClubModal) { setNotice({ type: "error", text: "No club selected" }); return; }
         if (!editClubForm.name.trim()) {
             setNotice({ type: "error", text: "Club name is required" });
             return;
@@ -934,83 +943,132 @@ const handlelearnerLeave = async (learnerId, club) => {
             return;
         }
 
-        if (editClubForm.capacity < 1) {
+        if (!Number.isSafeInteger(Number(editClubForm.capacity)) || Number(editClubForm.capacity) < 1) {
             setNotice({ type: "error", text: "Capacity must be at least 1" });
             return;
         }
 
         try {
-            await clubsService.updateClub(editClubModal.club_id, {
+            const persistedClub = await clubsService.updateClub(editClubModal.club_id, {
                 name: editClubForm.name,
                 category: editClubForm.category,
                 description: editClubForm.description,
-                capacity: parseInt(editClubForm.capacity),
+                capacity: Number(editClubForm.capacity),
                 meeting_day: editClubForm.meeting_day || null,
                 meeting_time: editClubForm.meeting_time || null,
                 location: editClubForm.location || null
             });
 
-            const updatedClubs = clubs.map(c => 
+            const updatedClubs = clubs.map(c =>
                 c.club_id === editClubModal.club_id 
-                    ? { ...c, ...editClubForm, capacity: parseInt(editClubForm.capacity) }
+                    ? { ...c, ...persistedClub }
                     : c
             );
             setClubs(updatedClubs);
-            
+
             setNotice({ type: "success", text: `${editClubForm.name} has been updated successfully!` });
             setEditClubModal(null);
             setEditClubForm({ name: "", category: "arts", description: "", capacity: 30, meeting_day: "", meeting_time: "", location: "" });
         } catch (error) {
-            logger.error('Error updating club', error);
+            logger.error('Error updating club', asError(error));
             setNotice({ type: "error", text: "Failed to update club. Please try again." });
         }
     };
 
-    const handleDeleteClub = async (club) => {
-        if (!confirm(`Are you sure you want to delete "${club.name}"? This action cannot be undone.`)) {
-            return;
-        }
+    const handleDeleteClub = (club: Club) => {
+        setDeleteConfirm({
+            itemLabel: "Club",
+            itemName: club.name,
+            onConfirm: () => performDeleteClub(club),
+        });
+    };
 
+    const performDeleteClub = async (club: Club) => {
+        setDeleteConfirm(null);
         try {
             await clubsService.deleteClub(club.club_id);
-            
+
             const updatedClubs = clubs.filter(c => c.club_id !== club.club_id);
             setClubs(updatedClubs);
-            
+
             setNotice({ type: "success", text: `${club.name} has been deleted successfully!` });
         } catch (error) {
-            logger.error('Error deleting club', error);
+            logger.error('Error deleting club', asError(error));
             setNotice({ type: "error", text: "Failed to delete club. Please try again." });
         }
     };
 
-    // Load registrations when modal opens
-    useEffect(() => {
-        if (registerCompModal) {
-            loadCompetitionRegistrations(registerCompModal.comp_id);
-        }
-    }, [registerCompModal]);
-
-    // Load registrations when viewing competition details
-    useEffect(() => {
-        if (viewComp) {
-            loadCompetitionRegistrations(viewComp.comp_id);
-        }
-    }, [viewComp]);
-
-    const loadCompetitionRegistrations = async (compId) => {
+    const loadCompetitionRegistrations = useCallback(async (compId: string) => {
+        if (registrationSelection.current.owner !== compId) return;
+        const request = ++registrationRequest.current.version;
         try {
             setLoadingRegistrations(true);
             const registrations = await competitionsService.getCompetitionRegistrations(compId);
-            setCompetitionRegistrations(registrations);
+            if (request === registrationRequest.current.version) setCompetitionRegistrations(registrations);
         } catch (error) {
-            logger.error('Error loading registrations', error);
+            if (request === registrationRequest.current.version) {
+                logger.error('Error loading registrations', asError(error));
+                setNotice({ type: "error", text: "Failed to load competition registrations" });
+            }
         } finally {
-            setLoadingRegistrations(false);
+            if (request === registrationRequest.current.version) setLoadingRegistrations(false);
         }
+    }, []);
+
+    // One request owner covers both views; closing/switching invalidates older work.
+    useEffect(() => {
+        const requests = registrationRequest.current;
+        const selection = registrationSelection.current;
+        selection.version++;
+        selection.owner = activeCompetitionId;
+        setCompetitionRegistrations([]);
+        setEditingRegistration(null);
+        if (activeCompetitionId) void loadCompetitionRegistrations(activeCompetitionId);
+        return () => { requests.version++; selection.version++; selection.owner = undefined; };
+    }, [activeCompetitionId, registrationViewOpen, loadCompetitionRegistrations]);
+
+    // Close the per-card competition action menu when clicking outside it
+    useEffect(() => {
+        if (!openCompMenuId) return;
+        const handleClickOutside = (e: MouseEvent) => {
+            if (!(e.target instanceof Element) || !e.target.closest('[data-comp-menu]')) {
+                setOpenCompMenuId(null);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [openCompMenuId]);
+
+    // Close the Export Reports dropdown when clicking outside it
+    useEffect(() => {
+        if (!showExportMenu) return;
+        const handleClickOutside = (e: MouseEvent) => {
+            if (exportMenuRef.current && e.target instanceof Node && !exportMenuRef.current.contains(e.target)) {
+                setShowExportMenu(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [showExportMenu]);
+
+    const categoryBadgeStyles = (category: string | undefined) => {
+        const key = (category || '').trim().toLowerCase();
+        const map: Record<string, string> = {
+            arts: 'bg-purple-50 text-purple-700',
+            sports: 'bg-green-50 text-green-700',
+            science: 'bg-blue-50 text-blue-700',
+            music: 'bg-pink-50 text-pink-700',
+            technology: 'bg-cyan-50 text-cyan-700',
+            academic: 'bg-indigo-50 text-indigo-700',
+            debate: 'bg-amber-50 text-amber-700',
+        };
+        return map[key] || 'bg-slate-100 text-slate-600';
     };
 
     const handleRegisterCompetition = async () => {
+        if (!registerCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
+        if (registrationSelection.current.owner !== registerCompModal.comp_id) return;
+        const selection = registrationSelection.current.version;
         if (!registrationForm.learnerEmail) {
             setNotice({ type: "error", text: "Please select a learner" });
             return;
@@ -1033,6 +1091,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                         notes: registrationForm.notes
                     }
                 );
+                if (selection !== registrationSelection.current.version) return;
                 setNotice({
                     type: "success",
                     text: `Registration updated successfully!`
@@ -1050,72 +1109,66 @@ const handlelearnerLeave = async (learnerId, club) => {
                         notes: registrationForm.notes
                     }
                 );
+                if (selection !== registrationSelection.current.version) return;
                 setNotice({
                     type: "success",
                     text: `${learner.name} registered for ${registerCompModal?.name}!`
                 });
             }
 
-            // Update competition status if changed
-            if (registrationForm.status && registrationForm.status !== registerCompModal?.status) {
-                try {
-                    await competitionsService.updateCompetition(registerCompModal.comp_id, {
-                        status: registrationForm.status
-                    });
-                    
-                    // Update local state
-                    const updatedCompetitions = competitions.map(c => 
-                        c.comp_id === registerCompModal.comp_id 
-                            ? { ...c, status: registrationForm.status }
-                            : c
-                    );
-                    setCompetitions(updatedCompetitions);
-                } catch (statusError) {
-                    logger.warn('Failed to update competition status', statusError);
-                    // Don't fail the whole registration if status update fails
-                }
-            }
-
             // Reload registrations
+            if (selection !== registrationSelection.current.version) return;
             await loadCompetitionRegistrations(registerCompModal.comp_id);
-            
+            if (selection !== registrationSelection.current.version) return;
+
             // Reset form
-            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
             setEditingRegistration(null);
         } catch (error) {
-            logger.error('Error registering for competition', error);
-            setNotice({ type: "error", text: error.message || "Failed to register. Please try again." });
+            if (selection !== registrationSelection.current.version) return;
+            logger.error('Error registering for competition', asError(error));
+            setNotice({ type: "error", text: asError(error).message || "Failed to register. Please try again." });
         }
     };
 
-    const handleEditRegistration = (registration) => {
+    const handleEditRegistration = (registration: CompetitionRegistration) => {
+        if (!registerCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
         setEditingRegistration(registration);
         setRegistrationForm({
             learnerEmail: registration.learner_email,
             teamMembers: registration.team_members?.members?.join(', ') || '',
-            notes: registration.notes || '',
-            status: registration.status || 'upcoming'
+            notes: registration.notes || ''
         });
     };
 
-    const handleDeleteRegistration = async (registrationId) => {
-        if (!confirm('Are you sure you want to delete this registration?')) {
-            return;
-        }
+    const handleDeleteRegistration = (registrationId: string, displayName: string) => {
+        setDeleteConfirm({
+            itemLabel: "Registration",
+            itemName: displayName || "this registration",
+            onConfirm: () => performDeleteRegistration(registrationId),
+        });
+    };
 
+    const performDeleteRegistration = async (registrationId: string) => {
+        if (!registerCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
+        if (registrationSelection.current.owner !== registerCompModal.comp_id) return;
+        const selection = registrationSelection.current.version;
+        setDeleteConfirm(null);
         try {
             await competitionsService.deleteCompetitionRegistration(registrationId);
+            if (selection !== registrationSelection.current.version) return;
             setNotice({ type: "success", text: "Registration deleted successfully" });
             await loadCompetitionRegistrations(registerCompModal.comp_id);
         } catch (error) {
-            logger.error('Error deleting registration', error);
+            if (selection !== registrationSelection.current.version) return;
+            logger.error('Error deleting registration', asError(error));
             setNotice({ type: "error", text: "Failed to delete registration" });
         }
     };
 
     const handleCancelEdit = () => {
         setEditingRegistration(null);
-        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
     };
 
     // Bulk upload functionality
@@ -1129,6 +1182,8 @@ const handlelearnerLeave = async (learnerId, club) => {
             setNotice({ type: "error", text: "No competition selected" });
             return;
         }
+        if (registrationSelection.current.owner !== registerCompModal.comp_id) return;
+        const selection = registrationSelection.current.version;
 
         try {
             setBulkUploadProgress("Reading file...");
@@ -1137,7 +1192,7 @@ const handlelearnerLeave = async (learnerId, club) => {
             const workbook = XLSX.read(data, { type: 'array' });
             const sheetName = workbook.SheetNames[0];
             const worksheet = workbook.Sheets[sheetName];
-            const jsonData = XLSX.utils.sheet_to_json(worksheet);
+            const jsonData = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet);
 
             if (jsonData.length === 0) {
                 setNotice({ type: "error", text: "The uploaded file is empty" });
@@ -1149,14 +1204,17 @@ const handlelearnerLeave = async (learnerId, club) => {
             
             let successCount = 0;
             let errorCount = 0;
-            const errors = [];
+            const errors: string[] = [];
 
             for (let i = 0; i < jsonData.length; i++) {
+                if (selection !== registrationSelection.current.version) return;
                 const row = jsonData[i];
+                const learnerEmail = row.learner_email;
+                const notes = row.notes;
                 
                 try {
                     // Validate required fields
-                    if (!row.learner_email) {
+                    if (typeof learnerEmail !== 'string' || !learnerEmail) {
                         errors.push(`Row ${i + 2}: Learner email is required`);
                         errorCount++;
                         continue;
@@ -1164,7 +1222,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                     // Find learner in our system
                     const learner = alllearners.find(s => 
-                        s.email.toLowerCase() === row.learner_email.toLowerCase()
+                        s.email.toLowerCase() === learnerEmail.toLowerCase()
                     );
 
                     if (!learner) {
@@ -1175,7 +1233,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                     // Check if already registered
                     const existingRegistration = competitionRegistrations.find(reg => 
-                        reg.learner_email.toLowerCase() === row.learner_email.toLowerCase()
+                        reg.learner_email.toLowerCase() === learnerEmail.toLowerCase()
                     );
 
                     if (existingRegistration) {
@@ -1185,35 +1243,39 @@ const handlelearnerLeave = async (learnerId, club) => {
                     }
 
                     // Process team members if provided
-                    let teamMembers = [];
+                    let teamMembers: string[] = [];
                     if (row.team_members && typeof row.team_members === 'string') {
                         teamMembers = row.team_members.split(',').map(name => name.trim()).filter(name => name);
                     }
 
+                    if (notes != null && typeof notes !== "string") throw new Error("Notes must be text");
+
                     // Register the learner
                     await competitionsService.registerForCompetition(
                         registerCompModal.comp_id,
-                        row.learner_email,
+                        learner.email,
                         {
                             learnerName: learner.name,
                             learnerId: learner.email,
                             grade: learner.grade,
                             teamMembers: teamMembers.join(', '),
-                            notes: row.notes || ''
+                            notes: notes || ''
                         }
                     );
+                    if (selection !== registrationSelection.current.version) return;
 
                     successCount++;
                     setBulkUploadProgress(`Processed ${i + 1}/${jsonData.length} registrations...`);
                     
                 } catch (error) {
-                    logger.error('Error processing row', error, { row: i + 2 });
-                    errors.push(`Row ${i + 2}: ${error.message || 'Registration failed'}`);
+                    logger.error('Error processing row', asError(error), { row: i + 2 });
+                    errors.push(`Row ${i + 2}: ${asError(error).message || 'Registration failed'}`);
                     errorCount++;
                 }
             }
 
             // Show results
+            if (selection !== registrationSelection.current.version) return;
             if (successCount > 0) {
                 setNotice({ 
                     type: "success", 
@@ -1222,6 +1284,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 
                 // Reload registrations
                 await loadCompetitionRegistrations(registerCompModal.comp_id);
+                if (selection !== registrationSelection.current.version) return;
             } else {
                 setNotice({ 
                     type: "error", 
@@ -1242,7 +1305,8 @@ const handlelearnerLeave = async (learnerId, club) => {
             setBulkUploadProgress(null);
             
         } catch (error) {
-            logger.error('Bulk upload error', error);
+            if (selection !== registrationSelection.current.version) return;
+            logger.error('Bulk upload error', asError(error));
             setNotice({ type: "error", text: "Failed to process bulk upload. Please check file format." });
             setBulkUploadProgress(null);
         }
@@ -1266,12 +1330,6 @@ const handlelearnerLeave = async (learnerId, club) => {
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, "Competition Registration");
         
-        // Add column headers with descriptions
-        const headerDescriptions = [
-            "Learner Email (Required) - Must match learner email in system",
-            "Team Members (Optional) - Comma-separated names for team events", 
-            "Notes (Optional) - Any special requirements or notes"
-        ];
         
         // Auto-size columns
         worksheet['!cols'] = [
@@ -1319,25 +1377,28 @@ const handlelearnerLeave = async (learnerId, club) => {
                 participatingClubs: []
             });
         } catch (error) {
-            logger.error('Error creating competition', error);
+            logger.error('Error creating competition', asError(error));
             setNotice({ type: "error", text: "Failed to create competition. Please try again." });
         }
     };
 
-    const handleEditCompetition = (comp) => {
+    const handleEditCompetition = (comp: CompetitionView) => {
+        const date = comp.competition_date || comp.date;
+        if (!date) { setNotice({ type: "error", text: "Competition date is unavailable" }); return; }
         setEditCompForm({
             name: comp.name,
             level: comp.level,
-            date: comp.competition_date || comp.date,
+            date,
             description: comp.description || "",
             category: comp.category || "",
-            status: comp.status || "upcoming",
+            status: comp.status,
             participatingClubs: comp.participatingClubs || []
         });
         setEditCompModal(comp);
     };
 
     const handleUpdateCompetition = async () => {
+        if (!editCompModal) { setNotice({ type: "error", text: "No competition selected" }); return; }
         if (!editCompForm.name.trim()) {
             setNotice({ type: "error", text: "Competition name is required" });
             return;
@@ -1345,6 +1406,12 @@ const handlelearnerLeave = async (learnerId, club) => {
 
         if (!editCompForm.date) {
             setNotice({ type: "error", text: "Competition date is required" });
+            return;
+        }
+
+        const originalDate = editCompModal?.competition_date || editCompModal?.date;
+        if (editCompForm.date !== originalDate && isPastDateStr(editCompForm.date)) {
+            setNotice({ type: "error", text: "Competition date cannot be changed to a past date" });
             return;
         }
 
@@ -1359,9 +1426,9 @@ const handlelearnerLeave = async (learnerId, club) => {
                 participatingClubs: editCompForm.participatingClubs
             });
 
-            const updatedCompetitions = competitions.map(c => 
-                c.comp_id === editCompModal.comp_id 
-                    ? { ...c, ...editCompForm, competition_date: editCompForm.date }
+            const updatedCompetitions = competitions.map(c =>
+                c.comp_id === editCompModal.comp_id
+                    ? { ...c, ...editCompForm, status: editCompForm.status, competition_date: editCompForm.date }
                     : c
             );
             setCompetitions(updatedCompetitions);
@@ -1378,25 +1445,30 @@ const handlelearnerLeave = async (learnerId, club) => {
                 participatingClubs: []
             });
         } catch (error) {
-            logger.error('Error updating competition', error);
+            logger.error('Error updating competition', asError(error));
             setNotice({ type: "error", text: "Failed to update competition. Please try again." });
         }
     };
 
-    const handleDeleteCompetition = async (comp) => {
-        if (!confirm(`Are you sure you want to delete "${comp.name}"? This action cannot be undone.`)) {
-            return;
-        }
+    const handleDeleteCompetition = (comp: CompetitionView) => {
+        setDeleteConfirm({
+            itemLabel: "Competition",
+            itemName: comp.name,
+            onConfirm: () => performDeleteCompetition(comp),
+        });
+    };
 
+    const performDeleteCompetition = async (comp: CompetitionView) => {
+        setDeleteConfirm(null);
         try {
             await competitionsService.deleteCompetition(comp.comp_id);
-            
+
             const updatedCompetitions = competitions.filter(c => c.comp_id !== comp.comp_id);
             setCompetitions(updatedCompetitions);
-            
+
             setNotice({ type: "success", text: `${comp.name} has been deleted successfully!` });
         } catch (error) {
-            logger.error('Error deleting competition', error);
+            logger.error('Error deleting competition', asError(error));
             setNotice({ type: "error", text: "Failed to delete competition. Please try again." });
         }
     };
@@ -1404,282 +1476,166 @@ const handlelearnerLeave = async (learnerId, club) => {
     return (
         <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/30 to-indigo-50/30">
             <div className="max-w-7xl mx-auto p-6">
-                {/* Modern Header */}
-                <div className="mb-8">
-                    <div className="flex items-center justify-between">
-                        <div>
-                            <h1 className="text-3xl font-bold text-gray-900 mb-2">Skills & Co-Curricular</h1>
-                            <div className="flex items-center gap-4 text-sm text-gray-600">
-                                <div className="flex items-center gap-2">
-                                    <Users size={16} className="text-blue-600" />
-                                    <span>{clubs.length} Clubs</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <Trophy size={16} className="text-amber-600" />
-                                    <span>{competitions.length} Competitions</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <Users size={16} className="text-green-600" />
-                                    <span>{clubs.reduce((acc, club) => acc + club.members.length, 0)} Total Members</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Action Buttons */}
-                        <div className="flex items-center gap-3">
-                            <div className="relative">
-                                <button
-                                    onClick={() => setShowExportMenu(!showExportMenu)}
-                                    className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 hover:border-gray-300 transition-colors shadow-sm"
-                                >
-                                    <FileDown size={16} />
-                                    <span>Export Reports</span>
-                                    <ChevronDown size={16} className={`transition-transform ${showExportMenu ? 'rotate-180' : ''}`} />
-                                </button>
-
-                                {showExportMenu && (
-                                    <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-gray-200 z-50 overflow-hidden">
-                                        <div className="p-2">
-                                            <div className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider border-b border-gray-100">Clubs Reports</div>
-                                            <button
-                                                onClick={exportClubsCSV}
-                                                className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
-                                            >
-                                                <FileDown size={14} className="text-green-600" />
-                                                Export Clubs (CSV)
-                                            </button>
-                                            <button
-                                                onClick={exportClubsExcel}
-                                                className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
-                                            >
-                                                <FileDown size={14} className="text-blue-600" />
-                                                Export Clubs (Excel)
-                                            </button>
-                                            <button
-                                                onClick={exportClubsPDF}
-                                                className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
-                                            >
-                                                <FileDown size={14} className="text-red-600" />
-                                                Export Clubs (PDF)
-                                            </button>
-
-                                            <div className="border-t border-gray-100 my-2"></div>
-
-                                            <div className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider">Competitions Reports</div>
-                                            <button
-                                                onClick={exportCompetitionsCSV}
-                                                className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
-                                            >
-                                                <FileDown size={14} className="text-green-600" />
-                                                Export Competitions (CSV)
-                                            </button>
-                                            <button
-                                                onClick={exportCompetitionsExcel}
-                                                className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
-                                            >
-                                                <FileDown size={14} className="text-blue-600" />
-                                                Export Competitions (Excel)
-                                            </button>
-                                            <button
-                                                onClick={exportCompetitionsPDF}
-                                                className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
-                                            >
-                                                <FileDown size={14} className="text-red-600" />
-                                                Export Competitions (PDF)
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
+                {/* Clean Top Header */}
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 mb-6">
+                    <h1 className="text-[22px] font-semibold tracking-tight text-gray-900">Clubs &amp; Competitions</h1>
                 </div>
 
-                {/* Enhanced Tab Navigation */}
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-6 overflow-hidden">
-                    <div className="flex items-center justify-between p-6 border-b border-gray-200">
-                        {/* Tab Buttons with Enhanced Design */}
-                        <div className="relative flex items-center bg-gray-100 rounded-lg p-2 gap-2 min-w-fit">
-                            {/* Sliding Background Indicator */}
-                            <div 
-                                className={`absolute top-2 bottom-2 rounded-md transition-all duration-500 ease-in-out shadow-lg ${
-                                    activeTab === "clubs" 
-                                        ? "bg-blue-600" 
-                                        : "bg-blue-600"
-                                }`}
-                                style={{ 
-                                    width: 'calc(50% - 6px)',
-                                    left: activeTab === "clubs" ? '8px' : 'calc(50% + 2px)',
-                                }}
-                            />
-                            
-                            <button
-                                onClick={() => handleTabSwitch("clubs")}
-                                className={`relative z-10 px-8 py-3 rounded-md font-medium transition-all duration-300 min-w-fit ${
-                                    activeTab === "clubs"
-                                        ? "text-white"
-                                        : "text-gray-600 hover:text-gray-900"
-                                }`}
-                                title="Switch to Clubs (Ctrl+1)"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <Users size={18} className={`transition-all duration-300 ${
-                                        activeTab === "clubs" ? "scale-110" : ""
-                                    }`} />
-                                    <span className="whitespace-nowrap font-semibold">Clubs</span>
-                                    <span className={`text-xs px-2.5 py-1 rounded-full transition-all duration-300 font-medium ${
-                                        activeTab === "clubs" 
-                                            ? "bg-white/20 text-white" 
-                                            : "bg-blue-100 text-blue-700"
-                                    }`}>
-                                        {clubs.length}
-                                    </span>
-                                </div>
-                            </button>
-                            
-                            <button
-                                onClick={() => handleTabSwitch("competitions")}
-                                className={`relative z-10 px-8 py-3 rounded-md font-medium transition-all duration-300 min-w-fit ${
-                                    activeTab === "competitions"
-                                        ? "text-white"
-                                        : "text-gray-600 hover:text-gray-900"
-                                }`}
-                                title="Switch to Competitions (Ctrl+2)"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <Trophy size={18} className={`transition-all duration-300 ${
-                                        activeTab === "competitions" ? "scale-110" : ""
-                                    }`} />
-                                    <span className="whitespace-nowrap font-semibold">Competitions</span>
-                                    <span className={`text-xs px-2.5 py-1 rounded-full transition-all duration-300 font-medium ${
-                                        activeTab === "competitions" 
-                                            ? "bg-white/20 text-white" 
-                                            : "bg-blue-100 text-blue-700"
-                                    }`}>
-                                        {competitions.length}
-                                    </span>
-                                </div>
-                            </button>
-                        </div>
-                        
-                        {/* Enhanced Add Button with Animation */}
+                {/* Primary Mode Header Card: tabs + export + add */}
+                <div className="bg-white rounded-xl border border-gray-200 border-b-2 border-b-blue-600 px-5 py-3.5 shadow-sm mb-6 flex flex-wrap items-center justify-between gap-4">
+                    <div role="tablist" className="inline-flex items-center gap-1 p-1 bg-gray-100 rounded-lg">
                         <button
-                            onClick={() => activeTab === "clubs" ? setAddClubModal(true) : setAddCompModal(true)}
-                            className={`group flex items-center gap-2 px-6 py-3 rounded-lg font-medium transition-all duration-300 transform hover:scale-105 hover:shadow-lg ${
-                                activeTab === "clubs"
-                                    ? "bg-blue-600 text-white hover:bg-blue-700"
-                                    : "bg-blue-600 text-white hover:bg-blue-700"
+                            onClick={() => handleTabSwitch("clubs")}
+                            role="tab"
+                            aria-selected={activeTab === "clubs"}
+                            className={`inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                                activeTab === "clubs" ? "bg-blue-600 text-white" : "text-gray-600 hover:text-gray-900"
                             }`}
+                            title="Switch to Clubs (Ctrl+1)"
                         >
-                            <Plus size={16} className="transition-transform duration-300 group-hover:rotate-90" />
-                            <span>Add {activeTab === "clubs" ? "Club" : "Competition"}</span>
+                            <Users size={16} />
+                            <span>Clubs</span>
+                            <span className={`text-xs ${activeTab === "clubs" ? "text-blue-100" : "text-gray-400"}`}>{clubs.length}</span>
+                        </button>
+
+                        <button
+                            onClick={() => handleTabSwitch("competitions")}
+                            role="tab"
+                            aria-selected={activeTab === "competitions"}
+                            className={`inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                                activeTab === "competitions" ? "bg-blue-600 text-white" : "text-gray-600 hover:text-gray-900"
+                            }`}
+                            title="Switch to Competitions (Ctrl+2)"
+                        >
+                            <Trophy size={16} />
+                            <span>Competitions</span>
+                            <span className={`text-xs ${activeTab === "competitions" ? "text-blue-100" : "text-gray-400"}`}>{competitions.length}</span>
                         </button>
                     </div>
 
-                    {/* Tab Content Indicator */}
-                    <div className={`h-1 transition-all duration-500 ${
-                        activeTab === "clubs" ? "bg-blue-600" : "bg-blue-600"
-                    }`} />
+                    <div className="flex items-center gap-3">
+                        <div className="relative" ref={exportMenuRef}>
+                            <button
+                                onClick={() => setShowExportMenu(!showExportMenu)}
+                                className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 hover:border-gray-300 transition-colors text-[13.5px] font-medium text-gray-700"
+                            >
+                                <FileDown size={16} />
+                                <span>Export Reports</span>
+                                <ChevronDown size={16} className={`transition-transform ${showExportMenu ? 'rotate-180' : ''}`} />
+                            </button>
+
+                            {showExportMenu && (
+                                <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-gray-200 z-50 overflow-hidden">
+                                    <div className="p-2">
+                                        <div className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider border-b border-gray-100">Clubs Reports</div>
+                                        <button
+                                            onClick={exportClubsCSV}
+                                            className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
+                                        >
+                                            <FileDown size={14} className="text-green-600" />
+                                            Export Clubs (CSV)
+                                        </button>
+
+                                        <div className="border-t border-gray-100 my-2"></div>
+
+                                        <div className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider">Competitions Reports</div>
+                                        <button
+                                            onClick={exportCompetitionsCSV}
+                                            className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 rounded-lg flex items-center gap-2"
+                                        >
+                                            <FileDown size={14} className="text-green-600" />
+                                            Export Competitions (CSV)
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <button
+                            onClick={() => activeTab === "clubs" ? setAddClubModal(true) : setAddCompModal(true)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-[13.5px] font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+                        >
+                            <Plus size={16} />
+                            Add {activeTab === "clubs" ? "Club" : "Competition"}
+                        </button>
+                    </div>
                 </div>
 
-                {/* Enhanced Search and Filter Bar - Only show for clubs tab */}
+                {/* Single-Row Search & Filter Bar - Only show for clubs tab */}
                 {activeTab === "clubs" && (
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                            {/* Search */}
-                            <div className="lg:col-span-6 relative">
-                                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
-                                <input
-                                    value={q}
-                                    onChange={(e) => setQ(e.target.value)}
-                                    placeholder="Search clubs by name..."
-                                    className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                                />
-                            </div>
-
-                            {/* Category Filter */}
-                            <div className="lg:col-span-3">
-                                <div className="relative">
-                                    <select
-                                        value={categoryFilter}
-                                        onChange={(e) => setCategoryFilter(e.target.value)}
-                                        className="w-full pl-4 pr-4 py-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none bg-white"
-                                    >
-                                        {categories.map((c) => (
-                                            <option key={c.id} value={c.id}>
-                                                {c.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            {/* My Clubs Toggle */}
-                            <div className="lg:col-span-3">
-                                <label className="flex items-center gap-3 cursor-pointer">
-                                    <input 
-                                        type="checkbox" 
-                                        checked={showMine} 
-                                        onChange={(e) => setShowMine(e.target.checked)}
-                                        className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                                    />
-                                    <span className="text-sm font-medium text-gray-700">My Clubs Only</span>
-                                </label>
-                            </div>
+                    <div className="bg-white rounded-xl border border-gray-200 px-5 py-3.5 shadow-sm mb-6 flex flex-col md:flex-row md:items-center gap-3.5">
+                        <div className="relative flex-1 min-w-0">
+                            <Search className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                                value={q}
+                                onChange={(e) => setQ(e.target.value)}
+                                placeholder="Search clubs by name..."
+                                className="w-full pl-10 pr-3.5 py-2 text-[13.5px] bg-white border border-gray-200 rounded-lg placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-600"
+                            />
                         </div>
-                    </div>
-                )}
 
-                {/* Enhanced Search and Filter Bar - Only show for competitions tab */}
-                {activeTab === "competitions" && (
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                            {/* Search */}
-                            <div className="lg:col-span-8 relative">
-                                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
-                                <input
-                                    value={competitionSearchQuery}
-                                    onChange={(e) => setCompetitionSearchQuery(e.target.value)}
-                                    placeholder="Search competitions by name..."
-                                    className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                                />
-                            </div>
-
-                            {/* Clear Search Button */}
-                            <div className="lg:col-span-4">
-                                {competitionSearchQuery && (
-                                    <button
-                                        onClick={() => setCompetitionSearchQuery("")}
-                                        className="flex items-center gap-2 px-4 py-3 text-sm text-gray-600 hover:text-gray-900 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
-                                    >
-                                        <X size={16} />
-                                        Clear Search
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Enhanced Notice */}
-                {notice && (
-                    <div className={`mb-6 p-4 rounded-xl border-l-4 ${
-                        notice.type === "error" 
-                            ? "bg-red-50 border-red-400 text-red-700" 
-                            : notice.type === "success" 
-                            ? "bg-green-50 border-green-400 text-green-700" 
-                            : "bg-blue-50 border-blue-400 text-blue-700"
-                    }`}>
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                                <span className="font-medium">{notice.text}</span>
-                            </div>
-                            <button 
-                                onClick={() => setNotice(null)} 
-                                className="text-sm underline hover:no-underline"
+                        <div className="flex flex-wrap items-center gap-3 shrink-0">
+                            <select
+                                value={categoryFilter}
+                                onChange={(e) => setCategoryFilter(e.target.value)}
+                                className="min-w-[168px] px-3.5 py-2 text-[13.5px] bg-white border border-gray-200 rounded-lg text-gray-700 focus:outline-none focus:border-blue-600"
                             >
-                                Dismiss
-                            </button>
+                                {categories.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                        {c.label}
+                                    </option>
+                                ))}
+                            </select>
+
+                            {(q.trim() !== "" || categoryFilter !== "all") && (
+                                <button
+                                    onClick={() => { setQ(""); setCategoryFilter("all"); }}
+                                    className="px-2 py-1.5 text-[13px] font-medium text-blue-600 hover:underline whitespace-nowrap"
+                                >
+                                    Reset
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* Single-Row Search & Filter Bar - Only show for competitions tab */}
+                {activeTab === "competitions" && (
+                    <div className="bg-white rounded-xl border border-gray-200 px-5 py-3.5 shadow-sm mb-6 flex flex-col md:flex-row md:items-center gap-3.5">
+                        <div className="relative flex-1 min-w-0">
+                            <Search className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                                value={competitionSearchQuery}
+                                onChange={(e) => setCompetitionSearchQuery(e.target.value)}
+                                placeholder="Search competitions by name..."
+                                className="w-full pl-10 pr-3.5 py-2 text-[13.5px] bg-white border border-gray-200 rounded-lg placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-600"
+                            />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 shrink-0">
+                            <select
+                                value={competitionCategoryFilter}
+                                onChange={(e) => setCompetitionCategoryFilter(e.target.value)}
+                                aria-label="Category Filter"
+                                title="Category Filter"
+                                className="min-w-[168px] px-3.5 py-2 text-[13.5px] bg-white border border-gray-200 rounded-lg text-gray-700 focus:outline-none focus:border-blue-600"
+                            >
+                                <option value="all">All Categories</option>
+                                {competitionCategories.map((cat) => (
+                                    <option key={cat.id} value={cat.id}>
+                                        {cat.label}
+                                    </option>
+                                ))}
+                            </select>
+
+                            {(competitionSearchQuery.trim() !== "" || competitionCategoryFilter !== "all") && (
+                                <button
+                                    onClick={() => { setCompetitionSearchQuery(""); setCompetitionCategoryFilter("all"); }}
+                                    className="px-2 py-1.5 text-[13px] font-medium text-blue-600 hover:underline whitespace-nowrap"
+                                >
+                                    Reset
+                                </button>
+                            )}
                         </div>
                     </div>
                 )}
@@ -1688,14 +1644,14 @@ const handlelearnerLeave = async (learnerId, club) => {
                 <div className="transition-all duration-300 ease-in-out">
                     {activeTab === "clubs" && (
                         <section className="mb-10 animate-fadeIn">
-                            <div className="flex items-center justify-between mb-6">
+                            <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
                                 <div>
-                                    <h2 className="text-2xl font-bold text-gray-900">Active Clubs</h2>
-                                    <p className="text-gray-600 mt-1">Manage and monitor club activities</p>
+                                    <h2 className="text-[19px] font-semibold text-gray-900 tracking-tight">Active Clubs</h2>
+                                    <p className="text-[13.5px] text-gray-500 mt-1">Manage and monitor club activities</p>
                                 </div>
-                                <div className="text-sm text-gray-500 bg-gray-100 px-3 py-1 rounded-full">
+                                <span className="text-[13px] text-gray-500">
                                     {filteredClubs.length} of {clubs.length} clubs
-                                </div>
+                                </span>
                             </div>
 
                             {filteredClubs.length === 0 ? (
@@ -1718,9 +1674,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                             <ClubCard
                                                 key={club.club_id}
                                                 club={club}
-                                                isJoined={joinedClubIds.has(club.club_id)}
                                                 onJoin={enrollLearner}
-                                                onLeave={leaveClub}
                                                 onOpenDetails={openDetails}
                                                 onEdit={handleEditClub}
                                                 onDelete={handleDeleteClub}
@@ -1765,16 +1719,14 @@ const handlelearnerLeave = async (learnerId, club) => {
                     {/* Competitions Tab Content */}
                     {activeTab === "competitions" && (
                         <section className="animate-fadeIn">
-                            <div className="flex items-center justify-between mb-6">
+                            <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
                                 <div>
-                                    <h2 className="text-2xl font-bold text-gray-900">Competitions</h2>
-                                    <p className="text-gray-600 mt-1">Track and manage competitive events</p>
+                                    <h2 className="text-[19px] font-semibold text-gray-900 tracking-tight">Active Competitions</h2>
+                                    <p className="text-[13.5px] text-gray-500 mt-1">Track delegations, schedules, and competition certificates</p>
                                 </div>
-                                <div className="flex items-center gap-3">
-                                    <div className="text-sm text-gray-500 bg-gray-100 px-3 py-1 rounded-full">
-                                        {filteredCompetitions.length} of {competitions.length} competitions
-                                    </div>
-                                </div>
+                                <span className="text-[13px] text-gray-500">
+                                    {filteredCompetitions.length} of {competitions.length} competitions
+                                </span>
                             </div>
 
                             {filteredCompetitions.length === 0 ? (
@@ -1809,96 +1761,120 @@ const handlelearnerLeave = async (learnerId, club) => {
                             ) : (
                                 <div className="space-y-6">
                                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                                        {paginatedCompetitions.map((comp) => (
-                                            <div key={comp.comp_id} className="bg-white rounded-xl hover:shadow-lg transition-all duration-300 overflow-hidden shadow-sm">
-                                                {/* Competition Header */}
-                                                <div className="bg-gradient-to-r from-blue-50 to-indigo-50 p-4">
-                                                    <div className="flex items-start justify-between">
-                                                        <div className="flex items-center gap-3">
-                                                            <div className="bg-white rounded-lg p-2 shadow-sm">
-                                                                <Trophy size={20} className="text-blue-600" />
+                                        {paginatedCompetitions.map((comp) => {
+                                            const statusTone =
+                                                comp.status === 'ongoing' ? 'text-amber-700' :
+                                                comp.status === 'completed' ? 'text-gray-500' :
+                                                comp.status === 'cancelled' ? 'text-red-600' :
+                                                'text-blue-700';
+                                            const statusLabel =
+                                                comp.status === 'upcoming' ? 'Upcoming' :
+                                                comp.status === 'ongoing' ? 'Ongoing' :
+                                                comp.status === 'completed' ? 'Completed' :
+                                                'Cancelled';
+                                            const clubCount = comp.participatingClubs?.length ?? 0;
+
+                                            return (
+                                                <article
+                                                    key={comp.comp_id}
+                                                    className="group relative flex flex-col bg-white rounded-xl border border-slate-200/85 hover:border-slate-300/90 shadow-[0_1px_2px_rgba(15,23,42,0.025)] hover:shadow-[0_6px_20px_-8px_rgba(15,23,42,0.08)] transition-all duration-150"
+                                                >
+                                                    <div className="p-6 flex-1 flex flex-col">
+                                                        {/* Header: icon + title + status */}
+                                                        <div className="flex items-start justify-between gap-4">
+                                                            <div className="flex items-start gap-3.5 min-w-0">
+                                                                <div className="h-10 w-10 rounded-lg bg-amber-50/90 text-amber-700 flex items-center justify-center shrink-0">
+                                                                    <Trophy size={18} />
+                                                                </div>
+                                                                <div className="min-w-0 pt-0.5">
+                                                                    <h3 className="text-[15.5px] font-semibold text-slate-900 leading-snug truncate">{comp.name}</h3>
+                                                                    <p className="mt-1 text-[12.5px] text-slate-500 truncate capitalize">
+                                                                        <span>{comp.level}</span>
+                                                                        <span className="mx-1.5 text-slate-300">&middot;</span>
+                                                                        <span className={`font-medium ${statusTone}`}>{statusLabel}</span>
+                                                                    </p>
+                                                                </div>
                                                             </div>
-                                                            <div>
-                                                                <h3 className="font-semibold text-gray-900">{comp.name}</h3>
-                                                                <div className="flex items-center gap-2 mt-1">
-                                                                    <span className="text-xs text-gray-500 capitalize">{comp.level}</span>
-                                                                    <span className="text-xs text-gray-400">•</span>
-                                                                    <span className="text-xs text-gray-500">{formatDate(comp.competition_date || comp.date)}</span>
+
+                                                            <div className="flex items-center gap-1.5 shrink-0" data-comp-menu>
+                                                                {comp.category && (
+                                                                    <span className={`text-[11px] font-medium px-2 py-1 rounded-full capitalize whitespace-nowrap ${categoryBadgeStyles(comp.category)}`}>
+                                                                        {comp.category}
+                                                                    </span>
+                                                                )}
+                                                                <div className="relative">
+                                                                    <button
+                                                                        onClick={() => setOpenCompMenuId(openCompMenuId === comp.comp_id ? null : comp.comp_id)}
+                                                                        className="h-7 w-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                                                                        aria-label="Competition actions"
+                                                                    >
+                                                                        <MoreVertical size={16} />
+                                                                    </button>
+
+                                                                    {openCompMenuId === comp.comp_id && (
+                                                                        <div className="absolute right-0 top-full mt-1 w-36 bg-white rounded-lg shadow-xl border border-gray-200 z-20 overflow-hidden">
+                                                                            <button
+                                                                                onClick={() => { setOpenCompMenuId(null); handleEditCompetition(comp); }}
+                                                                                className="w-full text-left px-3 py-2 text-[13px] text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                                                            >
+                                                                                <Edit size={14} className="text-slate-400" />
+                                                                                Edit
+                                                                            </button>
+                                                                            <button
+                                                                                onClick={() => { setOpenCompMenuId(null); handleDeleteCompetition(comp); }}
+                                                                                className="w-full text-left px-3 py-2 text-[13px] text-red-600 hover:bg-red-50 flex items-center gap-2"
+                                                                            >
+                                                                                <Trash2 size={14} />
+                                                                                Delete
+                                                                            </button>
+                                                                        </div>
+                                                                    )}
                                                                 </div>
                                                             </div>
                                                         </div>
-                                                    </div>
-                                                </div>
 
-                                                {/* Competition Content */}
-                                                <div className="p-4">
-                                                    <div className="mb-4">
-                                                        <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${
-                                                            comp.status === 'upcoming' ? 'bg-gray-100 text-blue-700' :
-                                                            comp.status === 'ongoing' ? 'bg-blue-100 text-green-700' :
-                                                            comp.status === 'completed' ? 'bg-green-100 text-gray-700' :
-                                                            'bg-red-100 text-red-700'
-                                                        }`}>
-                                                            {comp.status === 'upcoming' ? 'Upcoming' :
-                                                             comp.status === 'ongoing' ? 'Ongoing' :
-                                                             comp.status === 'completed' ? 'Completed' :
-                                                             '❌ Cancelled'}
-                                                        </span>
-                                                    </div>
+                                                        {/* Description */}
+                                                        <p className="mt-4 text-[13.5px] leading-relaxed text-slate-600 line-clamp-2">
+                                                            {comp.description || "No description added yet."}
+                                                        </p>
 
-                                                    {comp.category && (
-                                                        <div className="mb-3">
-                                                            <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-700 capitalize">
-                                                                {comp.category}
-                                                            </span>
-                                                        </div>
-                                                    )}
-
-                                                    <div className="bg-gray-50 rounded-lg p-3 mb-4">
-                                                        <div className="flex items-center justify-between">
-                                                            <div className="text-xs text-gray-600">Participating Clubs</div>
-                                                            <div className="text-sm font-semibold text-gray-900">
-                                                                {comp.participatingClubs?.length ?? 0}
+                                                        {/* Date + participating clubs */}
+                                                        <div className="mt-auto pt-5">
+                                                            <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-100">
+                                                                <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-800">
+                                                                    <Calendar size={14} className="text-slate-400 shrink-0" />
+                                                                    <span className="font-mono tabular-nums">{formatDate(comp.competition_date || comp.date)}</span>
+                                                                </div>
+                                                                <span className="inline-flex items-center gap-1 text-[12px] font-medium text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full shrink-0">
+                                                                    <Users size={12} />
+                                                                    {clubCount} {clubCount === 1 ? 'Club' : 'Clubs'}
+                                                                </span>
                                                             </div>
                                                         </div>
                                                     </div>
 
-                                                    {/* Action Buttons */}
-                                                    <div className="space-y-2">
-                                                        <div className="flex items-center gap-2">
+                                                    {/* Action footer */}
+                                                    <div className="px-6 pb-5 pt-1">
+                                                        <div className="grid grid-cols-2 gap-2.5">
                                                             <button
-                                                                className="flex items-center justify-center gap-2 flex-1 text-sm px-3 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-colors"
                                                                 onClick={() => setViewComp(comp)}
+                                                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap"
                                                             >
+                                                                <Eye size={14} className="text-slate-400" />
                                                                 View Details
                                                             </button>
                                                             <button
                                                                 onClick={() => setRegisterCompModal(comp)}
-                                                                className="flex items-center justify-center gap-2 flex-1 text-sm px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                                                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
                                                             >
+                                                                <UserPlus size={14} />
                                                                 Register
                                                             </button>
                                                         </div>
-                                                        <div className="flex items-center gap-2">
-                                                            <button
-                                                                onClick={() => handleEditCompetition(comp)}
-                                                                className="flex-1 flex items-center justify-center gap-1 text-sm px-3 py-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition-colors"
-                                                            >
-                                                                <Edit size={14} />
-                                                                Edit
-                                                            </button>
-                                                            <button
-                                                                onClick={() => handleDeleteCompetition(comp)}
-                                                                className="flex-1 flex items-center justify-center gap-1 text-sm px-3 py-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 border border-red-200 transition-colors"
-                                                            >
-                                                                <Trash2 size={14} />
-                                                                Delete
-                                                            </button>
-                                                        </div>
                                                     </div>
-                                                </div>
-                                            </div>
-                                        ))}
+                                                </article>
+                                            );
+                                        })}
                                     </div>
 
                                     {/* Competition Pagination */}
@@ -1936,61 +1912,119 @@ const handlelearnerLeave = async (learnerId, club) => {
                     )}
                 </div>
 
-                <Modal open={detailsOpen} onClose={() => setDetailsOpen(false)} title={selectedClub?.name ?? "Details"}>
-                    {selectedClub ? (
-                        <div>
-                            <div className="mb-3 text-sm text-slate-600">Category: {selectedClub.category}</div>
-                            <div className="mb-3 text-sm">{selectedClub.description}</div>
+                {detailsOpen && selectedClub && (() => {
+                    const CategoryBadgeIcon = CLUB_CATEGORY_BADGE_ICON[selectedClub.category] || Users;
+                    const badgeStyle = CLUB_CATEGORY_BADGE_STYLE[selectedClub.category] || CLUB_CATEGORY_BADGE_STYLE.all;
+                    const memberCount = selectedClub.members?.length ?? 0;
+                    const noMembers = memberCount === 0;
+                    return (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                            <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setDetailsOpen(false)}></div>
+                            <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden z-10 flex flex-col">
+                                {/* Header with gradient */}
+                                <div className="relative overflow-hidden bg-gradient-to-br from-white via-blue-50/60 to-indigo-100 px-8 pt-6 pb-7 shrink-0">
+                                    <button
+                                        onClick={() => setDetailsOpen(false)}
+                                        className="absolute top-4 right-4 p-2 bg-white rounded-xl shadow-sm hover:bg-gray-50 transition-colors"
+                                    >
+                                        <X size={20} className="text-gray-500" />
+                                    </button>
 
-                            <div className="mb-4">
-                                <div className="text-xs text-slate-500 mb-2">Members ({selectedClub.members.length}/{selectedClub.capacity})</div>
-                                <div className="flex gap-2 mt-2 flex-wrap">
-                                    {selectedClub.members.length > 0 ? (
-                                        selectedClub.members.map((m) => (
-                                            <div key={m} className="px-2 py-1 bg-gray-100 rounded-full text-xs">{m}</div>
-                                        ))
-                                    ) : (
-                                        <div className="text-sm text-slate-500">No members yet</div>
-                                    )}
+                                    <div className="flex items-start gap-3.5">
+                                        <div className="h-12 w-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                                            <Users size={22} />
+                                        </div>
+                                        <div className="min-w-0 pt-0.5">
+                                            <h2 className="text-3xl font-bold text-slate-900 truncate">{selectedClub.name}</h2>
+                                            <span className={`mt-1.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium capitalize ${badgeStyle}`}>
+                                                <CategoryBadgeIcon size={14} />
+                                                {selectedClub.category}
+                                            </span>
+                                        </div>
+                                    </div>
                                 </div>
-                            </div>
 
-                            <div className="mb-4 p-3 bg-blue-50 rounded-lg">
-                                <div className="text-sm font-medium text-blue-900 mb-2">Meeting Details</div>
-                                <div className="text-xs text-blue-700 space-y-1">
-                                    <div>📅 {selectedClub.meeting_day || 'TBD'}</div>
-                                    <div>🕐 {selectedClub.meeting_time || 'TBD'}</div>
-                                    <div>📍 {selectedClub.location || 'TBD'}</div>
+                                {/* Body */}
+                                <div className="px-8 py-5 overflow-y-auto">
+                                    <div className="text-sm font-medium text-slate-500 mb-1.5">Description</div>
+                                    <p className="text-[15px] text-slate-900 leading-relaxed mb-5">
+                                        {selectedClub.description || "No description added yet."}
+                                    </p>
+
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+                                        <div className="rounded-xl border border-blue-100 bg-blue-50 p-3.5">
+                                            <div className="h-8 w-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center mb-2.5">
+                                                <Users size={16} />
+                                            </div>
+                                            <div className="text-sm text-slate-500">Members</div>
+                                            <div className="text-lg font-bold text-slate-900">{memberCount} / {selectedClub.capacity}</div>
+                                        </div>
+
+                                        <div className="rounded-xl border border-gray-200 p-3.5">
+                                            <div className="h-8 w-8 rounded-lg bg-purple-100 text-purple-600 flex items-center justify-center mb-2.5">
+                                                <Calendar size={16} />
+                                            </div>
+                                            <div className="text-sm text-slate-500">Meeting Day</div>
+                                            <div className="text-lg font-bold text-slate-900">{selectedClub.meeting_day || "TBD"}</div>
+                                        </div>
+
+                                        <div className="rounded-xl border border-gray-200 p-3.5">
+                                            <div className="h-8 w-8 rounded-lg bg-green-100 text-green-600 flex items-center justify-center mb-2.5">
+                                                <Clock size={16} />
+                                            </div>
+                                            <div className="text-sm text-slate-500">Time Slot</div>
+                                            <div className="text-lg font-bold text-slate-900">{selectedClub.meeting_time || "TBD"}</div>
+                                        </div>
+
+                                        <div className="rounded-xl border border-gray-200 p-3.5">
+                                            <div className="h-8 w-8 rounded-lg bg-orange-100 text-orange-600 flex items-center justify-center mb-2.5">
+                                                <MapPin size={16} />
+                                            </div>
+                                            <div className="text-sm text-slate-500">Venue</div>
+                                            <div className="text-lg font-bold text-slate-900">{selectedClub.location || "TBD"}</div>
+                                        </div>
+                                    </div>
+
+                                    <div className="border-t border-gray-100 pt-4 flex items-center gap-3 flex-wrap">
+                                        <button
+                                            onClick={() => {
+                                                enrollLearner(selectedClub);
+                                                setDetailsOpen(false);
+                                            }}
+                                            className="inline-flex items-center gap-2 px-5 py-2.5 bg-green-600 text-white rounded-xl hover:bg-green-700 font-semibold transition-colors"
+                                        >
+                                            <Users size={18} />
+                                            Manage Members
+                                        </button>
+
+                                        <button
+                                            onClick={() => {
+                                                openAttendanceModal(selectedClub);
+                                                setDetailsOpen(false);
+                                            }}
+                                            disabled={noMembers}
+                                            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-colors ${
+                                                noMembers
+                                                    ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                                                    : "bg-blue-600 text-white hover:bg-blue-700"
+                                            }`}
+                                        >
+                                            <CalendarCheck size={18} />
+                                            Mark Attendance
+                                        </button>
+
+                                        <button
+                                            onClick={() => setDetailsOpen(false)}
+                                            className="px-5 py-2.5 border border-gray-200 rounded-xl font-semibold text-slate-700 hover:bg-gray-50 transition-colors"
+                                        >
+                                            Close
+                                        </button>
+                                    </div>
                                 </div>
-                            </div>
-
-                            <div className="flex items-center gap-3 flex-wrap">
-                                <button 
-                                    onClick={() => { 
-                                        enrollLearner(selectedClub); 
-                                        setDetailsOpen(false); 
-                                    }} 
-                                    className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 text-sm"
-                                >
-                                    Manage Members
-                                </button>
-
-                                <button 
-                                    onClick={() => { 
-                                        openAttendanceModal(selectedClub); 
-                                        setDetailsOpen(false); 
-                                    }} 
-                                    className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm"
-                                    disabled={selectedClub.members.length === 0}
-                                >
-                                    Mark Attendance
-                                </button>
-
-                                <button onClick={() => setDetailsOpen(false)} className="px-3 py-2 border rounded-md text-sm">Close</button>
                             </div>
                         </div>
-                    ) : null}
-                </Modal>
+                    );
+                })()}
 
                 <Modal open={addClubModal} onClose={() => setAddClubModal(false)} title="Add New Club">
                     <div className="space-y-4">
@@ -2009,7 +2043,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <label className="block text-sm font-medium mb-1">Category *</label>
                             <select
                                 value={newClubForm.category}
-                                onChange={(e) => setNewClubForm({ ...newClubForm, category: e.target.value })}
+                                onChange={(e) => { if (isClubCategory(e.target.value)) setNewClubForm({ ...newClubForm, category: e.target.value }); }}
                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                             >
                                 <option value="arts">Arts</option>
@@ -2045,7 +2079,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                         <div className="bg-blue-50 p-3 rounded-lg border border-blue-200">
                             <div className="text-sm font-medium text-blue-900 mb-3">Meeting Details</div>
-                            
+
                             <div className="mb-3">
                                 <label className="block text-sm font-medium mb-1">📅 Meeting Day</label>
                                 <select
@@ -2121,7 +2155,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <label className="block text-sm font-medium mb-1">Category *</label>
                             <select
                                 value={editClubForm.category}
-                                onChange={(e) => setEditClubForm({ ...editClubForm, category: e.target.value })}
+                                onChange={(e) => { if (isClubCategory(e.target.value)) setEditClubForm({ ...editClubForm, category: e.target.value }); }}
                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                             >
                                 <option value="arts">Arts</option>
@@ -2157,7 +2191,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                         <div className="bg-blue-50 p-3 rounded-lg border border-blue-200">
                             <div className="text-sm font-medium text-blue-900 mb-3">Meeting Details</div>
-                            
+
                             <div className="mb-3">
                                 <label className="block text-sm font-medium mb-1">Meeting Day</label>
                                 <select
@@ -2219,7 +2253,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                     onClose={() => {
                         setRegisterCompModal(null);
                         setEditingRegistration(null);
-                        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+                        setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
                         setRegistrationTab("individual");
                         setBulkUploadFile(null);
                         setBulkUploadProgress(null);
@@ -2230,17 +2264,22 @@ const handlelearnerLeave = async (learnerId, club) => {
                         <div className="bg-blue-50 p-3 rounded-md text-sm">
                             <div className="flex items-center justify-between">
                                 <div className="font-medium">{registerCompModal?.name}</div>
-                                <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
-                                    registerCompModal?.status === 'upcoming' ? 'bg-blue-100 text-blue-700' :
-                                    registerCompModal?.status === 'ongoing' ? 'bg-green-100 text-green-700' :
-                                    registerCompModal?.status === 'completed' ? 'bg-gray-100 text-gray-700' :
-                                    'bg-red-100 text-red-700'
-                                }`}>
-                                    {registerCompModal?.status === 'upcoming' ? ' Upcoming' :
-                                     registerCompModal?.status === 'ongoing' ? 'Ongoing' :
-                                     registerCompModal?.status === 'completed' ? 'Completed' :
-                                     '❌ Cancelled'}
-                                </span>
+                                {(() => {
+                                    return (
+                                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
+                                            registerCompModal?.status === 'upcoming' ? 'bg-blue-100 text-blue-700' :
+                                            registerCompModal?.status === 'ongoing' ? 'bg-green-100 text-green-700' :
+                                            registerCompModal?.status === 'completed' ? 'bg-gray-100 text-gray-700' :
+                                            'bg-red-100 text-red-700'
+                                        }`}>
+                                            {
+                                             registerCompModal?.status === 'upcoming' ? ' Upcoming' :
+                                             registerCompModal?.status === 'ongoing' ? 'Ongoing' :
+                                             registerCompModal?.status === 'completed' ? 'Completed' :
+                                             '❌ Cancelled'}
+                                        </span>
+                                    );
+                                })()}
                             </div>
                             <div className="text-xs text-slate-600 mt-1">
                                 {registerCompModal?.level} • {formatDate(registerCompModal?.competition_date || registerCompModal?.date)}
@@ -2304,7 +2343,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                                                 Edit
                                                             </button>
                                                             <button
-                                                                onClick={() => handleDeleteRegistration(reg.registration_id)}
+                                                                onClick={() => handleDeleteRegistration(reg.registration_id, learner?.name || reg.learner_email)}
                                                                 className="px-2 py-1 text-xs bg-red-100 text-red-700 rounded hover:bg-red-200"
                                                             >
                                                                 Delete
@@ -2326,6 +2365,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                             <label className="block text-sm font-medium mb-1">Learner Email *</label>
                                             <select
                                                 value={registrationForm.learnerEmail}
+                                                aria-label="Learner Email"
                                                 onChange={(e) => setRegistrationForm({ ...registrationForm, learnerEmail: e.target.value })}
                                                 disabled={!!editingRegistration}
                                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
@@ -2366,21 +2406,6 @@ const handlelearnerLeave = async (learnerId, club) => {
                                         </div>
 
                                         <div>
-                                            <label className="block text-sm font-medium mb-1">Competition Status</label>
-                                            <select
-                                                value={registrationForm.status || registerCompModal?.status || 'upcoming'}
-                                                onChange={(e) => setRegistrationForm({ ...registrationForm, status: e.target.value })}
-                                                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                            >
-                                                <option value="upcoming">Upcoming</option>
-                                                <option value="ongoing">Ongoing</option>
-                                                <option value="completed">Completed</option>
-                                                <option value="cancelled">Cancelled</option>
-                                            </select>
-                                            <p className="text-xs text-slate-500 mt-1">Current status of the competition</p>
-                                        </div>
-
-                                        <div>
                                             <label className="block text-sm font-medium mb-1">Additional Notes</label>
                                             <textarea
                                                 value={registrationForm.notes}
@@ -2412,7 +2437,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                         onClick={() => {
                                             setRegisterCompModal(null);
                                             setEditingRegistration(null);
-                                            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "", status: "upcoming" });
+                                            setRegistrationForm({ learnerEmail: "", teamMembers: "", notes: "" });
                                         }}
                                         className="px-4 py-2 border rounded-md hover:bg-gray-50"
                                     >
@@ -2485,7 +2510,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                             <input
                                                 type="file"
                                                 accept=".xlsx,.xls,.csv"
-                                                onChange={(e) => setBulkUploadFile(e.target.files[0])}
+                                                onChange={(e) => setBulkUploadFile(e.target.files?.[0] ?? null)}
                                                 className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                                             />
                                             <p className="text-xs text-gray-500 mt-1">Supported formats: Excel (.xlsx, .xls) or CSV</p>
@@ -2580,19 +2605,29 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                         <div>
                             <label className="text-sm font-medium">Category</label>
-                            <input
+                            <select
                                 value={editCompForm.category}
                                 onChange={(e) => setEditCompForm({ ...editCompForm, category: e.target.value })}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
-                                placeholder="e.g., Science, Sports, Arts"
-                            />
+                            >
+                                <option value="">Select a category</option>
+                                <option value="arts">Arts</option>
+                                <option value="sports">Sports</option>
+                                <option value="robotics">Robotics</option>
+                                <option value="science">Science</option>
+                                <option value="literature">Literature</option>
+                                {editCompForm.category &&
+                                    !["", "arts", "sports", "robotics", "science", "literature"].includes(editCompForm.category) && (
+                                        <option value={editCompForm.category}>{editCompForm.category}</option>
+                                    )}
+                            </select>
                         </div>
 
                         <div>
                             <label className="text-sm font-medium">Level *</label>
                             <select
                                 value={editCompForm.level}
-                                onChange={(e) => setEditCompForm({ ...editCompForm, level: e.target.value })}
+                                onChange={(e) => { if (isCompetitionLevel(e.target.value)) setEditCompForm({ ...editCompForm, level: e.target.value }); }}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
                             >
                                 <option value="intraschool">Intra-School</option>
@@ -2608,6 +2643,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <label className="text-sm font-medium">Date *</label>
                             <input
                                 type="date"
+                                min={getTodayDateStr()}
                                 value={editCompForm.date}
                                 onChange={(e) => setEditCompForm({ ...editCompForm, date: e.target.value })}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
@@ -2615,28 +2651,53 @@ const handlelearnerLeave = async (learnerId, club) => {
                         </div>
 
                         <div>
-                            <label className="text-sm font-medium">Participating Clubs</label>
+                            <label className="text-sm font-medium">Status</label>
                             <select
-                                multiple
-                                className="w-full px-3 py-2 rounded-md border mt-1 h-32"
-                                value={editCompForm.participatingClubs}
-                                onChange={(e) =>
-                                    setEditCompForm({
-                                        ...editCompForm,
-                                        participatingClubs: Array.from(
-                                            e.target.selectedOptions,
-                                            (option) => option.value
-                                        ),
-                                    })
-                                }
+                                aria-label="Competition Status"
+                                value={editCompForm.status}
+                                onChange={(e) => { if (isCompetitionStatus(e.target.value)) setEditCompForm({ ...editCompForm, status: e.target.value }); }}
+                                className="w-full px-3 py-2 rounded-md border mt-1"
                             >
-                                {clubs.map((c) => (
-                                    <option key={c.club_id} value={c.club_id}>
-                                        {c.name}
-                                    </option>
-                                ))}
+                                <option value="upcoming">Upcoming</option>
+                                <option value="ongoing">Ongoing</option>
+                                <option value="completed">Completed</option>
+                                <option value="cancelled">Cancelled</option>
                             </select>
-                            <p className="text-xs text-slate-500 mt-1">Hold CTRL (Windows) or CMD (Mac) to select multiple clubs</p>
+                        </div>
+
+                        <div>
+                            <label className="text-sm font-medium">Participating Clubs</label>
+                            <div className="w-full rounded-md border mt-1 max-h-40 overflow-y-auto divide-y divide-slate-100">
+                                {clubs.length === 0 ? (
+                                    <p className="px-3 py-2 text-sm text-slate-400">No clubs available</p>
+                                ) : (
+                                    clubs.map((c) => {
+                                        const checked = editCompForm.participatingClubs.includes(c.club_id);
+                                        return (
+                                            <label
+                                                key={c.club_id}
+                                                className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-slate-50"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={(e) =>
+                                                        setEditCompForm({
+                                                            ...editCompForm,
+                                                            participatingClubs: e.target.checked
+                                                                ? [...editCompForm.participatingClubs, c.club_id]
+                                                                : editCompForm.participatingClubs.filter((id) => id !== c.club_id),
+                                                        })
+                                                    }
+                                                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                />
+                                                <span className="truncate">{c.name}</span>
+                                            </label>
+                                        );
+                                    })
+                                )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-1">{editCompForm.participatingClubs.length} selected</p>
                         </div>
 
                         <div className="flex gap-3 pt-3">
@@ -2666,17 +2727,22 @@ const handlelearnerLeave = async (learnerId, club) => {
                         <div className="space-y-4">
                             <div className="flex items-start justify-between">
                                 <h2 className="text-xl font-semibold">{viewComp.name}</h2>
-                                <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${
-                                    viewComp.status === 'upcoming' ? 'bg-blue-100 text-blue-700' :
-                                    viewComp.status === 'ongoing' ? 'bg-green-100 text-green-700' :
-                                    viewComp.status === 'completed' ? 'bg-gray-100 text-gray-700' :
-                                    'bg-red-100 text-red-700'
-                                }`}>
-                                    {viewComp.status === 'upcoming' ? ' Upcoming' :
-                                     viewComp.status === 'ongoing' ? 'Ongoing' :
-                                     viewComp.status === 'completed' ? 'Completed' :
-                                     'Cancelled'}
-                                </span>
+                                {(() => {
+                                    return (
+                                        <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${
+                                            viewComp.status === 'upcoming' ? 'bg-blue-100 text-blue-700' :
+                                            viewComp.status === 'ongoing' ? 'bg-green-100 text-green-700' :
+                                            viewComp.status === 'completed' ? 'bg-gray-100 text-gray-700' :
+                                            'bg-red-100 text-red-700'
+                                        }`}>
+                                            {
+                                             viewComp.status === 'upcoming' ? ' Upcoming' :
+                                             viewComp.status === 'ongoing' ? 'Ongoing' :
+                                             viewComp.status === 'completed' ? 'Completed' :
+                                             'Cancelled'}
+                                        </span>
+                                    );
+                                })()}
                             </div>
 
                             {viewComp.category && (
@@ -2778,19 +2844,25 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                         <div>
                             <label className="text-sm font-medium">Category</label>
-                            <input
+                            <select
                                 value={newCompForm.category}
                                 onChange={(e) => setNewCompForm({ ...newCompForm, category: e.target.value })}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
-                                placeholder="e.g., Science, Sports, Arts"
-                            />
+                            >
+                                <option value="">Select a category</option>
+                                <option value="arts">Arts</option>
+                                <option value="sports">Sports</option>
+                                <option value="robotics">Robotics</option>
+                                <option value="science">Science</option>
+                                <option value="literature">Literature</option>
+                            </select>
                         </div>
 
                         <div>
                             <label className="text-sm font-medium">Level *</label>
                             <select
                                 value={newCompForm.level}
-                                onChange={(e) => setNewCompForm({ ...newCompForm, level: e.target.value })}
+                                onChange={(e) => { if (isCompetitionLevel(e.target.value)) setNewCompForm({ ...newCompForm, level: e.target.value }); }}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
                             >
                                 <option value="intraschool">Intra-School</option>
@@ -2813,28 +2885,53 @@ const handlelearnerLeave = async (learnerId, club) => {
                         </div>
 
                         <div>
-                            <label className="text-sm font-medium">Participating Clubs</label>
+                            <label className="text-sm font-medium">Status</label>
                             <select
-                                multiple
-                                className="w-full px-3 py-2 rounded-md border mt-1 h-32"
-                                value={newCompForm.participatingClubs}
-                                onChange={(e) =>
-                                    setNewCompForm({
-                                        ...newCompForm,
-                                        participatingClubs: Array.from(
-                                            e.target.selectedOptions,
-                                            (option) => option.value
-                                        ),
-                                    })
-                                }
+                                aria-label="Competition Status"
+                                value={newCompForm.status}
+                                onChange={(e) => { if (isCompetitionStatus(e.target.value)) setNewCompForm({ ...newCompForm, status: e.target.value }); }}
+                                className="w-full px-3 py-2 rounded-md border mt-1"
                             >
-                                {clubs.map((c) => (
-                                    <option key={c.club_id} value={c.club_id}>
-                                        {c.name}
-                                    </option>
-                                ))}
+                                <option value="upcoming">Upcoming</option>
+                                <option value="ongoing">Ongoing</option>
+                                <option value="completed">Completed</option>
+                                <option value="cancelled">Cancelled</option>
                             </select>
-                            <p className="text-xs text-slate-500 mt-1">Hold CTRL (Windows) or CMD (Mac) to select multiple clubs</p>
+                        </div>
+
+                        <div>
+                            <label className="text-sm font-medium">Participating Clubs</label>
+                            <div className="w-full rounded-md border mt-1 max-h-40 overflow-y-auto divide-y divide-slate-100">
+                                {clubs.length === 0 ? (
+                                    <p className="px-3 py-2 text-sm text-slate-400">No clubs available</p>
+                                ) : (
+                                    clubs.map((c) => {
+                                        const checked = newCompForm.participatingClubs.includes(c.club_id);
+                                        return (
+                                            <label
+                                                key={c.club_id}
+                                                className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-slate-50"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={(e) =>
+                                                        setNewCompForm({
+                                                            ...newCompForm,
+                                                            participatingClubs: e.target.checked
+                                                                ? [...newCompForm.participatingClubs, c.club_id]
+                                                                : newCompForm.participatingClubs.filter((id) => id !== c.club_id),
+                                                        })
+                                                    }
+                                                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                />
+                                                <span className="truncate">{c.name}</span>
+                                            </label>
+                                        );
+                                    })
+                                )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-1">{newCompForm.participatingClubs.length} selected</p>
                         </div>
 
                         <div className="flex gap-3 pt-3">
@@ -2857,6 +2954,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                 <Modal
                     open={attendanceModal.open}
                     onClose={() => {
+                        attendanceRequest.current++;
                         setAttendanceModal({ open: false, club: null });
                         setAttendanceRecords({});
                     }}
@@ -2872,7 +2970,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                         <input
                                             type="date"
                                             value={attendanceDate}
-                                            onChange={(e) => setAttendanceDate(e.target.value)}
+                                            onChange={(e) => handleAttendanceDateChange(e.target.value)}
                                             className="w-full px-3 py-2 border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                                         />
                                     </div>
@@ -2931,8 +3029,8 @@ const handlelearnerLeave = async (learnerId, club) => {
                                     <div className="flex gap-2">
                                         <button
                                             onClick={() => {
-                                                const records = {};
-                                                attendanceModal.club.members.forEach(m => records[m] = 'present');
+                                                const records: Record<string, AttendanceStatus> = {};
+                                                attendanceModal.club?.members.forEach(m => records[m] = 'present');
                                                 setAttendanceRecords(records);
                                             }}
                                             className="text-xs px-2 py-1 bg-green-100 text-green-700 rounded hover:bg-green-200"
@@ -2941,8 +3039,8 @@ const handlelearnerLeave = async (learnerId, club) => {
                                         </button>
                                         <button
                                             onClick={() => {
-                                                const records = {};
-                                                attendanceModal.club.members.forEach(m => records[m] = 'absent');
+                                                const records: Record<string, AttendanceStatus> = {};
+                                                attendanceModal.club?.members.forEach(m => records[m] = 'absent');
                                                 setAttendanceRecords(records);
                                             }}
                                             className="text-xs px-2 py-1 bg-red-100 text-red-700 rounded hover:bg-red-200"
@@ -2953,7 +3051,9 @@ const handlelearnerLeave = async (learnerId, club) => {
                                 </div>
 
                                 <div className="max-h-80 overflow-y-auto space-y-2 border rounded-lg p-3 bg-gray-50">
-                                    {attendanceModal.club.members.length > 0 ? (
+                                    {attendanceLoading ? (
+                                        <div className="text-center py-8 text-slate-500">Loading attendance...</div>
+                                    ) : attendanceModal.club.members.length > 0 ? (
                                         attendanceModal.club.members.map((memberId) => {
                                             const learner = alllearners.find(s => s.id === memberId);
                                             const learnerName = learner?.name || memberId;
@@ -3026,12 +3126,14 @@ const handlelearnerLeave = async (learnerId, club) => {
                             <div className="flex items-center gap-3 pt-4 border-t">
                                 <button
                                     onClick={handleSaveAttendance}
-                                    className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium"
+                                    disabled={attendanceLoading || attendanceLoadError}
+                                    className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                     Save Attendance
                                 </button>
                                 <button
                                     onClick={() => {
+                                        attendanceRequest.current++;
                                         setAttendanceModal({ open: false, club: null });
                                         setAttendanceRecords({});
                                     }}
@@ -3055,7 +3157,7 @@ const handlelearnerLeave = async (learnerId, club) => {
     {learnerDrawer.club && (
         <div className="space-y-3">
             <div className="text-sm text-slate-600 mb-4">
-                Current Members: {learnerDrawer.club.members.length} / {learnerDrawer.club.capacity}
+                Current Members: {learnerDrawer.club?.members.length} / {learnerDrawer.club?.capacity}
             </div>
 
             {/* Search Bar */}
@@ -3120,8 +3222,8 @@ const handlelearnerLeave = async (learnerId, club) => {
                 return (
                     <div className="max-h-96 overflow-y-auto space-y-2">
                         {filteredlearners.map((learner) => {
-                            const isEnrolled = learnerDrawer.club.members.includes(learner.id);
-                            const isFull = learnerDrawer.club.members.length >= learnerDrawer.club.capacity;
+                            const isEnrolled = learnerDrawer.club?.members.includes(learner.id);
+                            const isFull = !!learnerDrawer.club && learnerDrawer.club.members.length >= learnerDrawer.club.capacity;
 
                             return (
                                 <div
@@ -3135,7 +3237,7 @@ const handlelearnerLeave = async (learnerId, club) => {
 
                                     {isEnrolled ? (
                                         <button
-                                            onClick={() => handlelearnerLeave(learner.id, learnerDrawer.club)}
+                                            onClick={() => { if (learnerDrawer.club) void handlelearnerLeave(learner.id, learnerDrawer.club); }}
                                             className="flex items-center gap-1 px-3 py-1 text-sm bg-red-50 text-red-600 rounded-md border border-red-100 hover:bg-red-100"
                                         >
                                             <X size={14} />
@@ -3144,7 +3246,7 @@ const handlelearnerLeave = async (learnerId, club) => {
                                     ) : (
                                         <button
                                             disabled={isFull}
-                                            onClick={() => handlelearnerEnroll(learner.id, learnerDrawer.club)}
+                                            onClick={() => { if (learnerDrawer.club) void handlelearnerEnroll(learner.id, learnerDrawer.club); }}
                                             className={`flex items-center gap-1 px-3 py-1 text-sm rounded-md ${
                                                 isFull
                                                     ? "bg-gray-200 text-gray-500 cursor-not-allowed"
@@ -3177,8 +3279,15 @@ const handlelearnerLeave = async (learnerId, club) => {
     )}
 </Modal>
 
+                <ConfirmDeleteModal
+                    open={!!deleteConfirm}
+                    itemLabel={deleteConfirm?.itemLabel}
+                    itemName={deleteConfirm?.itemName}
+                    onCancel={() => setDeleteConfirm(null)}
+                    onConfirm={async () => { await deleteConfirm?.onConfirm(); }}
+                />
             </div>
         </div>
-        
+
     );
 }

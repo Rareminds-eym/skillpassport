@@ -1,11 +1,8 @@
 // React Query hooks (preferred for subscription server state)
 export { useSubscriptionQuery, prefetchSubscriptionData, useSubscriptionCache } from './useSubscriptionQuery';
 export { default as useOrganizationSubscription } from './useOrganizationSubscription';
-export { default as usePaymentVerification, usePaymentVerificationFromURL } from '../lib/usePaymentVerification';
-export { default as useSubscriptionPlansData } from './useSubscriptionPlansData';
 export { useFeatureGate, clearFeatureAccessCache } from './useFeatureGate';
 export { useAddOnCatalog } from './useAddOnCatalog';
-export { useOptimisticSubscription } from './useOptimisticSubscription';
 export { useEntitlementManifest } from './useEntitlementManifest';
 export { useFeatureEntitlement } from './useFeatureEntitlement';
 

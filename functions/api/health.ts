@@ -1,7 +1,7 @@
 import { apiSuccess } from '../lib/response';
 import { getServiceClient } from '../lib/supabase';
 import { createLogger } from '../lib/logger';
-
+import type { PagesEnv } from '../lib/types';
 const logger = createLogger('health');
 
 export async function onRequestGet(context: { request: Request; env: Record<string, unknown> }) {
@@ -9,7 +9,7 @@ export async function onRequestGet(context: { request: Request; env: Record<stri
   const supabase = getServiceClient(context.env as any);
   const checks: Record<string, boolean> = {};
   try {
-    const { error } = await supabase.from('subscription_cache').select('id').limit(1).maybeSingle();
+    const { error } = await supabase.from('users').select('id').limit(1).maybeSingle();
     checks.database = !error;
   } catch { checks.database = false; }
   try {

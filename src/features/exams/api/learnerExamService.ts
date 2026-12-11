@@ -51,7 +51,7 @@ export interface LearnerResult {
   grade?: string;
   is_absent: boolean;
   is_exempt: boolean;
-  is_pass?: boolean;
+  is_pass?: boolean | null;
   remarks?: string;
   status: string;
   pass_marks: number;
@@ -68,10 +68,10 @@ export interface LearnerResult {
  */
 export const getlearnerExams = async (learnerId: string): Promise<LearnerExam[]> => {
   try {
-    const res = await apiPost('/exams/actions', { action: 'get-learner-exams', learnerId });
+    const res = await apiPost<{ data: LearnerExam[] }>('/exams/actions', { action: 'get-learner-exams', learnerId });
     return res?.data || [];
   } catch (error) {
-    logger.error('Error fetching learner exams', error, { learnerId });
+    logger.error('Error fetching learner exams', error instanceof Error ? error : new Error(String(error)), { learnerId });
     throw error;
   }
 };
@@ -112,7 +112,7 @@ export const getGroupedlearnerExams = async (learnerId: string): Promise<Grouped
       return aDate.getTime() - bDate.getTime();
     });
   } catch (error) {
-    logger.error('Error fetching grouped learner exams', error, { learnerId });
+    logger.error('Error fetching grouped learner exams', error instanceof Error ? error : new Error(String(error)), { learnerId });
     throw error;
   }
 };
@@ -122,10 +122,10 @@ export const getGroupedlearnerExams = async (learnerId: string): Promise<Grouped
  */
 export const getlearnerResults = async (learnerId: string): Promise<LearnerResult[]> => {
   try {
-    const res = await apiPost('/exams/actions', { action: 'get-learner-results', learnerId });
+    const res = await apiPost<{ data: LearnerResult[] }>('/exams/actions', { action: 'get-learner-results', learnerId });
     return res?.data || [];
   } catch (error) {
-    logger.error('Error fetching learner results', error, { learnerId });
+    logger.error('Error fetching learner results', error instanceof Error ? error : new Error(String(error)), { learnerId });
     throw error;
   }
 };
@@ -171,7 +171,7 @@ export const getlearnerResultStats = async (learnerId: string): Promise<{
       averagePercentage: Math.round(averagePercentage * 10) / 10
     };
   } catch (error) {
-    logger.error('Error calculating result stats', error, { learnerId });
+    logger.error('Error calculating result stats', error instanceof Error ? error : new Error(String(error)), { learnerId });
     return {
       totalExams: 0,
       passed: 0,

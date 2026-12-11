@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Plus, Search, Edit, Trash2, Copy, ToggleLeft, ToggleRight, RefreshCw } from "lucide-react";
-import { FeeStructure } from '@/features/learner-profile/model';
+import type { FeeStructure } from '../types';
 
 interface Props {
   feeStructures: FeeStructure[];

@@ -27,8 +27,7 @@ const OrganizationGuard: React.FC<OrganizationGuardProps> = ({
 }) => {
   const user = useUser();
   const location = useLocation();
-  const { loading, hasOrganization, error } = useOrganizationCheck(organizationType, user);
-
+  const { loading, organization, hasOrganization, error } = useOrganizationCheck(organizationType, user);
   // Show loading state while checking
   if (loading) {
     return (
@@ -62,7 +61,9 @@ const OrganizationGuard: React.FC<OrganizationGuardProps> = ({
   }
 
   // Redirect to setup if no organization exists
-  if (!hasOrganization) {
+  const profileComplete = organizationType === 'university' || Boolean(organization?.name?.trim()
+    && organization?.city?.trim() && organization?.state?.trim());
+  if (!hasOrganization || !profileComplete) {
     return (
       <Navigate
         to={`/organization-setup?type=${organizationType}`}

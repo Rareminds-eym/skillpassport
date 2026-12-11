@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { ADMIN_ROLES } from '../../lib/roleCategories';
@@ -120,7 +120,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'get-learner-profile': {
         const { learnerId } = params;
-        const { data, error } = await supabase.from('learners').select('*, extended:learner_management_records(*), attendance:attendance_records(*)').eq('id', learnerId).single();
+        const { data, error } = await supabase.from('learners').select('*, extended:learner_management_records(*), attendance:attendance_records(*)').is('attendance.assessment_id',null).eq('id', learnerId).single();
         if (error) return apiError(500, 'DB_ERROR', error.message, context.request, { startTime });
         const attendanceRecords = data.attendance || [];
         const totalDays = attendanceRecords.length;
@@ -172,14 +172,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'check-duplicate-attendance': {
         if (!isAdmin) return apiError(403, 'FORBIDDEN', 'Admin only', context.request, { startTime });
         const { learnerId, date } = params;
-        const { data } = await supabase.from('attendance_records').select('id').eq('learner_id', learnerId).eq('date', date).eq('status', 'present').limit(1);
+        const { data } = await supabase.from('attendance_records').select('id').is('assessment_id',null).eq('learner_id', learnerId).eq('date', date).eq('status', 'present').limit(1);
         return apiSuccess({ isDuplicate: (data && data.length > 0) || false }, context.request, { startTime });
       }
 
       case 'get-attendance': {
         if (!isAdmin) return apiError(403, 'FORBIDDEN', 'Admin only', context.request, { startTime });
         const { schoolId, startDate, endDate } = params;
-        const { data, error } = await supabase.from('attendance_records').select('*, learner:learners(*, extended:learner_management_records(*))').eq('school_id', schoolId).gte('date', startDate).lte('date', endDate).order('date', { ascending: false });
+        const { data, error } = await supabase.from('attendance_records').select('*, learner:learners(*, extended:learner_management_records(*))').is('assessment_id',null).eq('school_id', schoolId).gte('date', startDate).lte('date', endDate).order('date', { ascending: false });
         if (error) return apiError(500, 'DB_ERROR', error.message, context.request, { startTime });
         return apiSuccess({ records: data }, context.request, { startTime });
       }
@@ -188,7 +188,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { learnerId, startDate, endDate } = params;
         const start = startDate || new Date(new Date().setMonth(new Date().getMonth() - 1)).toISOString().split('T')[0];
         const end = endDate || new Date().toISOString().split('T')[0];
-        const { data, error } = await supabase.from('attendance_records').select('*').eq('learner_id', learnerId).gte('date', start).lte('date', end);
+        const { data, error } = await supabase.from('attendance_records').select('*').is('assessment_id',null).eq('learner_id', learnerId).gte('date', start).lte('date', end);
         if (error) return apiError(500, 'DB_ERROR', error.message, context.request, { startTime });
         const totalDays = data.length;
         const presentDays = data.filter((r: any) => r.status === 'present').length;
@@ -339,7 +339,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'get-monthly-attendance': {
         const { learnerId } = params;
-        const { data } = await supabase.from('attendance_records').select('date, status').eq('learner_id', learnerId).gte('date', new Date(new Date().setMonth(new Date().getMonth() - 6)).toISOString().split('T')[0]);
+        const { data } = await supabase.from('attendance_records').select('date, status').is('assessment_id',null).eq('learner_id', learnerId).gte('date', new Date(new Date().setMonth(new Date().getMonth() - 6)).toISOString().split('T')[0]);
         const monthlyData: any = {};
         data?.forEach((record: any) => {
           const month = record.date.substring(0, 7);

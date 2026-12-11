@@ -1,30 +1,6 @@
 import React, { useState } from 'react';
-import {
-  FolderOpenIcon,
-  MagnifyingGlassIcon,
-  FunnelIcon,
-  DocumentArrowDownIcon,
-  EyeIcon,
-  PencilIcon,
-  DocumentTextIcon,
-  UserIcon,
-  XMarkIcon,
-  UsersIcon,
-} from '@heroicons/react/24/outline';
-import {
-  Users,
-  AlertTriangle,
-  Edit2,
-  Plus,
-  BarChart3,
-  Activity,
-  Filter,
-  Search,
-  FileText,
-  UserCheck,
-  UserX,
-  Clock,
-} from 'lucide-react';
+import { DocumentArrowDownIcon, EyeIcon, PencilIcon, DocumentTextIcon, UserIcon, XMarkIcon, UsersIcon } from '@heroicons/react/24/outline';
+import { Users, AlertTriangle, Edit2, Plus, BarChart3, Activity, Filter, Search, FileText, UserCheck } from 'lucide-react';
 import { KPICard } from '@/features/analytics';
 
 interface Employee {

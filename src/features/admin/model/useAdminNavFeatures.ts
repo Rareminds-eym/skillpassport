@@ -6,7 +6,9 @@ import { apiGet } from '@/shared/api/apiClient';
 /**
  * One row of the admin-dashboard nav feature catalog (synced from sso-worker's
  * public.feature_keys — see functions/api/admin-nav-features.ts). Maps a
- * nav item's path to the Hybrid-plan feature key that gates it.
+ * nav item's path to its catalog feature key. (Hybrid subset gating was
+ * removed with the hybrid activation flow; nav access is governed by the
+ * endpoint's organization-subscription check.)
  */
 export interface AdminNavFeature {
   key: string;
@@ -22,14 +24,12 @@ const STALE_TIME = 30 * 60 * 1000; // 30 minutes — this catalog changes rarely
 /**
  * Fetches the admin-dashboard nav feature catalog for the given role.
  *
- * Used by Sidebar.tsx to decide which nav items a Hybrid-plan org's
- * subscription grants access to, by matching each nav item's `path` against
- * a catalog row's `nav_path` — nothing about which keys exist or what they
- * unlock is hardcoded in the frontend; it all comes from this catalog.
+ * Used by layouts to show the verifying state while the catalog loads;
+ * nothing about which keys exist is hardcoded in the frontend.
  */
 export function useAdminNavFeatures(role: string | null | undefined) {
   const user = useUser();
-  const query = useQuery<{ featureKeys: AdminNavFeature[]; isHybrid: boolean; features: string[] }>({
+  const query = useQuery<{ featureKeys: AdminNavFeature[] }>({
     queryKey: ['admin-nav-features', user?.id, user?.orgId, role],
     queryFn: async () => {
       const response: any = await apiGet(`/admin-nav-features?role=${encodeURIComponent(role as string)}`);
@@ -43,8 +43,6 @@ export function useAdminNavFeatures(role: string | null | undefined) {
 
   return {
     navFeatures: query.data?.featureKeys || [],
-    isHybrid: query.data?.isHybrid ?? false,
-    features: query.data?.features || [],
     ready: !!query.data && !query.isError,
     loading: query.isLoading,
     error: query.error,

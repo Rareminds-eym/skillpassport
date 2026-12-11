@@ -13,6 +13,7 @@ import {
     getEmailVerificationSubject,
     type EmailVerificationData,
 } from './services/templates';
+import { resolveAppUrl } from './types';
 
 interface VerificationRequest {
     to: string;
@@ -61,6 +62,7 @@ export const onRequestPost: PagesFunction = async (context) => {
 
         const templateData: EmailVerificationData = {
             verifyUrl,
+            appUrl: resolveAppUrl(context.env),
         };
 
         const startTime = Date.now();

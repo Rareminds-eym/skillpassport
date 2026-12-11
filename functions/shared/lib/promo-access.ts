@@ -1,4 +1,5 @@
 import { promoQuotaAvailable } from './promo-quota';
+import { getShadowRoles, pickPrimaryRole } from '../../lib/user-roles';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const roles = ['learner', 'school_admin', 'college_admin'];
@@ -7,9 +8,10 @@ interface Profile { role?: string | null; metadata?: Record<string, unknown> | n
 /** A stored, applicable promo requires paid coverage; never consume quota during access checks. */
 export async function promoPaymentRequired(database: SupabaseClient, userId: string, profile?: Profile): Promise<boolean> {
   if (!profile) {
-    const result = await database.from('users').select('role, metadata').eq('id', userId).maybeSingle();
+    const result = await database.from('users').select('metadata').eq('id', userId).maybeSingle();
     if (result.error || !result.data) throw new Error('Unable to verify promo account');
-    profile = result.data as Profile;
+    const shadowRoles = await getShadowRoles(database, userId);
+    profile = { role: pickPrimaryRole(shadowRoles), metadata: result.data.metadata } as Profile;
   }
   if (!profile.role || !roles.includes(profile.role)) return false;
   // Accepted campaigns are durable account obligations, independent of editable signup metadata.

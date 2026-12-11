@@ -1,17 +1,22 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext, PagesEnv } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
+import { SchoolCurriculumError, schoolCurriculumActions, schoolCurriculumAction, resolveCurriculumSchool } from '../../lib/school-curriculum';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
   const supabase = getServiceClient(context.env);
 
   // Feature Gate: Lock Curriculum Builder
-  const isEntitled = await hasFeatureEntitlement(supabase, user.id, 'curriculum_builder');
-  if (!isEntitled) {
-    return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder requires an active plan or Curriculum Builder add-on.', context.request);
+  const orgId = (user as { org_id?: string }).org_id;
+  const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request, actorId: user.id,
+    subject: orgId ? { kind: 'organization', id: orgId } : { kind: 'user', id: user.id },
+    mode: 'read', feature: { key: 'curriculum_builder' } });
+  if (access instanceof Response) {
+    if (access.status === 403) return apiError(403, 'FEATURE_ACCESS_DENIED', 'Curriculum Builder requires an active plan or Curriculum Builder add-on.', context.request);
+    return access;
   }
   let body: any;
   try {
@@ -22,6 +27,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action } = body;
   try {
+    if (schoolCurriculumActions.has(action)) return apiSuccess(await schoolCurriculumAction(supabase, user, body), context.request);
+    const scope = await resolveCurriculumSchool(supabase, user);
+    if (body.schoolId && body.schoolId !== scope.schoolId) return apiError(403, 'FORBIDDEN', 'School access denied.', context.request);
+    body.schoolId = scope.schoolId;
+    if (body.organizationId && body.organizationId !== scope.schoolId) return apiError(403, 'FORBIDDEN', 'School access denied.', context.request);
+    if (body.curriculumId) {
+      const { data: target, error } = await supabase.from('curriculums').select('id,school_id,created_by,status')
+        .eq('id', body.curriculumId).eq('school_id', scope.schoolId).maybeSingle();
+      if (error) throw error;
+      if (!target) return apiError(404, 'NOT_FOUND', 'Curriculum not found in your school.', context.request);
+      if (action === 'deleteCurriculum' && (!scope.isAdmin && (target.created_by !== user.id || target.status === 'approved' || target.status === 'pending_approval'))) {
+        return apiError(403, 'FORBIDDEN', 'You cannot delete this curriculum.', context.request);
+      }
+    }
     switch (action) {
       case 'initUser': return handleInitUser(supabase, context, body);
       case 'getClassesBySchool': return handleGetClassesBySchool(supabase, context, body);
@@ -36,38 +55,28 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request);
     }
   } catch (error) {
+    if (error instanceof SchoolCurriculumError) return apiError(error.status, 'VALIDATION_ERROR', error.message, context.request);
     console.error('[SchoolAdmin/Curriculum] Error:', error);
     return apiError(500, 'INTERNAL_ERROR', error instanceof Error ? error.message : 'Unknown error', context.request);
   }
 });
 
-async function handleInitUser(supabase: any, context: AuthenticatedContext, body: any) {
+async function handleInitUser(supabase: any, context: AuthenticatedContext, _body: any) {
   const user = getContextUser(context);
-  const result: any = { userId: user.id };
-
-  // §7.3 fix (task 12.1): authorize from the verified JWT roles (canonical SSO
-  // source) instead of the app-DB shadow `users.role` column. `school_admin` is
-  // a canonical SSO role, so this is a JWT-role authorization read.
-  result.isSchoolAdmin = user.roles.includes('school_admin');
-
-  const { data: educator } = await supabase.from('school_educators').select('id, school_id').eq('user_id', user.id).maybeSingle();
-  if (educator) {
-    result.educatorData = educator;
-  } else {
-    const { data: org } = await supabase.from('organizations').select('id').eq('organization_type', 'school').or(`admin_id.eq.${user.id},email.eq.${user.email}`).maybeSingle();
-    if (org?.id) {
-      result.educatorData = { id: user.id, school_id: org.id };
-    }
-  }
-
-  return apiSuccess(result, context.request);
+  const scope = await resolveCurriculumSchool(supabase, user);
+  const { data: educator, error } = await supabase.from('school_educators').select('id, school_id')
+    .eq('user_id', user.id).eq('school_id', scope.schoolId).maybeSingle();
+  if (error) throw error;
+  return apiSuccess({ userId: user.id, isSchoolAdmin: scope.isAdmin,
+    educatorData: educator || { id: user.id, school_id: scope.schoolId },
+  }, context.request);
 }
 
 async function handleGetClassesBySchool(supabase: any, context: AuthenticatedContext, body: any) {
   const { schoolId } = body;
   if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
 
-  const { data, error } = await supabase.from('school_classes').select('grade, academic_year').eq('school_id', schoolId).order('grade');
+  const { data, error } = await supabase.from('school_classes').select('grade, academic_year').eq('school_id', schoolId).eq('account_status', 'active').order('grade');
   if (error) throw error;
   return apiSuccess(data || [], context.request);
 }

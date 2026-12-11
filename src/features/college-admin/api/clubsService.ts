@@ -1,15 +1,17 @@
 import { apiPost } from '@/shared/api/apiClient';
+import { ATTENDANCE_STATUSES, CLUB_CATEGORIES } from '../../../../shared/curricular';
+export { CLUB_CATEGORIES };
 
 export interface Club {
     club_id: string;
     school_id: string;
     name: string;
-    category: 'arts' | 'sports' | 'robotics' | 'science' | 'literature';
+    category: typeof CLUB_CATEGORIES[number];
     description: string;
     capacity: number;
-    meeting_day?: string;
-    meeting_time?: string;
-    location?: string;
+    meeting_day?: string | null;
+    meeting_time?: string | null;
+    location?: string | null;
     mentor_type?: 'educator' | 'school';
     mentor_educator_id?: string;
     mentor_school_id?: string;
@@ -17,7 +19,7 @@ export interface Club {
     created_at: string;
     updated_at: string;
     member_count?: number;
-    members?: string[];
+    members: string[];
 }
 
 export interface ClubMembership {
@@ -45,12 +47,12 @@ export interface ClubAttendanceRecord {
     record_id: string;
     attendance_id: string;
     learner_email: string;
-    status: 'present' | 'absent' | 'late' | 'excused';
+    status: typeof ATTENDANCE_STATUSES[number];
     remarks?: string;
 }
 
 export async function fetchClubs(): Promise<Club[]> {
-    const result: any = await apiPost('/college-admin/clubs', { action: 'get-clubs' });
+    const result = await apiPost<{ data: Club[] | null }>('/college-admin/clubs', { action: 'get-clubs' });
     return result.data || [];
 }
 
@@ -59,21 +61,21 @@ export async function createClub(clubData: {
     category: string;
     description: string;
     capacity: number;
-    meeting_day?: string;
-    meeting_time?: string;
-    location?: string;
+    meeting_day?: string | null;
+    meeting_time?: string | null;
+    location?: string | null;
     mentor_email?: string;
     mentor_type?: 'educator' | 'school';
     mentor_educator_id?: string;
     mentor_school_id?: string;
     school_id?: string;
 }): Promise<Club> {
-    const result: any = await apiPost('/college-admin/clubs', { action: 'create-club', ...clubData });
+    const result = await apiPost<{ data: Club }>('/college-admin/clubs', { action: 'create-club', ...clubData });
     return result.data;
 }
 
 export async function enrollLearner(clubId: string, learnerEmail: string): Promise<ClubMembership> {
-    const result: any = await apiPost('/college-admin/clubs', { action: 'enroll-learner', club_id: clubId, learner_email: learnerEmail });
+    const result = await apiPost<{ data: ClubMembership }>('/college-admin/clubs', { action: 'enroll-learner', club_id: clubId, learner_email: learnerEmail });
     return result.data;
 }
 
@@ -82,7 +84,7 @@ export async function removeLearner(clubId: string, learnerEmail: string): Promi
 }
 
 export async function getClubMembers(clubId: string): Promise<ClubMembership[]> {
-    const result: any = await apiPost('/college-admin/clubs', { action: 'get-club-members', club_id: clubId });
+    const result = await apiPost<{ data: ClubMembership[] | null }>('/college-admin/clubs', { action: 'get-club-members', club_id: clubId });
     return result.data || [];
 }
 
@@ -90,7 +92,7 @@ export async function markClubAttendance(
     clubId: string,
     sessionDate: string,
     sessionTopic: string,
-    attendanceRecords: { learner_email: string; status: 'present' | 'absent' | 'late' | 'excused' }[]
+    attendanceRecords: { learner_email: string; status: ClubAttendanceRecord['status'] }[]
 ): Promise<void> {
     await apiPost('/college-admin/clubs', {
         action: 'mark-attendance',
@@ -101,8 +103,18 @@ export async function markClubAttendance(
     });
 }
 
-export async function getClubDetails(clubId: string): Promise<any> {
-    const result: any = await apiPost('/college-admin/clubs', { action: 'get-club-details', club_id: clubId });
+export interface ClubSessionAttendance {
+    session_topic: string | null;
+    records: Pick<ClubAttendanceRecord, 'learner_email' | 'status'>[];
+}
+
+export async function getClubAttendance(clubId: string, sessionDate: string): Promise<ClubSessionAttendance> {
+    const result = await apiPost<{ data: ClubSessionAttendance }>('/college-admin/clubs', { action: 'get-club-attendance', club_id: clubId, session_date: sessionDate });
+    return result.data;
+}
+
+export async function getClubDetails(clubId: string): Promise<unknown> {
+    const result = await apiPost<{ data: unknown }>('/college-admin/clubs', { action: 'get-club-details', club_id: clubId });
     return result.data || null;
 }
 
@@ -111,16 +123,19 @@ export async function updateClub(clubId: string, clubData: {
     category?: string;
     description?: string;
     capacity?: number;
-    meeting_day?: string;
-    meeting_time?: string;
-    location?: string;
-}): Promise<void> {
+    meeting_day?: string | null;
+    meeting_time?: string | null;
+    location?: string | null;
+    mentor_type?: 'educator' | 'school' | null;
+    mentor_educator_id?: string | null;
+    mentor_school_id?: string | null;
+}): Promise<Omit<Club, 'members'>> {
     const cleanData = Object.fromEntries(
-        Object.entries(clubData).filter(([_, value]) =>
-            value !== undefined && value !== null && value !== ""
-        )
+        Object.entries(clubData).filter(([, value]) => value !== undefined)
+            .map(([key, value]) => [key, value === '' && ['meeting_day', 'meeting_time', 'location'].includes(key) ? null : value])
     );
-    await apiPost('/college-admin/clubs', { action: 'update-club', club_id: clubId, ...cleanData });
+    const result = await apiPost<{ data: Omit<Club, 'members'> }>('/college-admin/clubs', { action: 'update-club', club_id: clubId, ...cleanData });
+    return result.data;
 }
 
 export async function deleteClub(clubId: string): Promise<void> {

@@ -101,17 +101,6 @@ ALTER TABLE public.opportunities
 CREATE INDEX IF NOT EXISTS idx_opportunities_visibility
   ON public.opportunities (boosted_until DESC NULLS LAST, featured_until DESC NULLS LAST, created_at DESC);
 
--- ── 5. H8 backfill: subscription_cache rows synced with empty features arrays ──
--- sync-shadow.ts previously stored `[]` (truthy shadow of base_features) for self-serve
--- org purchases; healed rows would otherwise deny every legacy feature check until renewal.
-UPDATE public.subscription_cache sc
-SET features = pc.base_features
-FROM public.plans_cache pc
-WHERE sc.plan_id = pc.id
-  AND sc.status IN ('active', 'grace_period', 'cancelled')
-  AND (sc.features IS NULL OR sc.features::text = '[]')
-  AND pc.base_features IS NOT NULL
-  AND pc.base_features::text <> '[]'
-  AND (sc.features::text IS DISTINCT FROM pc.base_features::text);
+-- ── 5. H8 legacy shadow backfill retired (WS3 slices 19-22): feature authority is SSO Gen2 grants.
 
 COMMIT;

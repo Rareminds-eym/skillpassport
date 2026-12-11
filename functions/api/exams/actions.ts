@@ -1,6 +1,8 @@
-import { withAuth } from '../../lib/auth';
+import { withAuth, getContextUser } from '../../lib/auth';
+import { schoolExamAction } from '../../lib/school-exams';
+import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../lib/response';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
@@ -14,8 +16,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action', context.request);
 
   const startTime = Date.now();
+  const authorizeLearner = async (learner: {user_id?:string;school_id?:string}) => {
+    const actor=getContextUser(context);
+    if(learner.user_id===actor.id)return;
+    const scope=await resolveCurriculumSchool(supabase,actor);
+    if(!scope.isAdmin || scope.schoolId!==learner.school_id)throw new SchoolCurriculumError(403,'You can only view your own exam information.');
+  };
 
   try {
+    if (typeof action === 'string' && action.startsWith('school-')) {
+      const data = await schoolExamAction(supabase, getContextUser(context), body);
+      const response = apiSuccess(data, context.request, { startTime });
+      response.headers.set('Cache-Control', 'no-store');
+      return response;
+    }
     switch (action) {
       case 'classwise-stats': {
         const { examId, targetClassIds } = params;
@@ -72,7 +86,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: learner, error: learnerError } = await supabase
           .from('learners')
-          .select('school_class_id, school_id, grade, section')
+          .select('id, user_id, school_class_id, school_id, grade, section')
           .eq('id', learnerId)
           .single();
 
@@ -80,24 +94,21 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiSuccess([], context.request, { startTime });
         }
 
-        const { data: timetableEntries, error: timetableError } = await supabase
-          .from('exam_timetable')
-          .select(`
-            id, assessment_id, course_name, course_code, exam_date,
-            start_time, end_time, duration_minutes, room, status,
-            assessments!inner(assessment_code, type, total_marks, pass_marks, instructions, status, school_id, target_classes)
-          `)
-          .eq('school_id', learner.school_id)
-          .order('exam_date', { ascending: true });
-
+        await authorizeLearner(learner);
+        const { data: publishedExams, error: timetableError } = await supabase
+          .from('assessments').select('id,assessment_code,type,total_marks,pass_marks,instructions,status,school_id,target_classes,syllabus_coverage,course_name,published_timetable,timetable_published_at')
+          .eq('school_id',learner.school_id).not('timetable_published_at','is',null);
         if (timetableError) return apiDbError(timetableError, context.request, { startTime });
+        const timetableEntries = (publishedExams || []).flatMap((exam: any) =>
+          (exam.published_timetable || []).map((entry: any) => ({...entry, assessments:exam})));
 
-        const validStatuses = ['scheduled', 'ongoing', 'marks_pending', 'published'];
+        const validStatuses = ['scheduled', 'ongoing', 'marks_pending', 'moderation', 'completed', 'published'];
         const relevantExams = (timetableEntries || []).filter((entry: any) => {
           const assessment = entry.assessments;
           if (!validStatuses.includes(assessment.status)) return false;
           const targetClasses = assessment.target_classes;
           if (!targetClasses) return false;
+          if (targetClasses.class_ids?.length) return targetClasses.class_ids.includes(learner.school_class_id);
           if (targetClasses.type === 'whole_grade') return targetClasses.grade === learner.grade;
           if (targetClasses.type === 'single_section') return targetClasses.grade === learner.grade && targetClasses.sections?.includes(learner.section);
           if (targetClasses.class_ids) return targetClasses.class_ids.includes(learner.school_class_id);
@@ -111,6 +122,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           if (assessment.type === 'term_exam' || assessment.type === 'mid_term') {
             subjectTotalMarks = 100;
           }
+          const subject = assessment.syllabus_coverage?.subjects?.find((s: any) => s.name === entry.course_name);
+          if (subject) subjectTotalMarks = subject.totalMarks;
           return {
             id: entry.id,
             assessment_id: entry.assessment_id,
@@ -123,7 +136,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             end_time: entry.end_time,
             duration_minutes: entry.duration_minutes || 0,
             total_marks: subjectTotalMarks,
-            pass_marks: Math.round(subjectTotalMarks * 0.35),
+            pass_marks: subject?.passingMarks ?? Math.round(subjectTotalMarks * 0.35),
             room: entry.room || '',
             status: assessment.status || '',
             instructions: assessment.instructions,
@@ -139,7 +152,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: learner, error: learnerError } = await supabase
           .from('learners')
-          .select('school_class_id, school_id, grade, section')
+          .select('id, user_id, school_class_id, school_id, grade, section')
           .eq('id', learnerId)
           .single();
 
@@ -147,15 +160,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiSuccess([], context.request, { startTime });
         }
 
+        await authorizeLearner(learner);
         const { data: markEntries, error: markError } = await supabase
           .from('mark_entries')
           .select(`
             id, assessment_id, marks_obtained, total_marks, percentage, grade,
             is_absent, is_exempt, is_pass, remarks, subject_id,
             original_marks, moderated_by, moderation_reason, moderation_date,
-            assessments!inner(assessment_code, type, course_name, status, pass_marks, school_id, target_classes)
+            assessments!inner(assessment_code, type, course_name, status, pass_marks, school_id, target_classes, syllabus_coverage)
           `)
-          .eq('learner_id', learnerId);
+          .eq('learner_id', learner.user_id || learnerId);
 
         if (markError) return apiDbError(markError, context.request, { startTime });
 
@@ -165,6 +179,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           if (assessment.school_id !== learner.school_id) return false;
           const targetClasses = assessment.target_classes;
           if (!targetClasses) return false;
+          if (targetClasses.class_ids?.length) return targetClasses.class_ids.includes(learner.school_class_id);
           if (targetClasses.type === 'whole_grade') return targetClasses.grade === learner.grade;
           if (targetClasses.type === 'single_section') return targetClasses.grade === learner.grade && targetClasses.sections?.includes(learner.section);
           if (targetClasses.class_ids) return targetClasses.class_ids.includes(learner.school_class_id);
@@ -202,6 +217,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             subjectName = timetableInfo.subjects[0];
           }
 
+          const subject = assessment.syllabus_coverage?.subjects?.find((s: any) => s.id === entry.subject_id);
+          if (subject) subjectName = subject.name;
           const subjectTotalMarks = parseFloat(entry.total_marks) || 0;
           const isModerated = entry.original_marks !== null && entry.moderated_by !== null;
 
@@ -213,17 +230,17 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             course_name: assessment.course_name || '',
             subject_name: subjectName,
             exam_date: timetableInfo?.exam_date || '',
-            marks_obtained: entry.marks_obtained ? parseFloat(entry.marks_obtained) : undefined,
+            marks_obtained: entry.marks_obtained != null ? parseFloat(entry.marks_obtained) : undefined,
             total_marks: subjectTotalMarks,
-            percentage: entry.percentage ? parseFloat(entry.percentage) : undefined,
+            percentage: entry.percentage != null ? parseFloat(entry.percentage) : undefined,
             grade: entry.grade,
             is_absent: entry.is_absent || false,
             is_exempt: entry.is_exempt || false,
-            is_pass: entry.is_pass,
+            is_pass: entry.is_absent || entry.is_exempt || entry.marks_obtained == null ? null : Number(entry.marks_obtained) >= (subject?.passingMarks ?? Math.round(subjectTotalMarks * 0.35)),
             remarks: entry.remarks,
             status: assessment.status,
-            pass_marks: Math.round(subjectTotalMarks * 0.35),
-            original_marks: entry.original_marks ? parseFloat(entry.original_marks) : undefined,
+            pass_marks: subject?.passingMarks ?? Math.round(subjectTotalMarks * 0.35),
+            original_marks: entry.original_marks != null ? parseFloat(entry.original_marks) : undefined,
             is_moderated: isModerated,
             moderation_reason: entry.moderation_reason,
             moderated_by: entry.moderated_by,
@@ -240,7 +257,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data, error } = await supabase
           .from('learners')
-          .select('school_class_id, school_id, grade, section')
+          .select('id, user_id, school_class_id, school_id, grade, section')
           .eq('id', learnerId)
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
@@ -292,6 +309,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request, { startTime });
     }
   } catch (error: any) {
+    if (error instanceof SchoolCurriculumError) return apiError(error.status, 'VALIDATION_ERROR', error.message, context.request, { startTime });
+    if (typeof action === 'string' && action.startsWith('school-') && error?.code === 'P0001') return apiError(409, 'WORKFLOW_INCOMPLETE', error.message, context.request, { startTime });
     console.error(`[exams/actions] action=${action}:`, error?.message || error);
     return apiDbError(error, context.request, { startTime });
   }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { courseProgressService } from '../api/courseProgressService';
-import { getLogger } from '@/shared/config/logging';
+import { getLogger } from '@/shared/config';
 
 const logger = getLogger('use-session-restore');
 
@@ -8,14 +8,24 @@ const logger = getLogger('use-session-restore');
  * Custom hook for session restoration logic
  * Handles checking for restore points and managing the restore modal
  */
-export const useSessionRestore = (learnerId, courseId, options = {}) => {
+interface SessionRestoreOptions {
+  enabled?: boolean;
+  minProgressForRestore?: number;
+  autoRestoreThreshold?: number;
+}
+
+export const useSessionRestore = (
+  learnerId: string | null | undefined,
+  courseId: string | null | undefined,
+  options: SessionRestoreOptions = {},
+) => {
   const {
     enabled = true,
     minProgressForRestore = 1, // Minimum progress % to show restore modal
     autoRestoreThreshold = 95  // Auto-restore without modal if progress >= this
   } = options;
 
-  const [restorePoint, setRestorePoint] = useState(null);
+  const [restorePoint, setRestorePoint] = useState<Awaited<ReturnType<typeof courseProgressService.getRestorePoint>>>(null);
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [shouldAutoRestore, setShouldAutoRestore] = useState(false);
@@ -75,7 +85,7 @@ export const useSessionRestore = (learnerId, courseId, options = {}) => {
   }, []);
 
   // Save current position as restore point
-  const saveRestorePoint = useCallback(async (moduleIndex, lessonIndex, lessonId, videoPosition = 0) => {
+  const saveRestorePoint = useCallback(async (moduleIndex: number, lessonIndex: number, lessonId: string, videoPosition = 0) => {
     if (!enabled || !learnerId || !courseId) return;
 
     await courseProgressService.saveRestorePoint(
@@ -94,7 +104,7 @@ export const useSessionRestore = (learnerId, courseId, options = {}) => {
 
     const lastAccessed = new Date(restorePoint.lastAccessed);
     const now = new Date();
-    const diffMs = now - lastAccessed;
+    const diffMs = now.getTime() - lastAccessed.getTime();
     const diffMins = Math.floor(diffMs / 60000);
     const diffHours = Math.floor(diffMs / 3600000);
     const diffDays = Math.floor(diffMs / 86400000);

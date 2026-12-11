@@ -6,6 +6,7 @@
 import { apiSuccess, apiError } from '../../../../lib/response';
 import type { PagesEnv } from '../../../../lib/types';
 import { createSupabaseAdminClient } from '../../../../lib/supabase';
+import { getShadowRoles } from '../../../../lib/user-roles';
 
 export async function handleGetSettings(
   organizationId: string,
@@ -17,13 +18,9 @@ export async function handleGetSettings(
     const supabase = createSupabaseAdminClient(env);
 
     // Verify user has recruitment-admin role
-    const { data: user, error: userError } = await supabase
-      .from('users')
-      .select('role')
-      .eq('id', userId)
-      .single();
 
-    if (userError || !user || user.role !== 'recruitment-admin') {
+    const shadowRoles = await getShadowRoles(supabase, userId, organizationId).catch(() => []);
+    if (!shadowRoles.some((r) => ['company_admin', 'owner', 'admin'].includes(r))) {
       return apiError(403, 'FORBIDDEN', 'Only recruitment admins can access this resource', request);
     }
 

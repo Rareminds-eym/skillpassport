@@ -4,8 +4,8 @@ import { FakeSupabase } from '../../../lib/__tests__/helpers/fake-supabase';
 const access = vi.hoisted(() => vi.fn());
 let database: FakeSupabase;
 vi.mock('../../../lib/supabase', () => ({ getServiceClient: () => database }));
-vi.mock('../../../lib/auth', () => ({ getContextUser: () => ({ id: 'actor' }) }));
-vi.mock('../../../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: access }));
+vi.mock('../../../lib/auth', () => ({ getContextUser: () => ({ id: 'actor', org_id: 'organization', permissions: ['member.invite'] }), hasPermission: (user: { permissions?: string[] } | null, permission: string) => !!user && Array.isArray(user.permissions) && user.permissions.includes(permission) }));
+vi.mock('../../../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: access, getServiceSubscriptionOrg: async (_env: unknown, id: string) => { const row = database.tables.subscription_cache?.find((r: any) => r.id === id); return row ? { organizationId: row.organization_id, seatCount: row.seat_count ?? null } : null; }, refreshSubscriptionCapacitySnapshot: async () => true }));
 import { handleOrganizationPost } from '../handler';
 const commands = [
   { action: 'assignLicense', poolId: 'pool', userId: 'target' },

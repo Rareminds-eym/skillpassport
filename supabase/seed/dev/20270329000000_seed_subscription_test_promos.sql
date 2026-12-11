@@ -15,12 +15,13 @@ BEGIN
     ('COLLEGE5500', 'college_admin', 'College Starter', 'college', 550000::bigint)
   ) AS values_row(code, account_role, plan_name, audience, amount_minor)
   LOOP
-    SELECT plan_code INTO STRICT target_code
-    FROM public.plans_cache
-    WHERE name = seed.plan_name
-      AND plan_code LIKE 'pln_%'
-      AND seed.audience = ANY(applicable_entities)
-      AND is_active = true;
+    SELECT projection#>>'{bundle,draft,plan,code}' INTO STRICT target_code
+    FROM public.subscription_plan_projections
+    WHERE projection#>>'{bundle,draft,name}' = seed.plan_name
+      AND projection#>>'{bundle,draft,plan,code}' LIKE 'pln_%'
+      AND projection#>>'{bundle,draft,audiences}' LIKE '%' || seed.audience || '%'
+    ORDER BY (projection#>>'{bundle,draft,revisionNumber}')::bigint DESC
+    LIMIT 1;
 
   INSERT INTO public.promo_codes (
     code, campaign_name, active, starts_at, expires_at,

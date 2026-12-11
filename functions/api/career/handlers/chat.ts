@@ -16,6 +16,7 @@ import { sanitizeInput, generateConversationTitle } from '../../../lib/validatio
 import { checkRateLimit } from '../utils/rate-limit';
 import { API_CONFIG, MODEL_PROFILES, getAPIKeys } from '../../shared/ai-config';
 import type { ChatRequest, StoredMessage, CareerIntent, Opportunity } from '../types';
+import { MAX_CAREER_MESSAGE_CHARACTERS, MAX_CAREER_REQUEST_BYTES } from '../../../../shared/career-path';
 
 // AI modules
 import { validateResponse } from '../ai/guardrails';
@@ -59,7 +60,7 @@ export async function handleCareerChat(request: Request, env: Record<string, str
 
   // SECURITY: Validate request size
   const contentLength = request.headers.get('content-length');
-  if (contentLength && parseInt(contentLength) > 1048576) { // 1MB limit
+  if (contentLength && parseInt(contentLength) > MAX_CAREER_REQUEST_BYTES) {
     return apiError(413, 'ERROR', 'Request too large', request);
   }
 
@@ -68,11 +69,11 @@ export async function handleCareerChat(request: Request, env: Record<string, str
   }
 
   // SECURITY: Strict message length validation
-  if (message.length > 10000) {
+  if (message.length > MAX_CAREER_MESSAGE_CHARACTERS) {
     return apiError(400, 'VALIDATION_ERROR', 'Message too long. Maximum 10,000 characters.', request);
   }
 
-  const sanitizedMessage = sanitizeInput(message, 10000);
+  const sanitizedMessage = sanitizeInput(message, MAX_CAREER_MESSAGE_CHARACTERS);
   if (!sanitizedMessage) {
     return apiError(400, 'VALIDATION_ERROR', 'Invalid message', request);
   }

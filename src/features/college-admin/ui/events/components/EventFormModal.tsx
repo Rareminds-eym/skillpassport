@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
-import { CollegeEvent, EventType, EventStatus } from '@/features/learner-profile/model';
+import type { CollegeEvent, EventType, EventStatus } from '../types';
 
 interface Props {
   isOpen: boolean;

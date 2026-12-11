@@ -6,6 +6,7 @@ import { createLogger } from '../../lib/logger';
 import { notifyRealtime } from '../../lib/realtime';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getShadowRoles, pickPrimaryRole } from '../../lib/user-roles';
 
 const logger = createLogger('learner-profile-actions');
 
@@ -55,7 +56,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
           supabase.from('skill_passports').select('*').eq('learnerId', userId || id).maybeSingle(),
           supabase.from('learner_streaks').select('*').eq('learner_id', id).maybeSingle(),
           supabase.from('learner_assignments').select('*, assignment:assignments(title, course_name, due_date, total_points)').eq('learner_id', userId || id).order('assigned_date', { ascending: false }).limit(10),
-          schoolId ? supabase.from('attendance_records').select('*').eq('learner_id', id).order('date', { ascending: false }).limit(30) : Promise.resolve({ data: [] }),
+          schoolId ? supabase.from('attendance_records').select('*').is('assessment_id',null).eq('learner_id', id).order('date', { ascending: false }).limit(30) : Promise.resolve({ data: [] }),
           collegeId ? supabase.from('college_event_registrations').select('*, event:college_events(title, event_type, start_date, end_date, venue)').eq('learner_id', id).order('registered_at', { ascending: false }) : Promise.resolve({ data: [] }),
           supabase.from('skills').select('*').eq('learner_id', id).order('created_at', { ascending: false }),
           supabase.from('education').select('*').eq('learner_id', id).order('year_of_passing', { ascending: false }),
@@ -136,6 +137,20 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         const { learnerId } = params;
         if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
         const { data, error } = await supabase.from('course_enrollments').select('*').eq('learner_id', learnerId).order('enrolled_at', { ascending: false });
+        if (error) return apiDbError(error, context.request, { startTime });
+        return apiSuccess(data || [], context.request, { startTime });
+      }
+
+      case 'fetch-learner-course-progress': {
+        const { learnerId, userId } = params;
+        const ids = [...new Set([userId, learnerId].filter(Boolean))];
+        if (!ids.length) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId or userId', context.request, { startTime });
+        const { data, error } = await supabase
+          .from('learner_course_progress')
+          .select('*, course:courses(title, code, duration), lesson:lessons(lesson_id, title)')
+          .in('learner_id', ids)
+          .order('last_accessed', { ascending: false })
+          .limit(50);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data || [], context.request, { startTime });
       }
@@ -287,7 +302,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-attendance-records': {
         const { learnerId, startDate, endDate } = params;
         if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
-        let query = supabase.from('attendance_records').select('*').eq('learner_id', learnerId);
+        let query = supabase.from('attendance_records').select('*').is('assessment_id',null).eq('learner_id', learnerId);
         if (startDate) query = query.gte('date', startDate);
         if (endDate) query = query.lte('date', endDate);
         const { data, error } = await query.order('date', { ascending: false }).limit(30);
@@ -309,7 +324,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-school-class-by-id': {
         const { classId } = params;
         if (!classId) return apiError(400, 'VALIDATION_ERROR', 'Missing classId', context.request, { startTime });
-        const { data, error } = await supabase.from('school_classes').select('grade, academic_year, school_id').eq('id', classId).single();
+        const { data, error } = await supabase.from('school_classes').select('grade, section, academic_year, school_id').eq('id', classId).single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
@@ -317,8 +332,8 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-lesson-plans': {
         const { classId, schoolId } = params;
         if (!classId && !schoolId) return apiError(400, 'VALIDATION_ERROR', 'Missing classId or schoolId', context.request, { startTime });
-        let query = supabase.from('lesson_plans').select('*, curriculum_chapters!inner(...curriculums!inner(...))');
-        if (classId) query = query.eq('class_name', classId);
+        let query = supabase.from('lesson_plans').select('*, curriculum_chapters!inner(id, curriculum_id, curriculums!inner(id, school_id))');
+        if (classId) query = query.eq('class_id', classId);
         if (schoolId) query = query.eq('curriculum_chapters.curriculums.school_id', schoolId);
         query = query.eq('status', 'approved');
         const { data, error } = await query.order('date', { ascending: false });
@@ -974,10 +989,15 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
           school:organizations!learners_school_id_fkey(id, name, code, city, state, organization_type),
           college:organizations!learners_college_id_fkey(id, name, code, city, state, organization_type),
           universityOrganization:organizations!learners_universityid_fkey(id, name, code, city, state, organization_type),
-          users!inner(role)
+          users!inner(user_roles_shadow!inner(role_name))
         `).eq('email', email).maybeSingle();
         if (error) return apiDbError(error, context.request, { startTime });
         if (!data) return apiSuccess(null, context.request, { startTime });
+        // Preserve the legacy response shape (users.role) from the shadow rows.
+        const shadowRows = (data as any).users?.user_roles_shadow;
+        if (Array.isArray(shadowRows)) {
+          (data as any).users = { role: shadowRows[0]?.role_name ?? null, user_roles_shadow: shadowRows };
+        }
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -1042,9 +1062,11 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         // decision; deferred (out of scope for 12.1).
         const { userId } = params;
         if (!userId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId', context.request, { startTime });
-        const { data, error } = await supabase.from('users').select('role, organizationId').eq('id', userId).maybeSingle();
+        const { data, error } = await supabase.from('users').select('organizationId').eq('id', userId).maybeSingle();
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || null, context.request, { startTime });
+        if (!data) return apiSuccess(null, context.request, { startTime });
+        const shadowRoles = await getShadowRoles(supabase, userId);
+        return apiSuccess({ role: pickPrimaryRole(shadowRoles), organizationId: data.organizationId }, context.request, { startTime });
       }
 
       case 'fetch-org-by-admin': {
@@ -1093,6 +1115,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
           skills!skills_learner_id_fkey(id, name, type, level, description, verified, enabled, approval_status, created_at, updated_at),
           projects!projects_learner_id_fkey(id, title, description, status, start_date, end_date, duration, tech_stack, demo_link, github_link, approval_status, certificate_url, video_url, ppt_url, organization, enabled, created_at, updated_at),
           certificates!certificates_learner_id_fkey(id, title, issuer, level, credential_id, link, issued_on, description, status, approval_status, document_url, enabled, created_at, updated_at),
+          education!education_learner_id_fkey(id, level, degree, department, university, year_of_passing, cgpa, status, approval_status, created_at, updated_at),
           experience!experience_learner_id_fkey(id, organization, role, start_date, end_date, duration, verified, approval_status, created_at, updated_at),
           trainings!trainings_learner_id_fkey(id, title, organization, start_date, end_date, duration, description, approval_status, created_at, updated_at)
         `).eq('is_deleted', false);
@@ -1212,17 +1235,22 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         const { data: examLearner, error: examLearnerErr } = await supabase.from('learners').select('school_class_id, school_id, grade, section').eq('id', examLearnerId).single();
         if (examLearnerErr) return apiSuccess({ learner: null, timetable: [] }, context.request, { startTime });
         if (!examLearner?.school_class_id) return apiSuccess({ learner: examLearner, timetable: [] }, context.request, { startTime });
-        const { data: examTimetable, error: examTTErr } = await supabase.from('exam_timetable').select('*, assessments!inner(assessment_code, type, total_marks, pass_marks, instructions, status, school_id, target_classes)').eq('school_id', examLearner.school_id).order('exam_date', { ascending: true });
+        const { data: publishedExams, error: examTTErr } = await supabase.from('assessments').select('id,assessment_code,type,total_marks,pass_marks,instructions,status,school_id,target_classes,published_timetable').eq('school_id', examLearner.school_id).not('timetable_published_at','is',null);
+        const examTimetable = (publishedExams || []).filter((exam: any) => exam.target_classes?.class_ids?.includes(examLearner.school_class_id)).flatMap((exam: any) => (exam.published_timetable || []).map((entry: any) => ({...entry, assessments:exam})));
         if (examTTErr) return apiDbError(examTTErr, context.request, { startTime });
         return apiSuccess({ learner: examLearner, timetable: examTimetable || [] }, context.request, { startTime });
       }
 
       case 'fetch-learner-result-data': {
-        const { learnerId: resultLearnerId } = params;
+        const { learnerId: resultLearnerId, userId: resultUserId } = params;
         if (!resultLearnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
+        const resultIds = [...new Set([resultUserId, resultLearnerId].filter(Boolean))];
         const [learnerRes, markEntriesRes] = await Promise.allSettled([
           supabase.from('learners').select('school_class_id, school_id, grade, section').eq('id', resultLearnerId).single(),
-          supabase.from('mark_entries').select('*, assessments!inner(id, assessment_code, type, course_name, academic_year, start_date, end_date, target_classes, status, pass_marks, school_id)').eq('learner_id', resultLearnerId),
+          supabase
+            .from('mark_entries')
+            .select('*, assessments!inner(id, assessment_code, type, course_name, academic_year, start_date, end_date, target_classes, status, pass_marks, school_id, syllabus_coverage, published_timetable)')
+            .or(`learner_id.in.(${resultIds.join(',')}),learner_record_id.eq.${resultLearnerId}`),
         ]);
         const resultLearnerData = learnerRes.status === 'fulfilled' ? learnerRes.value.data : null;
         const markEntriesData = markEntriesRes.status === 'fulfilled' ? markEntriesRes.value.data : [];
@@ -1240,6 +1268,11 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         if (!classLearnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
         const { data: classLearner, error: classLearnerErr } = await supabase.from('learners').select('school_class_id, school_id').eq('id', classLearnerId).single();
         if (classLearnerErr || !classLearner) return apiSuccess({ learner: null, classmates: [], timetable: [], educatorAssignments: [] }, context.request, { startTime });
+        const { data: schoolClass, error: schoolClassError } = classLearner.school_class_id
+          ? await supabase.from('school_classes').select('id,school_id,name,grade,section,academic_year,current_learners,max_learners')
+            .eq('id', classLearner.school_class_id).eq('school_id', classLearner.school_id).maybeSingle()
+          : { data: null, error: null };
+        if (schoolClassError) return apiDbError(schoolClassError, context.request, { startTime });
         const [classmatesRes, assignmentsRes, timetableSlotsRes] = await Promise.allSettled([
           classLearner.school_class_id ? supabase.from('zoho_recruiter_learners').select('id, name, email, profilePicture').eq('school_class_id', classLearner.school_class_id) : Promise.resolve({ data: [] }),
           classLearner.school_id ? supabase.from('school_educator_class_assignments').select('*, school_educators!inner(id, user_id, name, email)').eq('school_id', classLearner.school_id) : Promise.resolve({ data: [] }),
@@ -1247,6 +1280,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         ]);
         return apiSuccess({
           learner: classLearner,
+          classInfo: schoolClass,
           classmates: classmatesRes.status === 'fulfilled' ? classmatesRes.value.data || [] : [],
           educatorAssignments: assignmentsRes.status === 'fulfilled' ? assignmentsRes.value.data || [] : [],
           timetableSlots: timetableSlotsRes.status === 'fulfilled' ? timetableSlotsRes.value.data || [] : [],
@@ -1256,33 +1290,32 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-learner-club-event-data': {
         const { learnerId: clubLearnerId, learnerEmail } = params;
         if (!clubLearnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
-        const [clubsRes, compRegRes, compResultRes, eventsRes, learnerLookupRes] = await Promise.allSettled([
-          supabase.from('club_memberships').select('*, clubs!inner(id, name, category, description)').eq('learner_id', clubLearnerId),
-          supabase.from('competition_registrations').select('*, competitions!inner(id, name, type, date, status)').eq('learner_id', clubLearnerId),
-          supabase.from('competition_results').select('*, competitions!inner(id, name, type, date)').eq('learner_id', clubLearnerId),
-          supabase.from('college_event_registrations').select('event_id, registered_at, attended, college_events!inner(id, title, description, event_type, start_date, end_date, venue, status, capacity, created_at)').eq('learner_id', clubLearnerId),
-          learnerEmail ? supabase.from('learners').select('id').eq('email', learnerEmail).maybeSingle() : Promise.resolve({ data: null }),
-        ]);
-        let mergedCompetitions = compRegRes.status === 'fulfilled' ? compRegRes.value.data || [] : [];
-        let mergedEvents = eventsRes.status === 'fulfilled' ? eventsRes.value.data || [] : [];
-        if (learnerEmail && learnerLookupRes.status === 'fulfilled' && learnerLookupRes.value.data) {
-          const lookupLearnerId = learnerLookupRes.value.data.id;
-          if (lookupLearnerId !== clubLearnerId) {
-            const [extraCompRegRes, extraEventRegRes] = await Promise.allSettled([
-              supabase.from('competition_registrations').select('*, competitions!inner(id, name, type, date, status)').eq('learner_id', lookupLearnerId),
-              supabase.from('college_event_registrations').select('event_id, registered_at, attended, college_events!inner(id, title, description, event_type, start_date, end_date, venue, status, capacity, created_at)').eq('learner_id', lookupLearnerId),
-            ]);
-            const extraCompReg = extraCompRegRes.status === 'fulfilled' ? extraCompRegRes.value.data || [] : [];
-            const extraEvents = extraEventRegRes.status === 'fulfilled' ? extraEventRegRes.value.data || [] : [];
-            mergedCompetitions = [...mergedCompetitions, ...extraCompReg];
-            mergedEvents = [...mergedEvents, ...extraEvents];
-          }
+        let resolvedEmail = typeof learnerEmail === 'string' && learnerEmail.trim() ? learnerEmail.trim() : '';
+        if (!resolvedEmail) {
+          const { data: learnerRow } = await supabase.from('learners').select('email').eq('id', clubLearnerId).maybeSingle();
+          resolvedEmail = learnerRow?.email || '';
         }
+        const [clubsRes, compRegRes, compResultRes, eventsRes] = await Promise.allSettled([
+          resolvedEmail
+            ? supabase.from('club_memberships').select('*, club:clubs!inner(club_id, name, category, description, meeting_day, meeting_time, location)').eq('learner_email', resolvedEmail)
+            : Promise.resolve({ data: [], error: null }),
+          resolvedEmail
+            ? supabase.from('competition_registrations').select('*, competition:competitions!inner(comp_id, name, description, level, category, competition_date, venue, status)').eq('learner_email', resolvedEmail)
+            : Promise.resolve({ data: [], error: null }),
+          resolvedEmail
+            ? supabase.from('competition_results').select('*, competition:competitions!inner(comp_id, name, description, level, category, competition_date, venue, status)').eq('learner_email', resolvedEmail)
+            : Promise.resolve({ data: [], error: null }),
+          supabase.from('college_event_registrations').select('event_id, registered_at, attended, college_events!inner(id, title, description, event_type, start_date, end_date, venue, status, capacity, created_at)').eq('learner_id', clubLearnerId),
+        ]);
+        const clubsData = clubsRes.status === 'fulfilled' ? (clubsRes.value.error ? (logger.warn('club_memberships query failed', { message: clubsRes.value.error.message }), []) : clubsRes.value.data || []) : [];
+        const compRegData = compRegRes.status === 'fulfilled' ? (compRegRes.value.error ? (logger.warn('competition_registrations query failed', { message: compRegRes.value.error.message }), []) : compRegRes.value.data || []) : [];
+        const compResultData = compResultRes.status === 'fulfilled' ? (compResultRes.value.error ? (logger.warn('competition_results query failed', { message: compResultRes.value.error.message }), []) : compResultRes.value.data || []) : [];
+        const eventsData = eventsRes.status === 'fulfilled' ? (eventsRes.value.error ? (logger.warn('college_event_registrations query failed', { message: eventsRes.value.error.message }), []) : eventsRes.value.data || []) : [];
         return apiSuccess({
-          clubs: clubsRes.status === 'fulfilled' ? clubsRes.value.data || [] : [],
-          competitions: mergedCompetitions,
-          competitionResults: compResultRes.status === 'fulfilled' ? compResultRes.value.data || [] : [],
-          events: mergedEvents,
+          clubs: clubsData,
+          competitions: compRegData,
+          competitionResults: compResultData,
+          events: eventsData,
         }, context.request, { startTime });
       }
 

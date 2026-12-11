@@ -9,7 +9,15 @@ import {
 } from '@heroicons/react/24/outline';
 import React, { useEffect, useMemo, useState } from 'react';
 import { SearchBar } from '@/shared/ui';
-import { AssessmentReportDrawer } from '@/features/assessment';
+import {
+  AssessmentReportDrawer,
+  buildAssessmentFilterOptions,
+  countActiveAssessmentFilters,
+  EMPTY_ASSESSMENT_FILTERS,
+  filterAndSortAssessmentResults,
+  type AssessmentResultsFilterState,
+  type ScoreRange,
+} from '@/features/assessment';
 
 import { formatStreamId } from '@/shared/lib/utils/formatters';
 import { getLogger } from '@/shared/config/logging';
@@ -93,6 +101,53 @@ const CheckboxGroup = ({ options, selectedValues, onChange }: any) => {
           )}
         </label>
       ))}
+    </div>
+  );
+};
+
+// Score Range Group Component (matches LearnerAdmissions / LearnerDataAdmission)
+const ScoreRangeGroup = ({
+  value,
+  onChange,
+}: {
+  value: ScoreRange;
+  onChange: (next: ScoreRange) => void;
+}) => {
+  const [minScore, maxScore] = value;
+  return (
+    <div className="space-y-3">
+      <div>
+        <label className="block text-sm text-gray-700 mb-1">
+          Min Score: {minScore}%
+        </label>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          value={minScore}
+          onChange={(e) => {
+            const nextMin = parseInt(e.target.value, 10);
+            onChange([nextMin, Math.max(nextMin, maxScore)]);
+          }}
+          className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+        />
+      </div>
+      <div>
+        <label className="block text-sm text-gray-700 mb-1">
+          Max Score: {maxScore}%
+        </label>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          value={maxScore}
+          onChange={(e) => {
+            const nextMax = parseInt(e.target.value, 10);
+            onChange([Math.min(minScore, nextMax), nextMax]);
+          }}
+          className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+        />
+      </div>
     </div>
   );
 };
@@ -311,11 +366,7 @@ const CollegeAdminAssessmentResults: React.FC = () => {
   const [selectedResult, setSelectedResult] = useState<AssessmentResult | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
 
-  const [filters, setFilters] = useState({
-    streams: [] as string[],
-    statuses: [] as string[],
-    readiness: [] as string[],
-  });
+  const [filters, setFilters] = useState<AssessmentResultsFilterState>(EMPTY_ASSESSMENT_FILTERS);
 
   // Fetch assessment results for this college only
   const fetchResults = async () => {
@@ -378,122 +429,12 @@ const CollegeAdminAssessmentResults: React.FC = () => {
     setCurrentPage(1);
   }, [searchQuery, filters, sortBy]);
 
-  // Generate filter options from data
-  const streamOptions = useMemo(() => {
-    const streamCounts: Record<string, number> = {};
-    results.forEach((r) => {
-      if (r.stream_id) {
-        const normalized = r.stream_id.toLowerCase();
-        streamCounts[normalized] = (streamCounts[normalized] || 0) + 1;
-      }
-    });
-    return Object.entries(streamCounts)
-      .map(([stream, count]) => ({
-        value: stream,
-        label: stream.toUpperCase(),
-        count,
-      }))
-      .sort((a, b) => b.count - a.count);
-  }, [results]);
+  const filterOptions = useMemo(() => buildAssessmentFilterOptions(results), [results]);
 
-  const statusOptions = useMemo(() => {
-    const statusCounts: Record<string, number> = {};
-    results.forEach((r) => {
-      if (r.status) {
-        statusCounts[r.status] = (statusCounts[r.status] || 0) + 1;
-      }
-    });
-    return Object.entries(statusCounts).map(([status, count]) => ({
-      value: status,
-      label: status.charAt(0).toUpperCase() + status.slice(1),
-      count,
-    }));
-  }, [results]);
-
-  const readinessOptions = useMemo(() => {
-    const readinessCounts: Record<string, number> = {};
-    results.forEach((r) => {
-      if (r.employability_readiness) {
-        readinessCounts[r.employability_readiness] =
-          (readinessCounts[r.employability_readiness] || 0) + 1;
-      }
-    });
-    return Object.entries(readinessCounts).map(([readiness, count]) => ({
-      value: readiness,
-      label: readiness,
-      count,
-    }));
-  }, [results]);
-
-  // Apply filters and sorting
-  const filteredResults = useMemo(() => {
-    let filtered = results;
-
-    // Search filter
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (r) =>
-          r.learner_name?.toLowerCase().includes(query) ||
-          r.learner_email?.toLowerCase().includes(query) ||
-          r.stream_id?.toLowerCase().includes(query) ||
-          r.riasec_code?.toLowerCase().includes(query)
-      );
-    }
-
-    // Stream filter
-    if (filters.streams.length > 0) {
-      filtered = filtered.filter(
-        (r) => r.stream_id && filters.streams.includes(r.stream_id.toLowerCase())
-      );
-    }
-
-    // Status filter
-    if (filters.statuses.length > 0) {
-      filtered = filtered.filter(
-        (r) => r.status && filters.statuses.includes(r.status)
-      );
-    }
-
-    // Readiness filter
-    if (filters.readiness.length > 0) {
-      filtered = filtered.filter(
-        (r) =>
-          r.employability_readiness &&
-          filters.readiness.includes(r.employability_readiness)
-      );
-    }
-
-    // Sorting
-    const sorted = [...filtered];
-    switch (sortBy) {
-      case 'date':
-        sorted.sort(
-          (a, b) =>
-            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        );
-        break;
-      case 'name':
-        sorted.sort((a, b) =>
-          (a.learner_name || '').localeCompare(b.learner_name || '')
-        );
-        break;
-      case 'aptitude':
-        sorted.sort(
-          (a, b) => (b.aptitude_overall || 0) - (a.aptitude_overall || 0)
-        );
-        break;
-      case 'knowledge':
-        sorted.sort(
-          (a, b) => (b.knowledge_score || 0) - (a.knowledge_score || 0)
-        );
-        break;
-      default:
-        break;
-    }
-
-    return sorted;
-  }, [results, searchQuery, filters, sortBy]);
+  const filteredResults = useMemo(
+    () => filterAndSortAssessmentResults(results, { searchQuery, filters, sortBy }),
+    [results, searchQuery, filters, sortBy],
+  );
 
   // Pagination
   const totalPages = Math.ceil(filteredResults.length / itemsPerPage);
@@ -507,15 +448,10 @@ const CollegeAdminAssessmentResults: React.FC = () => {
   };
 
   const handleClearFilters = () => {
-    setFilters({
-      streams: [],
-      statuses: [],
-      readiness: [],
-    });
+    setFilters(EMPTY_ASSESSMENT_FILTERS);
   };
 
-  const activeFilterCount =
-    filters.streams.length + filters.statuses.length + filters.readiness.length;
+  const activeFilterCount = countActiveAssessmentFilters(filters);
 
   // Stats
   const stats = useMemo(() => {
@@ -660,7 +596,7 @@ const CollegeAdminAssessmentResults: React.FC = () => {
 
               <FilterSection title="Stream" defaultOpen>
                 <CheckboxGroup
-                  options={streamOptions}
+                  options={filterOptions.streams}
                   selectedValues={filters.streams}
                   onChange={(values: string[]) =>
                     setFilters({ ...filters, streams: values })
@@ -668,9 +604,33 @@ const CollegeAdminAssessmentResults: React.FC = () => {
                 />
               </FilterSection>
 
+              {filterOptions.programs.length > 0 && (
+                <FilterSection title="Program" defaultOpen>
+                  <CheckboxGroup
+                    options={filterOptions.programs}
+                    selectedValues={filters.programs}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, programs: values })
+                    }
+                  />
+                </FilterSection>
+              )}
+
+              {filterOptions.grades.length > 0 && (
+                <FilterSection title="Grade / Level">
+                  <CheckboxGroup
+                    options={filterOptions.grades}
+                    selectedValues={filters.grades}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, grades: values })
+                    }
+                  />
+                </FilterSection>
+              )}
+
               <FilterSection title="Status">
                 <CheckboxGroup
-                  options={statusOptions}
+                  options={filterOptions.statuses}
                   selectedValues={filters.statuses}
                   onChange={(values: string[]) =>
                     setFilters({ ...filters, statuses: values })
@@ -678,15 +638,34 @@ const CollegeAdminAssessmentResults: React.FC = () => {
                 />
               </FilterSection>
 
-              <FilterSection title="Employability Readiness">
-                <CheckboxGroup
-                  options={readinessOptions}
-                  selectedValues={filters.readiness}
-                  onChange={(values: string[]) =>
-                    setFilters({ ...filters, readiness: values })
-                  }
-                />
-              </FilterSection>
+              {(
+                [
+                  { title: 'Aptitude Score', key: 'aptitudeRange', enabled: filterOptions.hasAptitudeScores },
+                  { title: 'Knowledge Score', key: 'knowledgeRange', enabled: filterOptions.hasKnowledgeScores },
+                  { title: 'Capability Score', key: 'capabilityRange', enabled: filterOptions.hasCapabilityScores },
+                ] as const
+              )
+                .filter((item) => item.enabled)
+                .map((item) => (
+                  <FilterSection key={item.key} title={item.title}>
+                    <ScoreRangeGroup
+                      value={filters[item.key]}
+                      onChange={(next) => setFilters({ ...filters, [item.key]: next })}
+                    />
+                  </FilterSection>
+                ))}
+
+              {filterOptions.readiness.length > 0 && (
+                <FilterSection title="Employability Readiness">
+                  <CheckboxGroup
+                    options={filterOptions.readiness}
+                    selectedValues={filters.readiness}
+                    onChange={(values: string[]) =>
+                      setFilters({ ...filters, readiness: values })
+                    }
+                  />
+                </FilterSection>
+              )}
             </div>
           </div>
         )}

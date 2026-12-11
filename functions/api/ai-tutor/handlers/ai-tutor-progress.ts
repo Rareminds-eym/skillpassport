@@ -8,7 +8,7 @@
  * Requirements: 7.6
  */
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser, getServiceClient } from '../../../lib/auth';
 import { apiSuccess, apiError } from '../../../lib/response';
 

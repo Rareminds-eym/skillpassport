@@ -1,4 +1,3 @@
-import { useAuthStore } from '@/shared/model/authStore';
 import React, { useEffect, useState } from "react";
 import LessonPlan from "./LessonPlan";
 import { useLessonPlans, useSubjectsAndClasses } from '@/features/educator-copilot/model/useLessonPlans';
@@ -10,38 +9,22 @@ import { useUser } from '@/shared/model/authStore';
  * Wrapper component that connects the LessonPlan UI to the backend
  * This component handles data fetching and state management
  */
-const LessonPlanWrapper: React.FC = () => {
+const LessonPlanWrapperContent: React.FC = () => {
   const user = useUser();
   const [schoolId, setSchoolId] = useState<string | undefined>(undefined);
   const [resolving, setResolving] = useState(true);
 
-  // Resolve school ID from auth context (same pattern as Dashboard)
+  // Resolve tenancy on the server rather than trusting cached localStorage.
   useEffect(() => {
-    const resolveSchoolId = async () => {
-      if (!user) { setResolving(false); return; }
-
-      // Check localStorage user object first
-      try {
-        const stored = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"));
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed.schoolId) { setSchoolId(parsed.schoolId); setResolving(false); return; }
-        }
-      } catch { /* ignore */ }
-
-      // Look up school_id via API
-      const resp: any = await apiPost('/school-admin/actions', { action: 'fetchSchoolId', storedUser: (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user")) });
-      if (resp.data?.schoolId) {
-        setSchoolId(resp.data.schoolId);
-        setResolving(false);
-        return;
-      }
-
-      setResolving(false);
-    };
-
-    resolveSchoolId();
-  }, [user]);
+    let active = true;
+    setSchoolId(undefined); setResolving(true);
+    if (!user) { setResolving(false); return; }
+    apiPost<{ data: { schoolId: string } }>('/school-admin/actions', { action: 'fetchSchoolId' })
+      .then(response => { if (active) setSchoolId(response.data.schoolId); })
+      .catch(() => { if (active) setSchoolId(undefined); })
+      .finally(() => { if (active) setResolving(false); });
+    return () => { active = false; };
+  }, [user?.id]);
 
   // Use hooks for data management
   const lessonPlansHook = useLessonPlans();
@@ -61,11 +44,15 @@ const LessonPlanWrapper: React.FC = () => {
       onCreateLessonPlan={lessonPlansHook.create}
       onUpdateLessonPlan={lessonPlansHook.update}
       onDeleteLessonPlan={lessonPlansHook.remove}
-      subjects={Array.isArray(subjects) ? subjects.map((s) => s.name || s) : []}
+      subjects={Array.isArray(subjects) ? subjects : []}
       classes={Array.isArray(classes) ? classes : []}
       schoolId={schoolId}
     />
   );
 };
 
+const LessonPlanWrapper: React.FC = () => {
+  const user = useUser();
+  return <LessonPlanWrapperContent key={`${user?.id}:${(user as any)?.organizationId || (user as any)?.org_id || ''}`} />;
+};
 export default LessonPlanWrapper;

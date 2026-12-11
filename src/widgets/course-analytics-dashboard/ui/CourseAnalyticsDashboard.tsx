@@ -255,7 +255,13 @@ export function CourseAnalyticsDashboard({
               />
             )}
           </div>
-          <AcademicStatusCard data={academicStatus} isFetching={academicStatusFetching} />
+          {academicStatus ? <AcademicStatusCard data={academicStatus} isFetching={academicStatusFetching} /> : academicStatusFetching ? (
+            <div role="status" aria-busy="true" className="space-y-4 py-4">
+              <span className="sr-only">Loading academic status...</span>
+              <div aria-hidden="true" className="flex items-center gap-5"><div className="h-36 w-36 shrink-0 rounded-full bg-gray-100 motion-safe:animate-pulse" /><div className="h-24 flex-1 rounded-xl bg-gray-100 motion-safe:animate-pulse" /></div>
+              {[0,1,2].map(row => <div aria-hidden="true" key={row} className="h-12 rounded-lg bg-gray-100 motion-safe:animate-pulse" />)}
+            </div>
+          ) : <p role="status" className="py-8 text-sm leading-6 text-gray-500">Academic status data is currently unavailable.</p>}
         </Card>
       </div>
 

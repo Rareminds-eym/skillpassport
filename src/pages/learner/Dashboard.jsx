@@ -1,4 +1,5 @@
 import RecommendationProfilePrompt, { RecommendationReadinessGate } from '@/widgets/learner-dashboard/ui/RecommendationProfilePrompt';
+import '@/widgets/learner-dashboard/ui/DashboardOverview.css';
 import {
   ChartBarIcon,
   LockClosedIcon,
@@ -63,7 +64,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/shared/ui';
-import { LampContainer } from '@/shared/ui';
 import {
   educationData,
   experienceData,
@@ -895,6 +895,7 @@ const LearnerDashboard = () => {
     fallback: aiFallback,
     readiness: aiReadiness,
     error: aiError,
+    errorDetails: aiErrorDetails,
     processing: aiProcessing,
     refreshRecommendations: refreshAIRecommendations,
   } = useLearnerAIRecommendations({
@@ -914,6 +915,19 @@ const LearnerDashboard = () => {
   }, [userPlan, userEmail]);
 
   const [activeModal, setActiveModal] = useState(null);
+  React.useEffect(() => {
+    if (isViewingOthersProfile) return;
+    const params = new URLSearchParams(location.search);
+    const editor = params.get('edit');
+    if (editor === 'education') {
+      navigate('/learner/settings', { replace: true, state: { activeTab: 'profile', activeSubTab: 'institution' } });
+    } else if (editor === 'skills') {
+      setActiveModal('skills');
+      // Consume the action so closing and opening the same dialog works again.
+      params.delete('edit');
+      navigate({ pathname: location.pathname, search: params.toString() ? `?${params}` : '' }, { replace: true });
+    }
+  }, [location.pathname, location.search, isViewingOthersProfile, navigate]);
   const [userData, setUserData] = useState({
     education: educationData,
     training: [],
@@ -1436,7 +1450,7 @@ const LearnerDashboard = () => {
           await refreshProjects();
         }
 
-        toast.success("Projects updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update projects');
@@ -1463,7 +1477,7 @@ const LearnerDashboard = () => {
           await refreshCertificates();
         }
 
-        toast.success("Certificates updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update certificates');
@@ -1490,7 +1504,7 @@ const LearnerDashboard = () => {
           await refreshEducation();
         }
 
-        toast.success("Education updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update education');
@@ -1517,7 +1531,7 @@ const LearnerDashboard = () => {
           await refreshTraining();
         }
 
-        toast.success("Training updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update training');
@@ -1544,7 +1558,7 @@ const LearnerDashboard = () => {
           await refreshExperience();
         }
 
-        toast.success("Experience updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update experience');
@@ -1577,7 +1591,7 @@ const LearnerDashboard = () => {
           await refreshTechnicalSkills();
         }
 
-        toast.success("Technical skills updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update technical skills');
@@ -1604,7 +1618,7 @@ const LearnerDashboard = () => {
           await refreshSoftSkills();
         }
 
-        toast.success("Soft skills updated successfully");
+
         return { success: true };
       } else {
         throw new Error(result.error || 'Failed to update soft skills');
@@ -2151,39 +2165,39 @@ const LearnerDashboard = () => {
           </div>
         </CardHeader>
         <CardContent className="pt-4 p-6 space-y-4">
-          <RecommendationReadinessGate readiness={aiReadiness} error={aiError} processing={aiProcessing} onRetry={refreshAIRecommendations}>
-          {opportunitiesLoading ? (
-            <div className="flex justify-center items-center py-8">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-            </div>
-          ) : opportunitiesError ? (
-            <div className="text-center py-8">
-              <p className="text-red-600 mb-3 font-medium">
-                Failed to load opportunities
-              </p>
-              <Button
-                onClick={refreshOpportunities}
-                size="sm"
-                className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all"
-              >
-                Retry
-              </Button>
-            </div>
-          ) : opportunities.length === 0 ? (
-            <div className="text-center py-8">
-              <p className="text-slate-500 font-medium">
-                No opportunities available at the moment
-              </p>
-            </div>
-          ) : (
-            <OpportunitiesCardContent
-              opportunities={opportunities}
-              learnerData={learnerData}
-              navigate={navigate}
-              matchedJobs={matchedJobs}
-              readiness={aiReadiness}
-            />
-          )}
+          <RecommendationReadinessGate readiness={aiReadiness} error={aiError} errorDetails={aiErrorDetails} processing={aiProcessing} onRetry={refreshAIRecommendations}>
+            {opportunitiesLoading ? (
+              <div className="flex justify-center items-center py-8">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+              </div>
+            ) : opportunitiesError ? (
+              <div className="text-center py-8">
+                <p className="text-red-600 mb-3 font-medium">
+                  Failed to load opportunities
+                </p>
+                <Button
+                  onClick={refreshOpportunities}
+                  size="sm"
+                  className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : opportunities.length === 0 ? (
+              <div className="text-center py-8">
+                <p className="text-slate-500 font-medium">
+                  No opportunities available at the moment
+                </p>
+              </div>
+            ) : (
+              <OpportunitiesCardContent
+                opportunities={opportunities}
+                learnerData={learnerData}
+                navigate={navigate}
+                matchedJobs={matchedJobs}
+                readiness={aiReadiness}
+              />
+            )}
           </RecommendationReadinessGate>
         </CardContent>
       </Card>
@@ -2482,7 +2496,7 @@ const LearnerDashboard = () => {
         </CardHeader>
         <CardContent className="p-5 space-y-4">
           {/* No Assessment CTA - TOP (only show when not expanded) */}
-          {!hasAssessment && !aiLoading && !showAllTraining && (
+          {!hasAssessment && !assessmentLoading && !showAllTraining && (
             <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-lg p-4 border-2 border-dashed border-blue-300 shadow-sm">
               <div className="flex items-start gap-3">
                 <div
@@ -2500,6 +2514,9 @@ const LearnerDashboard = () => {
                   <p className="text-xs text-gray-500 font-medium">
                     Take our assessment to receive AI-powered course recommendations tailored to your career goals and skills.
                   </p>
+                  <Button type="button" size="sm" className="mt-3" onClick={() => navigate('/learner/assessment/test')}>
+                    Start assessment
+                  </Button>
                 </div>
               </div>
             </div>
@@ -2933,7 +2950,7 @@ const LearnerDashboard = () => {
 
   const render3x3Grid = () => {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-12">
+      <div className="dashboard-overview-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 items-start gap-5 mb-12">
         {threeByThreeCards.map((cardName, index) => {
           const cardKey = cardNameMapping[cardName];
 
@@ -2941,7 +2958,7 @@ const LearnerDashboard = () => {
           if (!card) return null;
 
           return (
-            <div key={cardName} className="h-full relative">
+            <div key={cardName} className="dashboard-overview-item self-start relative">
               {/* Disabled overlay for freemium users - just blur, no text */}
               {isFreemium && !isViewingOthersProfile && (
                 <div className="absolute inset-0 rounded-xl z-10 cursor-not-allowed pointer-events-auto" />
@@ -2962,7 +2979,7 @@ const LearnerDashboard = () => {
       <div className="w-full mx-auto">
         {/* View Switcher Tabs */}
         {!isViewingOthersProfile && (
-          <div className="mb-16 flex justify-center">
+          <div className="mb-8 flex justify-center">
             {/* Tab Navigation with Subheadings */}
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-2 w-full max-w-4xl">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -3052,28 +3069,6 @@ const LearnerDashboard = () => {
           )
         ) : (
           <>
-            <LampContainer>
-              <motion.h1
-                initial={{ opacity: 0.5, y: 100 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                transition={{
-                  delay: 0.3,
-                  duration: 0.8,
-                  ease: "easeInOut",
-                }}
-                className="bg-gradient-to-br from-slate-900 to-slate-900  bg-clip-text text-center text-xl font-bold tracking-tight text-transparent md:text-xl"
-              >
-                Welcome to your profile dashboard, {(() => {
-                  const firstName = learnerData?.profile?.firstName ||
-                    learnerData?.profile?.first_name ||
-                    learnerData?.rawData?.firstName ||
-                    learnerData?.name?.split(' ')[0] ||
-                    learnerData?.email?.split('@')[0] ||
-                    "Learner";
-                  return firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase();
-                })()}!
-              </motion.h1>
-            </LampContainer>
 
             {/* Institution Card - Show organization info if learner belongs to one */}
             {/* {institutionInfo && (
@@ -3120,14 +3115,14 @@ const LearnerDashboard = () => {
 
             {/* 3x3 Grid Section */}
             <motion.div
-              initial={{ opacity: 0.5, y: 100 }}
+              initial={{ opacity: 0.5, y: 12 }}
               whileInView={{ opacity: 1, y: 0 }}
               transition={{
                 delay: 0.3,
                 duration: 0.8,
                 ease: "easeInOut",
               }}
-              className="-mt-48 relative z-10"
+              className="relative z-10"
             >
               {render3x3Grid()}
             </motion.div>

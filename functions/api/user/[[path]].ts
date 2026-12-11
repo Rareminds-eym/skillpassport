@@ -33,7 +33,7 @@ import type { PagesFunction } from '../../lib/types';
 import { getCorsHeaders } from '../../lib/cors';
 import { apiSuccess, apiError } from '../../lib/response';
 import { withAuth, withAuthAllowUnverified, getContextUser } from '../../lib/auth';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import {
   handleGetSchools,
   handleGetColleges,
@@ -187,12 +187,12 @@ export const onRequest: PagesFunction = async (context) => {
 
     // Management endpoints
     if (path === '/profile-extended' && request.method === 'GET') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleGetProfileExtended(request, env);
       })(context);
     }
     if (path === '/profile-extended' && request.method === 'POST') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleUpsertProfileExtended(request, env);
       })(context);
     }
@@ -203,47 +203,47 @@ export const onRequest: PagesFunction = async (context) => {
       })(context);
     }
     if (path === '/log-activity' && request.method === 'POST') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleLogActivity(request, env);
       })(context);
     }
     if (path === '/by-id' && request.method === 'GET') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleGetUser(request, env);
       })(context);
     }
     if (path === '/list' && request.method === 'GET') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleListUsers(request, env);
       })(context);
     }
     if (path === '/stats' && request.method === 'GET') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleGetUserStats(request, env);
       })(context);
     }
     if (path === '/activity' && request.method === 'GET') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleGetUserActivity(request, env);
       })(context);
     }
     if (path === '/documents' && request.method === 'GET') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleGetUserDocuments(request, env);
       })(context);
     }
     if (path === '/update' && request.method === 'POST') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleUpdateUser(request, env);
       })(context);
     }
     if (path === '/delete' && request.method === 'POST') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleDeleteUser(request, env);
       })(context);
     }
     if (path === '/role-history' && request.method === 'GET') {
-      return withAuth(async (authContext: AuthenticatedContext) => {
+      return withAuth(async (_authContext: AuthenticatedContext) => {
         return await handleGetRoleHistory(request, env);
       })(context);
     }

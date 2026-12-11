@@ -1,11 +1,50 @@
+import { resolveCurriculumSchool } from '../../lib/school-curriculum';
 /**
  * School Admin API
  * POST: Action-based dispatch for school-level admin operations
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
+import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getShadowRoles, pickPrimaryRole } from '../../lib/user-roles';
+
+// ── Teacher bulk CSV import ──
+/** SSO worker RPC methods used by the teacher bulk import (service binding SSO_SERVICE). */
+interface TeacherBulkImportRpc {
+  queueBulkTeacherUpload(data: { csv_data: string; organization_id: string; admin_id: string }): Promise<{ success: boolean; batch_id?: string; error?: string }>;
+  getBulkUploadStatus(batchId: string): Promise<{
+    batch_id: string;
+    organization_id: string;
+    status: 'pending' | 'processing' | 'completed' | 'failed';
+    total_rows: number;
+    processed_rows: number;
+    success_count: number;
+    failed_count: number;
+    created_at?: string;
+    completed_at?: string;
+    errors?: Array<{ row: number; email: string; error: string }>;
+  } | null>;
+}
+
+const MAX_TEACHER_IMPORT_ROWS = 500;
+const MAX_TEACHER_IMPORT_BYTES = 1024 * 1024;
+
+/**
+ * The caller's school, resolved server-side (never from the request body).
+ * Same resolver as /user/create-teacher, so bulk and manual teachers land in the same school.
+ */
+async function resolveCallerSchoolId(supabase: ReturnType<typeof getServiceClient>, user: { id: string; email?: string | null }): Promise<string | null> {
+  const resolved = await resolveUserOrganization(supabase, { userId: user.id, email: user.email ?? undefined, orgType: 'school' });
+  return resolved?.organizationId ?? null;
+}
+
+/** Strings only, trimmed, de-duplicated, capped. */
+function stringList(value: unknown, lowercase = false): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_TEACHER_IMPORT_ROWS || value.some((v) => typeof v !== 'string')) return null;
+  return [...new Set((value as string[]).map((v) => (lowercase ? v.trim().toLowerCase() : v.trim())).filter(Boolean))];
+}
 
 // ── Type Definitions ──
 interface LearnerSnapshot {
@@ -80,6 +119,25 @@ function filterAndFlattenBySchool(
         ...(extra ? extra(l) : {}),
       };
     });
+}
+
+/**
+ * An approve/reject update is guarded by `.eq('approval_status', 'pending')` so two
+ * admins (or a double-submit) can't process the same item twice. When that guard
+ * excludes every row, PostgREST's `.single()` reports it as PGRST116, which
+ * `apiDbError` would otherwise surface as a generic, misleading "Resource not found".
+ * This gives that specific, already-processed case its own clear message instead.
+ */
+function handleApprovalDbError(
+  error: { code?: string } | null,
+  itemLabel: string,
+  request?: Request,
+  options?: { startTime?: number }
+) {
+  if (error?.code === 'PGRST116') {
+    return apiError(409, 'ALREADY_PROCESSED', `This ${itemLabel} has already been approved or rejected.`, request, options);
+  }
+  return apiDbError(error, request, options);
 }
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
@@ -189,14 +247,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
 
-        const { data, error } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').eq('approval_status', 'pending').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         let results = filterAndFlattenBySchool(validatedData, school_id);
 
         if (results.length === 0) {
-          const { data: fb } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+          const { data: fb } = await supabase.from('trainings').select('*, learner:learners!trainings_learner_id_fkey(*)').order('created_at', { ascending: false });
           if (fb) {
             const fallback = (fb as RecordWithLearner[]).filter((t) => {
               const l = Array.isArray(t.learner) ? t.learner[0] : t.learner;
@@ -214,7 +272,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { training_id, approver_id, notes } = params;
         if (!training_id) return apiError(400, 'VALIDATION_ERROR', 'Missing training_id', context.request, { startTime });
         const { error } = await supabase.from('trainings').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', training_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'training', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Training approved', training_id }, context.request, { startTime });
       }
 
@@ -223,7 +281,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!training_id) return apiError(400, 'VALIDATION_ERROR', 'Missing training_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('trainings').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', training_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'training', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Training rejected', training_id, reason: notes }, context.request, { startTime });
       }
 
@@ -231,7 +289,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-pending-experiences': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('experience').select('*, learner:learners!experience_learner_id_fkey(*)').eq('approval_status', 'pending').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('experience').select('*, learner:learners!experience_learner_id_fkey(*)').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         const results = filterAndFlattenBySchool(validatedData, school_id, (l) => ({
@@ -244,7 +302,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { experience_id, approver_id, notes } = params;
         if (!experience_id) return apiError(400, 'VALIDATION_ERROR', 'Missing experience_id', context.request, { startTime });
         const { error } = await supabase.from('experience').update({ approval_status: 'approved', verified: true, approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', experience_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'experience', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Experience approved', experience_id }, context.request, { startTime });
       }
 
@@ -252,16 +310,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { experience_id, rejector_id, notes } = params;
         if (!experience_id) return apiError(400, 'VALIDATION_ERROR', 'Missing experience_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
-        const { data, error } = await supabase.rpc('reject_experience', { experience_id, rejector_id: rejector_id || user.id, notes });
-        if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || { success: true }, context.request, { startTime });
+        const { error } = await supabase.from('experience').update({ approval_status: 'rejected', verified: false, rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', experience_id).eq('approval_status', 'pending').select().single();
+        if (error) return handleApprovalDbError(error, 'experience', context.request, { startTime });
+        return apiSuccess({ success: true, message: 'Experience rejected', experience_id, reason: notes }, context.request, { startTime });
       }
 
       // ── Certificate Approvals ──
       case 'get-pending-certificates': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('certificates').select('*, learner:learners!certificates_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('certificates').select('*, learner:learners!certificates_learner_id_fkey(*)').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         const results = filterAndFlattenBySchool(validatedData, school_id);
@@ -272,7 +330,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { certificate_id, approver_id, notes } = params;
         if (!certificate_id) return apiError(400, 'VALIDATION_ERROR', 'Missing certificate_id', context.request, { startTime });
         const { error } = await supabase.from('certificates').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', certificate_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Certificate approved', certificate_id }, context.request, { startTime });
       }
 
@@ -281,35 +339,96 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!certificate_id) return apiError(400, 'VALIDATION_ERROR', 'Missing certificate_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('certificates').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', certificate_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Certificate rejected', certificate_id, reason: notes }, context.request, { startTime });
       }
 
       // ── Education Approvals ──
       case 'get-pending-education': {
-        const { school_id } = params;
-        if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('education').select('*, learner:learners!education_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
-        if (error) return apiDbError(error, context.request, { startTime });
-        const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
-        const results = filterAndFlattenBySchool(validatedData, school_id);
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        const callerSchoolId = isSchoolAdmin ? await resolveCallerSchoolId(supabase, user) : null;
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
+        const baseSelect = '*, learner:learners!education_learner_id_fkey!inner(id, name, email, school_id, university_college_id)';
+        const [pendingRes, reviewedRes] = await Promise.all([
+          supabase
+            .from('education')
+            .select(baseSelect)
+            .eq('learner.school_id', callerSchoolId)
+            .eq('approval_status', 'pending')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('education')
+            .select(baseSelect)
+            .eq('learner.school_id', callerSchoolId)
+            .neq('approval_status', 'pending')
+            .order('updated_at', { ascending: false })
+            .limit(200),
+        ]);
+        if (pendingRes.error) return apiDbError(pendingRes.error, context.request, { startTime });
+        if (reviewedRes.error) return apiDbError(reviewedRes.error, context.request, { startTime });
+        const combined = [...(pendingRes.data || []), ...(reviewedRes.data || [])];
+        const validatedData = combined.filter(isRecordWithLearner);
+        const results = filterAndFlattenBySchool(validatedData, callerSchoolId);
         return apiSuccess(results, context.request, { startTime });
       }
 
       case 'approve-education': {
-        const { education_id, approver_id, notes } = params;
+        const { education_id, notes } = params;
         if (!education_id) return apiError(400, 'VALIDATION_ERROR', 'Missing education_id', context.request, { startTime });
-        const { error } = await supabase.from('education').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', education_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        const callerSchoolId = isSchoolAdmin ? await resolveCallerSchoolId(supabase, user) : null;
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
+        const { data: existing, error: fetchErr } = await supabase
+          .from('education')
+          .select('id, learner_id, learner:learners!education_learner_id_fkey(school_id)')
+          .eq('id', education_id)
+          .maybeSingle();
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Education record not found', context.request, { startTime });
+
+        const learner = Array.isArray((existing as any).learner) ? (existing as any).learner[0] : (existing as any).learner;
+        if (learner?.school_id !== callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'Education record does not belong to your school', context.request, { startTime });
+        }
+
+        const { error } = await supabase.from('education').update({ approval_status: 'approved', approved_by: user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', education_id).eq('learner_id', (existing as any).learner_id).eq('approval_status', 'pending').select().single();
+        if (error) return handleApprovalDbError(error, 'education', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Education approved', education_id }, context.request, { startTime });
       }
 
       case 'reject-education': {
-        const { education_id, rejector_id, notes } = params;
+        const { education_id, notes } = params;
         if (!education_id) return apiError(400, 'VALIDATION_ERROR', 'Missing education_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
-        const { error } = await supabase.from('education').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', education_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        const callerSchoolId = isSchoolAdmin ? await resolveCallerSchoolId(supabase, user) : null;
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
+        const { data: existing, error: fetchErr } = await supabase
+          .from('education')
+          .select('id, learner_id, learner:learners!education_learner_id_fkey(school_id)')
+          .eq('id', education_id)
+          .maybeSingle();
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Education record not found', context.request, { startTime });
+
+        const learner = Array.isArray((existing as any).learner) ? (existing as any).learner[0] : (existing as any).learner;
+        if (learner?.school_id !== callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'Education record does not belong to your school', context.request, { startTime });
+        }
+
+        const { error } = await supabase.from('education').update({ approval_status: 'rejected', rejected_by: user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', education_id).eq('learner_id', (existing as any).learner_id).eq('approval_status', 'pending').select().single();
+        if (error) return handleApprovalDbError(error, 'education', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Education rejected', education_id, reason: notes }, context.request, { startTime });
       }
 
@@ -317,7 +436,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-pending-skills': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('skills').select('*, learner:learners!skills_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('skills').select('*, learner:learners!skills_learner_id_fkey(*)').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         const results = filterAndFlattenBySchool(validatedData, school_id);
@@ -328,7 +447,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { skill_id, approver_id, notes } = params;
         if (!skill_id) return apiError(400, 'VALIDATION_ERROR', 'Missing skill_id', context.request, { startTime });
         const { error } = await supabase.from('skills').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', skill_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'skill', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Skill approved', skill_id }, context.request, { startTime });
       }
 
@@ -337,7 +456,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!skill_id) return apiError(400, 'VALIDATION_ERROR', 'Missing skill_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('skills').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', skill_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'skill', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Skill rejected', skill_id, reason: notes }, context.request, { startTime });
       }
 
@@ -373,14 +492,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-pending-projects': {
         const { school_id } = params;
         if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
-        const { data, error } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').eq('approval_status', 'pending').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
+        const { data, error } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
         let results = filterAndFlattenBySchool(validatedData, school_id);
 
         if (results.length === 0) {
-          const { data: fb } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').eq('approval_status', 'pending').order('created_at', { ascending: false });
+          const { data: fb } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*)').order('created_at', { ascending: false });
           if (fb) {
             const fallback = (fb as RecordWithLearner[]).filter((p) => {
               const l = Array.isArray(p.learner) ? p.learner[0] : p.learner;
@@ -396,7 +515,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { project_id, approver_id, notes } = params;
         if (!project_id) return apiError(400, 'VALIDATION_ERROR', 'Missing project_id', context.request, { startTime });
         const { error } = await supabase.from('projects').update({ approval_status: 'approved', approved_by: approver_id || user.id, approved_at: new Date().toISOString(), approval_notes: notes || null, updated_at: new Date().toISOString() }).eq('id', project_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Project approved', project_id }, context.request, { startTime });
       }
 
@@ -405,12 +524,19 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!project_id) return apiError(400, 'VALIDATION_ERROR', 'Missing project_id', context.request, { startTime });
         if (!notes?.trim()) return apiError(400, 'VALIDATION_ERROR', 'Rejection reason is required', context.request, { startTime });
         const { error } = await supabase.from('projects').update({ approval_status: 'rejected', rejected_by: rejector_id || user.id, rejected_at: new Date().toISOString(), approval_notes: notes, updated_at: new Date().toISOString() }).eq('id', project_id).eq('approval_status', 'pending').select().single();
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
         return apiSuccess({ success: true, message: 'Project rejected', project_id, reason: notes }, context.request, { startTime });
       }
 
       // ── Curriculum ──
       case 'copy-curriculum-template': {
+        const scope = await resolveCurriculumSchool(supabase, user);
+        if (!scope.isAdmin || params.target_school_id !== scope.schoolId)
+          return apiError(403, 'FORBIDDEN', 'Curricula can only be copied within your own school.', context.request);
+        const source = await supabase.from('curriculums').select('id').eq('id', params.source_curriculum_id).eq('school_id', scope.schoolId).maybeSingle();
+        if (source.error) return apiDbError(source.error, context.request);
+        if (!source.data) return apiError(404, 'NOT_FOUND', 'Source curriculum not found in your school.', context.request);
+        params.created_by = user.id;
         const { source_curriculum_id, target_school_id, target_subject, target_class, target_academic_year, created_by } = params;
         if (!source_curriculum_id) return apiError(400, 'VALIDATION_ERROR', 'Missing source_curriculum_id', context.request, { startTime });
         const { data, error } = await supabase.rpc('copy_curriculum_template', {
@@ -476,9 +602,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-or-create-timetable': {
         const { academic_year, status, school_id, ...createParams } = params;
         const year = academic_year || `${new Date().getFullYear()}-${new Date().getFullYear() + 1}`;
-        let query = supabase.from('timetables').select('id, status').eq('academic_year', year).eq('status', status || 'draft');
+        let query = supabase.from('timetables').select('id, status').eq('academic_year', year);
         if (school_id) query = query.eq('school_id', school_id);
-        query = query.order('created_at', { ascending: false }).limit(1).maybeSingle();
+        query = query.order('status', { ascending: false }).order('created_at', { ascending: false }).limit(1).maybeSingle();
         const { data: existing } = await query;
         if (existing) return apiSuccess(existing, context.request, { startTime });
         const { data: newTimetable, error } = await supabase.from('timetables').insert({ school_id, academic_year: year, term: createParams.term || 'Term 1', start_date: createParams.start_date, end_date: createParams.end_date, status: status || 'draft' }).select('id, status').single();
@@ -538,13 +664,129 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'update-teacher-document-urls': {
         const { teacher_id, degree_certificate_url, id_proof_url, experience_letters_url } = params;
         if (!teacher_id) return apiError(400, 'VALIDATION_ERROR', 'Missing teacher_id', context.request, { startTime });
+        // Only teachers of the caller's own school can be updated.
+        const callerSchoolId = await resolveCallerSchoolId(supabase, user);
+        if (!callerSchoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
         const updates: Record<string, unknown> = {};
         if (degree_certificate_url !== undefined) updates.degree_certificate_url = degree_certificate_url;
         if (id_proof_url !== undefined) updates.id_proof_url = id_proof_url;
         if (experience_letters_url !== undefined) updates.experience_letters_url = experience_letters_url;
-        const { error } = await supabase.from('school_educators').update(updates).eq('id', teacher_id);
+        const { data: updated, error } = await supabase.from('school_educators').update(updates)
+          .eq('id', teacher_id).eq('school_id', callerSchoolId).select('id');
         if (error) return apiDbError(error, context.request, { startTime });
+        if (!updated?.length) return apiError(404, 'NOT_FOUND', 'Teacher not found in your school', context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
+      }
+
+      // ── Teacher bulk CSV import (rows are re-validated by the SSO worker) ──
+      case 'bulk-teacher-precheck': {
+        const emails = stringList(params.emails, true);
+        const employeeIds = stringList(params.employee_ids);
+        if (!emails || !employeeIds) return apiError(400, 'VALIDATION_ERROR', `emails and employee_ids must be lists of at most ${MAX_TEACHER_IMPORT_ROWS} strings`, context.request, { startTime });
+        const schoolId = await resolveCallerSchoolId(supabase, user);
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+
+        const existingEmails = new Set<string>();
+        const existingEmployeeIds = new Set<string>();
+        if (emails.length > 0) {
+          // One teacher profile per account, so an email used at any school (or by any user) is taken.
+          const [educators, users] = await Promise.all([
+            supabase.from('school_educators').select('email').in('email', emails),
+            supabase.from('users').select('email').in('email', emails),
+          ]);
+          if (educators.error) return apiDbError(educators.error, context.request, { startTime });
+          if (users.error) return apiDbError(users.error, context.request, { startTime });
+          for (const row of [...(educators.data ?? []), ...(users.data ?? [])]) {
+            if (typeof row.email === 'string') existingEmails.add(row.email.toLowerCase());
+          }
+        }
+        if (employeeIds.length > 0) {
+          const { data, error } = await supabase.from('school_educators').select('employee_id')
+            .eq('school_id', schoolId).in('employee_id', employeeIds);
+          if (error) return apiDbError(error, context.request, { startTime });
+          for (const row of data ?? []) if (typeof row.employee_id === 'string') existingEmployeeIds.add(row.employee_id);
+        }
+        return apiSuccess({
+          existing_emails: emails.filter((e) => existingEmails.has(e)),
+          existing_employee_ids: employeeIds.filter((id) => existingEmployeeIds.has(id)),
+        }, context.request, { startTime });
+      }
+
+      case 'bulk-upload-teacher-csv': {
+        const csvData = params.csv_data;
+        if (typeof csvData !== 'string' || !csvData.trim()) return apiError(400, 'VALIDATION_ERROR', 'Missing csv_data', context.request, { startTime });
+        if (new TextEncoder().encode(csvData).length > MAX_TEACHER_IMPORT_BYTES) return apiError(400, 'VALIDATION_ERROR', 'CSV is larger than 1 MB', context.request, { startTime });
+        const dataRows = csvData.trim().split(/\r?\n/).filter((line) => line.trim()).length - 1;
+        if (dataRows < 1) return apiError(400, 'VALIDATION_ERROR', 'CSV has no teacher rows', context.request, { startTime });
+        if (dataRows > MAX_TEACHER_IMPORT_ROWS) return apiError(400, 'VALIDATION_ERROR', `CSV exceeds the ${MAX_TEACHER_IMPORT_ROWS} row limit`, context.request, { startTime });
+
+        const schoolId = await resolveCallerSchoolId(supabase, user);
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+        const { data: school, error: schoolError } = await supabase.from('organizations').select('id')
+          .eq('id', schoolId).eq('organization_type', 'school').maybeSingle();
+        if (schoolError) return apiDbError(schoolError, context.request, { startTime });
+        if (!school) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+
+        const sso = (context.env as Record<string, unknown>).SSO_SERVICE as TeacherBulkImportRpc | undefined;
+        if (!sso?.queueBulkTeacherUpload) return apiError(500, 'SSO_ERROR', 'Teacher bulk import is not available yet', context.request, { startTime });
+        let result: Awaited<ReturnType<TeacherBulkImportRpc['queueBulkTeacherUpload']>>;
+        try {
+          result = await sso.queueBulkTeacherUpload({ csv_data: csvData, organization_id: schoolId, admin_id: user.id });
+        } catch {
+          return apiError(500, 'QUEUE_ERROR', 'Failed to queue the teacher import. Please try again.', context.request, { startTime });
+        }
+        if (!result.success || !result.batch_id) return apiError(500, 'QUEUE_ERROR', result.error || 'Failed to queue the teacher import', context.request, { startTime });
+        return apiSuccess({ batch_id: result.batch_id, status: 'processing' }, context.request, { startTime });
+      }
+
+      case 'bulk-upload-teacher-status':
+      case 'bulk-upload-teacher-errors': {
+        const batchId = params.batch_id;
+        if (typeof batchId !== 'string' || !batchId) return apiError(400, 'VALIDATION_ERROR', 'Missing batch_id', context.request, { startTime });
+        const schoolId = await resolveCallerSchoolId(supabase, user);
+        if (!schoolId) return apiError(403, 'FORBIDDEN', 'School not found for admin', context.request, { startTime });
+        const sso = (context.env as Record<string, unknown>).SSO_SERVICE as TeacherBulkImportRpc | undefined;
+        if (!sso?.getBulkUploadStatus) return apiError(500, 'SSO_ERROR', 'SSO_SERVICE not configured', context.request, { startTime });
+        let batch: Awaited<ReturnType<TeacherBulkImportRpc['getBulkUploadStatus']>>;
+        try {
+          batch = await sso.getBulkUploadStatus(batchId);
+        } catch {
+          return apiError(500, 'SSO_ERROR', 'Failed to check the import status', context.request, { startTime });
+        }
+        // Ownership check: another school's batch looks exactly like a missing one.
+        if (!batch || batch.organization_id !== schoolId) return apiError(404, 'NOT_FOUND', 'Import not found', context.request, { startTime });
+        const errors = batch.errors ?? [];
+        if (action === 'bulk-upload-teacher-errors') {
+          return apiSuccess({ batch_id: batch.batch_id, errors, total_errors: errors.length }, context.request, { startTime });
+        }
+        const total = batch.total_rows || 0;
+        const processed = batch.processed_rows || 0;
+        const successCount = batch.success_count || 0;
+        // Logins are created first; the school_educators rows arrive a little later through
+        // auth-sync-consumer (teacher.created). Count the rows that exist so the UI can wait for them.
+        let profilesReady: number | null = null;
+        if (batch.status === 'completed' && successCount > 0 && batch.created_at) {
+          const { count, error } = await supabase.from('school_educators')
+            .select('id', { count: 'exact', head: true })
+            .eq('school_id', schoolId)
+            .eq('metadata->>source', 'bulk_teacher_import')
+            .gte('created_at', batch.created_at);
+          if (!error && typeof count === 'number') profilesReady = Math.min(count, successCount);
+        }
+        return apiSuccess({
+          batch_id: batch.batch_id,
+          status: batch.status,
+          total_rows: total,
+          processed_rows: processed,
+          success_count: successCount,
+          failed_count: batch.failed_count || 0,
+          pending_count: Math.max(0, total - processed),
+          progress_percentage: total > 0 ? Math.round((processed / total) * 100) : 0,
+          created_at: batch.created_at,
+          completed_at: batch.completed_at ?? null,
+          errors_count: errors.length,
+          profiles_ready: profilesReady,
+        }, context.request, { startTime });
       }
 
       // ── Subjects ──
@@ -571,11 +813,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // `users.role` by arbitrary user_id — NOT an in-handler authz decision, so not
         // a JWT replacement. Deferred (out of scope for 12.1).
         const { user_id } = params;
-        const uid = user_id || user?.id;
+        const uid = (user_id || user?.id) as string;
         if (!uid) return apiError(400, 'VALIDATION_ERROR', 'Missing user_id', context.request, { startTime });
-        const { data, error } = await supabase.from('users').select('role').eq('id', uid).single();
-        if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data, context.request, { startTime });
+        const shadowRoles = await getShadowRoles(supabase, uid).catch(() => []);
+        return apiSuccess({ role: pickPrimaryRole(shadowRoles) }, context.request, { startTime });
       }
 
       // ── School Educators by email ──

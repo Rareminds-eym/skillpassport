@@ -1,14 +1,13 @@
 /**
  * Heal-user — self-heal app DB (skillpassport 54321) from SSO DB (54331) on cache-miss
- * Full parity: users/learners/organizations/organization_members/subscription_cache/users_shadow
+ * Full parity: users/learners/organizations/organization_members
  * Sources: role from membership_roles, org from organizations, subscription from SSO, user_metadata for names/program
- * Idempotent, fail-soft (never throws), respects FK order org→users→learners/organization_members→subscription_cache.
+ * Idempotent, fail-soft (never throws), respects FK order org→users→learners/organization_members.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createLogger } from './logger';
 import { withResilience } from './resilience';
-import { syncPlanCache, syncSubscriptionCache, syncUserShadow } from './sync-shadow';
 import { isValidUUID } from './validation';
 
 export interface HealEnv {
@@ -101,7 +100,6 @@ export async function ensureAppUserAndLearner(
         },
         { onConflict: 'id' },
       );
-      await syncUserShadow(supabase, userId, currentEmail);
       log.warn('heal blocked user: isActive set false, learner not created', { userId, requestId });
       log.info('heal_metric', { requestId, metric: 'heal_cache_miss_total', status: 'blocked', userId, durationMs: Date.now() - start } as any);
       return { healed: false, reason: 'user_blocked' };
@@ -116,19 +114,58 @@ export async function ensureAppUserAndLearner(
       .eq('user_id', userId)
       .limit(1)
       .maybeSingle();
-    // Early-exit only if all core entities exist and subscription cache also exists (full parity, avoids stale)
-    if (existingLearner && existingUser && existingMember) {
-      const { data: subCache } = await supabase.from('subscription_cache').select('id').eq('user_id', userId).limit(1).maybeSingle();
-      if (subCache) {
-        return { healed: false, reason: 'already_exists' };
-      }
-    }
-
     const membershipRes = await withResilience('heal:getUserMemberships', () =>
       env.SSO_SERVICE!.getUserMemberships(userId),
     { env: env as Record<string, unknown> });
-    const memberships: { id: string; org_id: string; role: string; status: string }[] =
+    let memberships: { id: string; org_id: string; role: string; status: string }[] =
       (membershipRes as any)?.memberships || [];
+
+    // Reverse backfill: app-side organization_members rows can exist without
+    // a matching SSO membership (org invitations accepted before the accept
+    // handler ensured SSO membership; the user may still hold an unrelated
+    // platform membership). SSO is the source of truth for panel/JWT claims,
+    // so recreate missing SSO memberships from the app rows.
+    if (existingMember) {
+      const ssoOrgIds = new Set(memberships.map((m) => m.org_id));
+      const { data: appMembers } = await supabase.from('organization_members')
+        .select('organization_id, role')
+        .eq('user_id', userId)
+        .eq('status', 'active')
+        .limit(3);
+      const missingAppMembers = ((appMembers ?? []) as Array<{ organization_id: string; role: string }>)
+        .filter((m) => !ssoOrgIds.has(m.organization_id));
+      if (missingAppMembers.length) {
+        const roleMap: Record<string, string> = {
+          owner: 'owner', admin: 'admin', school_admin: 'school_admin',
+          college_admin: 'college_admin', university_admin: 'university_admin',
+          company_admin: 'company_admin', member: 'member',
+        };
+        let ssoRoles: Array<{ id: string; name: string }> = [];
+        try { ssoRoles = (await env.SSO_SERVICE!.listRoles())?.roles || []; } catch {}
+        for (const m of missingAppMembers) {
+          try {
+            const created = await env.SSO_SERVICE!.createMembership({
+              user_id: userId, org_id: m.organization_id, status: 'active',
+            });
+            const ssoRoleName = roleMap[m.role] || 'member';
+            const roleRow = ssoRoles.find((r) => r.name === ssoRoleName);
+            if (roleRow && created?.id) {
+              await env.SSO_SERVICE!.assignMembershipRole({ membership_id: created.id, role_id: roleRow.id });
+            }
+            memberships.push({ id: created?.id, org_id: m.organization_id, role: ssoRoleName, status: 'active' });
+            log.info('heal: SSO membership backfilled from app row', { requestId, userId, orgId: m.organization_id, role: ssoRoleName });
+          } catch (backfillError) {
+            log.warn('heal: SSO membership backfill failed', { requestId, userId, orgId: m.organization_id, error: (backfillError as Error)?.message });
+          }
+        }
+      }
+    }
+
+    // Early-exit only if all core entities exist (subscription state is read live from SSO).
+    if (existingLearner && existingUser && existingMember && memberships.length > 0) {
+      return { healed: false, reason: 'already_exists' };
+    }
+
     const primary = memberships.find((m) => m.status === 'active') || memberships[0] || null;
     const role = primary?.role || 'learner';
     const orgId = primary?.org_id || null;
@@ -212,7 +249,6 @@ export async function ensureAppUserAndLearner(
         email: ssoEmail,
         firstName: first || null,
         lastName: last || null,
-        role,
         phone,
         organizationId: orgId,
         isActive: true,
@@ -230,7 +266,6 @@ export async function ensureAppUserAndLearner(
       } else {
         log.info('heal: users upserted', { requestId, userId, role });
       }
-      await syncUserShadow(supabase, userId, ssoEmail);
     }
 
     // 3) organization_members — capped to 3 orgs (M3), per-org role (M4)
@@ -250,6 +285,18 @@ export async function ensureAppUserAndLearner(
         log.warn('heal: organization_members upsert error', { requestId, error: memberErr.message, userId, orgId: m.org_id });
       } else {
         log.info('heal: organization_members upserted', { requestId, userId, orgId: m.org_id, role: memberRole });
+      }
+
+      // user_roles_shadow (L5): keep the per-org SSO role slice in sync.
+      if (m.role) {
+        const { error: shadowDeleteError } = await supabase.from('user_roles_shadow')
+          .delete().eq('user_id', userId).eq('organization_id', m.org_id);
+        if (!shadowDeleteError) {
+          const { error: shadowError } = await supabase.from('user_roles_shadow').insert({
+            user_id: userId, organization_id: m.org_id, role_name: m.role,
+          });
+          if (shadowError) log.warn('heal: user_roles_shadow insert error', { requestId, error: shadowError.message, userId, orgId: m.org_id });
+        }
       }
     }
 
@@ -311,12 +358,9 @@ export async function ensureAppUserAndLearner(
       }
     }
 
-    // 5) subscription_cache — always sync if exists
+    // Subscription state is read live from SSO; no shadow subscription copy is maintained.
     if (subscription) {
-      if (plan) await syncPlanCache(supabase, plan);
-      await syncUserShadow(supabase, userId, ssoEmail);
-      await syncSubscriptionCache(supabase, subscription as Record<string, unknown>, plan as Record<string, unknown> | null);
-      log.info('heal: subscription_cache synced', { requestId, userId, plan_code: (subscription as any).plan_code });
+      log.info('heal: SSO subscription observed', { requestId, userId, plan_code: (subscription as any).plan_code });
     }
 
     const durationMs = Date.now() - start;

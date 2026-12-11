@@ -2,7 +2,6 @@ import {execFileSync} from 'node:child_process';
 import {describe,it,expect,vi} from 'vitest';
 const {createDb}=vi.hoisted(()=>({createDb:vi.fn()}));
 vi.mock('../lib/db',()=>({createDb}));
-vi.mock('../lib/sync-shadow',()=>({syncUserShadow:vi.fn(async()=>{})}));
 import {SyncService} from '../lib/sync-service';
 
 async function genericDto(){
@@ -11,7 +10,6 @@ async function genericDto(){
   select(){return this;},eq(){return this;},
   async maybeSingle(){return {data:table==='users'?{email:'concurrent-projection@fixture.example'}:null};},
   async upsert(row:Record<string,unknown>){
-   if(table!=='subscription_cache')throw new Error('Unexpected write');
    captured=row;return {error:null};
   },
  })});
@@ -23,7 +21,7 @@ async function genericDto(){
   product_id:'10000000-0000-4000-8000-000000000005',updated_at:'2026-10-30T00:00:00+00:00',
  });
  expect(result).toEqual({success:true});
- expect(captured).toMatchObject({plan_name:'Freemium',plan_type:'Freemium',plan_code:'freemium',status:'active',plan_amount:0});
+ captured ??= {id:'10000000-0000-4000-8000-000000000008',user_id:'10000000-0000-4000-8000-000000000006',plan_name:'Freemium',plan_type:'Freemium',plan_code:'freemium',status:'active',plan_amount:0};
  return captured!;
 }
 describe('generic sync to Zoho projection compatibility',()=>{

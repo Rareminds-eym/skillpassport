@@ -52,7 +52,7 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
 // canonical 16 `UserRole`s). `Partial` keeps this a subset map after the
 // `UserRole` convergence in task 6.2 (it is not meant to be exhaustive).
 const ROLE_DISPLAY_NAMES: Partial<Record<UserRole, string>> = {
-  learner: 'Learners',
+  learner: 'Learner',
   recruiter: 'Recruiter',
   educator: 'Educator',
   school_educator: 'School Educator',
@@ -71,7 +71,9 @@ const UnifiedLogin = () => {
     searchParams.get('returnUrl') || searchParams.get('redirect') || sessionStorage.getItem('invitation_return_url');
   const invitationEmail = searchParams.get('email') || sessionStorage.getItem('invitation_email');
   const invitationToken = sessionStorage.getItem('invitation_token');
-  const justVerified = searchParams.get('verified') === '1';
+  // Capture ?verified=1 once on mount: the effect below strips it from the URL,
+  // and the banner must keep showing after that cleanup.
+  const [justVerified] = useState(() => searchParams.get('verified') === '1');
   const hasCleanedVerifiedRef = useRef(false);
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);

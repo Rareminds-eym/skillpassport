@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser, getServiceClient } from '../../../lib/auth';
 import type { PagesEnv } from '../../../lib/types';
 import { apiSuccess, apiError } from '../../../lib/response';
@@ -13,9 +13,8 @@ export async function handleWorksheets(context: AuthenticatedContext) {
   try {
     const {action}=z.object({action:z.string()}).parse(await request.json());
     if(action!=='context')return fail(410,'This worksheet flow has been retired. Use course assignments.');
-    const profile=await db.from('users').select('role').eq('id',user.id).single();
-    if(profile.error)throw profile.error;
-    if(!['educator','school_educator','college_educator'].includes(profile.data?.role))return fail(403,'Educator access required.');
+    // Educator check from the verified JWT roles (not the users.role shadow).
+    if(!['educator','school_educator','college_educator'].some((r)=>user.roles?.includes(r)))return fail(403,'Educator access required.');
     const result=await db.rpc('ai_worksheet_context',{p_user_id:user.id});
     if(result.error)throw result.error;
     if(!result.data?.organization?.id)return fail(409,'An active teaching mapping is required.');

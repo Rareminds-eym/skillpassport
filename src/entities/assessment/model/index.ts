@@ -39,7 +39,7 @@ export type {
   LearnerInfo,
   SubjectMark,
   AssessmentResult
-} from '@/shared/types';
+} from './types';
 
 // Validation exports
 export {
@@ -57,12 +57,10 @@ export {
 export {
   getGradeLevelDisplayName,
   getGradeRange,
-  getTopRIASECCodes,
   getRIASECCodeName,
   getRIASECCodeDescription,
   getAptitudeDisplayName,
   getTopAptitudes,
-  calculateOverallAptitudeScore,
   getCareerFitLevel,
   sortCareerClustersByMatch,
   filterHighMatchCareers,

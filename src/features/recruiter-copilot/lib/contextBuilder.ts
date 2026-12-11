@@ -1,5 +1,5 @@
 import { apiPost } from '@/shared/api/apiClient';
-import { RecruiterContext } from '@/features/learner-profile/model';
+import type { RecruiterContext } from '../model';
 
 export async function buildRecruiterContext(recruiterId: string): Promise<RecruiterContext> {
   try {

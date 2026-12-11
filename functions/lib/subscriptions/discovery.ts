@@ -1,11 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { checkPromoEligibility, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, type PromoOfferSnapshot } from '../../api/payments/lib/promoCode';
+import { catalogCreditTermSchema, catalogViewHeader, creditTermsMatchFeatures, creditTermsView, featureTermsView, learningPresentationFields, learningPresentationMatchesFeatures, salesStartingPriceMatchesOffer, salesStartingPriceSchema } from '../../../shared/contracts/subscription-catalog';
+import { checkPromoEligibility, computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole, isDidacAllowedPlan, isSupportedPromoRole, readPromoCodeRow, type PromoOfferSnapshot, type PromoRedemptionResult } from '../../api/payments/lib/promoCode';
 import { getServiceClient } from '../supabase';
 import { applicationFeatureDefinition, catalogInventoryDatabase, readApplicationFeatureInventory } from './catalog-inventory';
-import { subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
+import { OWNER_PAGE_SIZE, subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
 import { readApplicationPlanProjections } from './publication';
-import { readThroughSubscription, SubscriptionReadDenied } from './read-cache';
+import { atSubscriptionReadStage, readThroughSubscription, SubscriptionReadDenied } from './read-cache';
 
 const reference = z.string().uuid().transform(value => value.toLowerCase());
 const text = z.string().min(1).refine(value => value === value.trim());
@@ -60,6 +61,8 @@ export const publishedSubscriptionPlanSchema = z.object(publishedSubscriptionPla
 /** Display terms from the owner's immutable published configuration; never inferred from names or prices. */
 export const publishedPresentationSchema = z.object({
   priceLabel: z.enum(['exact', 'starting_at']), taxInclusive: z.boolean(),
+  salesStartingPrice: salesStartingPriceSchema.optional(),
+  ...learningPresentationFields,
   badge: z.string().min(1).max(200).refine(value => value === value.trim()).nullable(),
   // Owner card copy for offers such as Hybrid; null when the published configuration has none.
   copy: z.object({ tagline: text, positioning: text, description: text, priceText: text, termsNote: text,
@@ -69,7 +72,14 @@ export const catalogTaxSchema = z.object({
   kind: z.literal('gst'), rateBasisPoints: integer.min(1).max(10000),
   priceDisplay: z.enum(['exclusive', 'inclusive'])
 }).strict();
-const listedPlanSchema = z.object({ ...publishedSubscriptionPlanShape, presentation: publishedPresentationSchema }).strict().superRefine(freeOfferHasNoPrice);
+const listedPlan = z.object({ ...publishedSubscriptionPlanShape, presentation: publishedPresentationSchema }).strict();
+const listedPlanSchema = listedPlan.superRefine(freeOfferHasNoPrice)
+  .refine(salesStartingPriceMatchesOffer, { path: ['presentation', 'salesStartingPrice'] })
+  .refine(learningPresentationMatchesFeatures, { path: ['presentation'] });
+const listedPlanWithCreditTerms = listedPlan.extend({ creditTerms: z.array(catalogCreditTermSchema).max(1000) })
+  .superRefine(freeOfferHasNoPrice).refine(salesStartingPriceMatchesOffer, { path: ['presentation', 'salesStartingPrice'] })
+  .refine(learningPresentationMatchesFeatures, { path: ['presentation'] })
+  .refine(creditTermsMatchFeatures, { path: ['creditTerms'] });
 function taxDisplayMatches(value: { tax: { priceDisplay: string }; plans: { presentation: { taxInclusive: boolean } }[] }, context: z.RefinementCtx) {
   if (value.plans.some(plan => plan.presentation.taxInclusive !== (value.tax.priceDisplay === 'inclusive'))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans'], message: 'Plan tax display differs from the tax policy' });
@@ -79,12 +89,13 @@ function taxDisplayMatches(value: { tax: { priceDisplay: string }; plans: { pres
 export const administrationCatalogSchema = z.object({ schemaVersion: z.literal(1), actorId: reference, productId: reference,
   tax: catalogTaxSchema, plans: z.array(listedPlanSchema).max(50), nextCursor: reference.nullable() }).strict().superRefine(taxDisplayMatches);
 // `audience` is the single owner audience this actor may browse (null: none); every listed plan must serve it.
-const catalog = z.object({
+const catalogPage = z.object({
   schemaVersion: z.literal(1), actorId: reference, productId: reference, audience: text.nullable(),
   subjectKind: z.enum(['user', 'organization']).nullable(), tax: catalogTaxSchema,
   plans: z.array(listedPlanSchema).max(50),
   nextCursor: reference.nullable()
-}).strict().superRefine((value, context) => {
+}).strict();
+function validateCatalogScope(value: z.infer<typeof catalogPage>, context: z.RefinementCtx) {
   if ((value.audience === null) !== (value.subjectKind === null)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['subjectKind'], message: 'Buyer subject must accompany the audience' });
   }
@@ -92,7 +103,10 @@ const catalog = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans'], message: 'Listed plan is outside the actor audience' });
   }
   taxDisplayMatches(value, context);
-});
+}
+const catalog = catalogPage.superRefine(validateCatalogScope);
+const catalogWithCreditTerms = catalogPage.extend({ plans: z.array(listedPlanWithCreditTerms).max(50) })
+  .superRefine(validateCatalogScope);
 export function readCursor(request: Request) {
   const parameters = [...new URL(request.url).searchParams];
   if (parameters.length === 0) return { valid: true as const, cursor: null };
@@ -106,7 +120,9 @@ export function pageScope(actorId: string, productId: string, page: { actorId: s
   if (page.actorId !== actorId || page.productId !== productId || new Set(ids).size !== ids.length
     || ids.some((id, index) => (after !== null && id <= after) || (index > 0 && id <= ids[index - 1]))
     || (nextCursor !== null && ((after !== null && nextCursor <= after) || ids.some(id => id > nextCursor)))
-    || (ids.length > 0 && page.nextCursor === null)) throw new Error('Subscription page owner scope differs');
+    // A null cursor ends the list only on a short page. The owner always sends a cursor
+    // after a full page, so a full page without one means the list was cut short.
+    || (nextCursor === null && ids.length >= OWNER_PAGE_SIZE)) throw new Error('Subscription page owner scope differs');
 }
 
 export const subscriptionDiscoveryEndpoint = subscriptionConsumerEndpoint('GET', async context => {
@@ -126,7 +142,7 @@ export const subscriptionDiscoveryEndpoint = subscriptionConsumerEndpoint('GET',
     return page;
   });
   return Response.json(page, { headers: subscriptionResponseHeaders });
-});
+}, 'discovery');
 
 /**
  * Best-effort: SkillPassport remains the sole authority on promo validity, role eligibility and
@@ -152,7 +168,16 @@ async function findEligiblePromoOffer(
     const supabase = getServiceClient(env);
     const { referralCode, role } = await getStoredReferralCodeAndRole(supabase, actorId);
     if (!referralCode || !role) return null;
-    const eligibility = await checkPromoEligibility(supabase, role, referralCode);
+    return eligiblePromoOfferFrom(page, role, await checkPromoEligibility(supabase, role, referralCode));
+  } catch {
+    return null;
+  }
+}
+
+/** The plan and price a promo eligibility result selects on this page (no IO). */
+function eligiblePromoOfferFrom(page: z.infer<typeof catalog>, role: string, eligibility: PromoRedemptionResult | null): EligiblePromoOffer | null {
+  if (page.audience === null) return null;
+  try {
     if (!eligibility) return null;
     const eligiblePlan = page.plans.find(plan => isDidacAllowedPlan(role, { plan_code: plan.plan.code, name: plan.name }, eligibility.targetPlanCode));
     if (!eligiblePlan) return null;
@@ -163,10 +188,13 @@ async function findEligiblePromoOffer(
     // a fixed promotional price (this code locks the plan to an exact amount, e.g. "â‚¹399",
     // regardless of its live base price), or the original plain additive top-up on top of
     // whatever the plan's live price currently is. A zero/no-op adjustment means "apply nothing".
-    const priceAdjustmentMinor = eligibility.fixedPriceMinor != null
-      ? eligibility.fixedPriceMinor - price.amountMinor
-      : Math.round(eligibility.priceAdjustment * 10 ** price.minorUnit);
-    if (!Number.isSafeInteger(priceAdjustmentMinor) || price.amountMinor + priceAdjustmentMinor < 1 || priceAdjustmentMinor > 1_000_000) return null;
+    const priceAdjustmentMinor = computePromoPriceAdjustmentMinor({
+      fixedPriceMinor: eligibility.fixedPriceMinor,
+      priceAdjustment: eligibility.priceAdjustment,
+      baseAmountMinor: price.amountMinor,
+      minorUnit: price.minorUnit,
+    });
+    if (priceAdjustmentMinor === null) return null;
     return {
       planId: eligiblePlan.plan.id, priceAdjustmentMinor,
       revisionId: eligiblePlan.revisionId, revisionNumber: eligiblePlan.revisionNumber, priceId: price.id,
@@ -221,7 +249,7 @@ export async function fetchAcceptableOffer(context: { env: unknown; request: Req
 }
 
 /** Locally overrides the accepted plan's matched price with the exact, immutable accepted amount â€” no further SSO round-trip or live recompute. */
-function applyAcceptedOfferToPage(page: z.infer<typeof catalog>, offer: PromoOfferSnapshot): z.infer<typeof catalog> {
+function applyAcceptedOfferToPage<T extends z.infer<typeof catalog>>(page: T, offer: PromoOfferSnapshot): T {
   let applied = false;
   const plans = page.plans.map(plan => {
     if (plan.plan.id !== offer.planId || plan.revisionId !== offer.revisionId) return plan;
@@ -238,33 +266,56 @@ function applyAcceptedOfferToPage(page: z.infer<typeof catalog>, offer: PromoOff
 export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint('GET', async context => {
   const input = readCursor(context.request);
   if (!input.valid) return subscriptionFailure(400);
+  const view = context.request.headers.get(catalogViewHeader);
+  if (view !== null && view !== creditTermsView && view !== featureTermsView) return subscriptionFailure(400);
   const database = catalogInventoryDatabase(context.env);
-  const validate = (raw: unknown) => {
-    const page = catalog.parse(raw);
+  const validateScope = <T extends z.infer<typeof catalog>>(page: T) => {
     pageScope(context.actorId, context.productId, page, input.cursor, page.plans.map(item => item.plan.id));
     return page;
   };
-  const page = await readThroughSubscription(database, context, 'catalog', { cursor: input.cursor }, async () => {
-    const inventory = await readApplicationFeatureInventory(database);
-    const features = inventory.map(item => {
+  const cacheInput = view === null ? { cursor: input.cursor } : { cursor: input.cursor, view };
+  // The promo state depends only on the signed actor, so it is read while the catalog loads.
+  // Promo reads fail soft (no promo). Unlike before, the referral code and role are read once,
+  // so a transient failure of that read shows full prices instead of retrying it for eligibility.
+  const promoState = readCatalogPromoState(context.env as Parameters<typeof getServiceClient>[0], context.actorId);
+  const page = await readThroughSubscription(database, context, 'catalog', cacheInput, async () => {
+    const inventory = await atSubscriptionReadStage('feature-inventory', () => readApplicationFeatureInventory(database));
+    const features = await atSubscriptionReadStage('feature-inventory', () => inventory.map(item => {
       const { key, type, ...rest } = applicationFeatureDefinition(item);
       return { key, type, ...('options' in rest ? { options: rest.options } : {}) };
-    });
-    const raw = await context.env.SSO_SERVICE!.listPublishedSubscriptionPlans(context.token, context.productId, features, input.cursor);
+    }));
+    const owner = context.env.SSO_SERVICE!;
+    const raw = view === null
+      ? await owner.listPublishedSubscriptionPlans(context.token, context.productId, features, input.cursor)
+      : await owner.listPublishedSubscriptionPlans(context.token, context.productId, features, input.cursor, undefined, undefined, true);
     if (z.object({ kind: z.literal('forbidden') }).strict().safeParse(raw).success) throw new SubscriptionReadDenied();
-    const page = validate(raw);
-    await verifyPublishedTermsAgainstProjections(database, page.plans, context.productId, inventory);
-    return page;
-  }, validate);
+    const page = await atSubscriptionReadStage('owner-payload', () => validateScope(catalog.parse(raw)));
+    return atSubscriptionReadStage('projection', async () => {
+      const projections = await verifyPublishedTermsAgainstProjections(database, page.plans, context.productId, inventory);
+      if (view === null) return { ...page, plans: page.plans.map(plan => {
+        const { salesStartingPrice: _displayOnly, courseLtePreview: _preview, assessmentQuotaPeriod: _period,
+          addOnFeatureKeys: _addOnFeatures, featureDisclosures: _disclosures, ...presentation } = plan.presentation;
+        return { ...plan, presentation };
+      }) };
+      if (page.audience === null) return page;
+      const audience = page.audience;
+      const plans = page.plans.map(plan => {
+        const rules = projections.get(plan.revisionId)!.projection.bundle.includedCredits.rules;
+        const { featureDisclosures: _disclosures, ...olderPresentation } = plan.presentation;
+        const presentation = view === featureTermsView ? plan.presentation : olderPresentation;
+        return { ...plan, presentation, creditTerms: rules.filter(rule => rule.audiences.includes(audience)).map(rule => ({
+          featureKey: rule.featureKey, recipient: rule.recipient, quantity: rule.quantity,
+          cadence: rule.cadence.kind, rollover: rule.rollover.kind,
+        })) };
+      });
+      return { ...page, plans };
+    });
+  }, raw => validateScope((view === null ? catalog : catalogWithCreditTerms).parse(raw)));
   // R16/R17: once an offer has been explicitly accepted, the catalog must show the exact,
   // immutable accepted price forever â€” never recompute a fresh live adjustment for it again.
-  const env = context.env as Parameters<typeof getServiceClient>[0];
-  let supabase;
-  try { supabase = getServiceClient(env); } catch {
-    return Response.json({ ...page, eligiblePlanId: null, offerAccepted: false }, { headers: subscriptionResponseHeaders });
-  }
-  const { referralCode, role } = await getStoredReferralCodeAndRole(supabase, context.actorId).catch(() => ({ referralCode: '', role: null }));
-  const accepted = referralCode && role ? await getAcceptedOfferSnapshot(supabase, context.actorId, role, referralCode) : null;
+  const promo = await promoState;
+  if (!promo) return Response.json({ ...page, eligiblePlanId: null, offerAccepted: false }, { headers: subscriptionResponseHeaders });
+  const { accepted } = promo;
   if (accepted) {
     const acceptedPlan = page.plans.find(plan => plan.plan.id === accepted.offer.planId);
     if (acceptedPlan && (acceptedPlan.revisionId !== accepted.offer.revisionId || !acceptedPlan.prices.some(price => price.id === accepted.offer.priceId))) {
@@ -276,22 +327,47 @@ export const publishedSubscriptionCatalogEndpoint = subscriptionConsumerEndpoint
 
   // Server-to-server only: SkillPassport decides the promo discount itself, from its own stored
   // referralCode/role/quota state â€” the browser never sees or supplies this value.
-  const adjustment = await findEligiblePromoOffer(env, context.actorId, page);
+  const adjustment = promo.role && page.audience !== null ? eligiblePromoOfferFrom(page, promo.role, await promo.eligibility) : null;
   if (!adjustment) return Response.json({ ...page, eligiblePlanId: null, offerAccepted: false }, { headers: subscriptionResponseHeaders });
 
   const adjustedPage = applyAcceptedOfferToPage(page, {
     ...adjustment, amountMinor: adjustment.baseAmountMinor + adjustment.priceAdjustmentMinor, acceptedAt: '',
   });
   return Response.json({ ...adjustedPage, eligiblePlanId: adjustment.planId, offerAccepted: false }, { headers: subscriptionResponseHeaders });
-});
+}, 'catalog');
+
+/**
+ * The actor's promo state for the catalog: referral code and role, the accepted offer, and a
+ * read-only eligibility preview. One promo_codes read serves both checks. Null when the service
+ * client is unavailable (no promo, as before). Never rejects.
+ */
+async function readCatalogPromoState(env: Parameters<typeof getServiceClient>[0], actorId: string) {
+  let supabase: ReturnType<typeof getServiceClient>;
+  try { supabase = getServiceClient(env); } catch { return null; }
+  try {
+    const none = { role: null, accepted: null, eligibility: Promise.resolve(null) };
+    const { referralCode, role } = await getStoredReferralCodeAndRole(supabase, actorId).catch(() => ({ referralCode: '', role: null }));
+    // Both promo checks return null for an unsupported role without reading anything.
+    if (!referralCode || !role || !isSupportedPromoRole(role)) return none;
+    const promoRow = readPromoCodeRow(supabase, referralCode);
+    const accepted = await getAcceptedOfferSnapshot(supabase, actorId, role, referralCode, promoRow);
+    // The eligibility preview (read-only quota counts) is read only when no offer is accepted, as
+    // before, and starts now so it also overlaps the catalog load. It is unused if the page has no audience.
+    const eligibility = accepted ? Promise.resolve(null)
+      : checkPromoEligibility(supabase, role, referralCode, promoRow).catch(() => null);
+    return { role, accepted, eligibility };
+  } catch {
+    return { role: null, accepted: null, eligibility: Promise.resolve(null) };
+  }
+}
 
 /** Every surface shows terms the application independently stored for the same revision (single catalog source). */
 export async function verifyPublishedTermsAgainstProjections(database: SupabaseClient, plans: readonly z.infer<typeof listedPlanSchema>[], productId: string,
   inventory?: Awaited<ReturnType<typeof readApplicationFeatureInventory>>) {
-  if (!plans.length) return;
   if (plans.some(terms => terms.plan.productId !== productId)) throw new Error('Published product differs');
-  const projections = await readApplicationPlanProjections(database,
-    plans.map(terms => ({ planId: terms.plan.id, revisionId: terms.revisionId })), productId, inventory);
+  const projections = plans.length ? await readApplicationPlanProjections(database,
+    plans.map(terms => ({ planId: terms.plan.id, revisionId: terms.revisionId })), productId, inventory)
+    : new Map<string, never>();
   for (const terms of plans) {
     const stored = projections.get(terms.revisionId)!;
     const { id, schemaVersion: _, ...draft } = stored.projection.bundle.draft;
@@ -301,4 +377,5 @@ export async function verifyPublishedTermsAgainstProjections(database: SupabaseC
     const { presentation: _presentation, ...commercial } = terms;
     if (JSON.stringify(projected) !== JSON.stringify(publishedSubscriptionPlanSchema.parse(commercial))) throw new Error('Published application projection differs');
   }
+  return projections;
 }

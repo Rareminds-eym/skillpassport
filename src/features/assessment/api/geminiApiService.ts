@@ -7,7 +7,7 @@ import { ssoClient } from '@/shared/api/ssoClient';
  */
 
 import { prepareAssessmentData, validateResults } from '../lib/assessmentDataPrep.js';
-import { addCourseRecommendations } from './courseIntegrationService';
+
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('gemini-api-service');

@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost } from '@/shared/api/apiClient'
 import { useAuthStore } from '@/shared/model/authStore'
+import { calculateEmployabilityScore } from '@/shared/lib/employabilityCalculator'
+import { getLogger } from '@/shared/config/logging'
+
+const logger = getLogger('admin-learners')
 
 // Raw DB row type (minimal)
 interface LearnerRow {
@@ -34,6 +38,7 @@ interface LearnerRow {
   contact_dial_code?: string
   // School-specific fields
   school_id?: string
+  school_class_id?: string
   grade?: string
   section?: string
   roll_number?: string
@@ -120,6 +125,7 @@ export interface UICandidate {
   universityId?: string
   // School-specific fields
   school_id?: string
+  school_class_id?: string
   grade?: string
   section?: string
   roll_number?: string
@@ -258,8 +264,21 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
 
   const assessments = rawAssessments
 
-  // Use actual database fields instead of mock data
-  const score = 0 // No score for school learners
+  // Same Employability Score shown on the learner's own dashboard (calculateEmployabilityScore
+  // in ProfileHeroEdit.jsx) — reused here rather than a separate score formula, so School Admin
+  // sees the identical number. Resolves to 0 when the learner has no usable data, which the
+  // Digital Portfolio / Admissions UI renders as "N/A".
+  const score = calculateEmployabilityScore({
+    education,
+    technicalSkills: rawSkills.filter(s => s?.type === 'technical'),
+    softSkills: rawSkills.filter(s => s?.type === 'soft'),
+    training: trainings,
+    projects,
+    experience,
+    certificates,
+    name,
+    email,
+  }).employabilityScore
   const admission_status = (row as any).approval_status || 'approved' // Use actual approval_status from DB
 
   return {
@@ -276,7 +295,7 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     location,
     subjects,
     badges: ['institution_verified'],
-    ai_score_overall: 0,
+    ai_score_overall: score,
     score,
     admission_status,
     applied_date: row.imported_at || row.createdAt,
@@ -304,6 +323,7 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     universityId: row.universityId,
     // Pass through all school-specific fields
     school_id: row.school_id,
+    school_class_id: row.school_class_id,
     grade: row.grade,
     section: row.section,
     roll_number: row.roll_number,
@@ -353,12 +373,17 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const [totalCount, setTotalCount] = useState<number>(0)
+  const fetchRef = useRef<(refreshOptions?: { background?: boolean }) => Promise<UICandidate[] | undefined>>(async () => undefined)
 
   useEffect(() => {
     let isMounted = true
-    const fetchlearners = async () => {
-      setLoading(true)
-      setError(null)
+    // background: refresh without the loading state or error banner, so the current list stays on screen.
+    const fetchlearners = async (refreshOptions?: { background?: boolean }) => {
+      const background = Boolean(refreshOptions?.background)
+      if (!background) {
+        setLoading(true)
+        setError(null)
+      }
       try {
         let schoolId: string | undefined;
         let collegeId: string | undefined;
@@ -485,9 +510,15 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
         
         const mapped = (result.data as LearnerRow[]).map(mapToUICandidate);
         setData(mapped);
+        return mapped; // lets callers check whether newly imported learners have arrived
       } catch (e: any) {
+        // A failed background check keeps the current list; the caller decides whether to try again.
         if (!isMounted) return;
-        
+        if (background) {
+          logger.warn('Background learner list refresh failed', { error: e?.message ?? String(e) });
+          return;
+        }
+
         let errorMessage = 'Failed to load learners';
         if (e?.message?.includes('fetch')) {
           errorMessage = 'Network error: Unable to connect to database. Please check your internet connection.';
@@ -498,9 +529,10 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
         if (loadAll) setData([]);
         setError(errorMessage);
       } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted && !background) setLoading(false);
       }
     }
+    fetchRef.current = fetchlearners
     fetchlearners()
     return () => {
       isMounted = false
@@ -513,7 +545,10 @@ export function useAdminLearners(options: UseLearnersOptions = {}) {
     totalPages: Math.ceil(totalCount / pageSize)
   }), [data.length, totalCount, pageSize])
 
-  return { learners: data, loading, error, stats, totalCount }
+  // Runs the fetch of the current search/page; results of a superseded search are ignored.
+  const refetch = useCallback((refreshOptions?: { background?: boolean }) => fetchRef.current(refreshOptions), [])
+
+  return { learners: data, loading, error, stats, totalCount, refetch }
 }
 
 // Export alias for backward compatibility

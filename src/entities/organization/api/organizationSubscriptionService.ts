@@ -1,5 +1,4 @@
-import { apiGet, apiPost } from '@/shared/api/apiClient';
-import { ssoClient } from '@/shared/api/ssoClient';
+import { apiGet } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('organizationSubscription');
@@ -77,48 +76,7 @@ export function calculateBulkPricing(basePricePerSeat: number, seatCount: number
   return { basePrice: basePricePerSeat, seatCount, subtotal, discountPercentage, discountAmount, taxAmount, finalAmount, pricePerSeat: finalAmount / seatCount };
 }
 
-async function authenticatedFetch(path: string, options: RequestInit = {}): Promise<Response> {
-  const origin = window.location.origin;
-  return ssoClient.fetch(`${origin}${path}`, {
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-  });
-}
-
 export class OrganizationSubscriptionService {
-  async purchaseSubscription(request: OrgSubscriptionPurchaseRequest): Promise<{ orderId: string; key: string; amount: number }> {
-    try {
-      const plan = await apiGet<any>(`/organization?action=getPlansCache&planId=${encodeURIComponent(request.planId)}`);
-      const d = plan?.data;
-      if (!d) throw new Error('Subscription plan not found');
-
-      const pricing = calculateBulkPricing(
-        (d.pricing_matrix as any)?.[request.billingCycle] ?? 0, request.seatCount
-      );
-
-      const res = await authenticatedFetch('/api/payments/org-subscriptions/purchase', {
-        method: 'POST',
-        body: JSON.stringify({
-          amount: Math.round(pricing.finalAmount * 100),
-          org_id: request.organizationId,
-          seat_count: request.seatCount,
-          plan_id: d.id,
-          plan_name: d.name,
-          currency: 'INR',
-        }),
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message || 'Failed to create order');
-      }
-      return res.json();
-    } catch (error) {
-      logger.error('Error purchasing subscription', error as Error);
-      throw error;
-    }
-  }
-
   async getOrganizationSubscriptions(organizationId: string, organizationType: 'school' | 'college' | 'university'): Promise<OrganizationSubscription[]> {
     try {
       const result = await apiGet<any[]>(`/organization?action=getSubscriptions&orgId=${encodeURIComponent(organizationId)}&orgType=${organizationType}`);
@@ -137,90 +95,6 @@ export class OrganizationSubscriptionService {
       logger.error('Error fetching subscription', error as Error);
       return null;
     }
-  }
-
-  async updateSeatCount(subscriptionId: string, newSeatCount: number): Promise<OrganizationSubscription> {
-    try {
-      const current = await this.getSubscriptionById(subscriptionId);
-      if (!current) throw new Error('Subscription not found');
-      if (newSeatCount < current.assignedSeats) {
-        throw new Error(`Cannot reduce seats below assigned count (${current.assignedSeats})`);
-      }
-
-      const res = await authenticatedFetch('/api/payments/update-subscription', {
-        method: 'POST',
-        body: JSON.stringify({ subscriptionId, field: 'seat_count', value: newSeatCount }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message || 'Failed to update seat count');
-      }
-
-      const updated = await this.getSubscriptionById(subscriptionId);
-      if (!updated) throw new Error('Subscription not found after update');
-      return updated;
-    } catch (error) {
-      logger.error('Error updating seat count', error as Error);
-      throw error;
-    }
-  }
-
-  async cancelSubscription(subscriptionId: string, reason: string): Promise<void> {
-    try {
-      const res = await authenticatedFetch('/api/payments/cancel-subscription', {
-        method: 'POST',
-        body: JSON.stringify({ subscriptionId, reason }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message || 'Failed to cancel subscription');
-      }
-    } catch (error) {
-      logger.error('Error cancelling subscription', error as Error);
-      throw error;
-    }
-  }
-
-  async renewSubscription(subscriptionId: string, options?: RenewalOptions): Promise<OrganizationSubscription> {
-    try {
-      const res = await authenticatedFetch('/api/payments/renew-subscription', {
-        method: 'POST',
-        body: JSON.stringify({ subscriptionId, ...options }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message || 'Failed to renew subscription');
-      }
-      const updated = await this.getSubscriptionById(subscriptionId);
-      if (!updated) throw new Error('Subscription not found after renewal');
-      return updated;
-    } catch (error) {
-      logger.error('Error renewing subscription', error as Error);
-      throw error;
-    }
-  }
-
-  async upgradeSubscription(subscriptionId: string, newPlanId: string): Promise<OrganizationSubscription> {
-    try {
-      const res = await authenticatedFetch('/api/payments/upgrade-subscription', {
-        method: 'POST',
-        body: JSON.stringify({ subscriptionId, newPlanId }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message || 'Failed to upgrade subscription');
-      }
-      const updated = await this.getSubscriptionById(subscriptionId);
-      if (!updated) throw new Error('Subscription not found after upgrade');
-      return updated;
-    } catch (error) {
-      logger.error('Error upgrading subscription', error as Error);
-      throw error;
-    }
-  }
-
-  async downgradeSubscription(subscriptionId: string, newPlanId: string): Promise<OrganizationSubscription> {
-    return this.upgradeSubscription(subscriptionId, newPlanId);
   }
 
   private mapToOrganizationSubscription(data: any): OrganizationSubscription {

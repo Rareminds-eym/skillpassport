@@ -4,12 +4,12 @@ const io=vi.hoisted(()=>({from:vi.fn(),rpc:vi.fn(),access:vi.fn(),privacy:vi.fn(
 const actor='a0000000-0000-4000-8000-000000000001',org='b0000000-0000-4000-8000-000000000001';
 const learner='c0000000-0000-4000-8000-000000000001',learnerUser='d0000000-0000-4000-8000-000000000001';
 const project='e0000000-0000-4000-8000-000000000001';
-vi.mock('../../../lib/auth',()=>({withAuth:(handler:unknown)=>handler,getContextUser:()=>({id:actor,sub:actor,roles:['recruiter']})}));
+vi.mock('../../../lib/auth',()=>({withAuth:(handler:unknown)=>handler,getContextUser:()=>({id:actor,sub:actor,roles:['recruiter'],org_id:'org-1',permissions:['recruitment.candidates_manage','recruitment.candidates_view']}),hasPermission:(u:any,perm:string)=>Array.isArray(u?.permissions)&&u.permissions.includes(perm)}));
 vi.mock('../../../lib/supabase',()=>({getServiceClient:()=>({from:io.from,rpc:io.rpc})}));
 vi.mock('../../../lib/org-ownership',()=>({getActiveOrgId:async()=>org,getOrgMemberUserIds:async()=>[actor],getOrgOwnedOpportunityIds:io.jobs}));
 vi.mock('../../../lib/recruitment-scope',()=>({recruitmentScope:async()=>({orgId:org,opportunityIds:['synthetic-job'],shortlistIds:['synthetic-list']}),
   RecruitmentAccessError:class extends Error{},EMPTY_UUID:'00000000-0000-0000-0000-000000000000'}));
-vi.mock('../../../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),getUserRecruitmentRoles:async()=>[],
+vi.mock('../../../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),verifyOrgPermission:async()=>({allowed:true}),
   PERMISSIONS:{MANAGE_CANDIDATES:'manage_candidates',VIEW_CANDIDATES:'view_candidates',CREATE_JOBS:'create_jobs',EDIT_JOBS:'edit_jobs',DELETE_JOBS:'delete_jobs'}}));
 vi.mock('../../../shared/lib/subscription-access',()=>({requireSubscriptionAccess:io.access,readRecruiterContactPermissions:io.privacy}));
 import {onRequest as offers} from '../offers';

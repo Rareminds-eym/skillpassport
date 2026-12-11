@@ -12,12 +12,13 @@ import {
   SubscriptionCancelledSchema,
   SubscriptionCreatedSchema,
   SubscriptionUpdatedSchema,
+  TeacherCreatedSchema,
   UserCreatedSchema,
   UserDeletedSchema,
   UserEmailVerifiedSchema,
   type MembershipPayloadData
 } from './sync-schemas';
-import { syncPlanCache, syncUserShadow } from './sync-shadow';
+import { matchSchoolClass, type SchoolClassSeats } from '../../src/shared/lib/schoolClassPlacement';
 import type { PagesEnv } from './types';
 
 export type SyncResult =
@@ -211,9 +212,7 @@ export class SyncService {
       updatePayload.lastName = userMetadata.last_name;
     }
 
-    if (userMetadata.role !== undefined) {
-      updatePayload.role = userMetadata.role;
-    }
+    // Roles are not stored on users: syncMembershipBase writes them to user_roles_shadow.
 
     if (userMetadata.contact_number !== undefined) {
       updatePayload.phone = userMetadata.contact_number;
@@ -343,9 +342,7 @@ export class SyncService {
       .eq('id', parsed.id);
     if (orgError) return fail('DB_ERROR', orgError.message, true);
 
-    // Best-effort — subscription_cache is just a read shadow, not authoritative.
-    await this.db.from('subscription_cache').delete().eq('organization_id', parsed.id);
-
+    // SSO is authoritative; no shadow subscription copy is maintained.
     return ok();
   }
 
@@ -389,6 +386,19 @@ export class SyncService {
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id,organization_id' });
       if (memberError) return fail('DB_ERROR', memberError.message, true);
+
+      // user_roles_shadow (L5): replace this (user, org) slice from the event payload.
+      const { error: shadowDeleteError } = await this.db.from('user_roles_shadow')
+        .delete()
+        .eq('user_id', parsed.user_id)
+        .eq('organization_id', parsed.organization_id);
+      if (shadowDeleteError) return fail('DB_ERROR', shadowDeleteError.message, true);
+      if (roles.length > 0) {
+        const { error: shadowError } = await this.db.from('user_roles_shadow').insert(
+          roles.map((role_name) => ({ user_id: parsed.user_id, organization_id: parsed.organization_id, role_name })),
+        );
+        if (shadowError) return fail('DB_ERROR', shadowError.message, true);
+      }
 
       const { error: userError } = await this.db.from('users')
         .update({ organizationId: parsed.organization_id })
@@ -573,8 +583,20 @@ export class SyncService {
       ...mapLearnerProfileToColumns(parsed.learner_profile),
     };
 
+    let schoolClass: SchoolClassSeats | null = null;
+    let previousClassId: string | null = null;
     if (orgType === 'school') {
       learnerPayload.school_id = parsed.organization_id;
+      // Bulk import sends grade, section and academic year; link the learner to that exact class.
+      const found = await this.findLearnerSchoolClass(parsed.organization_id, parsed.learner_profile);
+      if ('error' in found) return found.error;
+      schoolClass = found.schoolClass;
+      if (schoolClass) {
+        const { data: existing, error } = await this.db.from('learners').select('school_class_id').eq('user_id', parsed.user_id).maybeSingle();
+        if (error) return fail('DB_ERROR', error.message, true);
+        previousClassId = existing?.school_class_id ?? null;
+        learnerPayload.school_class_id = schoolClass.id;
+      }
     } else if (orgType === 'college') {
       learnerPayload.college_id = parsed.organization_id;
     }
@@ -582,7 +604,63 @@ export class SyncService {
     const { error: learnerError } = await this.db.from('learners').upsert(learnerPayload, { onConflict: 'user_id' });
     if (learnerError) return fail('DB_ERROR', learnerError.message, true);
 
+    if (schoolClass) {
+      const seated = await this.settleSchoolClassSeat(schoolClass, parsed.user_id, previousClassId);
+      if (!seated.success) return seated;
+      if (previousClassId && previousClassId !== schoolClass.id) return this.refreshClassCount(previousClassId);
+    }
     return ok();
+  }
+
+  /** The one active class matching the learner's grade, section and academic year; null when none matches. */
+  private async findLearnerSchoolClass(
+    schoolId: string,
+    profile: Record<string, unknown> | undefined,
+  ): Promise<{ schoolClass: SchoolClassSeats | null } | { error: SyncResult }> {
+    if (!profile?.grade || !profile?.section) return { schoolClass: null };
+    const { data, error } = await this.db.from('school_classes')
+      .select('id, grade, section, academic_year, max_learners')
+      .eq('school_id', schoolId)
+      .eq('account_status', 'active');
+    if (error) return { error: fail('DB_ERROR', error.message, true) };
+    const classes = (data ?? []) as SchoolClassSeats[];
+    const placement = matchSchoolClass({ grade: profile.grade, section: profile.section, academicYear: profile.admission_academic_year }, classes);
+    if (placement.error) console.warn('[sync] learner not linked to a class', { school_id: schoolId, reason: placement.error });
+    return { schoolClass: classes.find((c) => c.id === placement.classId) ?? null };
+  }
+
+  /**
+   * Same capacity rule as class-management add-learners: count after linking and undo the link when the
+   * class went over max_learners (e.g. two imports took the last seat at once), then store the count.
+   */
+  private async settleSchoolClassSeat(schoolClass: SchoolClassSeats, userId: string, previousClassId: string | null): Promise<SyncResult> {
+    const counted = await this.countClassLearners(schoolClass.id);
+    if (typeof counted !== 'number') return counted;
+    if (schoolClass.max_learners != null && counted > schoolClass.max_learners) {
+      const { error } = await this.db.from('learners')
+        .update({ school_class_id: previousClassId })
+        .eq('user_id', userId)
+        .eq('school_class_id', schoolClass.id);
+      if (error) return fail('DB_ERROR', error.message, true);
+      console.warn('[sync] class is full; learner not linked', { class_id: schoolClass.id, user_id: userId });
+    }
+    return this.refreshClassCount(schoolClass.id);
+  }
+
+  private async countClassLearners(classId: string): Promise<number | SyncResult> {
+    const { count, error } = await this.db.from('learners')
+      .select('id', { count: 'exact', head: true })
+      .eq('school_class_id', classId);
+    return error ? fail('DB_ERROR', error.message, true) : count ?? 0;
+  }
+
+  private async refreshClassCount(classId: string): Promise<SyncResult> {
+    const counted = await this.countClassLearners(classId);
+    if (typeof counted !== 'number') return counted;
+    const { error } = await this.db.from('school_classes')
+      .update({ current_learners: counted, updated_at: new Date().toISOString() })
+      .eq('id', classId);
+    return error ? fail('DB_ERROR', error.message, true) : ok();
   }
 
   /**
@@ -611,7 +689,6 @@ export class SyncService {
         email: parsed.email.toLowerCase(),
         firstName: parsed.first_name ?? '',
         lastName: parsed.last_name ?? '',
-        role: 'college_educator',
         organizationId: parsed.college_id,
         isActive: true,
         metadata: {
@@ -666,6 +743,106 @@ export class SyncService {
     return ok();
   }
 
+  /**
+   * Sync a school teacher created via the bulk CSV import (event teacher.created).
+   * Mirrors /user/create-teacher's app-DB rows. Idempotent: users insert-if-absent,
+   * school_educators skipped when a row already exists for the user. Missing school
+   * org -> NOT_FOUND (retried). Bulk teachers are active without documents; the
+   * Teachers list offers "Upload documents" (metadata.source = 'bulk_teacher_import').
+   * No temporary password is stored.
+   */
+  async syncTeacher(data: unknown): Promise<SyncResult> {
+    let parsed: z.infer<typeof TeacherCreatedSchema>;
+    try { parsed = TeacherCreatedSchema.parse(data); }
+    catch (err) { return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid teacher data', false); }
+
+    const email = parsed.email.toLowerCase();
+
+    const { data: org, error: orgError } = await this.db.from('organizations')
+      .select('organization_type')
+      .eq('id', parsed.school_id)
+      .maybeSingle();
+    if (orgError) return fail('DB_ERROR', orgError.message, true);
+    if (!org) return fail('NOT_FOUND', `School organization ${parsed.school_id} not found`, true);
+    if (org.organization_type !== 'school') return fail('VALIDATION_ERROR', 'Teacher import target is not a school', false);
+
+    const { data: existingUser, error: userReadError } = await this.db.from('users')
+      .select('id')
+      .eq('id', parsed.user_id)
+      .maybeSingle();
+    if (userReadError) return fail('DB_ERROR', userReadError.message, true);
+    if (!existingUser) {
+      const { error: userError } = await this.db.from('users').insert({
+        id: parsed.user_id,
+        email,
+        firstName: parsed.first_name,
+        lastName: parsed.last_name,
+        organizationId: parsed.school_id,
+        isActive: true,
+        metadata: {
+          source: 'bulk_teacher_import',
+          schoolId: parsed.school_id,
+          addedBy: parsed.admin_id ?? null,
+          teacherRole: parsed.role,
+          entityType: 'educator',
+        },
+      });
+      if (userError) return fail('DB_ERROR', userError.message, true);
+    }
+
+    const { data: existingTeacher, error: teacherReadError } = await this.db.from('school_educators')
+      .select('id')
+      .eq('user_id', parsed.user_id)
+      .maybeSingle();
+    if (teacherReadError) return fail('DB_ERROR', teacherReadError.message, true);
+    if (existingTeacher) return ok();
+
+    const row = {
+      user_id: parsed.user_id,
+      school_id: parsed.school_id,
+      email,
+      first_name: parsed.first_name,
+      last_name: parsed.last_name,
+      phone_number: parsed.phone ?? null,
+      dob: parsed.dob ?? null,
+      address: parsed.address ?? null,
+      qualification: parsed.qualification ?? null,
+      designation: parsed.designation ?? null,
+      department: parsed.department ?? null,
+      specialization: parsed.specialization ?? null,
+      experience_years: parsed.experience_years ?? null,
+      date_of_joining: new Date().toISOString().split('T')[0],
+      role: parsed.role,
+      subject_expertise: parsed.subject_expertise,
+      subjects_handled: parsed.subject_expertise.map((s) => s.name),
+      onboarding_status: 'active',
+      account_status: 'active',
+      employee_id: parsed.employee_id ?? null,
+      gender: parsed.gender ?? null,
+      city: parsed.city ?? null,
+      state: parsed.state ?? null,
+      country: parsed.country ?? null,
+      pincode: parsed.pincode ?? null,
+      metadata: { source: 'bulk_teacher_import', created_by: parsed.admin_id ?? null, documents_pending: true },
+    };
+    const { error: insertError } = await this.db.from('school_educators').insert(row);
+    if (!insertError) return ok();
+
+    // Employee ID taken since the precheck (unique per school): keep the teacher, drop the ID, record it.
+    const employeeIdTaken = insertError.code === '23505' && (insertError.message ?? '').includes('employee_id');
+    if (employeeIdTaken && row.employee_id) {
+      console.warn('[sync] teacher employee_id already used; importing without it', { user_id: parsed.user_id, school_id: parsed.school_id });
+      const { error: retryError } = await this.db.from('school_educators').insert({
+        ...row,
+        employee_id: null,
+        metadata: { ...row.metadata, requested_employee_id: row.employee_id },
+      });
+      if (!retryError) return ok();
+      return this.classifyProfileError(retryError, 'school_educators');
+    }
+    return this.classifyProfileError(insertError, 'school_educators');
+  }
+
   async removeMembership(data: unknown): Promise<SyncResult> {
     let parsed: z.infer<typeof MembershipRemovedSchema>;
     try { parsed = MembershipRemovedSchema.parse(data); }
@@ -676,6 +853,12 @@ export class SyncService {
       .eq('user_id', parsed.user_id)
       .eq('organization_id', parsed.organization_id);
     if (deleteError) return fail('DB_ERROR', deleteError.message, true);
+
+    const { error: shadowDeleteError } = await this.db.from('user_roles_shadow')
+      .delete()
+      .eq('user_id', parsed.user_id)
+      .eq('organization_id', parsed.organization_id);
+    if (shadowDeleteError) return fail('DB_ERROR', shadowDeleteError.message, true);
 
     const { data: remaining } = await this.db.from('organization_members')
       .select('organization_id')
@@ -697,85 +880,15 @@ export class SyncService {
       ? parsed.is_organization_subscription === 'true'
       : (parsed.is_organization_subscription ?? false);
 
-    // New org subs must have explicit capacity; keep 1 only for individual
+    // SSO is authoritative; the SP shadow subscription copy is retired. Keep the
+    // schema + org-capacity validation so malformed events still fail explicitly.
     if (isOrgSub && parsed.seat_count === undefined) {
       return fail('VALIDATION_ERROR', 'seat_count is required for organization subscriptions', false);
     }
-
-    const { data: existing } = await this.db.from('subscription_cache')
-      .select('seat_count, assigned_seats, auth_updated_at, is_organization_subscription, organization_id')
-      .eq('id', parsed.id)
-      .maybeSingle() as { data: { seat_count: number; assigned_seats: number; auth_updated_at: string | null; is_organization_subscription: boolean; organization_id: string | null } | null };
-
-    // Stale-event guard: reject if incoming is older than existing
-    const incomingTs = parsed.updated_at ? new Date(parsed.updated_at).getTime() : 0;
-    const existingTs = existing?.auth_updated_at ? new Date(existing.auth_updated_at as string).getTime() : 0;
-    if (existing && incomingTs && existingTs && incomingTs < existingTs) {
-      return ok();
-    }
-
-    const subPayload: Record<string, unknown> = {
-      id: parsed.id,
-      user_id: parsed.user_id,
-      organization_id: parsed.organization_id ?? existing?.organization_id ?? null,
-      plan_id: parsed.plan_id ?? null,
-      plan_code: parsed.plan_code,
-      plan_name: parsed.plan_type ?? null,
-      plan_type: parsed.plan_type ?? null,
-      plan_amount: parsed.plan_amount ?? 0,
-      billing_cycle: parsed.billing_cycle ?? null,
-      status: parsed.status ?? 'pending',
-      features: Array.isArray(parsed.features)
-        ? parsed.features
-        : typeof parsed.features === 'string'
-          ? safeParseJSON(parsed.features, [])
-          : [],
-      subscription_start_date: parsed.subscription_start_date ?? null,
-      subscription_end_date: parsed.subscription_end_date ?? null,
-      is_organization_subscription: isOrgSub,
-      seat_count: parsed.seat_count ?? (existing ? (existing.seat_count as number) : (isOrgSub ? undefined as unknown as number : 1)),
-      assigned_seats: parsed.assigned_seats ?? (existing ? (existing.assigned_seats as number) : 0),
-      product_id: parsed.product_id ?? null,
-      auth_updated_at: parsed.updated_at ?? new Date().toISOString(),
-      ...(parsed.plan_revision_id === undefined ? {} : {
-        plan_revision_id: parsed.plan_revision_id,
-        lifecycle_state: parsed.lifecycle_state,
-        lifecycle_policy: parsed.lifecycle_policy,
-        lifecycle_activated_at: parsed.lifecycle_activated_at,
-      }),
-    };
-
-    // Guard for org create with no capacity: already failed above, but double-check
-    if (isOrgSub && subPayload.seat_count === undefined) {
-      return fail('VALIDATION_ERROR', 'seat_count is required for organization subscriptions', false);
-    }
-    if (!isOrgSub && subPayload.seat_count === undefined) subPayload.seat_count = 1;
-
-    // Preserve assigned_seats locally maintained if incoming is stale/missing
-    if (existing && parsed.assigned_seats === undefined) {
-      subPayload.assigned_seats = existing.assigned_seats;
-    }
-
-    // Self-heal: subscription_cache.user_id has an FK -> users_shadow(id).
-    // The generic user.created sync only writes public.users, never
-    // users_shadow (that table is otherwise populated only by the
-    // purchase/payment flows via syncUserShadow). Any subscription-creating
-    // path that doesn't go through a purchase flow (e.g. admin-provisioned
-    // hybrid org creation) would violate that FK without this. Mirrors the
-    // same self-heal already done in heal-user.ts.
-    const { data: existingUser } = await this.db.from('users')
-      .select('email')
-      .eq('id', parsed.user_id)
-      .maybeSingle();
-    await syncUserShadow(this.db, parsed.user_id, existingUser?.email as string | undefined);
-
-    const { error } = await this.db.from('subscription_cache').upsert(subPayload, { onConflict: 'id' });
-    if (error) return fail('DB_ERROR', error.message, true);
     return ok();
   }
 
-  /** A queue event is a reference, never a cached authorization snapshot.
-   * Read the current canonical row so delayed publication events cannot undo a retirement. */
+  /** Validate the canonical reference; no plans_cache copy is maintained. */
   async syncPlanUpdated(data: unknown): Promise<SyncResult> {
     const reference = z.object({ id: z.string().uuid() }).strict().safeParse(data);
     if (!reference.success) return fail('VALIDATION_ERROR', 'Exact plan reference required', false);
@@ -787,7 +900,6 @@ export class SyncService {
       .parse(await this.env.SSO_SERVICE.syncPlans());
     const matches = current.plans.filter(plan => plan.id === reference.data.id);
     if (matches.length !== 1) return fail('NOT_FOUND', 'Canonical plan does not resolve exactly once', false);
-    await syncPlanCache(this.db, matches[0]);
     return ok();
   }
 
@@ -796,74 +908,8 @@ export class SyncService {
     try { parsed = SubscriptionUpdatedSchema.parse(data); }
     catch (err) { return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid subscription updated data', false); }
 
-    const { data: existing } = await this.db.from('subscription_cache')
-      .select('seat_count, assigned_seats, auth_updated_at')
-      .eq('id', parsed.id)
-      .maybeSingle() as { data: { seat_count: number; assigned_seats: number; auth_updated_at: string | null } | null };
-
-    // Stale-event guard
-    const incomingTs = parsed.updated_at ? new Date(parsed.updated_at).getTime() : 0;
-    const existingTs = existing?.auth_updated_at ? new Date(existing.auth_updated_at as string).getTime() : 0;
-    if (existing && incomingTs && existingTs && incomingTs < existingTs) {
-      return ok();
-    }
-
-    const subPayload: Record<string, unknown> = {};
-
-    if (parsed.user_id !== undefined) subPayload.user_id = parsed.user_id;
-    if (parsed.organization_id !== undefined) subPayload.organization_id = parsed.organization_id;
-    if (parsed.plan_id !== undefined) subPayload.plan_id = parsed.plan_id;
-    if (parsed.plan_code !== undefined) subPayload.plan_code = parsed.plan_code;
-    if (parsed.plan_type !== undefined) {
-      subPayload.plan_type = parsed.plan_type;
-      subPayload.plan_name = parsed.plan_type;
-    }
-    if (parsed.plan_amount !== undefined) subPayload.plan_amount = parsed.plan_amount;
-    if (parsed.billing_cycle !== undefined) subPayload.billing_cycle = parsed.billing_cycle;
-    if (parsed.status !== undefined) subPayload.status = parsed.status;
-    if (parsed.features !== undefined) {
-      subPayload.features = Array.isArray(parsed.features)
-        ? parsed.features
-        : typeof parsed.features === 'string'
-          ? safeParseJSON(parsed.features, [])
-          : [];
-    }
-    if (parsed.subscription_start_date !== undefined) subPayload.subscription_start_date = parsed.subscription_start_date;
-    if (parsed.subscription_end_date !== undefined) subPayload.subscription_end_date = parsed.subscription_end_date;
-    if (parsed.is_organization_subscription !== undefined) {
-      subPayload.is_organization_subscription =
-        typeof parsed.is_organization_subscription === 'string'
-          ? parsed.is_organization_subscription === 'true'
-          : parsed.is_organization_subscription;
-    }
-    if (parsed.seat_count !== undefined) subPayload.seat_count = parsed.seat_count;
-    else if (existing) {
-      // Preserve existing capacity when omitted (do not fallback to 1)
-    }
-    if (parsed.assigned_seats !== undefined) subPayload.assigned_seats = parsed.assigned_seats;
-    else if (existing) {
-      // Preserve locally maintained assigned_seats
-    }
-    if (parsed.product_id !== undefined) subPayload.product_id = parsed.product_id;
-    if (parsed.plan_revision_id !== undefined) {
-      subPayload.plan_revision_id = parsed.plan_revision_id;
-      subPayload.lifecycle_state = parsed.lifecycle_state;
-      subPayload.lifecycle_policy = parsed.lifecycle_policy;
-      subPayload.lifecycle_activated_at = parsed.lifecycle_activated_at;
-    }
-
-    subPayload.auth_updated_at = parsed.updated_at ?? new Date().toISOString();
-
-    // Nothing to update except timestamp and existing values preserved
-    if (Object.keys(subPayload).length === 1 && subPayload.auth_updated_at) {
-      // Still need to check if we should update timestamp when stale
-      return ok();
-    }
-
-    const { error } = await this.db.from('subscription_cache')
-      .update(subPayload)
-      .eq('id', parsed.id);
-    if (error) return fail('DB_ERROR', error.message, true);
+    // SSO is authoritative; no shadow subscription copy is maintained.
+    void parsed;
     return ok();
   }
 
@@ -871,11 +917,9 @@ export class SyncService {
     let parsed: z.infer<typeof SubscriptionCancelledSchema>;
     try { parsed = SubscriptionCancelledSchema.parse(data); }
     catch (err) { return fail('VALIDATION_ERROR', err instanceof Error ? err.message : 'Invalid subscription cancelled data', false); }
-    const status = eventType === 'subscription.cancelled' ? 'cancelled' : 'expired';
-    const { error } = await this.db.from('subscription_cache')
-      .update({ status, auth_updated_at: new Date().toISOString() })
-      .eq('id', parsed.id);
-    if (error) return fail('DB_ERROR', error.message, true);
+    void eventType;
+    void parsed;
+    // SSO is authoritative; no shadow subscription copy is maintained.
     return ok();
   }
 }

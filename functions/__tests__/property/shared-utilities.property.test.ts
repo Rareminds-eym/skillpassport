@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import assert from 'node:assert/strict';
 import * as fc from 'fast-check';
 import {
   corsHeaders,
@@ -24,6 +25,10 @@ import {
   createSupabaseAdminClient,
   PagesEnv,
 } from '../../lib';
+
+function assertRecord(value: unknown): asserts value is Record<string, unknown> {
+  assert.ok(value !== null && typeof value === 'object' && !Array.isArray(value), 'Expected a JSON object');
+}
 
 describe('Property 3: Shared Module Consistency', () => {
   /**
@@ -97,7 +102,7 @@ describe('Property 3: Shared Module Consistency', () => {
    * For any data input, apiSuccess should produce parseable JSON
    */
   it('should always produce valid JSON responses', async () => {
-    fc.assert(
+    await fc.assert(
       fc.asyncProperty(
         fc.record({
           data: fc.oneof(
@@ -116,7 +121,8 @@ describe('Property 3: Shared Module Consistency', () => {
           
           expect(() => JSON.parse(text)).not.toThrow();
           
-          const parsed = JSON.parse(text);
+          const parsed: unknown = JSON.parse(text);
+          assertRecord(parsed);
           expect(parsed.success).toBe(true);
           expect(parsed.data).toEqual(data);
           expect(parsed.error).toBeNull();
@@ -135,7 +141,7 @@ describe('Property 3: Shared Module Consistency', () => {
    * For any error code and message, apiError should follow the { success, data, error, meta } envelope
    */
   it('should always include error field in error responses', async () => {
-    fc.assert(
+    await fc.assert(
       fc.asyncProperty(
         fc.record({
           code: fc.string({ minLength: 1 }),
@@ -145,6 +151,7 @@ describe('Property 3: Shared Module Consistency', () => {
         async ({ code, message, status }) => {
           const response = apiError(status, code, message);
           const data = await response.json();
+          assertRecord(data);
           
           expect(data).toHaveProperty('error');
           expect(data.error).toHaveProperty('code', code);
@@ -165,7 +172,7 @@ describe('Property 3: Shared Module Consistency', () => {
    * For any data input, apiSuccess should include success: true
    */
   it('should always include success: true in success responses', async () => {
-    fc.assert(
+    await fc.assert(
       fc.asyncProperty(
         fc.record({
           data: fc.dictionary(fc.string(), fc.jsonValue()),
@@ -173,6 +180,9 @@ describe('Property 3: Shared Module Consistency', () => {
         async ({ data }) => {
           const response = apiSuccess(data);
           const responseData = await response.json();
+          assertRecord(responseData);
+          assertRecord(responseData.data);
+          const payload = responseData.data;
           
           expect(responseData.success).toBe(true);
           expect(responseData.error).toBeNull();
@@ -180,9 +190,9 @@ describe('Property 3: Shared Module Consistency', () => {
           expect(responseData.meta).toHaveProperty('timestamp');
           
           Object.keys(data).forEach(key => {
-            expect(responseData.data).toHaveProperty(key);
+            expect(Object.prototype.hasOwnProperty.call(payload, key)).toBe(true);
             const expectedValue = JSON.parse(JSON.stringify(data[key]));
-            expect(responseData.data[key]).toEqual(expectedValue);
+            expect(payload[key]).toEqual(expectedValue);
           });
           
           expect(response.status).toBe(200);
@@ -197,7 +207,7 @@ describe('Property 3: Shared Module Consistency', () => {
    * For any response, adding CORS headers should not modify body or status
    */
   it('should preserve response body and status when adding CORS headers', async () => {
-    fc.assert(
+    await fc.assert(
       fc.asyncProperty(
         fc.record({
           body: fc.string(),
@@ -228,7 +238,7 @@ describe('Property 3: Shared Module Consistency', () => {
    * For any validation issues, the response should have proper structure
    */
   it('should include detail array in validation error responses', async () => {
-    fc.assert(
+    await fc.assert(
       fc.asyncProperty(
         fc.array(
           fc.record({
@@ -240,6 +250,8 @@ describe('Property 3: Shared Module Consistency', () => {
         async (issues) => {
           const response = apiValidationError(issues);
           const data = await response.json();
+          assertRecord(data);
+          assertRecord(data.error);
           
           expect(data.success).toBe(false);
           expect(data.error).toHaveProperty('code', 'VALIDATION_ERROR');
@@ -276,14 +288,19 @@ describe('Property 3: Shared Module Consistency', () => {
     ];
 
     for (const { code, expectedStatus, expectedCode } of knownErrors) {
-      const response = apiDbError(code ? { code } : null);
+      const rawMessage = 'synthetic private database diagnostic';
+      const response = apiDbError(code ? { code, message: rawMessage, details: rawMessage, stack: rawMessage } : null);
       const data = await response.json();
+      assertRecord(data);
+      assertRecord(data.error);
       
       expect(response.status).toBe(expectedStatus);
       expect(data.error.code).toBe(expectedCode);
       expect(data.error).not.toHaveProperty('details');
       expect(data.error).not.toHaveProperty('stack');
-      expect(data.error).not.toHaveProperty('message');
+      expect(typeof data.error.message).toBe('string');
+      expect(data.error.message).not.toBe(rawMessage);
+      expect(JSON.stringify(data)).not.toContain(rawMessage);
       expect(data.success).toBe(false);
     }
   });
@@ -330,23 +347,35 @@ describe('Property 3: Shared Module Consistency', () => {
   it('should return consistent CORS headers for any origin', () => {
     fc.assert(
       fc.property(
-        fc.oneof(fc.constant(null), fc.constant('https://example.com'), fc.constant('*')),
+        fc.constantFrom(null, 'https://untrusted.example.test', '*', corsHeaders['Access-Control-Allow-Origin']),
         (origin) => {
           const headers = getCorsHeaders(origin);
           
           expect(headers).toHaveProperty('Access-Control-Allow-Origin');
           expect(headers).toHaveProperty('Access-Control-Allow-Headers');
           expect(headers).toHaveProperty('Access-Control-Allow-Methods');
-          expect(Object.keys(headers).length).toBe(3);
-          
-          if (origin === null) {
-            expect(headers['Access-Control-Allow-Origin']).toBe('*');
-          } else {
-            expect(headers['Access-Control-Allow-Origin']).toBe(origin);
-          }
+          expect(headers).toEqual(corsHeaders);
+          expect(headers['Access-Control-Allow-Credentials']).toBe('true');
+          expect(headers['Access-Control-Allow-Origin']).not.toBe('*');
         }
       ),
       { numRuns: 100 }
     );
+  });
+
+  it('rejects malformed JSON objects before inspecting response fields', () => {
+    for (const value of [null, undefined, [], 'synthetic', 42, false]) {
+      expect(() => assertRecord(value)).toThrow('Expected a JSON object');
+    }
+    expect(() => assertRecord({ error: { stack: 'synthetic' } })).not.toThrow();
+  });
+
+  it('propagates asynchronous property failures after the first await', async () => {
+    await expect(async () => {
+      await fc.assert(fc.asyncProperty(fc.constant(null), async () => {
+        await Promise.resolve();
+        throw new Error('synthetic asynchronous property failure');
+      }), { numRuns: 1 });
+    }).rejects.toThrow('Property failed');
   });
 });

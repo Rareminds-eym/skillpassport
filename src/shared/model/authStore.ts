@@ -29,6 +29,7 @@ export interface User {
   orgId?: string;
   roles?: string[];
   products?: string[];
+  permissions?: string[];
   membershipStatus?: string;
   isEmailVerified?: boolean;
 }
@@ -110,6 +111,7 @@ function mapIdentityToUser(identity: any): User {
     orgId: identity.organizationId || identity.org_id,
     roles,
     products: identity.products ? [...identity.products] : [],
+    permissions: identity.permissions ? [...identity.permissions] : [],
     membershipStatus: identity.membershipStatus || identity.membership_status,
     isEmailVerified: identity.emailVerified ?? identity.is_email_verified,
     isDemoMode: false,
@@ -223,6 +225,18 @@ export const useAuthStore = create<AuthState>()(
         });
 
         clearUserContext();
+
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            for (const key of Object.keys(sessionStorage)) {
+              if (key.startsWith('sp:notif-seen:')) {
+                sessionStorage.removeItem(key);
+              }
+            }
+          }
+        } catch {
+          // Ignore storage access errors during logout
+        }
       },
 
       updateUser: (userData) => {

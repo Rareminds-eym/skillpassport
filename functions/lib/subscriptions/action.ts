@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { subscriptionStateSchema } from './current-subscription';
+import { subscriptionStateSchema } from './subscription-state';
 import type { ApplicationPlanProjection } from './publication';
 
 const uuid = z.string().uuid().transform(value => value.toLowerCase());

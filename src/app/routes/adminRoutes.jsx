@@ -2,7 +2,8 @@ import { lazy } from "react";
 import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 import { OrganizationGuard } from "@/app/guards";
-import AdminLayout from "../layouts/AdminLayout";
+const AdminLayout = lazy(() => import("../layouts/AdminLayout"));
+import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 
 // Role constants
 const COLLEGE_ADMIN_ROLES = ["college_admin"];
@@ -24,9 +25,6 @@ const OrganizationSubscriptionPage = lazy(() =>
 );
 const BulkPurchasePage = lazy(() =>
   import("@/pages/subscription/BulkPurchasePage")
-);
-const OrganizationPaymentPage = lazy(() =>
-  import("@/pages/subscription/OrganizationPaymentPage")
 );
 const MemberSubscriptionPage = lazy(() =>
   import("@/pages/subscription/MemberSubscriptionPage")
@@ -335,6 +333,7 @@ export const collegeAdminRoutes = (
   <Route
     key="college-admin-routes"
     path="/college-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={COLLEGE_ADMIN_ROLES}
@@ -391,7 +390,6 @@ export const collegeAdminRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="subscription/organization" element={<OrganizationSubscriptionPage />} />
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
-    <Route path="subscription/organization-payment" element={<OrganizationPaymentPage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/college-admin/dashboard" replace />} />
   </Route>
@@ -402,6 +400,7 @@ export const schoolAdminRoutes = (
   <Route
     key="school-admin-routes"
     path="/school-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={SCHOOL_ADMIN_ROLES}
@@ -449,7 +448,6 @@ export const schoolAdminRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="subscription/organization" element={<OrganizationSubscriptionPage />} />
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
-    <Route path="subscription/organization-payment" element={<OrganizationPaymentPage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/school-admin/dashboard" replace />} />
   </Route>
@@ -460,6 +458,7 @@ export const universityAdminRoutes = (
   <Route
     key="university-admin-routes"
     path="/university-admin/*"
+    errorElement={<AdminRouteErrorElement />}
     element={
       <SubscriptionProtectedRoute
         allowedRoles={UNIVERSITY_ADMIN_ROLES}
@@ -517,7 +516,6 @@ export const universityAdminRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="subscription/organization" element={<OrganizationSubscriptionPage />} />
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
-    <Route path="subscription/organization-payment" element={<OrganizationPaymentPage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/university-admin/dashboard" replace />} />
   </Route>

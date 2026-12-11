@@ -390,6 +390,12 @@ function PurchaseModal({ addOn, onClose, onPurchase, isPurchasing }) {
         selected.billing_period,
       );
       if (!result?.success) {
+        if (result?.code === 'ADDON_ALREADY_ACTIVE') {
+          clearFeatureAccessCache();
+          await Promise.all([refreshAccess(), fetchUserEntitlements()]);
+          onClose();
+          return;
+        }
         if (result?.recoveryOrderId) remember(result.recoveryOrderId);
         setError(result?.error || 'Unable to create purchase order.');
         return;

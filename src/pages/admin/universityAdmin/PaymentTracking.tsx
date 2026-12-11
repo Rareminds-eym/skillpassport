@@ -1,26 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Search,
-  Filter,
-  Download,
-  Eye,
-  RefreshCw,
-  Calendar,
-  CreditCard,
-  Clock,
-  CheckCircle,
-  XCircle,
-  AlertTriangle,
-  DollarSign,
-  Users,
-  Building2,
-  TrendingUp,
-  ArrowUpDown,
-  FileText,
-  Mail,
-  Phone,
-  MapPin
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { Search, Download, Eye, RefreshCw, CreditCard, Clock, CheckCircle, XCircle, AlertTriangle, DollarSign, Users, Building2, TrendingUp, ArrowUpDown, Mail } from 'lucide-react';
 
 interface PaymentRecord {
   id: string;
