@@ -20,6 +20,7 @@ const uuid = z.string().uuid().transform(value => value.toLowerCase());
 export const MATCHED_OPPORTUNITY_ACCESS = {
   key: 'opportunity_access',
   acceptedValues: ['matched_opportunities', 'priority_matching_and_advanced_alerts'],
+  addonFeatureKey: 'ai_job_matching',
 } as const;
 const forbidden = z.object({ kind: z.literal('forbidden') }).strict();
 const subject = z.object({ kind: z.enum(['user', 'organization']), id: uuid }).strict();
@@ -30,7 +31,7 @@ const pageSchema = z.object({ schemaVersion: z.literal(1), actorId: uuid, produc
 interface AccessRequest {
   env: PagesEnv; request: Request; actorId: string; subject: ActionScope['subject']; mode: 'read' | 'write';
   actionKey?: string; assessmentCategory?: string;
-  feature?: { key: string; acceptedValues?: readonly string[] };
+  feature?: { key: string; acceptedValues?: readonly string[]; addonFeatureKey?: string };
 }
 function accessFailure(input: AccessRequest, status: number, code: string, message: string) {
   const response = apiError(status, code, message, input.request);
@@ -114,18 +115,22 @@ export async function requireSubscriptionAccess(input: AccessRequest) {
         if (!acceptedValues.length || new Set(acceptedValues).size !== acceptedValues.length) throw new Error('Invalid feature requirement');
         if (grants.length !== 1 || grants[0].type !== 'enum') throw new Error('Typed opportunity terms unavailable');
         const grant = grants[0];
-        if (!grant.enabled || grant.value === null || !acceptedValues.includes(grant.value)) return accessFailure(input, 403, 'FEATURE_ACCESS_DENIED',
-          'Your current plan does not include matched opportunities. You can still browse all job openings below.');
+        if (!grant.enabled || grant.value === null || !acceptedValues.includes(grant.value)) {
+          const hasAddon = input.feature.addonFeatureKey
+            && await hasActiveAddonEntitlement(catalogInventoryDatabase(input.env), actorId, input.feature.addonFeatureKey,
+              scopedSubject.kind === 'organization' ? scopedSubject.id : undefined);
+          if (!hasAddon) return accessFailure(input, 403, 'FEATURE_ACCESS_DENIED',
+            'Your current plan does not include matched opportunities. You can still browse all job openings below.');
+        }
       } else {
         // Boolean feature: an enabled plan grant, or a purchased add-on for
-        // a user subject (the Gen1 resolver's composition, preserved here so
-        // boolean-feature callers can migrate without losing add-on holders).
+        // the authenticated buyer, scoped to the checkout organization when applicable.
         if (grants.length > 1) throw new Error('Ambiguous feature grant');
         const grant = grants[0];
         if (grant && grant.type !== 'boolean') throw new Error('Boolean feature terms unavailable');
         if (!grant?.enabled) {
-          const hasAddon = scopedSubject.kind === 'user'
-            && await hasActiveAddonEntitlement(catalogInventoryDatabase(input.env), actorId, key);
+          const hasAddon = await hasActiveAddonEntitlement(catalogInventoryDatabase(input.env), actorId, key,
+            scopedSubject.kind === 'organization' ? scopedSubject.id : undefined);
           if (!hasAddon) return accessFailure(input, 403, 'FEATURE_ACCESS_DENIED',
             'Your current plan does not include this feature.');
         }

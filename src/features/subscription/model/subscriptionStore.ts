@@ -180,7 +180,10 @@ export const useSubscriptionStore = create<SubscriptionState>()(
 
     hasAddOnAccessSync: (featureKey) => {
       const { activeEntitlements } = get();
-      return activeEntitlements.some((ent) => ent.feature_key === featureKey);
+      const user = useAuthStore.getState().user;
+      return !!user && activeEntitlements.some((ent) => ent.feature_key === featureKey
+        && (!ent.grant_tenant_id || ent.grant_tenant_id === user.id || ent.grant_tenant_id === user.orgId)
+        && (!ent.end_date || new Date(ent.end_date).getTime() >= Date.now()));
     },
   }))
 );

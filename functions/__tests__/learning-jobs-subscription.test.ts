@@ -99,11 +99,18 @@ it('falls back to a purchased add-on when the boolean grant is disabled',async()
  booleanGrant(false); m.addon.mockResolvedValue(true);
  const c=context() as unknown as {env:never;request:Request};
  expect(await requireSubscriptionAccess({...c,actorId:actor,subject:{kind:'user',id:actor},mode:'read',feature:{key:'ai_job_matching'}})).not.toBeInstanceOf(Response);
- expect(m.addon).toHaveBeenCalledWith(expect.anything(),actor,'ai_job_matching');
+ expect(m.addon).toHaveBeenCalledWith(expect.anything(),actor,'ai_job_matching',undefined);
 });
 it('denies a disabled boolean grant without an add-on',async()=>{
  booleanGrant(false);
  const c=context() as unknown as {env:never;request:Request};
  const r=await requireSubscriptionAccess({...c,actorId:actor,subject:{kind:'user',id:actor},mode:'read',feature:{key:'ai_job_matching'}});
  expect(r).toBeInstanceOf(Response); expect((r as Response).status).toBe(403);
+});
+
+it('allows a purchased AI Job Matching add-on on a basic opportunity plan', async () => {
+ grant('basic_opportunity_access'); m.addon.mockResolvedValue(true);
+ const response=await onRequestGet(context()); expect(response.status).toBe(200);
+ expect(m.addon).toHaveBeenCalledWith(expect.anything(),actor,'ai_job_matching',undefined);
+ expect(m.evaluate).toHaveBeenCalledOnce();
 });
