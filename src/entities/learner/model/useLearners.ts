@@ -158,6 +158,7 @@ interface LearnerRow {
   updatedAt?: string
   imported_at?: string
   school_id?: string
+  school_class_id?: string
   college_id?: string
   school_class_id?: string
   schools?: {
@@ -315,6 +316,7 @@ export interface UICandidate {
   imported_at?: string
   updated_at?: string
   school_id?: string
+  school_class_id?: string
   college_id?: string
   college_school_name?: string // Original field
   school_name?: string // Proper school name from join
@@ -429,8 +431,8 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     country: row.country,
     pincode: row.pincode,
     // Academic details
-    grade: row.grade,
-    section: row.section,
+    grade: row.grade || schoolClassData?.grade,
+    section: row.section || schoolClassData?.section,
     roll_number: row.roll_number,
     admission_number: row.admission_number,
     currentCgpa: row.currentCgpa,
@@ -454,6 +456,7 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     imported_at: row.imported_at,
     updated_at: row.updatedAt || row.updated_at,
     school_id: row.school_id,
+    school_class_id: row.school_class_id,
     college_id: row.college_id,
     college_school_name: row.college_school_name, // Keep original field
     school_name: schoolName, // Add proper school name

@@ -14,7 +14,7 @@ const lists = new Set(['fetch-learners', 'fetch-learners-rich', 'fetch-learners-
   'fetch-learner-count', 'fetch-enrolled-learners', 'fetch-unenrolled-learners',
   'fetch-enrollment-stats', 'fetch-enrolled-learner-list']);
 const targets = new Set(['fetch-learner-overview', 'fetch-trainings', 'fetch-course-enrollments',
-  'fetch-certificates', 'fetch-learner-skills', 'fetch-projects', 'fetch-learner-projects',
+  'fetch-learner-course-progress', 'fetch-certificates', 'fetch-learner-skills', 'fetch-projects', 'fetch-learner-projects',
   'fetch-learner-certificates', 'fetch-skills', 'fetch-education', 'fetch-experience',
   'fetch-personal-assessment-results', 'fetch-learner-streaks', 'fetch-skill-passports',
   'fetch-applied-jobs', 'fetch-saved-jobs', 'fetch-learner-assignments', 'fetch-attendance-records',
@@ -27,6 +27,14 @@ const targets = new Set(['fetch-learner-overview', 'fetch-trainings', 'fetch-cou
   'fetch-learner-id-by-email', 'update-learner-by-id', 'lookup-learner-by-email',
   'fetch-learner-documents', 'update-learner-documents', 'fetch-learner-exam-data',
   'fetch-learner-result-data', 'fetch-learner-class-data', 'fetch-learner-club-event-data']);
+const writeTargets = new Set([
+  'update-learner', 'update-enrollment', 'delete-profile-section',
+  'update-learner-by-id', 'update-learner-documents',
+]);
+const staffRoles = new Set([
+  'school_educator', 'college_educator', 'educator',
+  'school_admin', 'college_admin', 'university_admin', 'admin', 'owner',
+]);
 const selfUsers = new Set(['fetch-user-settings', 'upsert-user-settings', 'fetch-user-by-id']);
 const staff = new Set(['fetch-school-educators', 'fetch-college-lecturers',
   'fetch-school-educator-by-user', 'fetch-user-college-lecturer', 'fetch-org-by-admin']);
@@ -65,6 +73,7 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     if (org.error) throw org.error;
     const kind = org.data?.organization_type;
     check(['school', 'college', 'university'].includes(kind), 'Academic organization required');
+    check(user.roles?.some((role: string) => staffRoles.has(role)), 'Academic staff required');
     administrator = ['owner', 'admin'].includes(membership.data!.role)
       && user.roles?.some((role: string) => ['school_admin', 'college_admin', 'university_admin', 'admin', 'owner'].includes(role));
     if (admin) check(administrator, 'Academic administrator required');
@@ -72,7 +81,7 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     return organization;
   }
 
-  async function resolve(value: unknown, email = false) {
+  async function resolve(value: unknown, email = false, admin = true) {
     check(email ? typeof value === 'string' && value.length <= 320 : uuid(value), 'Invalid profile reference');
     // Check both UUID namespaces together: ambiguous references must not choose an owner.
     let own = db.from('learners').select(learnerFields).eq('user_id', actor);
@@ -80,7 +89,7 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     const owned = await own.maybeSingle();
     if (owned.error) throw owned.error;
     if (owned.data) return owned.data;
-    const scope = await academic(true);
+    const scope = await academic(admin);
     let query = db.from('zoho_recruiter_learners').select(learnerFields).eq(scope.column, scope.id);
     query = email ? query.eq('email', value as string) : query.or(`id.eq.${value},user_id.eq.${value}`);
     const found = await query.maybeSingle();
@@ -89,11 +98,11 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     return found.data;
   }
 
-  async function bindTarget() {
+  async function bindTarget(admin = true) {
     const references = ['learnerId', 'id', 'userId', 'learnerDbId', 'email', 'learnerEmail']
       .filter(key => params[key] !== undefined && params[key] !== null);
     check(references.length, 'Profile reference required');
-    target = await resolve(params[references[0]], ['email', 'learnerEmail'].includes(references[0]));
+    target = await resolve(params[references[0]], ['email', 'learnerEmail'].includes(references[0]), admin);
     for (const key of references) {
       const value = params[key];
       check(['email', 'learnerEmail'].includes(key) ? value === target.email
@@ -111,6 +120,9 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     // Overview mixes record and user foreign keys; supply both canonical aliases.
     if (action === 'fetch-learner-overview') {
       params.learnerId = target.id; params.userId = target.user_id; params.email = target.email;
+    }
+    if (['fetch-learner-course-progress', 'fetch-learner-result-data'].includes(action)) {
+      params.learnerId = target.id; params.userId = target.user_id;
     }
     if (action === 'fetch-skill-passports') params.learnerId = target.user_id;
     if (action === 'fetch-achievement-stats') params.learnerDbId = target.id;
@@ -152,7 +164,7 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
   if (catalog.has(action)) {
     // These actions select catalogue/institution metadata, never learner rows.
   } else if (lists.has(action)) {
-    const scope = await academic(false);
+    const scope = await academic(action === 'fetch-learners-admin');
     for (const [key, kind] of [['schoolId', 'school'], ['collegeId', 'college'], ['college_id', 'college'], ['universityId', 'university']]) {
       if (params[key] !== undefined) check(params[key] === scope.id && kind === scope.kind);
     }
@@ -161,7 +173,7 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
       if (params.filters?.[key] !== undefined) check(params.filters[key] === scope.id);
     }
   } else if (targets.has(action)) {
-    await bindTarget();
+    await bindTarget(writeTargets.has(action));
     if (['update-enrollment'].includes(action)) {
       validateUpdates(params.enrollmentData, true); await academicUpdates(params.enrollmentData);
     }

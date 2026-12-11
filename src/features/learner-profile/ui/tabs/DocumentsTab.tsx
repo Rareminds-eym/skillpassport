@@ -1,33 +1,106 @@
-import React, { useState, useEffect } from 'react';
-import { DocumentIcon, EyeIcon, ArrowDownTrayIcon, CheckCircleIcon, ExclamationCircleIcon } from '@heroicons/react/24/outline';
-import { getlearnerDocuments, getlearnerDocumentUrl } from '@/features/learner-profile/api';
-
-interface Document {
-  url: string;
-  name: string;
-  type: 'resume' | 'certificate' | 'transcript' | 'id_proof' | 'other';
-  uploadedAt: string;
-  size: number;
-}
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  DocumentIcon,
+  EyeIcon,
+  ArrowDownTrayIcon,
+  CheckCircleIcon,
+  ExclamationCircleIcon,
+  ArrowUpTrayIcon,
+  TrashIcon,
+  XMarkIcon,
+} from '@heroicons/react/24/outline';
+import {
+  getlearnerDocuments,
+  getlearnerDocumentUrl,
+  uploadlearnerDocument,
+  deletelearnerDocument,
+  validatelearnerDocument,
+  type LearnerDocument,
+} from '@/features/learner-profile/api';
+import { ssoClient } from '@/shared/api/ssoClient';
+import { openFile } from '@/shared/lib/openFile';
 
 interface DocumentsTabProps {
   learner: any;
   loading?: boolean;
+  canManage?: boolean;
 }
 
-const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalLoading = false }) => {
-  const [documents, setDocuments] = useState<Document[]>([]);
+const ACCEPTED_FILE_EXTENSIONS =
+  '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.jpg,.jpeg,.png,.gif,.webp';
+
+const DOCUMENT_TYPE_OPTIONS: Array<{ value: LearnerDocument['type']; label: string }> = [
+  { value: 'resume', label: 'Resume / CV' },
+  { value: 'certificate', label: 'Certificate' },
+  { value: 'transcript', label: 'Transcript' },
+  { value: 'id_proof', label: 'ID Proof' },
+  { value: 'multimedia', label: 'Images' },
+  { value: 'other', label: 'Other Document' },
+];
+
+type PreviewKind = 'image' | 'pdf' | 'download';
+
+function getFileKindInfo(doc: LearnerDocument): { label: string; previewKind: PreviewKind } {
+  const ext = doc.name.split('.').pop()?.toLowerCase() || '';
+  const mime = (doc.mimeType || '').toLowerCase();
+
+  if (mime.startsWith('image/') && !mime.includes('svg')) {
+    return { label: `Image (${ext.toUpperCase() || 'IMG'})`, previewKind: 'image' };
+  }
+  if (mime === 'application/pdf' || ext === 'pdf') {
+    return { label: 'PDF Document', previewKind: 'pdf' };
+  }
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) {
+    return { label: `Image (${ext.toUpperCase()})`, previewKind: 'image' };
+  }
+  if (['doc', 'docx'].includes(ext)) return { label: 'Word Document', previewKind: 'download' };
+  if (['xls', 'xlsx', 'csv'].includes(ext)) return { label: 'Spreadsheet', previewKind: 'download' };
+  if (['ppt', 'pptx'].includes(ext)) return { label: 'Presentation', previewKind: 'download' };
+  if (ext === 'txt') return { label: 'Text Document', previewKind: 'download' };
+  return { label: ext ? `${ext.toUpperCase()} File` : 'Document', previewKind: 'download' };
+}
+
+const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalLoading = false, canManage = false }) => {
+  const [documents, setDocuments] = useState<LearnerDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [selectedType, setSelectedType] = useState<LearnerDocument['type']>('multimedia');
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const [deletingUrl, setDeletingUrl] = useState<string | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{
+    doc: LearnerDocument;
+    src: string;
+    kind: Exclude<PreviewKind, 'download'>;
+    isBlob: boolean;
+  } | null>(null);
+  const [loadingPreviewUrl, setLoadingPreviewUrl] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (learner?.id) {
       loadDocuments();
     }
   }, [learner?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (previewDoc?.isBlob) {
+        URL.revokeObjectURL(previewDoc.src);
+      }
+    };
+  }, [previewDoc]);
+
+  useEffect(() => {
+    if (uploadSuccess) {
+      const timer = setTimeout(() => setUploadSuccess(null), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [uploadSuccess]);
 
   // Clear download success message after 3 seconds
   useEffect(() => {
@@ -62,35 +135,114 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
     }
   };
 
-  const handleViewDocument = (document: Document) => {
-    const viewUrl = getlearnerDocumentUrl(document.url, 'inline');
-    window.open(viewUrl, '_blank');
+  const closePreview = () => {
+    setPreviewDoc((prev) => {
+      if (prev?.isBlob) URL.revokeObjectURL(prev.src);
+      return null;
+    });
   };
 
-  const handleDownloadDocument = async (document: Document) => {
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !learner?.id) return;
+
+    setUploadError(null);
+    setUploadSuccess(null);
+
+    const validation = validatelearnerDocument(file, selectedType);
+    if (!validation.valid) {
+      setUploadError(validation.error || 'Invalid file');
+      return;
+    }
+
+    try {
+      setUploading(true);
+      const result = await uploadlearnerDocument(learner.id, file, selectedType);
+      if (!result.success) {
+        setUploadError(result.error || 'Failed to upload document');
+        return;
+      }
+      setUploadSuccess(`${file.name} uploaded`);
+      await loadDocuments();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to upload document');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteDocument = async (doc: LearnerDocument) => {
+    if (!learner?.id) return;
+    try {
+      setDeletingUrl(doc.url);
+      setUploadError(null);
+      const ok = await deletelearnerDocument(learner.id, doc.url);
+      if (!ok) {
+        setUploadError(`Failed to delete ${doc.name}`);
+        return;
+      }
+      if (previewDoc?.doc.url === doc.url) {
+        closePreview();
+      }
+      await loadDocuments();
+    } finally {
+      setDeletingUrl(null);
+    }
+  };
+
+  const handleViewDocument = async (document: LearnerDocument) => {
+    const { previewKind } = getFileKindInfo(document);
+    if (previewKind === 'download') {
+      await handleDownloadDocument(document);
+      return;
+    }
+
+    try {
+      setLoadingPreviewUrl(document.url);
+      setDownloadError(null);
+      const proxyUrl = getlearnerDocumentUrl(document.url, 'inline');
+      const response = await ssoClient.fetch(proxyUrl);
+      if (!response.ok) {
+        throw new Error(`Failed to load file (${response.status})`);
+      }
+
+      const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+      // Never render HTML or SVG inline to avoid same-origin XSS.
+      if (contentType.includes('text/html') || contentType.includes('svg')) {
+        await openFile(document.url, document.name, (msg) => setDownloadError(msg));
+        return;
+      }
+
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      setPreviewDoc((prev) => {
+        if (prev?.isBlob) URL.revokeObjectURL(prev.src);
+        return { doc: document, src: blobUrl, kind: previewKind, isBlob: true };
+      });
+    } catch {
+      setDownloadError(document.url);
+    } finally {
+      setLoadingPreviewUrl(null);
+    }
+  };
+
+  const handleDownloadDocument = async (document: LearnerDocument) => {
     try {
       setDownloading(document.url);
       setDownloadError(null);
       setDownloadSuccess(null);
 
-      const downloadUrl = getlearnerDocumentUrl(document.url, 'download');
-
-      const link = window.document.createElement('a');
-      link.href = downloadUrl;
-      link.download = document.name;
-      link.target = '_blank';
-      window.document.body.appendChild(link);
-      link.click();
-      window.document.body.removeChild(link);
-
-      setDownloadSuccess(document.url);
+      let failed = false;
+      await openFile(document.url, document.name, () => {
+        failed = true;
+        setDownloadError(document.url);
+      });
+      if (!failed) {
+        setDownloadSuccess(document.url);
+      }
+    } finally {
       setDownloading(null);
-    } catch (error) {
-      setDownloadError(document.url);
-      setDownloading(null);
-
-      const viewUrl = getlearnerDocumentUrl(document.url, 'inline');
-      window.open(viewUrl, '_blank');
     }
   };
 
@@ -140,27 +292,90 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
         bgColor: 'bg-purple-50',
         borderColor: 'border-purple-200'
       },
-      other: { 
-        // label: 'Other', 
+      multimedia: {
+        icon: '🖼️',
+        label: 'Images',
+        color: 'text-indigo-600',
+        bgColor: 'bg-indigo-50',
+        borderColor: 'border-indigo-200'
+      },
+      other: {
+        icon: '📎',
+        label: 'Other Documents',
         color: 'text-gray-600',
         bgColor: 'bg-gray-50',
         borderColor: 'border-gray-200'
       }
     };
-    return typeConfig[type] || typeConfig.other;
+    return (typeConfig as Record<string, typeof typeConfig.other>)[type] || typeConfig.other;
   };
 
-  const groupDocumentsByType = (docs: Document[]) => {
+  const groupDocumentsByType = (docs: LearnerDocument[]) => {
     const grouped = docs.reduce((acc, doc) => {
-      const type = doc.type;
+      const type = doc.type || 'other';
       if (!acc[type]) {
         acc[type] = [];
       }
       acc[type].push(doc);
       return acc;
-    }, {} as Record<string, Document[]>);
+    }, {} as Record<string, LearnerDocument[]>);
     
     return grouped;
+  };
+
+  const renderUploadPanel = () => {
+    if (!canManage) return null;
+    return (
+      <div className="mb-6 bg-gray-50 border border-gray-200 rounded-lg p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex-1">
+            <label htmlFor="learner-doc-type" className="block text-xs font-medium text-gray-700 mb-1">
+              Category
+            </label>
+            <select
+              id="learner-doc-type"
+              value={selectedType}
+              onChange={(e) => setSelectedType(e.target.value as LearnerDocument['type'])}
+              disabled={uploading}
+              className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-primary-500 focus:outline-none"
+            >
+              {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:pt-5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={ACCEPTED_FILE_EXTENSIONS}
+              onChange={handleFileUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-primary-600 hover:bg-primary-700 disabled:opacity-50"
+            >
+              <ArrowUpTrayIcon className="h-4 w-4 mr-2" />
+              {uploading ? 'Uploading...' : 'Upload Document'}
+            </button>
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-gray-500">
+          Supports PDF, Word, Excel, PowerPoint, Text/CSV, and Images (JPG, PNG, GIF, WebP) up to 10 MB.
+        </p>
+        {uploadError && (
+          <p className="mt-2 text-xs text-red-600">{uploadError}</p>
+        )}
+        {uploadSuccess && (
+          <p className="mt-2 text-xs text-green-600">{uploadSuccess}</p>
+        )}
+      </div>
+    );
   };
 
   if (loading || externalLoading) {
@@ -195,10 +410,13 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
   if (documents.length === 0) {
     return (
       <div className="p-6">
-        <div className="text-center py-20">
+        {renderUploadPanel()}
+        <div className="text-center py-12">
           <DocumentIcon className="mx-auto h-12 w-12 text-gray-400" />
           <h3 className="mt-2 text-sm font-medium text-gray-900">No documents found</h3>
-          <p className="mt-1 text-sm text-gray-500">This learner hasn't uploaded any documents yet.</p>
+        <p className="text-sm text-gray-500">
+          {canManage ? 'Upload documents or images for this learner above.' : "This learner hasn't uploaded any documents yet."}
+        </p>
         </div>
       </div>
     );
@@ -208,10 +426,12 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
 
   return (
     <div className="p-6">
-      <div className="mb-6">
-        <h3 className="text-lg font-medium text-gray-900 mb-2">Learner Documents</h3>
-        <p className="text-sm text-gray-500">View and download documents uploaded by the learner</p>
+      <div className="mb-4">
+        <h3 className="text-lg font-medium text-gray-900 mb-1">Learner Documents</h3>
+        <p className="text-sm text-gray-500">View and download documents and images uploaded for the learner</p>
       </div>
+
+      {renderUploadPanel()}
 
       <div className="space-y-6">
         {Object.entries(groupedDocuments).map(([type, docs]) => {
@@ -222,15 +442,14 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
                 <h4 className={`text-sm font-medium ${typeConfig.color} flex items-center`}>
                   <span className="mr-2">{typeConfig.icon}</span>
                   {typeConfig.label}
-                  {/* <span className="ml-2 text-xs bg-white px-2 py-1 rounded-full text-gray-600">
-                    {docs.length} {docs.length === 1 ? 'document' : 'documents'}
-                  </span> */}
                 </h4>
               </div>
               
               <div className="divide-y divide-gray-200">
-                {docs.map((doc, index) => (
-                  <div key={index} className="p-4 hover:bg-gray-50 transition-colors">
+                {docs.map((doc, index) => {
+                  const fileKind = getFileKindInfo(doc);
+                  return (
+                  <div key={doc.url || index} className="p-4 hover:bg-gray-50 transition-colors">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center space-x-3 flex-1 min-w-0">
                         <div className="flex-shrink-0">
@@ -241,7 +460,7 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
                             {doc.name}
                           </p>
                           <p className="text-xs text-gray-500 mt-1">
-                            PDF Document • {formatFileSize(doc.size)} • Uploaded {formatDate(doc.uploadedAt)}
+                            {fileKind.label} • {formatFileSize(doc.size)} • Uploaded {formatDate(doc.uploadedAt)}
                           </p>
                         </div>
                       </div>
@@ -249,11 +468,12 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
                       <div className="flex items-center space-x-2 ml-4">
                         <button
                           onClick={() => handleViewDocument(doc)}
-                          className="inline-flex items-center px-3 py-1.5 border border-blue-300 text-xs font-medium rounded text-blue-700 bg-blue-50 hover:bg-blue-100 transition-colors"
-                          title="View document"
+                          disabled={loadingPreviewUrl === doc.url}
+                          className="inline-flex items-center px-3 py-1.5 border border-blue-300 text-xs font-medium rounded text-blue-700 bg-blue-50 hover:bg-blue-100 transition-colors disabled:opacity-50"
+                          title={fileKind.previewKind === 'download' ? 'Download document' : 'Preview'}
                         >
                           <EyeIcon className="h-3 w-3 mr-1" />
-                          View
+                          {loadingPreviewUrl === doc.url ? 'Opening...' : 'View'}
                         </button>
                         
                         <button
@@ -285,15 +505,53 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
                             </>
                           )}
                         </button>
+
+                        {canManage && (
+                          <button
+                            onClick={() => handleDeleteDocument(doc)}
+                            disabled={deletingUrl === doc.url}
+                            className="inline-flex items-center px-2.5 py-1.5 border border-red-200 text-xs font-medium rounded text-red-600 bg-red-50 hover:bg-red-100 transition-colors disabled:opacity-50"
+                            title="Delete document"
+                          >
+                            <TrashIcon className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           );
         })}
       </div>
+
+      {previewDoc && (
+        <div className="fixed inset-0 z-50 bg-black bg-opacity-60 flex items-center justify-center p-4" onClick={closePreview}>
+          <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200">
+              <p className="text-sm font-medium text-gray-900 truncate">{previewDoc.doc.name}</p>
+              <button
+                type="button"
+                onClick={closePreview}
+                className="p-1 text-gray-400 hover:text-gray-600 rounded"
+                aria-label="Close preview"
+              >
+                <XMarkIcon className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-4 flex-1 overflow-auto flex items-center justify-center bg-gray-100">
+              {previewDoc.kind === 'image' && (
+                <img src={previewDoc.src} alt={previewDoc.doc.name} className="max-h-[75vh] max-w-full object-contain rounded" />
+              )}
+              {previewDoc.kind === 'pdf' && (
+                <iframe src={previewDoc.src} title={previewDoc.doc.name} className="w-full h-[75vh] rounded border border-gray-200 bg-white" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast Notifications */}
       {downloadSuccess && (
@@ -310,8 +568,8 @@ const DocumentsTab: React.FC<DocumentsTabProps> = ({ learner, loading: externalL
         <div className="fixed bottom-4 right-4 bg-red-50 border border-red-200 rounded-lg p-4 shadow-lg flex items-center space-x-3 z-50">
           <ExclamationCircleIcon className="h-5 w-5 text-red-600" />
           <div>
-            <p className="text-sm font-medium text-red-900">Download failed</p>
-            <p className="text-xs text-red-700">Opening in new tab instead</p>
+            <p className="text-sm font-medium text-red-900">Failed to load file</p>
+            <p className="text-xs text-red-700">Please try again</p>
           </div>
         </div>
       )}

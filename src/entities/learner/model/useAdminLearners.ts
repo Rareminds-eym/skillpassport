@@ -38,6 +38,7 @@ interface LearnerRow {
   contact_dial_code?: string
   // School-specific fields
   school_id?: string
+  school_class_id?: string
   grade?: string
   section?: string
   roll_number?: string
@@ -124,6 +125,7 @@ export interface UICandidate {
   universityId?: string
   // School-specific fields
   school_id?: string
+  school_class_id?: string
   grade?: string
   section?: string
   roll_number?: string
@@ -321,6 +323,7 @@ function mapToUICandidate(row: LearnerRow): UICandidate {
     universityId: row.universityId,
     // Pass through all school-specific fields
     school_id: row.school_id,
+    school_class_id: row.school_class_id,
     grade: row.grade,
     section: row.section,
     roll_number: row.roll_number,
