@@ -141,6 +141,20 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         return apiSuccess(data || [], context.request, { startTime });
       }
 
+      case 'fetch-learner-course-progress': {
+        const { learnerId, userId } = params;
+        const ids = [...new Set([userId, learnerId].filter(Boolean))];
+        if (!ids.length) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId or userId', context.request, { startTime });
+        const { data, error } = await supabase
+          .from('learner_course_progress')
+          .select('*, course:courses(title, code, duration), lesson:lessons(lesson_id, title)')
+          .in('learner_id', ids)
+          .order('last_accessed', { ascending: false })
+          .limit(50);
+        if (error) return apiDbError(error, context.request, { startTime });
+        return apiSuccess(data || [], context.request, { startTime });
+      }
+
       case 'fetch-course-modules': {
         const { courseIds } = params;
         if (!courseIds?.length) return apiError(400, 'VALIDATION_ERROR', 'Missing courseIds', context.request, { startTime });
@@ -310,7 +324,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-school-class-by-id': {
         const { classId } = params;
         if (!classId) return apiError(400, 'VALIDATION_ERROR', 'Missing classId', context.request, { startTime });
-        const { data, error } = await supabase.from('school_classes').select('grade, academic_year, school_id').eq('id', classId).single();
+        const { data, error } = await supabase.from('school_classes').select('grade, section, academic_year, school_id').eq('id', classId).single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
@@ -318,8 +332,8 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-lesson-plans': {
         const { classId, schoolId } = params;
         if (!classId && !schoolId) return apiError(400, 'VALIDATION_ERROR', 'Missing classId or schoolId', context.request, { startTime });
-        let query = supabase.from('lesson_plans').select('*, curriculum_chapters!inner(...curriculums!inner(...))');
-        if (classId) query = query.eq('class_name', classId);
+        let query = supabase.from('lesson_plans').select('*, curriculum_chapters!inner(id, curriculum_id, curriculums!inner(id, school_id))');
+        if (classId) query = query.eq('class_id', classId);
         if (schoolId) query = query.eq('curriculum_chapters.curriculums.school_id', schoolId);
         query = query.eq('status', 'approved');
         const { data, error } = await query.order('date', { ascending: false });
@@ -1228,11 +1242,15 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       }
 
       case 'fetch-learner-result-data': {
-        const { learnerId: resultLearnerId } = params;
+        const { learnerId: resultLearnerId, userId: resultUserId } = params;
         if (!resultLearnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
+        const resultIds = [...new Set([resultUserId, resultLearnerId].filter(Boolean))];
         const [learnerRes, markEntriesRes] = await Promise.allSettled([
           supabase.from('learners').select('school_class_id, school_id, grade, section').eq('id', resultLearnerId).single(),
-          supabase.from('mark_entries').select('*, assessments!inner(id, assessment_code, type, course_name, academic_year, start_date, end_date, target_classes, status, pass_marks, school_id)').eq('learner_id', resultLearnerId),
+          supabase
+            .from('mark_entries')
+            .select('*, assessments!inner(id, assessment_code, type, course_name, academic_year, start_date, end_date, target_classes, status, pass_marks, school_id, syllabus_coverage, published_timetable)')
+            .or(`learner_id.in.(${resultIds.join(',')}),learner_record_id.eq.${resultLearnerId}`),
         ]);
         const resultLearnerData = learnerRes.status === 'fulfilled' ? learnerRes.value.data : null;
         const markEntriesData = markEntriesRes.status === 'fulfilled' ? markEntriesRes.value.data : [];
@@ -1272,33 +1290,32 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
       case 'fetch-learner-club-event-data': {
         const { learnerId: clubLearnerId, learnerEmail } = params;
         if (!clubLearnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
-        const [clubsRes, compRegRes, compResultRes, eventsRes, learnerLookupRes] = await Promise.allSettled([
-          supabase.from('club_memberships').select('*, clubs!inner(id, name, category, description)').eq('learner_id', clubLearnerId),
-          supabase.from('competition_registrations').select('*, competitions!inner(id, name, type, date, status)').eq('learner_id', clubLearnerId),
-          supabase.from('competition_results').select('*, competitions!inner(id, name, type, date)').eq('learner_id', clubLearnerId),
-          supabase.from('college_event_registrations').select('event_id, registered_at, attended, college_events!inner(id, title, description, event_type, start_date, end_date, venue, status, capacity, created_at)').eq('learner_id', clubLearnerId),
-          learnerEmail ? supabase.from('learners').select('id').eq('email', learnerEmail).maybeSingle() : Promise.resolve({ data: null }),
-        ]);
-        let mergedCompetitions = compRegRes.status === 'fulfilled' ? compRegRes.value.data || [] : [];
-        let mergedEvents = eventsRes.status === 'fulfilled' ? eventsRes.value.data || [] : [];
-        if (learnerEmail && learnerLookupRes.status === 'fulfilled' && learnerLookupRes.value.data) {
-          const lookupLearnerId = learnerLookupRes.value.data.id;
-          if (lookupLearnerId !== clubLearnerId) {
-            const [extraCompRegRes, extraEventRegRes] = await Promise.allSettled([
-              supabase.from('competition_registrations').select('*, competitions!inner(id, name, type, date, status)').eq('learner_id', lookupLearnerId),
-              supabase.from('college_event_registrations').select('event_id, registered_at, attended, college_events!inner(id, title, description, event_type, start_date, end_date, venue, status, capacity, created_at)').eq('learner_id', lookupLearnerId),
-            ]);
-            const extraCompReg = extraCompRegRes.status === 'fulfilled' ? extraCompRegRes.value.data || [] : [];
-            const extraEvents = extraEventRegRes.status === 'fulfilled' ? extraEventRegRes.value.data || [] : [];
-            mergedCompetitions = [...mergedCompetitions, ...extraCompReg];
-            mergedEvents = [...mergedEvents, ...extraEvents];
-          }
+        let resolvedEmail = typeof learnerEmail === 'string' && learnerEmail.trim() ? learnerEmail.trim() : '';
+        if (!resolvedEmail) {
+          const { data: learnerRow } = await supabase.from('learners').select('email').eq('id', clubLearnerId).maybeSingle();
+          resolvedEmail = learnerRow?.email || '';
         }
+        const [clubsRes, compRegRes, compResultRes, eventsRes] = await Promise.allSettled([
+          resolvedEmail
+            ? supabase.from('club_memberships').select('*, club:clubs!inner(club_id, name, category, description, meeting_day, meeting_time, location)').eq('learner_email', resolvedEmail)
+            : Promise.resolve({ data: [], error: null }),
+          resolvedEmail
+            ? supabase.from('competition_registrations').select('*, competition:competitions!inner(comp_id, name, description, level, category, competition_date, venue, status)').eq('learner_email', resolvedEmail)
+            : Promise.resolve({ data: [], error: null }),
+          resolvedEmail
+            ? supabase.from('competition_results').select('*, competition:competitions!inner(comp_id, name, description, level, category, competition_date, venue, status)').eq('learner_email', resolvedEmail)
+            : Promise.resolve({ data: [], error: null }),
+          supabase.from('college_event_registrations').select('event_id, registered_at, attended, college_events!inner(id, title, description, event_type, start_date, end_date, venue, status, capacity, created_at)').eq('learner_id', clubLearnerId),
+        ]);
+        const clubsData = clubsRes.status === 'fulfilled' ? (clubsRes.value.error ? (logger.warn('club_memberships query failed', { message: clubsRes.value.error.message }), []) : clubsRes.value.data || []) : [];
+        const compRegData = compRegRes.status === 'fulfilled' ? (compRegRes.value.error ? (logger.warn('competition_registrations query failed', { message: compRegRes.value.error.message }), []) : compRegRes.value.data || []) : [];
+        const compResultData = compResultRes.status === 'fulfilled' ? (compResultRes.value.error ? (logger.warn('competition_results query failed', { message: compResultRes.value.error.message }), []) : compResultRes.value.data || []) : [];
+        const eventsData = eventsRes.status === 'fulfilled' ? (eventsRes.value.error ? (logger.warn('college_event_registrations query failed', { message: eventsRes.value.error.message }), []) : eventsRes.value.data || []) : [];
         return apiSuccess({
-          clubs: clubsRes.status === 'fulfilled' ? clubsRes.value.data || [] : [],
-          competitions: mergedCompetitions,
-          competitionResults: compResultRes.status === 'fulfilled' ? compResultRes.value.data || [] : [],
-          events: mergedEvents,
+          clubs: clubsData,
+          competitions: compRegData,
+          competitionResults: compResultData,
+          events: eventsData,
         }, context.request, { startTime });
       }
 

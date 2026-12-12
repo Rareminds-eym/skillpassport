@@ -55,7 +55,7 @@ accessCache.clear();
 
 export function useFeatureGate(featureKey) {
   const user = useUser();
-  const { activeEntitlements, hasAddOnAccessSync } = useUserEntitlements();
+  const { activeEntitlements, hasAddOnAccessSync, fetchUserEntitlements } = useUserEntitlements();
   const { subscriptionData: subscription } = useSubscriptionQuery();
 
   const [isLoading, setIsLoading] = useState(true);
@@ -66,11 +66,21 @@ export function useFeatureGate(featureKey) {
 
   const requestSequence = useRef(0);
   const userId = user?.id;
+  const [entitlementsLoadedFor, setEntitlementsLoadedFor] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (userId) {
+      void fetchUserEntitlements(userId).then(() => {
+        if (!cancelled) setEntitlementsLoadedFor(userId);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [userId, fetchUserEntitlements]);
 
   // Get actual plan code from subscription
   const planCode = subscription?.plan || subscription?.plan_type || 'unknown';
   const contextKey = JSON.stringify([subscription, activeEntitlements]);
-  const cacheKey = JSON.stringify([userId, featureKey, contextKey]);
+  const cacheKey = JSON.stringify([userId, user?.orgId, featureKey, contextKey]);
 
   const checkAccess = useCallback(async () => {
     const sequence = ++requestSequence.current;
@@ -83,6 +93,11 @@ export function useFeatureGate(featureKey) {
       return;
     }
 
+
+    if (userId && entitlementsLoadedFor !== userId) {
+      setIsLoading(true);
+      return;
+    }
 
     try {
       clearExpiredCache();
@@ -99,8 +114,10 @@ export function useFeatureGate(featureKey) {
 
       setIsLoading(true);
 
-      if (hasAddOnAccessSync && hasAddOnAccessSync(featureKey)) {
-        const entitlement = activeEntitlements?.find(e => e.feature_key === featureKey);
+      const entitlement = activeEntitlements?.find(e => e.feature_key === featureKey
+        && (!e.grant_tenant_id || e.grant_tenant_id === userId || e.grant_tenant_id === user?.orgId)
+        && (!e.end_date || new Date(e.end_date).getTime() >= Date.now()));
+      if (entitlement && hasAddOnAccessSync && hasAddOnAccessSync(featureKey)) {
         const source = entitlement?.bundle_id ? 'bundle' : 'addon';
 
         setHasAccess(true);
@@ -184,7 +201,7 @@ export function useFeatureGate(featureKey) {
     } finally {
       if (sequence === requestSequence.current) setIsLoading(false);
     }
-  }, [featureKey, userId, hasAddOnAccessSync, activeEntitlements, planCode, cacheKey]);
+  }, [featureKey, userId, hasAddOnAccessSync, activeEntitlements, planCode, cacheKey, entitlementsLoadedFor, user?.orgId]);
 
   useEffect(() => {
     void checkAccess();

@@ -45,7 +45,7 @@ export async function handleCreateAddonOrder(
         'Select an add-on and billing option.',
       );
     const addon = await env.SSO_SERVICE.getAddonByFeatureKey(body.feature_key);
-    if (!addon.is_active || addon.feature_key !== body.feature_key)
+    if (!addon || !addon.is_active || addon.feature_key !== body.feature_key)
       throw new AddonCheckoutError(
         400,
         'ADDON_UNAVAILABLE',
@@ -193,9 +193,15 @@ export async function handleCreateAddonOrder(
         receipt: checkout.id,
         notes,
       });
-    } catch (error) {
-      await env.SSO_SERVICE.discardUnopenedAddonCheckout(checkout.id);
-      throw error;
+    } catch {
+      // The provider may have created an order before a timeout/transport error.
+      // Keep the receipt reserved so the existing pending-checkout path can
+      // reconcile it instead of issuing another provider order on retry.
+      throw new AddonCheckoutError(
+        503,
+        'CHECKOUT_RECONCILIATION_REQUIRED',
+        'Order status could not be confirmed. Retry this checkout to check the existing order before paying again.',
+      );
     }
     await env.SSO_SERVICE.bindAddonOrder(checkout.id, order.id);
     if (!order.key_id)

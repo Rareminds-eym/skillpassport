@@ -32,10 +32,11 @@ export async function hasActiveAddonEntitlement(
     supabase: SupabaseClient,
     userId: string,
     featureKey: string,
+    organizationId?: string,
 ): Promise<boolean> {
     try {
         const nowIso = new Date().toISOString();
-        const { data, error } = await supabase
+        const query = supabase
             .from('user_entitlements')
             .select('id, end_date, status')
             .eq('user_id', userId)
@@ -43,8 +44,13 @@ export async function hasActiveAddonEntitlement(
             .in('status', ENTITLING_STATUSES as unknown as string[])
             .or(`end_date.gte.${nowIso},end_date.is.null`)
             .order('end_date', { ascending: false })
-            .limit(1)
-            .maybeSingle();
+            .limit(1);
+        // A school purchase belongs to the authenticated buyer and its checkout tenant.
+        // Never reuse that grant in another organization or a personal context.
+        const scopedQuery = organizationId
+            ? query.eq('grant_tenant_id', organizationId).eq('fulfilment_kind', 'access')
+            : query.or(`grant_tenant_id.is.null,grant_tenant_id.eq.${userId}`);
+        const { data, error } = await scopedQuery.maybeSingle();
 
         if (error) {
             console.error(

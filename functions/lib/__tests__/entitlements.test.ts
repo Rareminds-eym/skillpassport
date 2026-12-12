@@ -29,6 +29,9 @@ import { hasActiveAddonEntitlement } from '../entitlements';
  */
 interface AddonRecord {
     id: string;
+    grant_tenant_id?: string | null;
+    fulfilment_kind?: string;
+    user_id?: string;
     feature_key?: string;
     status: string;
     end_date?: string | null;
@@ -46,6 +49,7 @@ function makeSupabaseMock(opts: {
         let orFilter: string | null = null;
         let inStatus: string[] = [];
         let eqFeature: string | null = null;
+        const scopeFilters: Record<string, unknown> = {};
 
         const chain: any = {
             _table: table,
@@ -55,16 +59,20 @@ function makeSupabaseMock(opts: {
             },
             eq(col: string, val: any) {
                 if (col === 'feature_key') eqFeature = val;
+                if (['grant_tenant_id', 'fulfilment_kind', 'user_id'].includes(col)) scopeFilters[col] = val;
                 return chain;
             },
             in(col: string, vals: any[]) {
                 if (col === 'status') inStatus = vals;
                 return chain;
             },
+            is(col: string, val: unknown) { scopeFilters[col] = val; return chain; },
             gt() { return chain; },
             gte() { return chain; },
             or(filter: string) {
-                orFilter = filter;
+                if (filter.includes('grant_tenant_id')) {
+                    scopeFilters.personalUser = filter.split('grant_tenant_id.eq.')[1];
+                } else orFilter = filter;
                 return chain;
             },
             order() { return chain; },
@@ -94,6 +102,15 @@ function makeSupabaseMock(opts: {
                     const rows = opts.addons ?? (opts.addon ? [opts.addon] : []);
                     const nowIso = new Date().toISOString();
                     const matching = rows.filter((a) => {
+                        for (const [key, value] of Object.entries(scopeFilters)) {
+                            if (key === 'personalUser') {
+                                if (a.grant_tenant_id && a.grant_tenant_id !== value) return false;
+                                continue;
+                            }
+                            const actual = (a as any)[key];
+                            if (key === 'user_id' && actual === undefined) continue;
+                            if ((actual ?? null) !== value) return false;
+                        }
                         if (eqFeature && a.feature_key && a.feature_key !== eqFeature) return false;
                         if (inStatus.length > 0 && a.status && !inStatus.includes(a.status)) return false;
                         if (orFilter && orFilter.includes('end_date.gte')) {
@@ -115,6 +132,28 @@ function makeSupabaseMock(opts: {
 const FRESH = new Date().toISOString();
 
 describe('hasActiveAddonEntitlement', () => {
+    it('accepts the buyer access grant only in its purchased organization', async () => {
+        const supabase = makeSupabaseMock({ addon: {
+            id: 'school-addon', status: 'active', user_id: 'user-1',
+            grant_tenant_id: 'school-1', fulfilment_kind: 'access',
+        } });
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder', 'school-1')).toBe(true);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder', 'school-2')).toBe(false);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-2', 'curriculum_builder', 'school-1')).toBe(false);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder')).toBe(false);
+    });
+
+    it('accepts a personal purchase scoped to the buyer ID', async () => {
+        const supabase = makeSupabaseMock({ addon: { id: 'personal', status: 'active', grant_tenant_id: 'user-1', user_id: 'user-1' } });
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'ai_job_matching')).toBe(true);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-2', 'ai_job_matching')).toBe(false);
+    });
+
+    it('does not use a personal grant as a school access grant', async () => {
+        const supabase = makeSupabaseMock({ addon: { id: 'personal', status: 'active' } });
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder', 'school-1')).toBe(false);
+    });
+
     it('grants when an active add-on row exists', async () => {
         const supabase = makeSupabaseMock({ addon: { id: 'ent-1', status: 'active' } });
         expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'career_ai')).toBe(true);
