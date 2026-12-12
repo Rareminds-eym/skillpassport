@@ -158,3 +158,9 @@ HEAL_MODE = "enabled"
 # as AI_CONTEXT_CACHE in the release configuration/dashboard. Local pages
 # scripts bind an emulated namespace with --kv AI_CONTEXT_CACHE.
 # Missing namespace safely bypasses caching; context expires after 120 seconds.
+
+# Facilitator query/index embeddings now execute inside the AI Worker.
+[[services]]
+binding = "FACILITATOR_EMBEDDING_SERVICE"
+service = "ai-api"
+entrypoint = "EmbeddingService"

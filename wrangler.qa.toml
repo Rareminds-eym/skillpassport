@@ -142,3 +142,9 @@ HEAL_MODE = "enabled"
 # Provider credentials belong to the owning workers rather than this Pages app.
 # REALTIME_WORKER is a local RPC option; deployed REALTIME_HUB already handles tickets.
 # FLAGS is optional and unprovisioned above. NODE_ENV is a toolchain value.
+
+# Facilitator query/index embeddings now execute inside the AI Worker.
+[[services]]
+binding = "FACILITATOR_EMBEDDING_SERVICE"
+service = "ai-api"
+entrypoint = "EmbeddingService"

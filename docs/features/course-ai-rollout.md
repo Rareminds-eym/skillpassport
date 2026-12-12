@@ -34,12 +34,13 @@ Inside `skillpassport/`, create `.env.course-index` (ignored by Git):
 ```dotenv
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-server-only-key
-OPENROUTER_API_KEY=your-provider-key
+AI_WORKER_URL=http://127.0.0.1:9025
+EMBEDDING_API_KEY=your-internal-ai-worker-embedding-key
 AI_RESOURCE_ALLOWED_HOSTS=your-resource-host.example
 # Optional: CLOUDFLARE_R2_PUBLIC_URL=https://your-resource-host.example
 ```
 
-The sibling `embedding-worker/` repository must be present: the script reuses `src/providers.ts`. Credentials stay local and are never passed as CLI arguments. The script writes to the database selected by `SUPABASE_URL`, which may be remote even though the command runs on your PC.
+Run the AI Worker at `AI_WORKER_URL` and configure its `EMBEDDING_API_KEY` secret to match the CLI's internal key. The script no longer imports the sibling Embedding Worker or needs an OpenRouter provider key. Credentials stay local and are never passed as CLI arguments. The script writes to the database selected by `SUPABASE_URL`, which may be remote even though the command runs on your PC.
 
 ```powershell
 npm run course:index -- --course-id 810e01c6-d4ec-4ba0-86bf-5f9d43d564c2
@@ -56,3 +57,10 @@ Verification: local CLI argument/orchestration/provider tests, course-scoped dat
 ## Deferred work checkpoint
 
 The full pre-scope-reduction implementation is preserved in the Skillpassport stash named `course-ai-full-flow-checkpoint-before-indexing-only-2026-11-03`, commit `f433664417975b1fc960b62ca7a5715ed263d24e`. It includes the indexing checkpoint as well as deferred assessment work. Restore deferred files/hunks selectively after this flow is complete; blindly popping it would reapply older indexing versions. The embedding-worker changes remain active because they belong to this scope.
+
+Facilitator text retrieval and indexing use `FACILITATOR_EMBEDDING_SERVICE` targeting
+`ai-api#EmbeddingService`. Voice query embeddings retain the signed, billed
+`facilitator.voice_embedding` action. The course-index CLI calls the AI Worker
+HTTP embedding endpoints; its internal key must match the AI Worker
+`EMBEDDING_API_KEY` secret. Provider credentials stay in the AI Worker. Career,
+assessment and general embedding consumers retain their existing binding.

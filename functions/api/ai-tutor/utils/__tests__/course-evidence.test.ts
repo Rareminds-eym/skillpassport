@@ -12,7 +12,7 @@ describe('request based course evidence', () => {
       q.then=(resolve:any)=>resolve({data:table==='course_resource_analysis'?[{id:'a',lesson_id:'l',resource_id:null,source_metadata:{name:'Slides'}}]:table==='course_modules'?[{module_id:'m'}]:table==='lessons'?[{lesson_id:'l'}]:table==='lesson_resources'?[]:[{id:'chunk',analysis_id:'a',chunk_index:0,content:'[Source section: ppt/slides/slide9.xml]\nPrevious topic\n[Source section: ppt/slides/slide10.xml]\nDischarge Q = A v\n[Source section: ppt/slides/slide11.xml]\nNext topic',source_location:{extracted_start:0}}],error:null});return q;
     }};
     const embedText=vi.fn();
-    const result=await buildCourseEvidence(db as never,{EMBEDDING_SERVICE:{embedText}},'u','c',{question:'Just explain slide 10.',history:[],lessonId:'l'},vi.fn());
+    const result=await buildCourseEvidence(db as never,{FACILITATOR_EMBEDDING_SERVICE:{embedText}},'u','c',{question:'Just explain slide 10.',history:[],lessonId:'l'},vi.fn());
     expect(result.evidence).toHaveLength(1);
     expect(result.prompt).toContain('Discharge Q = A v');
     expect(result.prompt).not.toContain('Previous topic');expect(result.prompt).not.toContain('Next topic');
@@ -74,7 +74,7 @@ describe('request based course evidence', () => {
       q.then=(resolve:any)=>resolve({data:rows,error:null});return q;
     }};
     const embedText=vi.fn().mockResolvedValue({model:'google/gemini-embedding-2-preview',dimensions:1536,embedding:Array(1536).fill(.1)});
-    const result=await buildCourseEvidence(db as never,{EMBEDDING_SERVICE:{embedText}},'u','course',{question:'Explain turbulent flow',history:[]},vi.fn());
+    const result=await buildCourseEvidence(db as never,{FACILITATOR_EMBEDDING_SERVICE:{embedText}},'u','course',{question:'Explain turbulent flow',history:[]},vi.fn());
     expect(result.evidence.map(c=>c.chunk_id).sort()).toEqual(['c2','c3','c4']);
     expect(result.prompt).toContain('section 4');expect(result.prompt).not.toContain('section 0');
     expect(embedText).toHaveBeenCalledWith('Explain turbulent flow','RETRIEVAL_QUERY');

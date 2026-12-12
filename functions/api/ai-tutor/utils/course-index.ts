@@ -10,7 +10,7 @@ export interface CourseEmbeddingService {
   embedText(input: unknown, taskType?: string): Promise<{ embedding: number[]; model: string; dimensions: number }>;
   embedTexts?(input: string[]): Promise<{ embeddings: Array<{ index: number; embedding: number[]; dimensions: number }>; model: string; dimensions: number }>;
 }
-export interface CourseIndexEnv extends AnalysisEnv, AiServiceEnv { EMBEDDING_SERVICE?: CourseEmbeddingService; AI_ASSERT_SECRET?: string }
+export interface CourseIndexEnv extends AnalysisEnv, AiServiceEnv { FACILITATOR_EMBEDDING_SERVICE?: CourseEmbeddingService; AI_ASSERT_SECRET?: string }
 export interface EvidenceChunk {
   chunk_id: string; analysis_id: string; lesson_id: string; resource_id: string | null;
   content: string; source_location: Record<string, unknown>; similarity: number;
@@ -92,7 +92,7 @@ export async function enqueueCourseIndex(db: SupabaseClient, userId: string | nu
 
 /** Durable DB leases allow scheduled retries without adding a separate jobs table. */
 export async function processCourseIndexBatch(db: SupabaseClient, env: CourseIndexEnv, limit = 2, courseId?: string, localTextOnly = false) {
-  if (!env.EMBEDDING_SERVICE) throw new Error('Embedding service is not configured');
+  if (!env.FACILITATOR_EMBEDDING_SERVICE) throw new Error('Embedding service is not configured');
   let processed = 0;
   let claimed = 0;
   for (let job = 0; job < limit; job++) {
@@ -135,12 +135,12 @@ export async function processCourseIndexBatch(db: SupabaseClient, env: CourseInd
       const embedded = [];
       for (let offset=0;offset<chunks.length;offset+=20) {
         const batch=chunks.slice(offset,offset+20);
-        const vectors=env.EMBEDDING_SERVICE.embedTexts ? await env.EMBEDDING_SERVICE.embedTexts(batch.map(chunk=>chunk.content)) : null;
+        const vectors=env.FACILITATOR_EMBEDDING_SERVICE.embedTexts ? await env.FACILITATOR_EMBEDDING_SERVICE.embedTexts(batch.map(chunk=>chunk.content)) : null;
         if (vectors && (vectors.embeddings.length!==batch.length || vectors.embeddings.some((v,i)=>v.index!==i))) throw new Error('Invalid course embedding batch');
         for (let index=0;index<batch.length;index++) {
           const chunk=batch[index];
           const embedding=vectors ? validateCourseEmbedding({embedding:vectors.embeddings[index].embedding,dimensions:vectors.dimensions,model:vectors.model})
-            : validateCourseEmbedding(await env.EMBEDDING_SERVICE.embedText(chunk.content,'RETRIEVAL_DOCUMENT'));
+            : validateCourseEmbedding(await env.FACILITATOR_EMBEDDING_SERVICE.embedText(chunk.content,'RETRIEVAL_DOCUMENT'));
           embedded.push({ ...chunk, embedding, source_location: { ...chunk.source_location, name, limitations } });
         }
       }
@@ -161,9 +161,9 @@ export async function processCourseIndexBatch(db: SupabaseClient, env: CourseInd
 
 export async function retrieveCourseEvidence(db: SupabaseClient, env: CourseIndexEnv, userId: string, courseId: string, question: string, lessonIds?: string[], limit = 12, billVoiceEmbedding = false): Promise<EvidenceChunk[]> {
   if (!await requireCourseAccess(db, userId, courseId)) throw new Error('Course access denied');
-  if (!billVoiceEmbedding && !env.EMBEDDING_SERVICE) throw new Error('Embedding service is not configured');
+  if (!billVoiceEmbedding && !env.FACILITATOR_EMBEDDING_SERVICE) throw new Error('Embedding service is not configured');
   const vector = validateCourseEmbedding(billVoiceEmbedding ? await voiceEmbedding(env,userId,question)
-    : await env.EMBEDDING_SERVICE!.embedText(question, 'RETRIEVAL_QUERY'));
+    : await env.FACILITATOR_EMBEDDING_SERVICE!.embedText(question, 'RETRIEVAL_QUERY'));
   const result = await db.rpc('search_course_chunks', { p_user_id: userId, p_course_id: courseId, p_embedding: vector, p_lessons: lessonIds?.length ? lessonIds : null, p_limit: limit });
   if (result.error) throw new Error('Course evidence search failed');
   return result.data || [];

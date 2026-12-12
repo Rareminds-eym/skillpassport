@@ -2,8 +2,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { config } from 'dotenv';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { callDocProvider, callTextProvider, GEMINI_MODEL_ID, GEMINI_DIMENSIONS } from '../../embedding-worker/src/providers';
-import { enqueueCourseIndex, processCourseIndexBatch, validateCourseEmbedding, type CourseEmbeddingService, type CourseIndexEnv } from '../functions/api/ai-tutor/utils/course-index';
+import { aiWorkerEmbeddingService } from './lib/facilitator-embedding-client';
+import { enqueueCourseIndex, processCourseIndexBatch, type CourseIndexEnv } from '../functions/api/ai-tutor/utils/course-index';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function parseOptions(args: string[]) {
@@ -21,26 +21,6 @@ export function parseOptions(args: string[]) {
   }
   if (!help && !UUID.test(courseId)) throw new Error('Provide --course-id with a valid course UUID.');
   return { courseId, envFile, force, help, localText };
-}
-
-/** Reuse the existing embedding-worker provider, without starting a Worker server. */
-export function localEmbeddingService(key: string): CourseEmbeddingService {
-  return {
-    async embedText(input, task = 'RETRIEVAL_DOCUMENT') {
-      if (typeof input !== 'string') throw new Error('Expected one text chunk');
-      const result = await callTextProvider(input, key, 'local-course-index', 'http://localhost', task);
-      const vector = { ...result, model: GEMINI_MODEL_ID, dimensions: GEMINI_DIMENSIONS };
-      validateCourseEmbedding(vector);
-      return vector;
-    },
-    async embedTexts(input) {
-      if (input.length < 1 || input.length > 20 || input.some(text => !text.trim() || text.length > 6000)) throw new Error('Invalid chunk batch');
-      const result = await callDocProvider(input, key, 'local-course-index', 'http://localhost');
-      const embeddings = result.embeddings.map(item => ({ ...item, dimensions: GEMINI_DIMENSIONS }));
-      for (const item of embeddings) validateCourseEmbedding({ ...item, model: GEMINI_MODEL_ID });
-      return { embeddings, model: GEMINI_MODEL_ID, dimensions: GEMINI_DIMENSIONS };
-    },
-  };
 }
 
 export async function indexCourse(db: SupabaseClient, env: CourseIndexEnv, courseId: string, force: boolean, log: (message: string) => void = console.log, localText = false) {
@@ -80,15 +60,15 @@ async function main() {
     return;
   }
   config({ path: resolve(options.envFile), quiet: true });
-  for (const key of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'OPENROUTER_API_KEY']) {
+  for (const key of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'AI_WORKER_URL', 'EMBEDDING_API_KEY']) {
     if (!process.env[key]) throw new Error(`Missing ${key}; configure the local environment file.`);
   }
   if (options.localText && !['localhost', '127.0.0.1'].includes(new URL(process.env.SUPABASE_URL!).hostname)) throw new Error('Local text mode requires a local Supabase database.');
   const env: CourseIndexEnv = {
-    SUPABASE_URL: process.env.SUPABASE_URL, OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+    SUPABASE_URL: process.env.SUPABASE_URL,
     AI_RESOURCE_ALLOWED_HOSTS: process.env.AI_RESOURCE_ALLOWED_HOSTS,
     CLOUDFLARE_R2_PUBLIC_URL: process.env.CLOUDFLARE_R2_PUBLIC_URL,
-    EMBEDDING_SERVICE: localEmbeddingService(process.env.OPENROUTER_API_KEY!),
+    FACILITATOR_EMBEDDING_SERVICE: aiWorkerEmbeddingService(process.env.AI_WORKER_URL!, process.env.EMBEDDING_API_KEY!),
   };
   const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false, autoRefreshToken: false } });
   await indexCourse(db, env, options.courseId, options.force, console.log, options.localText);

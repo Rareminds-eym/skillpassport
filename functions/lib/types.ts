@@ -80,6 +80,8 @@ export interface PagesEnv {
   // Embedding Worker configuration
   /** Cloudflare Service Binding to the Embedding worker */
   EMBEDDING_SERVICE?: EmbeddingWorkerRpc;
+  /** Facilitator-only binding to ai-api#EmbeddingService. */
+  FACILITATOR_EMBEDDING_SERVICE?: import('../api/ai-tutor/utils/course-index').CourseEmbeddingService;
   /** Explicit rollout kill switch. "false" disables both matching aliases. */
   JOB_MATCHING_ENABLED?: string;
   /** Verified worker model and catalog/entity vector-space attestation. */
