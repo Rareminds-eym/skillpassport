@@ -199,7 +199,13 @@ const generateCertificateImage = async (
 
     // Convert canvas to data URL with high quality
     const dataUrl = canvas.toDataURL('image/png', 1.0);
-    
+
+    // When the browser runs out of memory it returns an empty canvas without an error. A drawn certificate
+    // always has a solid background, so a see-through corner means nothing was drawn: never save that.
+    if (canvas.getContext('2d')?.getImageData(0, 0, 1, 1).data[3] !== 255) {
+      throw new Error('Your certificate could not be created. Please close other tabs or apps and try again.');
+    }
+
     return { dataUrl, templateId };
   } catch (error) {
     logger.error('Failed to generate certificate image', error instanceof Error ? error : new Error(String(error)));

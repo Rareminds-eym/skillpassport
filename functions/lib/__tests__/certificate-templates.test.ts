@@ -1,32 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { isOwnCertificateLink, learnerGroups, pickTemplateId, type TemplateRule } from '../certificate-templates';
+import { isOwnCertificateLink, learnerGroup, pickTemplateId, type TemplateRule } from '../certificate-templates';
 
-const LEARNERS_EVENT = 'EVT-RM-LRN100-2026-001';
-const EDUCATORS_EVENT = 'EVT-RM-EDU100-2026-002';
-
-describe('learnerGroups', () => {
+describe('learnerGroup', () => {
   it.each([
-    ['school_student', ['school_learner']],
-    ['school', ['school_learner']],
-    ['college_student', ['college_learner']],
-    [' College ', ['college_learner']],
-    ['Teacher', ['teacher']],
-    ['educator', ['educator']],
-    ['professional', []],
-    ['constructor', []],
-    ['', []],
-    [null, []],
+    ['school_student', 'school_learner'],
+    ['school', 'school_learner'],
+    ['college_student', 'college_learner'],
+    [' College ', 'college_learner'],
+    ['Teacher', 'teacher'],
+    ['educator', null],
+    ['professional', null],
+    ['constructor', null],
+    ['', null],
+    [null, null],
   ])('maps learner type %j to %j', (type, expected) => {
-    expect(learnerGroups(type, [])).toEqual(expected);
-  });
-
-  it('puts the 100k group before the learner type', () => {
-    expect(learnerGroups('college_student', [LEARNERS_EVENT])).toEqual(['100k_learner', 'college_learner']);
-    expect(learnerGroups('teacher', [EDUCATORS_EVENT])).toEqual(['100k_educator', 'teacher']);
-  });
-
-  it('ignores other events', () => {
-    expect(learnerGroups('teacher', ['EVT-RM-EXPR26-2026-001'])).toEqual(['teacher']);
+    expect(learnerGroup(type)).toBe(expected);
   });
 });
 
@@ -36,27 +24,26 @@ describe('pickTemplateId', () => {
   // Listed from least to most specific, so the order of rows cannot be what makes this pass.
   const rules = [
     rule('default', null, null),
+    rule('every-teacher', null, 'teacher'),
     rule('every-college', null, 'college_learner'),
-    rule('every-100k', null, '100k_learner'),
     rule('course-all', 'c', null),
+    rule('course-teacher', 'c', 'teacher'),
     rule('course-college', 'c', 'college_learner'),
-    rule('course-100k', 'c', '100k_learner'),
   ];
-  const groups = learnerGroups('college_student', [LEARNERS_EVENT]);
 
   it('uses the most specific rule, and the next one when that is missing', () => {
-    const remaining = [...rules];
-    for (const expected of ['course-100k', 'course-college', 'course-all', 'every-100k', 'every-college', 'default']) {
-      expect(pickTemplateId(remaining, groups)).toBe(expected);
+    const remaining = rules.filter(r => r.learner_group !== 'teacher');
+    for (const expected of ['course-college', 'course-all', 'every-college', 'default']) {
+      expect(pickTemplateId(remaining, 'college_learner')).toBe(expected);
       remaining.pop();
-      if (expected === 'course-all') expect(remaining.every(r => r.course_id === null)).toBe(true);
     }
-    expect(pickTemplateId(remaining, groups)).toBeNull();
+    expect(pickTemplateId(remaining, 'college_learner')).toBeNull();
   });
 
   it('never uses a rule for a group the learner is not in', () => {
-    expect(pickTemplateId([rule('gold', 'c', 'teacher')], ['college_learner'])).toBeNull();
-    expect(pickTemplateId(rules, [])).toBe('course-all');
+    expect(pickTemplateId([rule('gold', 'c', 'teacher')], 'college_learner')).toBeNull();
+    expect(pickTemplateId(rules, 'teacher')).toBe('course-teacher');
+    expect(pickTemplateId(rules, null)).toBe('course-all');
   });
 });
 

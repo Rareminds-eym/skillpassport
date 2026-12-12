@@ -282,7 +282,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (learnerError) return apiDbError(learnerError, context.request, { startTime });
         if (!learner) return apiError(403, 'FORBIDDEN', 'Learner account required', context.request, { startTime });
 
-        const certificateLearner = { actorId: user.id, email: user.email, learnerType: learner.learner_type };
+        const certificateLearner = { learnerType: learner.learner_type };
         if (!courseId.success || action === 'get-certificate-availability') {
           return apiSuccess(await certificateAvailability(supabase, certificateLearner), context.request, { startTime });
         }

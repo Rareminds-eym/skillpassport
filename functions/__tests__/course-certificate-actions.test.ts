@@ -56,11 +56,10 @@ beforeEach(() => {
   m.from.mockReset().mockImplementation(query);
   results = {
     learners: { data: { id: learner, learner_type: 'teacher' }, error: null },
-    event_registrations: { data: [], error: null },
     certificate_template_assignments: { data: [
       { template_id: blue, course_id: null, learner_group: null },
       { template_id: gold, course_id: null, learner_group: 'teacher' },
-      { template_id: purple, course_id: course, learner_group: '100k_educator' },
+      { template_id: purple, course_id: course, learner_group: 'college_learner' },
     ], error: null },
   };
 });
@@ -76,13 +75,9 @@ describe('get-certificate-template', () => {
     expect(called('certificate_template_assignments', 'eq')).toEqual([['certificate_templates.status', 'published']]);
   });
 
-  it('uses the 100k rule only for a paid registration of this login', async () => {
-    results.event_registrations = { data: [{ event_id: 'EVT-RM-EDU100-2026-002' }], error: null };
+  it("uses this course's rule for the learner's own type", async () => {
+    results.learners = { data: { id: learner, learner_type: 'college_student' }, error: null };
     expect((await get()).body.data.id).toBe(purple);
-    expect(called('event_registrations', 'eq')).toEqual([
-      ['payment_status', 'completed'], ['user_id', actor], ['payment_status', 'completed'],
-    ]);
-    expect(called('event_registrations', 'ilike')).toEqual([['email', 'a\\_b@example.invalid']]);
   });
 
   it.each([undefined, 'abc', `${course},course_id.not.is.null`])('returns 400 for courseId %j', async courseId => {
@@ -103,7 +98,7 @@ describe('get-certificate-template', () => {
     expect([status, body.error.code]).toEqual([404, 'TEMPLATE_NOT_FOUND']);
   });
 
-  it.each(['learners', 'event_registrations', 'certificate_template_assignments', 'certificate_templates'])(
+  it.each(['learners', 'certificate_template_assignments', 'certificate_templates'])(
     'returns 500 when %s cannot be read', async table => {
       results[table] = { data: null, error: { code: 'XX000', message: 'private detail' } };
       const { status, body } = await get();
@@ -133,10 +128,9 @@ describe('get-certificate-availability', () => {
   });
 
   it('asks only for rules of the logged-in learner\'s groups, even if a courseId is sent', async () => {
-    results.event_registrations = { data: [{ event_id: 'EVT-RM-LRN100-2026-001' }], error: null };
     expect((await get({ courseId: course, learnerType: 'school_student' })).body.data).toHaveProperty('everyCourse');
     expect(called('certificate_template_assignments', 'or')).toEqual([
-      ['learner_group.is.null,learner_group.in.(100k_learner,teacher)'],
+      ['learner_group.is.null,learner_group.eq.teacher'],
     ]);
   });
 

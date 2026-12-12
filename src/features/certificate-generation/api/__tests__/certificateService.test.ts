@@ -12,12 +12,17 @@ const generate = () => generateCourseCertificate(
 
 describe('generateCourseCertificate', () => {
   let drawn: string;
+  let cornerAlpha: number;
   beforeEach(() => {
     vi.clearAllMocks();
     drawn = '';
+    cornerAlpha = 255;
     m.html2canvas.mockImplementation(async (element: HTMLElement, { width, height }: { width: number; height: number }) => {
       drawn = element.textContent ?? '';
-      return { width, height, toDataURL: () => 'data:image/png;base64,AAAA' };
+      return {
+        width, height, toDataURL: () => 'data:image/png;base64,AAAA',
+        getContext: () => ({ getImageData: () => ({ data: [255, 255, 255, cornerAlpha] }) }),
+      };
     });
     m.upload.mockResolvedValue({ ok: true, json: async () => ({ key: 'uploads/user-1/1-a.png' }) });
     m.apiPost.mockResolvedValue({ success: true });
@@ -33,6 +38,16 @@ describe('generateCourseCertificate', () => {
     expect(drawn).toBe('From database');
     expect(m.html2canvas.mock.calls[0][1]).toMatchObject({ width: 1055, height: 1491 });
     expect(m.apiPost.mock.calls[0][1].certificateData.template_id).toBe('template-1');
+  });
+
+  it('does not save an empty image when the browser could not draw the certificate', async () => {
+    m.render.mockResolvedValue({
+      templateId: 'template-1', html: '<div class="background">Certificate</div>', width: 1055, height: 1491,
+    });
+    cornerAlpha = 0;
+    expect(await generate()).toEqual({ success: false, error: expect.stringContaining('could not be created') });
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.apiPost).not.toHaveBeenCalled();
   });
 
   it('creates nothing and returns the message when there is no design', async () => {

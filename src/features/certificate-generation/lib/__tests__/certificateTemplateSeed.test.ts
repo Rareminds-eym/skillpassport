@@ -53,4 +53,11 @@ describe('seeded certificate designs', () => {
   it('educator_gold prints Rareminds when the college is unknown', () => {
     expect(certificateText('educator_gold', 'course')).toContain('of Rareminds Skill Ecosystem successfully');
   });
+
+  it.each(['course', 'webinar'] as const)('learner_100k_purple reads correctly for a %s', courseType => {
+    const text = certificateText('learner_100k_purple', courseType);
+    for (const part of ["ASHA O'NEIL", 'Fire & Safety', '100K Future-Ready Learners', 'Date of Issue: December 10, 2026', 'Certificate ID: CERT-1']) {
+      expect(text).toContain(part);
+    }
+  });
 });

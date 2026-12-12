@@ -35,8 +35,8 @@ CREATE TABLE public.certificate_template_assignments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   template_id uuid NOT NULL REFERENCES public.certificate_templates(id) ON DELETE RESTRICT,
   course_id uuid REFERENCES public.courses(course_id) ON DELETE CASCADE,
-  learner_group text CHECK (learner_group IN
-    ('100k_learner', '100k_educator', 'school_learner', 'college_learner', 'educator', 'teacher')),
+  -- The learner types SkillPassport offers. Events get their own design through their courses' rules.
+  learner_group text CHECK (learner_group IN ('school_learner', 'college_learner', 'teacher')),
   updated_by uuid,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
