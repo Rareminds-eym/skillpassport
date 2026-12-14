@@ -23,6 +23,7 @@ import { handleDocumentAccess } from './handlers/document-access';
 import { handleSignedUrl, handleSignedUrls } from './handlers/signed-url';
 import { handleUploadPaymentReceipt, handleGetPaymentReceipt, handleGetPaymentReceiptPresigned } from './handlers/payment-receipt';
 import { handleCourseCertificate } from './handlers/certificate';
+import { handleCertificateDesignImage } from './handlers/certificate-design-image';
 import { handleExtractContent } from './handlers/extract-content';
 import { handleListFiles } from './handlers/list-files';
 import { handleGetAuthenticatedUrl } from './handlers/get-authenticated-url';
@@ -79,6 +80,11 @@ export const onRequest: PagesFunction = async (context) => {
     // Public endpoint: course certificates are shareable credentials
     if (path === '/course-certificate') {
       return handleCourseCertificate(context);
+    }
+
+    // Public endpoint: certificate design images (borders, logos) drawn into a learner's certificate
+    if (path === '/certificate-design-image') {
+      return handleCertificateDesignImage(context);
     }
 
     // Token-based auth endpoint: media proxy uses signed tokens
