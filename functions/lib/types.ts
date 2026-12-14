@@ -67,6 +67,10 @@ export type PagesEnv = {
   /** Cloudflare Service Binding to the Payment worker */
   PAYMENT_WORKER?: PaymentWorkerRpc;
 
+  // ZOHO-WEBHOOK-01: Zoho Recruit candidate-application webhook
+  /** Shared secret sent as a body parameter (`secret`) by the Zoho Recruit Workflow Rule webhook action. */
+  ZOHO_WEBHOOK_SECRET?: string;
+
   // Realtime Worker configuration
   /** Cloudflare Durable Object binding to RealtimeHub (hosted in realtime-worker) */
   REALTIME_HUB?: DurableObjectNamespace;
