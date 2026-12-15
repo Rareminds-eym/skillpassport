@@ -2,7 +2,10 @@
 -- It runs on every trainings insert/update; a completed course inserts a trainings row
 -- (create_skills_from_internal_course), so the error rolled back course completion and
 -- the course never reached My Learning. The Rareminds admin now comes from
--- public.user_roles_shadow, as the 20261209 permission plan intended. Nothing else changes.
+-- public.user_roles_shadow, as the 20261209 permission plan intended: a super_admin of the
+-- platform organization, the same rule sso-worker uses (PLATFORM_ORG_ID), so a super_admin
+-- of another organization is never picked. The notification is a side effect: if it fails,
+-- a warning is logged and the trainings row is still saved. Nothing else changes.
 CREATE OR REPLACE FUNCTION public.notify_training_admin()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -42,6 +45,7 @@ BEGIN
           AND EXISTS (
               SELECT 1 FROM public.user_roles_shadow r
               WHERE r.user_id = u.id AND r.role_name = 'super_admin'
+                AND r.organization_id = '00000000-0000-0000-0000-000000000001'::uuid -- platform org
           )
         ORDER BY u."createdAt" ASC, u.id
         LIMIT 1;
@@ -88,6 +92,10 @@ BEGIN
         RAISE NOTICE '⚠️ No admin found for learner %', NEW.learner_id;
     END IF;
 
+    RETURN NEW;
+EXCEPTION WHEN OTHERS THEN
+    -- A failed notification must not undo the trainings write (e.g. course completion).
+    RAISE WARNING 'notify_training_admin: notification skipped for training %: %', NEW.id, SQLERRM;
     RETURN NEW;
 END;
 $function$;
