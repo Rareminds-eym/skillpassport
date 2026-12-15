@@ -25,7 +25,7 @@ import { apiPost, apiGet } from '@/shared/api/apiClient';
 import { downloadCertificate, viewCertificate } from "@/shared/lib/certificateUtils";
 import toast from 'react-hot-toast';
 import { getLogger } from '@/shared/config/logging';
-import { useCertificateModal } from '@/features/certificate-generation';
+import { useCertificateAvailability, useCertificateModal } from '@/features/certificate-generation';
 import { CertificateNameModal } from '@/shared/ui';
 
 const logger = getLogger('modern-learning-card');
@@ -73,6 +73,7 @@ const ModernLearningCard = ({
     userEmail: user?.email,
     onSuccess: handleCertificateSuccess
   });
+  const canGetCertificate = useCertificateAvailability(user?.id);
 
   // Check if this is a course enrollment (started from course player)
   const isCourseEnrollment = item.type === 'course_enrollment' || item.source === 'course_enrollment';
@@ -279,15 +280,8 @@ const ModernLearningCard = ({
         return;
       }
 
-      const normalizedLearnerType = freshLearnerData.learner_type?.trim().toLowerCase();
-      const isEducator = normalizedLearnerType === 'teacher' || normalizedLearnerType === 'educator';
-      const hasEducatorTemplate = certificateUrl
-        ? decodeURIComponent(certificateUrl).includes('/educator/')
-        : false;
-
-      // Do not keep opening a legacy learner certificate for educators. The
-      // first click regenerates it; later clicks recognize the educator marker.
-      if (certificateUrl && (!isEducator || hasEducatorTemplate)) {
+      // An issued certificate is always opened, never created again
+      if (certificateUrl) {
         viewCertificate(certificateUrl);
         return;
       }
@@ -480,8 +474,8 @@ const ModernLearningCard = ({
   );
 
   const renderListCompletedStatus = (label = "Completed") => {
-    // For internal courses without certificate, show "Get Certificate" button
-    if (isInternalCourse && !certificateUrl) {
+    // Show "Get Certificate" only when a design is set up for this course and learner
+    if (isInternalCourse && !certificateUrl && canGetCertificate(item.course_id)) {
       return (
         <button
           type="button"
@@ -592,8 +586,8 @@ const ModernLearningCard = ({
 
   // Helper function to render completed status or Get Certificate button
   const renderCompletedStatus = (label = "Completed") => {
-    // For internal courses without certificate, show "Get Certificate" button
-    if (isInternalCourse && !certificateUrl) {
+    // Show "Get Certificate" only when a design is set up for this course and learner
+    if (isInternalCourse && !certificateUrl && canGetCertificate(item.course_id)) {
       return (
         <button
           type="button"

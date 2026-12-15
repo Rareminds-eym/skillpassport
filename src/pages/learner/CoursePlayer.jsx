@@ -24,12 +24,12 @@ import { useSessionRestore } from '@/features/courses/model/useSessionRestore';
 import { apiPost } from '@/shared/api/apiClient';
 import { useAssignedTeaching } from '@/features/external-teaching/model/teachingContext';
 import { loadPlayerCourse } from '@/features/courses/api/loadPlayerCourse';
-import { downloadCertificate } from '@/shared/lib/certificateUtils';
+import { downloadCertificate, viewCertificate } from '@/shared/lib/certificateUtils';
 import { enrollmentService as courseEnrollmentService } from '@/features/courses/api';
 import { courseProgressService } from '@/features/courses';
 import { getAuthenticatedMediaUrl, needsAuthentication } from '@/shared/api';
 import { getLogger } from '@/shared/config/logging';
-import { useCertificateModal } from '@/features/certificate-generation';
+import { useCertificateAvailability, useCertificateModal } from '@/features/certificate-generation';
 
 const logger = getLogger('course-player');
 
@@ -189,6 +189,7 @@ const CoursePlayer = () => {
 
   // Check if user is a learner (for progress tracking)
   const isLearner = user?.role === 'learner';
+  const canGetCertificate = useCertificateAvailability(isLearner ? user?.id : undefined);
 
   // Session restore hook - only for learners
   const {
@@ -1428,6 +1429,13 @@ const CoursePlayer = () => {
         const educatorName = course?.educator_name || enrollment?.educator_name || 'Skill Ecosystem Platform';
         const courseType = course?.course_type || 'course';
         const issuedOnDate = course?.issued_on || null;
+
+        // No certificate design is set up for this course and learner: finish without the certificate popup
+        if (!canGetCertificate(courseId)) {
+          toast.success(`🎉 Congratulations! You have completed "${courseName}".`);
+          navigationTimerRef.current = setTimeout(() => navigate('/learner/my-learning'), 1500);
+          return;
+        }
         
         /**
          * Guard check: Ensure certificate modal is properly initialized

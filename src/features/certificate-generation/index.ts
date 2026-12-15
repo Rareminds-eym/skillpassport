@@ -21,17 +21,13 @@
  *   - User type ✅
  *   - CertificateGenerationParams type ✅
  * 
- * ### Template Generation
- * - certificateTemplate: HTML template generation for certificates
- *   - generateCertificateHTML() ✅
- * 
  * ### React Hooks
  * - useCertificateModal: React hook for certificate modal UI state management ✅
+ * - useCertificateAvailability: which courses the learner can get a certificate for ✅
  * 
  * All modules verified to exist with correct exports at:
  * - ./api/certificateService.ts
  * - ./api/certificateLearnerService.ts
- * - ./lib/certificateTemplate.ts
  * - ./hooks/useCertificateModal.ts
  */
 
@@ -54,19 +50,12 @@ export type {
   CertificateGenerationParams      // ✅ Verified
 } from './api/certificateLearnerService';
 
-// Template exports
-export { 
-  generateCertificateHTML          // ✅ Verified
-} from './lib/certificateTemplate';
-
-export {
-  generateEducatorCertificateHTML  // ✅ NEW: Educator certificate template
-} from './lib/educatorCertificateTemplate';
-
 // Hooks - UI logic with business feature integration
 export { 
   useCertificateModal              // ✅ Verified
 } from './hooks/useCertificateModal';
+
+export { useCertificateAvailability } from './hooks/useCertificateAvailability';
 
 // Types
 export type { 
