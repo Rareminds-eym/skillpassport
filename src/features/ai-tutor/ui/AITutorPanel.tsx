@@ -730,13 +730,13 @@ const AITutorPanel: React.FC<AITutorPanelProps> = ({
       <div className={showVoice?"hidden":"bg-white/85 backdrop-blur-lg border-b border-blue-100 px-4 py-2.5 flex-shrink-0 z-20"}>
         <div className="flex items-center justify-between">
           {/* Left: Avatar + Title + Status */}
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <div className="w-12 h-12 flex-shrink-0 flex items-center justify-center">
               <img src="/RMLogo.webp" alt="" aria-hidden="true" className="h-9 w-9 object-contain" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h3 className="font-semibold text-base text-slate-900 tracking-tight">
+                <h3 className="truncate font-semibold text-base text-slate-900 tracking-tight">
                   AI Facilitators
                 </h3>
               </div>
@@ -762,6 +762,7 @@ const AITutorPanel: React.FC<AITutorPanelProps> = ({
           </div>
 
           {/* Right: Controls Toolbar */}
+          <div className="flex shrink-0 flex-col items-end gap-1">
           <div className="flex items-center gap-0.5">
             {/* New Conversation / Reset */}
             <button
@@ -816,12 +817,11 @@ const AITutorPanel: React.FC<AITutorPanelProps> = ({
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+          </div>
         </div>
       </div>
 
-      {!compactVoice && <AiCreditBalance userId={user?.id} busy={isStreaming || isLoading} />}
-
-      {showVoice ? <VoiceConversationPanel key={courseId} courseId={courseId} courseName={courseName} messages={messages} activeFacilitator={activeFacilitator} sendMessage={sendMessage} stopGeneration={stopGeneration} minimized={voiceMinimized} onMinimize={()=>setVoiceMinimized(true)} onRestore={()=>setVoiceMinimized(false)} onClose={()=>{setShowVoice(false);setVoiceMinimized(false);}}/> : <>
+      {showVoice ? <VoiceConversationPanel key={courseId} creditUserId={user?.id} courseId={courseId} courseName={courseName} messages={messages} activeFacilitator={activeFacilitator} sendMessage={sendMessage} stopGeneration={stopGeneration} minimized={voiceMinimized} onMinimize={()=>setVoiceMinimized(true)} onRestore={()=>setVoiceMinimized(false)} onClose={()=>{setShowVoice(false);setVoiceMinimized(false);}}/> : <>
       {/* 5. Messages Stream Area */}
       <div aria-label="Conversation" aria-busy={isStreaming} className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${isWelcome ? 'bg-white/90' : 'bg-slate-50/80'} px-4 py-6 sm:px-5 space-y-6`}>
         {isEducator && showGuidePicker && <GuideSubmissionPicker key={courseId} courseId={courseId} disabled={isStreaming} onClose={()=>setShowGuidePicker(false)} onSelect={(id,label)=>{setShowGuidePicker(false);setInput('');void sendMessage(`Guide me on ${label}. Use the saved learner response and grading criteria to give targeted feedback and one next step.`,{guideSubmissionId:id});}}/>}
@@ -1186,6 +1186,7 @@ const AITutorPanel: React.FC<AITutorPanelProps> = ({
                 <span aria-hidden="true" className="max-w-0 overflow-hidden whitespace-nowrap text-xs font-medium opacity-0 transition-all duration-200 group-hover:ml-1.5 group-hover:max-w-24 group-hover:opacity-100 group-focus-visible:ml-1.5 group-focus-visible:max-w-24 group-focus-visible:opacity-100 motion-reduce:transition-none">{label}</span>
               </button>
             ))}
+            <div className="ml-auto"><AiCreditBalance userId={user?.id} busy={isStreaming || isLoading} /></div>
           </div>
         )}
 
@@ -1232,8 +1233,6 @@ const AITutorPanel: React.FC<AITutorPanelProps> = ({
             )}
           </button>
         </div>
-
-
       </div>
 
       </>}

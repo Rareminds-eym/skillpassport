@@ -2,6 +2,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+vi.mock('@/features/ai-tutor/credit-balance', () => ({ AiCreditBalance: () => <button aria-label="AI credits">Credits</button> }));
 const io = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), remove: vi.fn(), stream: vi.fn(), feedback: vi.fn(), request: vi.fn(), tools: vi.fn(), access: vi.fn(), addon: vi.fn(), subscription: { plan: 'synthetic-plan-one' }, entitlements: [] }));
 vi.mock('@/shared/api/ssoClient', () => ({ ssoClient: { fetch: io.tools } }));
 vi.mock('@/features/subscription', () => ({ entitlementService: { hasFeatureAccess: io.access }, addOnCatalogService: { getAddOnByFeatureKey: io.addon } }));
@@ -70,6 +71,11 @@ describe('Conversation state and chat interactions', () => {
     act(() => result.current.createNewConversation());
     await act(async () => { pending.resolve({ data: conversation('conversation-one', pair) }); await selection; });
     expect(result.current.currentConversationId).toBeNull();
+  });
+  it('shows the shared wallet control instead of free-credit wording', async () => {
+    mount();
+    expect(await screen.findByRole('button', { name: 'AI credits' })).toBeInTheDocument();
+    expect(screen.queryByText(/free credits left/i)).not.toBeInTheDocument();
   });
   it('sends a navigation query exactly once', async () => {
     mount({ query: 'navigation question' });

@@ -52,7 +52,7 @@ export interface SsoWorkerRpc {
   // Career AI credit wallet (SSO-canonical; amounts are decimal strings)
   getAiCreditBalance(userId: string, productId: string): Promise<{
     ok: boolean; error?: string; product_id?: string;
-    accounts?: Array<{ scope: string; available_credits: string; reserved_credits: string }>;
+    accounts?: Array<{ account_id: string; scope: string; granted_credits: string; spent_credits: string; available_credits: string; reserved_credits: string; revision: number }>;
   }>;
   getCareerCredits(userId: string): Promise<{
     ok: boolean; error?: string; account_id?: string; product_id?: string;

@@ -3,12 +3,14 @@ import { Lightbulb, Maximize2, Keyboard, Mic, MicOff, Minus, PhoneOff, Square, V
 import { useVoiceConversation, type VoiceConversationOptions, type VoiceState } from '../model/useVoiceConversation';
 import type { ChatMessage } from '../api/tutorService';
 import TutorOrb from './TutorOrb';
+import AiCreditBalance from './AiCreditBalance';
 import './voice-panel.css';
 
 const labels:Record<VoiceState,string>={idle:'Ready when you are',listening:'Listening to you',transcribing:'Understanding your question',thinking:'Thinking it through',compacting:'Compacting conversation',preparing:'Preparing your explanation',speaking:'AI is speaking',paused:'Microphone muted',error:"Let's try again"};
-export default function VoiceConversationPanel({courseId,courseName,activeFacilitator,sendMessage,stopGeneration,onClose,minimized=false,onMinimize,onRestore}:VoiceConversationOptions&{
+export default function VoiceConversationPanel({courseId,courseName,activeFacilitator,sendMessage,stopGeneration,onClose,minimized=false,onMinimize,onRestore,creditUserId}:VoiceConversationOptions&{
   courseName:string;messages:ChatMessage[];activeFacilitator?:string;onClose:()=>void;
   minimized?:boolean;onMinimize?:()=>void;onRestore?:()=>void;
+  creditUserId?:string;
 }) {
   const voice=useVoiceConversation({courseId,sendMessage,stopGeneration});
   const startedAt=useRef<number>();
@@ -66,5 +68,6 @@ export default function VoiceConversationPanel({courseId,courseName,activeFacili
       </div>
       </div>
     </footer>
+    {creditUserId && <div className="shrink-0 px-4 pb-2"><AiCreditBalance userId={creditUserId} busy={busy}/></div>}
   </section>;
 }

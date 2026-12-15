@@ -15,8 +15,14 @@ it('rejects a different product or invalid scope rather than displaying its bala
   }
 });
 it('keeps dedicated and shared decimal strings distinct', async () => {
-  const accounts = [{ scope: 'ai_shared', available_credits: '0.000000000001', reserved_credits: '1' },
-    { scope: 'feature:future.tool', available_credits: '5', reserved_credits: '0' }];
+  const accounts = [{ account_id: 'shared', scope: 'ai_shared', granted_credits: '2', spent_credits: '0.999999999999', available_credits: '0.000000000001', reserved_credits: '1', revision: 8 },
+    { account_id: 'dedicated', scope: 'feature:future.tool', granted_credits: '5', spent_credits: '0', available_credits: '5', reserved_credits: '0', revision: 2 }];
   expect(await readAiCreditBalance({ SSO_SERVICE: { getAiCreditBalance: async () => ({ ok: true, product_id: product, accounts }) } } as never, 'subject', 'wallet'))
     .toMatchObject({ accounts });
+});
+it('requires authoritative confirmed amounts and account revisions',async()=>{
+  const account={account_id:'shared',scope:'ai_shared',granted_credits:'100',spent_credits:'2',available_credits:'91',reserved_credits:'7',revision:4};
+  for(const invalid of [{...account,revision:-1},{...account,revision:undefined},{...account,account_id:''},{...account,spent_credits:'unknown'}]){
+    await expect(readAiCreditBalance({SSO_SERVICE:{getAiCreditBalance:async()=>({ok:true,product_id:product,accounts:[invalid]})}} as never,'subject','wallet')).rejects.toThrow('Invalid credit balance');
+  }
 });

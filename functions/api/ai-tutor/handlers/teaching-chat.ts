@@ -1,3 +1,4 @@
+import { isSocialTurn } from '../utils/conversational-turn';
 import { compactVoiceContext, isContextOverflow } from '../utils/voice-context';
 import { guideHistory, loadGuideEvidence, GuideEvidenceError } from '../utils/guide-evidence';
 /**
@@ -270,11 +271,12 @@ export const handleTeachingChat = async (context: TypedContext) => {
     const courseContext = await buildCourseContext(supabase, courseId, lessonId || null, learnerId);
     if (body.contextScope && !['course', 'lesson', 'all-lessons'].includes(body.contextScope)) return apiError(400, 'VALIDATION_ERROR', 'Invalid context scope', request);
     if (body.contextScope === 'lesson' && !lessonId) return apiError(400, 'VALIDATION_ERROR', 'Select a lesson for lesson scope', request);
-    const automaticPersona = teaching.mode === 'auto' && !isWorksheetGeneration && !isLessonPlanGeneration && !guideSubmissionId
+    const socialTurn = isSocialTurn(message) && !isWorksheetGeneration && !isLessonPlanGeneration && !guideSubmissionId && !body.contextScope;
+    const automaticPersona = !socialTurn && teaching.mode === 'auto' && !isWorksheetGeneration && !isLessonPlanGeneration && !guideSubmissionId
       ? selectAutomaticPersona({message,history:existingMessages,educator,courseTitle:courseContext.courseTitle,call:callFacilitator,signal:request.signal})
       : undefined;
     const evidenceSignal = AbortSignal.any([request.signal, AbortSignal.timeout(180000)]);
-    const result = await buildCourseEvidence(supabase, env, learnerId, courseId, {
+    const result = socialTurn ? { evidence: [], prompt: '' } : await buildCourseEvidence(supabase, env, learnerId, courseId, {
       ...(body.inputMode==='voice'?{inputMode:'voice' as const}:{}),
       question: message, history: guideSubmissionId ? guideHistory(existingMessages, guideSubmissionId) : existingMessages, scope: body.contextScope,
       lessonId: lessonId || undefined, generation: Boolean(isWorksheetGeneration || isLessonPlanGeneration),

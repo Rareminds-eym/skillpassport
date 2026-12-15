@@ -5,61 +5,41 @@ import AiCreditBalance from '../AiCreditBalance';
 
 const { fetch } = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock('@/shared/api/ssoClient', () => ({ ssoClient: { fetch } }));
-const response = (available = '30.000000000000', reserved = '0.000000000000') => Response.json({ success: true,
-  data: { accounts: [{ scope: 'ai_shared', available_credits: available, reserved_credits: reserved }], facilitator_billing: 'shared' } });
+const response = (remaining = 98, reserved = 0, revision = 1, account_id='shared-account') => Response.json({ success: true,
+  data: { accounts: [{ account_id, scope: 'ai_shared', granted_credits: '100', spent_credits: String(100-remaining), available_credits: String(Math.max(0,remaining-reserved)), reserved_credits: String(reserved),revision }], facilitator_billing: 'shared' } });
 function show(userId: string | undefined, busy = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const view = render(<QueryClientProvider client={client}><AiCreditBalance userId={userId} busy={busy} /></QueryClientProvider>);
   return { ...view, change: (id: string | undefined, nextBusy = false) => view.rerender(<QueryClientProvider client={client}><AiCreditBalance userId={id} busy={nextBusy} /></QueryClientProvider>) };
 }
+const open=()=>fireEvent.click(screen.getByRole('button',{name:'AI credits'}));
+const refresh=()=>fireEvent.click(screen.getByRole('button',{name:'Refresh AI credits'}));
 beforeEach(() => { fetch.mockReset(); fetch.mockResolvedValue(response()); });
 afterEach(cleanup);
-it('loads the canonical shared balance without rounding or inventing a value', async () => {
-  show('educator');
-  expect(await screen.findByText('30')).toBeInTheDocument();
-  expect(screen.getByLabelText('AI credit balance')).toHaveTextContent('30 shared credits');
-  expect(screen.getByText('Shared wallet')).toBeInTheDocument();
-  expect(fetch.mock.calls[0][0]).toContain('/ai-tutor/credits');
+it('shows remaining and used credits without presenting holds as spending', async () => {
+  fetch.mockResolvedValue(response(98,7));show('educator');open();
+  expect(await screen.findByText('98')).toBeInTheDocument();
+  expect(screen.getByText('2')).toBeInTheDocument();
+  expect(screen.queryByText('91')).not.toBeInTheDocument();
+  expect(screen.getByText('Remaining')).toBeInTheDocument();expect(screen.getByText('Used')).toBeInTheDocument();
+  expect(screen.queryByText('Temporarily held')).not.toBeInTheDocument();expect(screen.getByRole('dialog',{name:'AI credit details'})).toBeInTheDocument();
 });
-it('shows loading and unavailable states without claiming a zero balance', async () => {
-  let resolve!: (value: Response) => void;
-  fetch.mockReturnValue(new Promise<Response>(r => { resolve = r; }));
-  show('educator');
-  expect(screen.getByText('Loading credits…')).toBeInTheDocument();
-  resolve(new Response('', { status: 503 }));
-  expect(await screen.findByText('Credits unavailable')).toBeInTheDocument();
-  expect(screen.queryByText('0')).not.toBeInTheDocument();
+it('rejects older wallet revisions on refresh',async()=>{
+  fetch.mockResolvedValueOnce(response(97,0,5)).mockResolvedValueOnce(response(98,0,4));
+  show('educator');open();await screen.findByText('97');refresh();
+  await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(2));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Refresh AI credits'})).not.toBeDisabled());
+  expect(screen.getByText('97')).toBeInTheDocument();expect(screen.queryByText('98')).not.toBeInTheDocument();
 });
-it('refreshes after an error and displays pending funds separately', async () => {
-  fetch.mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValueOnce(response('24.123456789012', '5.876543210988'));
-  show('educator');
-  await screen.findByText('Credits unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh AI credits' }));
-  expect(await screen.findByText('24.123456789012')).toBeInTheDocument();
-  expect(screen.getByLabelText('AI credit balance')).toHaveTextContent('5.876543210988 pending');
+it('keeps last balance visible when refresh fails',async()=>{
+  fetch.mockResolvedValueOnce(response()).mockResolvedValueOnce(new Response('',{status:503}));
+  show('educator');open();await screen.findByText('98');refresh();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Balance update unavailable');expect(screen.getByText('98')).toBeInTheDocument();
 });
-it('refreshes when generation finishes and never carries one user balance into another', async () => {
-  const view = show('educator', true);
-  await screen.findByText('30');
-  fetch.mockResolvedValue(response('29'));
-  view.change('educator', false);
-  await screen.findByText('29');
-  fetch.mockResolvedValue(response('8'));
-  view.change('another-user');
-  expect(screen.queryByText('29')).not.toBeInTheDocument();
-  await screen.findByText('8');
+it('refreshes after generation and isolates user balances',async()=>{
+  const view=show('educator',true);open();await screen.findByText('98');
+  fetch.mockResolvedValue(response(97,0,2));view.change('educator',false);await screen.findByText('97');
+  fetch.mockResolvedValue(response(8,0,1,'another-account'));view.change('another-user');
+  expect(screen.queryByText('97')).not.toBeInTheDocument();await screen.findByText('8');
 });
-it('does not fetch for a signed-out user', async () => {
-  show(undefined);
-  await waitFor(() => expect(screen.queryByLabelText('AI credit balance')).not.toBeInTheDocument());
-  expect(fetch).not.toHaveBeenCalled();
-});
-
-it('shows unallocated and exhausted wallets as distinct states', async () => {
-  fetch.mockResolvedValueOnce(Response.json({ success: true, data: { accounts: [], facilitator_billing: 'shared' } }));
-  const view = show('unallocated');
-  await screen.findByText('No shared credits allocated');
-  fetch.mockResolvedValue(response('0'));
-  view.change('exhausted');
-  expect(await screen.findByText('0')).toBeInTheDocument();
-});
+it('does not fetch when signed out',()=>{show(undefined);expect(screen.queryByRole('button')).not.toBeInTheDocument();expect(fetch).not.toHaveBeenCalled();});

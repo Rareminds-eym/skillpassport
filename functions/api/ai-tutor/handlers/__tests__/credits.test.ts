@@ -5,7 +5,7 @@ import { SKILLPASSPORT_PRODUCT_ID } from '../../../../lib/subscription-config';
 vi.mock('../../../../lib/auth', () => ({ getContextUser: (context: any) => ({ id: context.data.user.sub }) }));
 const getAiCreditBalance = vi.fn();
 const snapshot = () => ({ ok: true, product_id: SKILLPASSPORT_PRODUCT_ID,
-  accounts: [{ scope: 'ai_shared', available_credits: '30.000000000000', reserved_credits: '0.000000000000' }] });
+  accounts: [{ account_id: 'shared-account', scope: 'ai_shared', granted_credits: '30', spent_credits: '0', available_credits: '30.000000000000', reserved_credits: '0.000000000000', revision: 1 }] });
 function context(method = 'GET') {
   return { request: new Request('https://app.test/api/ai-tutor/credits?userId=other-user&productId=other-product', { method }),
     env: { SSO_SERVICE: { getAiCreditBalance } as never }, data: { user: { sub: 'authenticated-user' } } } as Parameters<typeof handleTutorCredits>[0];

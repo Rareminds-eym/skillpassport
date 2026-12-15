@@ -8,6 +8,7 @@ import { useCareerConversations, Conversation } from '../hooks/useCareerConversa
 import { useAIFeedback, AIFeedback, FeedbackData } from '../hooks/useAIFeedback';
 import { ConversationSidebar } from './ConversationSidebar';
 import { EnhancedMessage, SimpleMessage } from './EnhancedMessage';
+import { AiCreditBalance } from '@/features/ai-tutor/credit-balance';
 import CareerAIToolsGrid from '@/shared/ui/CareerAIToolsGrid';
 import { Card } from '@/shared/ui';
 import { useOptimizedMessages, Message } from '../hooks/useOptimizedMessages';
@@ -30,7 +31,6 @@ const CareerAssistantContainer: React.FC = () => {
   const [isTyping, setIsTyping] = useState(false);
   const [limitReached, setLimitReached] = useState(false);
   const [creditPending, setCreditPending] = useState(false);
-  const [creditBalance, setCreditBalance] = useState<{ remaining: string; granted: string } | null>(null);
   const creditOwner = useRef(user?.id);
   creditOwner.current = user?.id;
   const retryTurn = useRef<{ text: string; conversationId: string | null; id: string } | null>(null);
@@ -39,11 +39,10 @@ const CareerAssistantContainer: React.FC = () => {
     if (!owner) return;
     const balance = await fetchCareerCredits(canonical);
     if (!balance || creditOwner.current !== owner) return;
-    setCreditBalance({ remaining: balance.remaining, granted: balance.granted });
     setCreditPending(balance.pending);
     setLimitReached(Number(balance.remaining) <= 0);
   }, [user?.id]);
-  useEffect(() => { setCreditBalance(null); setCreditPending(false); retryTurn.current = null;
+  useEffect(() => { setCreditPending(false); retryTurn.current = null;
     void refreshCredits(false);
   }, [refreshCredits]);
   useCreditSettlementRefresh(creditPending, refreshCredits);
@@ -171,7 +170,7 @@ const CareerAssistantContainer: React.FC = () => {
       intentConfidence: assistant.intentConfidence, conversationPhase: assistant.phase };
     return submitFeedback(data, thumbsUp, rating, text);
   };
-  return <CareerAssistantUI showWelcome={messages.length === 0} limitReached={limitReached} creditBalance={creditBalance}
+  return <CareerAssistantUI showWelcome={messages.length === 0} limitReached={limitReached} creditControl={<AiCreditBalance userId={user?.id} busy={isTyping} />}
     sidebarCollapsed={sidebarCollapsed}
     setSidebarCollapsed={setSidebarCollapsed} messages={messages} loading={history.loadingConversation}
     isTyping={isTyping} input={input} setInput={setInput} onSendMessage={() => void handleSend()}
@@ -188,7 +187,7 @@ const CareerAssistantContainer: React.FC = () => {
 interface CareerAssistantUIProps {
   showWelcome: boolean;
   limitReached: boolean;
-  creditBalance: { remaining: string; granted: string } | null;
+  creditControl: React.ReactNode;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
   messages: Message[];
@@ -228,7 +227,7 @@ interface CareerAssistantUIProps {
 const CareerAssistantUI: React.FC<CareerAssistantUIProps> = ({
   showWelcome,
   limitReached,
-  creditBalance,
+  creditControl,
   sidebarCollapsed,
   setSidebarCollapsed,
   messages,
@@ -508,6 +507,7 @@ const CareerAssistantUI: React.FC<CareerAssistantUIProps> = ({
         {/* Input Area */}
         <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
           <div className="max-w-4xl mx-auto">
+            <div className="mb-1 flex justify-end">{creditControl}</div>
             <div className="relative">
               <textarea
                 ref={inputRef}
@@ -518,7 +518,7 @@ const CareerAssistantUI: React.FC<CareerAssistantUIProps> = ({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSendMessage(); } }}
-                placeholder={limitReached ? "Free credit limit reached" : (showWelcome ? "Ask me anything about your career..." : "Type your message...")}
+                placeholder={limitReached ? "Insufficient AI credits" : (showWelcome ? "Ask me anything about your career..." : "Type your message...")}
                 disabled={loading || isTyping || limitReached}
                 className="w-full px-5 py-4 pr-16 resize-y text-gray-900 placeholder-gray-500 bg-gray-50 border border-gray-300 rounded-2xl focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed transition-all"
               />
@@ -539,9 +539,7 @@ const CareerAssistantUI: React.FC<CareerAssistantUIProps> = ({
               <p id="career-message-help" className="text-xs text-gray-500">
                 {input.length}/{MAX_INPUT_LENGTH} characters. Shift+Enter for a new line. Career AI may generate inaccurate information. Please verify important details.
               </p>
-              {creditBalance && <span className="shrink-0 text-xs text-gray-500">
-                {Number(creditBalance.remaining).toFixed(2)} free credits left
-              </span>}
+
             </div>
           </div>
         </div>
