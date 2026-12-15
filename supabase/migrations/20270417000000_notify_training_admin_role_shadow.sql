@@ -5,7 +5,8 @@
 -- public.user_roles_shadow, as the 20261209 permission plan intended: a super_admin of the
 -- platform organization, the same rule sso-worker uses (PLATFORM_ORG_ID), so a super_admin
 -- of another organization is never picked. The notification is a side effect: if it fails,
--- a warning is logged and the trainings row is still saved. Nothing else changes.
+-- a warning is logged and the trainings row is still saved. The admin is looked up only when
+-- a notification will be sent. Nothing else changes.
 CREATE OR REPLACE FUNCTION public.notify_training_admin()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -17,6 +18,12 @@ DECLARE
     notification_message TEXT;
     human_type TEXT := 'training';
 BEGIN
+    -- Notify only on insert or when approval_status changes to pending;
+    -- any other trainings write needs no admin lookup.
+    IF NOT (TG_OP = 'INSERT' OR (TG_OP = 'UPDATE' AND NEW.approval_status = 'pending' AND OLD.approval_status IS DISTINCT FROM 'pending')) THEN
+        RETURN NEW;
+    END IF;
+
     -- 1️⃣ Determine which admin to notify
     admin_id := NULL;
 
@@ -58,36 +65,31 @@ BEGIN
     -- 2️⃣ Only notify if admin exists
     IF admin_id IS NOT NULL THEN
 
-        -- 3️⃣ Notify only on insert or when approval_status changes to pending
-        IF TG_OP = 'INSERT' OR (TG_OP = 'UPDATE' AND NEW.approval_status = 'pending' AND OLD.approval_status IS DISTINCT FROM 'pending') THEN
+        notification_message := format(
+            'Learner submitted training "%s" at "%s"',
+            COALESCE(NEW.title, 'Unknown Training'),
+            COALESCE(NEW.organization, 'Unknown Organization')
+        );
 
-            notification_message := format(
-                'Learner submitted training "%s" at "%s"',
-                COALESCE(NEW.title, 'Unknown Training'),
-                COALESCE(NEW.organization, 'Unknown Organization')
-            );
+        INSERT INTO public.notifications (
+            id,
+            recipient_id,
+            type,
+            title,
+            message,
+            read,
+            created_at
+        ) VALUES (
+            gen_random_uuid(),
+            admin_id,
+            human_type || '_approval',
+            'New Training Submission',
+            notification_message,
+            FALSE,
+            NOW()
+        );
 
-            INSERT INTO public.notifications (
-                id,
-                recipient_id,
-                type,
-                title,
-                message,
-                read,
-                created_at
-            ) VALUES (
-                gen_random_uuid(),
-                admin_id,
-                human_type || '_approval',
-                'New Training Submission',
-                notification_message,
-                FALSE,
-                NOW()
-            );
-
-            RAISE NOTICE '✅ Admin notification created for %', admin_id;
-
-        END IF;
+        RAISE NOTICE '✅ Admin notification created for %', admin_id;
     ELSE
         RAISE NOTICE '⚠️ No admin found for learner %', NEW.learner_id;
     END IF;
