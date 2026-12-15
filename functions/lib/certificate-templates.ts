@@ -18,28 +18,25 @@ const GROUP_BY_LEARNER_TYPE = new Map<string, LearnerGroup>([
 export interface TemplateRule {
   template_id: string;
   course_id: string | null;
-  learner_group: string | null;
+  learner_group: string;
 }
 
-/** The learner's group, or null when the learner type is empty or unknown: then only "everyone" rules apply. */
+/**
+ * The learner's group, or null when the learner type is empty or unknown. Learners pick their type after their
+ * first login (bulk-imported learners start without one); until then no design matches, so they get no certificate.
+ */
 export function learnerGroup(learnerType: string | null | undefined): LearnerGroup | null {
   return GROUP_BY_LEARNER_TYPE.get(learnerType?.trim().toLowerCase() ?? '') ?? null;
 }
 
 /**
- * Pick the design for a learner. Order: this course + group, this course + everyone,
- * every course + group, then the default. `rules` holds this course's rules and the every-course rules.
+ * Pick the design for a learner: this course's design for their group, else the default for their group.
+ * `rules` holds this course's rules and the every-course (default) rules.
  */
 export function pickTemplateId(rules: readonly TemplateRule[], group: LearnerGroup | null): string | null {
-  const courseRules = rules.filter(rule => rule.course_id !== null);
-  const everyCourseRules = rules.filter(rule => rule.course_id === null);
-  for (const scope of [courseRules, everyCourseRules]) {
-    for (const learnerGroup of group ? [group, null] : [null]) {
-      const match = scope.find(rule => rule.learner_group === learnerGroup);
-      if (match) return match.template_id;
-    }
-  }
-  return null;
+  if (!group) return null;
+  const groupRules = rules.filter(rule => rule.learner_group === group);
+  return (groupRules.find(rule => rule.course_id !== null) ?? groupRules.find(rule => rule.course_id === null))?.template_id ?? null;
 }
 
 interface CertificateLearner { learnerType: string | null }
@@ -49,13 +46,16 @@ export async function resolveCertificateTemplate(
   db: SupabaseClient,
   { learnerType, courseId }: CertificateLearner & { courseId: string },
 ) {
+  const group = learnerGroup(learnerType);
+  if (!group) return null;
   const rules = await db.from('certificate_template_assignments')
     .select('template_id, course_id, learner_group, certificate_templates!inner(status)')
     .eq('certificate_templates.status', 'published')
+    .eq('learner_group', group)
     .or(`course_id.eq.${z.string().uuid().parse(courseId)},course_id.is.null`);
   if (rules.error) throw rules.error;
 
-  const templateId = pickTemplateId(rules.data ?? [], learnerGroup(learnerType));
+  const templateId = pickTemplateId(rules.data ?? [], group);
   if (!templateId) return null;
 
   const template = await db.from('certificate_templates')
@@ -69,12 +69,13 @@ export async function certificateAvailability(
   db: SupabaseClient, { learnerType }: CertificateLearner,
 ): Promise<{ everyCourse: boolean; courseIds: string[] }> {
   const group = learnerGroup(learnerType);
+  if (!group) return { everyCourse: false, courseIds: [] };
   // ponytail: reads up to 1000 rules (PostgREST max_rows). Every-course rules sort first, so the limit only
   // matters with no default design and hundreds of course rules; then page the query.
   const { data, error } = await db.from('certificate_template_assignments')
     .select('course_id, certificate_templates!inner(status)')
     .eq('certificate_templates.status', 'published')
-    .or(group ? `learner_group.is.null,learner_group.eq.${group}` : 'learner_group.is.null')
+    .eq('learner_group', group)
     .order('course_id', { ascending: true, nullsFirst: true });
   if (error) throw error;
   const courseIds = (data ?? []).map(rule => rule.course_id as string | null);

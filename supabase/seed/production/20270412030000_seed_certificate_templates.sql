@@ -1,5 +1,5 @@
 -- Starting certificate designs and rules, the same as the designs that used to be in the app code:
---   teacher -> gold, everyone else -> blue.
+--   teacher -> gold, school and college learners -> blue.
 -- The purple 100k learner design has no rule here: an admin picks it for a course in sp-dash-2.
 -- The dev and production files are identical. Safe to run again: existing rows are never changed.
 BEGIN;
@@ -773,7 +773,8 @@ ON CONFLICT (code, version) DO NOTHING;
 INSERT INTO public.certificate_template_assignments (template_id, course_id, learner_group)
 SELECT t.id, NULL, rule.learner_group
 FROM (VALUES
-  ('standard_blue', NULL),
+  ('standard_blue', 'school_learner'),
+  ('standard_blue', 'college_learner'),
   ('educator_gold', 'teacher')
 ) AS rule(code, learner_group)
 JOIN public.certificate_templates t ON t.code = rule.code AND t.version = 1

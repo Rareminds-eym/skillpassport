@@ -19,31 +19,29 @@ describe('learnerGroup', () => {
 });
 
 describe('pickTemplateId', () => {
-  const rule = (template_id: string, course_id: string | null, learner_group: string | null): TemplateRule =>
+  const rule = (template_id: string, course_id: string | null, learner_group: string): TemplateRule =>
     ({ template_id, course_id, learner_group });
   // Listed from least to most specific, so the order of rows cannot be what makes this pass.
   const rules = [
-    rule('default', null, null),
     rule('every-teacher', null, 'teacher'),
     rule('every-college', null, 'college_learner'),
-    rule('course-all', 'c', null),
     rule('course-teacher', 'c', 'teacher'),
     rule('course-college', 'c', 'college_learner'),
   ];
 
-  it('uses the most specific rule, and the next one when that is missing', () => {
-    const remaining = rules.filter(r => r.learner_group !== 'teacher');
-    for (const expected of ['course-college', 'course-all', 'every-college', 'default']) {
-      expect(pickTemplateId(remaining, 'college_learner')).toBe(expected);
-      remaining.pop();
-    }
-    expect(pickTemplateId(remaining, 'college_learner')).toBeNull();
+  it("uses this course's design for the learner's group, then the default for that group", () => {
+    expect(pickTemplateId(rules, 'college_learner')).toBe('course-college');
+    expect(pickTemplateId(rules.filter(r => r.template_id !== 'course-college'), 'college_learner')).toBe('every-college');
+    expect(pickTemplateId(rules.filter(r => r.learner_group !== 'college_learner'), 'college_learner')).toBeNull();
   });
 
   it('never uses a rule for a group the learner is not in', () => {
     expect(pickTemplateId([rule('gold', 'c', 'teacher')], 'college_learner')).toBeNull();
     expect(pickTemplateId(rules, 'teacher')).toBe('course-teacher');
-    expect(pickTemplateId(rules, null)).toBe('course-all');
+  });
+
+  it('gives no design to a learner without a type (they pick it after their first login)', () => {
+    expect(pickTemplateId(rules, null)).toBeNull();
   });
 });
 
