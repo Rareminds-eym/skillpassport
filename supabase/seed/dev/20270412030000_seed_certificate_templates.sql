@@ -1,7 +1,8 @@
 -- Starting certificate designs and rules, the same as the designs that used to be in the app code:
 --   teacher -> gold, school and college learners -> blue.
 -- Only these two designs are seeded: admins add any other design as a custom template in sp-dash-2.
--- The dev and production files are identical. Safe to run again: existing rows are never changed.
+-- The dev and production files are identical. Safe to run again: existing designs are never changed, and the
+-- rules are added only when there are none yet (a fresh setup), so a rule an admin removed never comes back.
 BEGIN;
 
 INSERT INTO public.certificate_templates (code, version, name, status, width, height, labels, html_template)
@@ -691,7 +692,8 @@ FROM (VALUES
   ('standard_blue', 'college_learner'),
   ('educator_gold', 'teacher')
 ) AS rule(code, learner_group)
-JOIN public.certificate_templates t ON t.code = rule.code AND t.version = 1
+JOIN public.certificate_templates t ON t.code = rule.code AND t.version = 1 AND t.status = 'published'
+WHERE NOT EXISTS (SELECT 1 FROM public.certificate_template_assignments)
 ON CONFLICT ON CONSTRAINT certificate_template_assignments_scope_key DO NOTHING;
 
 COMMIT;
