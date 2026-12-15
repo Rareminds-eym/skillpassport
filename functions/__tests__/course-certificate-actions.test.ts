@@ -56,11 +56,11 @@ beforeEach(() => {
   m.from.mockReset().mockImplementation(query);
   results = {
     learners: { data: { id: learner, learner_type: 'teacher' }, error: null },
+    // The database query already keeps only the learner's group; these rows stand in for that answer.
     certificate_template_assignments: { data: [
-      { template_id: blue, course_id: null, learner_group: null },
       { template_id: gold, course_id: null, learner_group: 'teacher' },
-      { template_id: purple, course_id: course, learner_group: 'college_learner' },
     ], error: null },
+    course_enrollments: { data: { status: 'completed', progress: 100, certificate_url: null }, error: null },
   };
 });
 
@@ -72,12 +72,25 @@ describe('get-certificate-template', () => {
     expect(status).toBe(200);
     expect(body.data.id).toBe(gold);
     expect(called('learners', 'eq')).toEqual([['user_id', actor]]);
-    expect(called('certificate_template_assignments', 'eq')).toEqual([['certificate_templates.status', 'published']]);
+    expect(called('certificate_template_assignments', 'eq')).toEqual([
+      ['certificate_templates.status', 'published'], ['learner_group', 'teacher'],
+    ]);
   });
 
-  it("uses this course's rule for the learner's own type", async () => {
+  it("uses this course's rule over the default for the learner's type", async () => {
     results.learners = { data: { id: learner, learner_type: 'college_student' }, error: null };
+    results.certificate_template_assignments = { data: [
+      { template_id: blue, course_id: null, learner_group: 'college_learner' },
+      { template_id: purple, course_id: course, learner_group: 'college_learner' },
+    ], error: null };
     expect((await get()).body.data.id).toBe(purple);
+  });
+
+  it('gives no design to a learner without a type, without reading any rules', async () => {
+    results.learners = { data: { id: learner, learner_type: null }, error: null };
+    const { status, body } = await get();
+    expect([status, body.error.code]).toEqual([404, 'TEMPLATE_NOT_FOUND']);
+    expect(called('certificate_template_assignments', 'select')).toEqual([]);
   });
 
   it.each([undefined, 'abc', `${course},course_id.not.is.null`])('returns 400 for courseId %j', async courseId => {
@@ -127,17 +140,17 @@ describe('get-certificate-availability', () => {
     expect((await get()).body.data).toEqual({ everyCourse: false, courseIds: [] });
   });
 
-  it('asks only for rules of the logged-in learner\'s groups, even if a courseId is sent', async () => {
+  it('asks only for rules of the logged-in learner\'s group, even if a courseId is sent', async () => {
     expect((await get({ courseId: course, learnerType: 'school_student' })).body.data).toHaveProperty('everyCourse');
-    expect(called('certificate_template_assignments', 'or')).toEqual([
-      ['learner_group.is.null,learner_group.eq.teacher'],
+    expect(called('certificate_template_assignments', 'eq')).toEqual([
+      ['certificate_templates.status', 'published'], ['learner_group', 'teacher'],
     ]);
   });
 
-  it('asks only for everyone-rules when the learner has no group', async () => {
+  it('reports nothing, without reading any rules, when the learner has no type', async () => {
     results.learners = { data: { id: learner, learner_type: null }, error: null };
-    await get();
-    expect(called('certificate_template_assignments', 'or')).toEqual([['learner_group.is.null']]);
+    expect((await get()).body.data).toEqual({ everyCourse: false, courseIds: [] });
+    expect(called('certificate_template_assignments', 'select')).toEqual([]);
   });
 
   it('returns 403 when the login has no learner record', async () => {
@@ -151,23 +164,57 @@ describe('save-certificate', () => {
   const certificateData = {
     learner_id: learner, title: 'Course - Course Completion', issuer: 'Teacher', level: 'Course Completion',
     credential_id: 'CERT-1', link, document_url: link, issued_on: '2026-12-10', description: 'x',
-    status: 'active', approval_status: 'approved', enabled: true,
+    status: 'active', approval_status: 'approved', enabled: true, template_id: gold,
   };
   const save = (overrides = {}, data = {}) => post({
     action: 'save-certificate', learnerId: learner, courseId: course, certificateData: { ...certificateData, ...data }, ...overrides,
   });
   const inserted = () => called('certificates', 'insert')[0]?.[0];
 
-  it('saves what today\'s browser sends, with no design id', async () => {
-    expect((await save()).status).toBe(200);
+  it('saves what the browser sends for a finished course, with the design this learner gets', async () => {
+    const { status, body } = await save();
+    expect(status).toBe(200);
+    expect(body.data).toEqual({ success: true, certificate_url: link });
     expect(inserted()).toEqual(certificateData);
     expect(called('course_enrollments', 'update')).toEqual([[{ certificate_url: link }]]);
-    expect(called('course_enrollments', 'eq')).toEqual([['learner_id', learner], ['course_id', course]]);
+    expect(called('course_enrollments', 'eq')).toEqual([
+      ['learner_id', learner], ['course_id', course], ['learner_id', learner], ['course_id', course],
+    ]);
   });
 
-  it('saves the design id', async () => {
-    expect((await save({}, { template_id: gold })).status).toBe(200);
-    expect(inserted()).toMatchObject({ template_id: gold });
+  it.each([
+    ['not enrolled', null],
+    ['still in progress', { status: 'in_progress', progress: 60, certificate_url: null }],
+  ])('returns 403 when the course is %s, and saves nothing', async (_name, enrollment) => {
+    results.course_enrollments = { data: enrollment, error: null };
+    const { status, body } = await save();
+    expect([status, body.error.code]).toEqual([403, 'COURSE_NOT_COMPLETED']);
+    expect(inserted()).toBeUndefined();
+  });
+
+  it('accepts a course finished by progress even before its status is updated', async () => {
+    results.course_enrollments = { data: { status: 'in_progress', progress: 100, certificate_url: null }, error: null };
+    expect((await save()).status).toBe(200);
+  });
+
+  it('returns the certificate already saved for this course instead of making a second one', async () => {
+    const saved = 'https://qa.example/api/storage/course-certificate?key=uploads%2Fold.png';
+    results.course_enrollments = { data: { status: 'completed', progress: 100, certificate_url: saved }, error: null };
+    const { status, body } = await save();
+    expect(status).toBe(200);
+    expect(body.data).toEqual({ success: true, certificate_url: saved });
+    expect(inserted()).toBeUndefined();
+    expect(called('course_enrollments', 'update')).toEqual([]);
+  });
+
+  it.each([
+    ['a design this learner does not get', purple],
+    ['a design when none is set any more', gold],
+  ])('returns 409 for %s, and saves nothing', async (name, templateId) => {
+    if (name.includes('none')) results.certificate_template_assignments = { data: [], error: null };
+    const { status, body } = await save({}, { template_id: templateId });
+    expect([status, body.error.code]).toEqual([409, 'TEMPLATE_CHANGED']);
+    expect(inserted()).toBeUndefined();
   });
 
   it('accepts the login id as learnerId but stores the learner record id', async () => {
@@ -189,7 +236,10 @@ describe('save-certificate', () => {
   it.each([
     ['a link to another site', {}, { link: 'https://evil.example/a.png' }],
     ['a bad design id', {}, { template_id: 'abc' }],
+    ['no design id', {}, { template_id: undefined }],
     ['no title', {}, { title: '' }],
+    ['a title that is too long', {}, { title: 'x'.repeat(1001) }],
+    ['a credential id that is too long', {}, { credential_id: 'x'.repeat(201) }],
     ['a bad courseId', { courseId: 'abc' }, {}],
     ['no learnerId', { learnerId: undefined }, {}],
   ])('returns 400 for %s and saves nothing', async (_name, overrides, data) => {

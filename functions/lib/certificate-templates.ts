@@ -87,17 +87,18 @@ export async function certificateAvailability(
 
 /**
  * Fields the browser may set on a certificate. Anything else it sends is dropped;
- * the owner and the approval fields are set by the server.
+ * the owner and the approval fields are set by the server. The design id is checked against the design
+ * the server picks for this learner and course.
  */
 export const certificateInput = z.object({
-  title: z.string().min(1),
-  issuer: z.string().nullish(),
-  level: z.string().nullish(),
-  credential_id: z.string().min(1),
-  link: z.string().min(1),
-  issued_on: z.string().nullish(),
-  description: z.string().nullish(),
-  template_id: z.string().uuid().nullish(),
+  title: z.string().min(1).max(1000),
+  issuer: z.string().max(500).nullish(),
+  level: z.string().max(200).nullish(),
+  credential_id: z.string().min(1).max(200),
+  link: z.string().min(1).max(2048),
+  issued_on: z.string().max(40).nullish(),
+  description: z.string().max(2000).nullish(),
+  template_id: z.string().uuid(),
 });
 
 /** True only for a PNG that this login uploaded, served by this app's public certificate endpoint. */

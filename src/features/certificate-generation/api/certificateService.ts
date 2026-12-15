@@ -443,7 +443,7 @@ export const generateCourseCertificate = async (
     }
 
     // Save to database and update enrollment
-    const response = await apiPost('/course/actions', {
+    const response = await apiPost<{ success: boolean; error?: string; data?: { certificate_url?: string } }>('/course/actions', {
       action: 'save-certificate',
       learnerId,
       courseId,
@@ -475,7 +475,8 @@ export const generateCourseCertificate = async (
 
     // Embedding regeneration handled by database trigger on certificates table
 
-    return { success: true, certificateUrl, credentialId, warning };
+    // A course gets one certificate: if one was already saved, the server returns that one.
+    return { success: true, certificateUrl: response.data?.certificate_url || certificateUrl, credentialId, warning };
   } catch (error) {
     logger.error('Failed to generate course certificate', error instanceof Error ? error : new Error('Unknown error'));
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error occurred' };

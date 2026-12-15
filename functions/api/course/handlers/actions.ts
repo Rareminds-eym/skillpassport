@@ -307,6 +307,30 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const ownerId = await courseProgressOwner(supabase, user.id, learnerId, context.request);
         if (ownerId instanceof Response) return ownerId;
 
+        // Only for a finished course (set by /courses/course-complete), and only once per course.
+        const { data: enrollment, error: enrollmentReadError } = await supabase
+          .from('course_enrollments')
+          .select('status, progress, certificate_url')
+          .eq('learner_id', ownerId)
+          .eq('course_id', courseId)
+          .maybeSingle();
+        if (enrollmentReadError) return apiDbError(enrollmentReadError, context.request, { startTime });
+        if (!enrollment || (enrollment.status !== 'completed' && (enrollment.progress ?? 0) < 100)) {
+          return apiError(403, 'COURSE_NOT_COMPLETED', 'Complete the course to get its certificate', context.request, { startTime });
+        }
+        if (enrollment.certificate_url) {
+          return apiSuccess({ success: true, certificate_url: enrollment.certificate_url }, context.request, { startTime });
+        }
+
+        // The design must be the one this learner gets for this course, not any design the browser names.
+        const { data: learnerRow, error: learnerTypeError } = await supabase
+          .from('learners').select('learner_type').eq('id', ownerId).maybeSingle();
+        if (learnerTypeError) return apiDbError(learnerTypeError, context.request, { startTime });
+        const design = await resolveCertificateTemplate(supabase, { learnerType: learnerRow?.learner_type ?? null, courseId });
+        if (!design || design.id !== certificate.data.template_id) {
+          return apiError(409, 'TEMPLATE_CHANGED', 'The certificate design was changed. Please try again.', context.request, { startTime });
+        }
+
         const { error: certificateError } = await supabase.from('certificates').insert({
           ...certificate.data,
           document_url: certificate.data.link,
@@ -325,7 +349,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         if (enrollmentError) return apiDbError(enrollmentError, context.request, { startTime });
 
-        return apiSuccess({ success: true }, context.request, { startTime });
+        return apiSuccess({ success: true, certificate_url: certificate.data.link }, context.request, { startTime });
       }
 
       case 'mark-lesson-complete': {
