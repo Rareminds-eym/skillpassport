@@ -357,51 +357,76 @@ async function recordApplication(
       }
       if (!ssoUser) {
         console.error('[zoho-webhook] ssoCreateCandidateUser failed', created?.error);
-        return fail(500, 'INTERNAL_ERROR', created?.error || 'Failed to create candidate account');
+        return fail(500, 'INTERNAL_ERROR', 'Failed to create candidate account');
       }
     }
   }
 
-  const { first, last } = splitNameForSignup(name || email);
-  // handleUnifiedSignup() derives its base URL from this request's origin
-  // (new URL(request.url).origin), so this must be the real public app URL,
-  // not a placeholder (e.g. "https://internal").
-  const unifiedSignupRequest = new Request(`${env.APP_URL}/api/user/signup/unified`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      userId: ssoUser.id,
-      email,
-      firstName: first,
-      lastName: last,
-      role: 'learner',
-    }),
-  });
-  const signupResponse = await handleUnifiedSignup(unifiedSignupRequest, env, ssoUser.id, {
-    // The invitation email from the SSO worker already holds the password and a login button.
-    sendWelcomeEmail: false,
-  });
-  if (!signupResponse.ok) {
-    const signupBody = (await signupResponse.json().catch(() => null)) as { error?: { code?: string } } | null;
-    console.error('[zoho-webhook] handleUnifiedSignup failed', signupBody);
-    const rejected = signupResponse.status >= 400 && signupResponse.status < 500;
-    return fail(
-      rejected ? signupResponse.status : 500,
-      rejected ? (signupBody?.error?.code ?? 'SIGNUP_REJECTED') : 'INTERNAL_ERROR',
-      'Failed to create application profile',
-    );
+  const userId = ssoUser.id;
+  const findLearner = () =>
+    supabase.from('learners').select('id').eq('user_id', userId).maybeSingle();
+
+  // An account that already has a learner profile needs no signup call, which
+  // would also rewrite its metadata. A brand-new account always goes through
+  // signup, exactly as before.
+  let learnerRow: { id: string } | null = null;
+  if (!tempPasswordIssued) {
+    const existing = await findLearner();
+    if (existing.error) {
+      console.error('[zoho-webhook] Failed to look up learners row', existing.error);
+      return fail(500, 'INTERNAL_ERROR', 'Failed to resolve learner profile');
+    }
+    learnerRow = existing.data;
   }
 
-  const { data: learnerRow, error: learnerError } = await supabase
-    .from('learners')
-    .select('id')
-    .eq('user_id', ssoUser.id)
-    .maybeSingle();
-  if (learnerError || !learnerRow) {
-    console.error('[zoho-webhook] Failed to resolve learners row after signup', learnerError);
-    return fail(500, 'INTERNAL_ERROR', 'Failed to resolve learner profile');
+  if (!learnerRow) {
+    const { first, last } = splitNameForSignup(name || email);
+    // handleUnifiedSignup() derives its base URL from this request's origin
+    // (new URL(request.url).origin), so this must be the real public app URL,
+    // not a placeholder (e.g. "https://internal").
+    const unifiedSignupRequest = new Request(`${env.APP_URL}/api/user/signup/unified`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: ssoUser.id,
+        email,
+        firstName: first,
+        lastName: last,
+        role: 'learner',
+      }),
+    });
+    const signupResponse = await handleUnifiedSignup(unifiedSignupRequest, env, ssoUser.id, {
+      // The invitation email from the SSO worker already holds the password and a login button.
+      sendWelcomeEmail: false,
+    });
+    if (!signupResponse.ok) {
+      const signupBody = (await signupResponse.json().catch(() => null)) as { error?: { code?: string } } | null;
+      console.error('[zoho-webhook] handleUnifiedSignup failed', signupBody);
+      const rejected = signupResponse.status >= 400 && signupResponse.status < 500;
+      return fail(
+        rejected ? signupResponse.status : 500,
+        rejected ? (signupBody?.error?.code ?? 'SIGNUP_REJECTED') : 'INTERNAL_ERROR',
+        'Failed to create application profile',
+      );
+    }
+
+    const created = await findLearner();
+    if (created.error) {
+      console.error('[zoho-webhook] Failed to resolve learners row after signup', created.error);
+      return fail(500, 'INTERNAL_ERROR', 'Failed to resolve learner profile');
+    }
+    if (!created.data) {
+      if (tempPasswordIssued) {
+        console.error('[zoho-webhook] Learner profile missing after signup for a new account');
+        return fail(500, 'INTERNAL_ERROR', 'Failed to resolve learner profile');
+      }
+      // The email belongs to an existing account that is not a learner (staff, educator).
+      console.warn('[zoho-webhook] Existing account is not a learner; application not recorded');
+      return fail(422, 'ACCOUNT_NOT_LEARNER', 'The account for this email is not a learner account');
+    }
+    learnerRow = created.data;
   }
-  const learnerId = learnerRow.id as string;
+  const learnerId = learnerRow.id;
 
   // 5. Secondary dedup: a native SkillPassport application (applied
   // directly, not via Zoho) for the same person + job already exists.
@@ -428,6 +453,9 @@ async function recordApplication(
       })
       .eq('id', nativeRow.id);
     if (reconcileError) {
+      if (reconcileError.code === '23505') {
+        return refreshRecordedApplication(supabase, candidateId, opportunityId, incomingStatus, candidateProfile);
+      }
       console.error('[zoho-webhook] Failed to reconcile native applied_jobs row', reconcileError);
       return fail(500, 'INTERNAL_ERROR', 'Failed to reconcile existing application');
     }
@@ -451,7 +479,7 @@ async function recordApplication(
     // Unique index on (zoho_candidate_id, opportunity_id) - a retried
     // webhook delivery for a pair we raced on fails harmlessly here.
     if (insertError.code === '23505') {
-      return done({ status: 'already_recorded' });
+      return refreshRecordedApplication(supabase, candidateId, opportunityId, incomingStatus, candidateProfile);
     }
     console.error('[zoho-webhook] Failed to insert applied_jobs row', insertError);
     return fail(500, 'INTERNAL_ERROR', 'Failed to record application');
@@ -462,6 +490,42 @@ async function recordApplication(
     applied_job_id: insertedRow?.id,
     account_created: tempPasswordIssued,
   });
+}
+
+/** A parallel request saved this (candidate, job) pair first: bring that row up to date. */
+async function refreshRecordedApplication(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  candidateId: string,
+  opportunityId: string,
+  incomingStatus: string | undefined,
+  profile: Record<string, string>,
+): Promise<RecordResult> {
+  const { data: row, error } = await supabase
+    .from('applied_jobs')
+    .select('id')
+    .eq('zoho_candidate_id', candidateId)
+    .eq('opportunity_id', opportunityId)
+    .maybeSingle();
+  if (error) {
+    console.error('[zoho-webhook] Failed to look up the already recorded application', error);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to check existing application');
+  }
+  if (!row) return done({ status: 'already_recorded' });
+  if (incomingStatus || Object.keys(profile).length > 0) {
+    const { error: updateError } = await supabase
+      .from('applied_jobs')
+      .update({
+        ...(incomingStatus ? { application_status: incomingStatus } : {}),
+        ...(Object.keys(profile).length > 0 ? { zoho_candidate_profile: profile } : {}),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', row.id);
+    if (updateError) {
+      console.error('[zoho-webhook] Failed to refresh the already recorded application', updateError);
+      return fail(500, 'INTERNAL_ERROR', 'Failed to update application status');
+    }
+  }
+  return done({ status: 'already_recorded', applied_job_id: row.id });
 }
 
 function splitNameForSignup(fullName: string): { first: string; last: string } {
