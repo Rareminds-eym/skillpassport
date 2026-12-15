@@ -51,6 +51,8 @@ type RecordResult =
   | { ok: false; status: number; code: string; message: string };
 
 const done = (data: Record<string, unknown>): RecordResult => ({ ok: true, data });
+// Zoho sends text, but the body may be JSON, so never assume a value is a string.
+const text = (value: unknown): string | undefined => (typeof value === 'string' ? value.trim() : undefined);
 const fail = (status: number, code: string, message: string): RecordResult => ({ ok: false, status, code, message });
 
 /**
@@ -80,7 +82,8 @@ const STATUS_MAP: Record<string, string> = {
 
 function mapZohoStatus(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
-  return STATUS_MAP[raw.trim().toLowerCase()];
+  const key = raw.trim().toLowerCase();
+  return Object.hasOwn(STATUS_MAP, key) ? STATUS_MAP[key] : undefined;
 }
 
 async function parseBody(request: Request): Promise<ZohoWebhookPayload | null> {
@@ -119,13 +122,9 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
   try {
     payload = await parseBody(request);
   } catch {
-    // TEMP DIAGNOSTIC (ZOHO-WEBHOOK-01 local testing)
-    console.warn('[zoho-webhook] parseBody threw. content-type:', request.headers.get('content-type'));
     return apiError(400, 'VALIDATION_ERROR', 'Invalid request body', request);
   }
   if (!payload) {
-    // TEMP DIAGNOSTIC (ZOHO-WEBHOOK-01 local testing)
-    console.warn('[zoho-webhook] parseBody returned null. content-type:', request.headers.get('content-type'));
     return apiError(400, 'VALIDATION_ERROR', 'Invalid or oversized request body', request);
   }
 
@@ -140,10 +139,10 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     return apiError(401, 'UNAUTHORIZED', 'Invalid or missing webhook secret', request);
   }
 
-  const candidateId = payload.candidate_id?.trim();
-  const email = payload.email?.trim().toLowerCase();
-  const name = payload.name?.trim();
-  const jobId = payload.job_id?.trim();
+  const candidateId = text(payload.candidate_id);
+  const email = text(payload.email)?.toLowerCase();
+  const name = text(payload.name);
+  const jobId = text(payload.job_id);
 
   // ID-only event: Zoho sends no candidate details, so read them ourselves.
   if (candidateId && !email && !jobId) {
@@ -160,9 +159,7 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
   );
 
   if (!candidateId || !email || !jobId) {
-    // TEMP DIAGNOSTIC (ZOHO-WEBHOOK-01 local testing) - logs which keys Zoho
-    // actually sent, and their names only, never the secret or values. Remove
-    // once a real Zoho payload has been confirmed to pass this check.
+    // Key names only, never the secret or the values.
     console.warn(
       '[zoho-webhook] Missing required field(s). Keys received:',
       Object.keys(payload),
@@ -178,7 +175,7 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     email,
     name,
     jobId,
-    status: payload.status,
+    status: text(payload.status),
     profile: candidateProfile,
   });
   return result.ok
@@ -240,14 +237,15 @@ async function recordFromCandidateId(env: PagesEnv, request: Request, candidateI
   const serverFailure = failures.find((failure) => failure.status >= 500);
   const failure = serverFailure ?? (failures.length === jobs.length ? failures[0] : undefined);
   if (failure) return apiError(failure.status, failure.code, failure.message, request);
-  return apiSuccess({ status: 'processed', applications }, request);
+  const status = failures.length ? 'partial' : jobs.length ? 'processed' : 'no_jobs';
+  return apiSuccess({ status, applications }, request);
 }
 
-function profileFrom(expectedSalary?: string, experienceYears?: string, currentJobTitle?: string) {
+function profileFrom(expectedSalary?: unknown, experienceYears?: unknown, currentJobTitle?: unknown) {
   const profile: Record<string, string> = {};
-  if (expectedSalary?.trim()) profile.expected_salary = expectedSalary.trim();
-  if (experienceYears?.trim()) profile.experience_years = experienceYears.trim();
-  if (currentJobTitle?.trim()) profile.current_job_title = currentJobTitle.trim();
+  if (text(expectedSalary)) profile.expected_salary = text(expectedSalary)!;
+  if (text(experienceYears)) profile.experience_years = text(experienceYears)!;
+  if (text(currentJobTitle)) profile.current_job_title = text(currentJobTitle)!;
   return profile;
 }
 
@@ -340,13 +338,28 @@ async function recordApplication(
 
   let tempPasswordIssued = false;
   if (!ssoUser) {
-    const created = await ssoCreateCandidateUser(env as any, { email, name: name || email });
-    if (!created.success || !created.user_id) {
-      console.error('[zoho-webhook] ssoCreateCandidateUser failed', created.error);
-      return fail(500, 'INTERNAL_ERROR', created.error || 'Failed to create candidate account');
+    let created: Awaited<ReturnType<typeof ssoCreateCandidateUser>> | undefined;
+    try {
+      created = await ssoCreateCandidateUser(env as any, { email, name: name || email });
+    } catch (err) {
+      console.error('[zoho-webhook] ssoCreateCandidateUser threw', err);
     }
-    ssoUser = { id: created.user_id, email, is_email_verified: true };
-    tempPasswordIssued = true;
+    if (created?.success && created.user_id) {
+      ssoUser = { id: created.user_id, email, is_email_verified: true };
+      tempPasswordIssued = true;
+    } else {
+      // Zoho's Create, Edit and Status Change rules can fire together, so a
+      // parallel request may have created this account first.
+      try {
+        ssoUser = await ssoGetUserByEmail(env as any, email);
+      } catch (err) {
+        console.error('[zoho-webhook] ssoGetUserByEmail retry failed', err);
+      }
+      if (!ssoUser) {
+        console.error('[zoho-webhook] ssoCreateCandidateUser failed', created?.error);
+        return fail(500, 'INTERNAL_ERROR', created?.error || 'Failed to create candidate account');
+      }
+    }
   }
 
   const { first, last } = splitNameForSignup(name || email);
@@ -369,9 +382,14 @@ async function recordApplication(
     sendWelcomeEmail: false,
   });
   if (!signupResponse.ok) {
-    const signupBody = await signupResponse.json().catch(() => null);
+    const signupBody = (await signupResponse.json().catch(() => null)) as { error?: { code?: string } } | null;
     console.error('[zoho-webhook] handleUnifiedSignup failed', signupBody);
-    return fail(500, 'INTERNAL_ERROR', 'Failed to create application profile');
+    const rejected = signupResponse.status >= 400 && signupResponse.status < 500;
+    return fail(
+      rejected ? signupResponse.status : 500,
+      rejected ? (signupBody?.error?.code ?? 'SIGNUP_REJECTED') : 'INTERNAL_ERROR',
+      'Failed to create application profile',
+    );
   }
 
   const { data: learnerRow, error: learnerError } = await supabase

@@ -200,11 +200,10 @@ export async function handleUnifiedSignup(
 
       // 4. Send welcome email
       const baseUrl = new URL(request.url).origin;
-      let emailSent = true;
+      const welcomeSkipped = options.sendWelcomeEmail === false;
+      let emailSent = !welcomeSkipped;
       try {
-        if (options.sendWelcomeEmail === false) {
-          emailSent = false;
-        } else {
+        if (!welcomeSkipped) {
           await sendWelcomeEmail(env, baseUrl, email, fullName, body.role, '');
         }
       } catch (emailError) {
@@ -221,7 +220,7 @@ export async function handleUnifiedSignup(
           role: body.role,
           emailSent: emailSent
         },
-        ...(emailSent ? {} : {
+        ...(emailSent || welcomeSkipped ? {} : {
           warning: 'Account created but welcome email could not be sent. Please check your email or contact support.'
         })
       }, request);
