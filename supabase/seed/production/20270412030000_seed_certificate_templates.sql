@@ -1,8 +1,9 @@
 -- Starting certificate designs and rules, the same as the designs that used to be in the app code:
 --   teacher -> gold, school and college learners -> blue.
 -- Only these two designs are seeded: admins add any other design as a custom template in sp-dash-2.
--- The dev and production files are identical. Safe to run again: existing designs are never changed, and the
--- rules are added only when there are none yet (a fresh setup), so a rule an admin removed never comes back.
+-- The dev and production files are identical. Run it once per environment, with the migration.
+-- Running it again never changes existing designs or rules. The default rules are added only when the
+-- rules table is empty, so a re-run adds them back only if every rule has been deleted.
 BEGIN;
 
 INSERT INTO public.certificate_templates (code, version, name, status, width, height, labels, html_template)

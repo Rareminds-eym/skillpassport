@@ -14,6 +14,10 @@
 -- There is no built-in design: a learner with no matching rule gets no certificate and no certificate button,
 -- so apply the seed together with this migration.
 
+-- One transaction; give up after 5s instead of queueing behind a long query on the live certificates table.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE public.certificate_templates (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   code text NOT NULL CHECK (code ~ '^[a-z0-9_]{3,64}$'),
@@ -78,3 +82,5 @@ REVOKE ALL ON public.certificate_templates, public.certificate_template_assignme
 GRANT SELECT, INSERT, DELETE ON public.certificate_templates TO service_role;
 GRANT UPDATE (name, status) ON public.certificate_templates TO service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.certificate_template_assignments TO service_role;
+
+COMMIT;
