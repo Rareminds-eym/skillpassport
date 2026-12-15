@@ -7,6 +7,9 @@
  * and either links/creates a SkillPassport account and inserts a new
  * applied_jobs row, or updates the application_status of an existing one.
  *
+ * A payload with only `secret` and `candidate_id` makes SkillPassport read the
+ * candidate and their job openings through sp-dashboard's private binding.
+ *
  * See docs/zoho-recruit-webhook-tsd.yml for the full design, including the
  * (zoho_candidate_id, opportunity_id) and (learner_id, opportunity_id) dedup
  * checks and the edge cases they cover.
@@ -33,6 +36,22 @@ interface ZohoWebhookPayload {
   experience_years?: string;
   current_job_title?: string;
 }
+
+interface ApplicationEvent {
+  candidateId: string;
+  email: string;
+  name?: string;
+  jobId: string;
+  status?: string;
+  profile: Record<string, string>;
+}
+
+type RecordResult =
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; status: number; code: string; message: string };
+
+const done = (data: Record<string, unknown>): RecordResult => ({ ok: true, data });
+const fail = (status: number, code: string, message: string): RecordResult => ({ ok: false, status, code, message });
 
 /**
  * Zoho's raw Candidate Status values vary by account configuration. Map the
@@ -126,14 +145,19 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
   const name = payload.name?.trim();
   const jobId = payload.job_id?.trim();
 
+  // ID-only event: Zoho sends no candidate details, so read them ourselves.
+  if (candidateId && !email && !jobId) {
+    return recordFromCandidateId(env, request, candidateId);
+  }
+
   // Candidate-profile fields are optional and purely additive - Zoho may
   // omit any of them (e.g. for a bare status-change event), so each is only
   // included in the stored snapshot when present.
-  const candidateProfile: Record<string, string> = {};
-  if (payload.expected_salary?.trim()) candidateProfile.expected_salary = payload.expected_salary.trim();
-  if (payload.experience_years?.trim()) candidateProfile.experience_years = payload.experience_years.trim();
-  if (payload.current_job_title?.trim()) candidateProfile.current_job_title = payload.current_job_title.trim();
-  const hasCandidateProfile = Object.keys(candidateProfile).length > 0;
+  const candidateProfile = profileFrom(
+    payload.expected_salary,
+    payload.experience_years,
+    payload.current_job_title,
+  );
 
   if (!candidateId || !email || !jobId) {
     // TEMP DIAGNOSTIC (ZOHO-WEBHOOK-01 local testing) - logs which keys Zoho
@@ -149,6 +173,91 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     return apiError(400, 'VALIDATION_ERROR', 'Missing candidate_id, email, or job_id', request);
   }
 
+  const result = await recordApplication(env, {
+    candidateId,
+    email,
+    name,
+    jobId,
+    status: payload.status,
+    profile: candidateProfile,
+  });
+  return result.ok
+    ? apiSuccess(result.data, request)
+    : apiError(result.status, result.code, result.message, request);
+};
+
+async function recordFromCandidateId(env: PagesEnv, request: Request, candidateId: string): Promise<Response> {
+  const unavailable = () =>
+    apiError(503, 'CANDIDATE_LOOKUP_UNAVAILABLE', 'Could not read the candidate from Zoho', request);
+  if (!env.ZOHO_CANDIDATE_LOOKUP) {
+    console.error('[zoho-webhook] ZOHO_CANDIDATE_LOOKUP binding is not configured');
+    return unavailable();
+  }
+
+  let found;
+  try {
+    found = await env.ZOHO_CANDIDATE_LOOKUP.lookupCandidate(candidateId);
+  } catch (err) {
+    console.error('[zoho-webhook] lookupCandidate failed', err);
+    return unavailable();
+  }
+  if (!found.ok) {
+    console.error('[zoho-webhook] lookupCandidate was refused', found.reason);
+    if (found.reason === 'INVALID_CANDIDATE_ID') {
+      return apiError(400, 'VALIDATION_ERROR', 'Invalid candidate_id', request);
+    }
+    if (found.reason === 'NOT_FOUND') {
+      return apiError(404, 'CANDIDATE_NOT_FOUND', 'Candidate not found in Zoho', request);
+    }
+    return unavailable();
+  }
+
+  const { candidate, jobs } = found;
+  const email = candidate.email.trim().toLowerCase();
+  if (!email) return apiError(422, 'VALIDATION_ERROR', 'Candidate has no email in Zoho', request);
+
+  // One at a time: the first job may create the account the next one reuses.
+  const applications: Record<string, unknown>[] = [];
+  const failures: { status: number; code: string; message: string }[] = [];
+  for (const { id: jobId, status } of jobs) {
+    const result = await recordApplication(env, {
+      candidateId,
+      email,
+      name: candidate.name,
+      jobId,
+      status: status || candidate.status,
+      profile: profileFrom(candidate.expectedSalary, candidate.experienceYears, candidate.currentJobTitle),
+    });
+    if (result.ok) {
+      applications.push({ job_id: jobId, ...result.data });
+    } else {
+      failures.push(result);
+      applications.push({ job_id: jobId, status: 'failed', code: result.code });
+    }
+  }
+
+  // An unknown job must not hide the others, but a server error must be visible to Zoho.
+  const serverFailure = failures.find((failure) => failure.status >= 500);
+  const failure = serverFailure ?? (failures.length === jobs.length ? failures[0] : undefined);
+  if (failure) return apiError(failure.status, failure.code, failure.message, request);
+  return apiSuccess({ status: 'processed', applications }, request);
+}
+
+function profileFrom(expectedSalary?: string, experienceYears?: string, currentJobTitle?: string) {
+  const profile: Record<string, string> = {};
+  if (expectedSalary?.trim()) profile.expected_salary = expectedSalary.trim();
+  if (experienceYears?.trim()) profile.experience_years = experienceYears.trim();
+  if (currentJobTitle?.trim()) profile.current_job_title = currentJobTitle.trim();
+  return profile;
+}
+
+async function recordApplication(
+  env: PagesEnv,
+  event: ApplicationEvent,
+): Promise<RecordResult> {
+  const { candidateId, email, name, jobId, profile: candidateProfile } = event;
+  const hasCandidateProfile = Object.keys(candidateProfile).length > 0;
+
   const supabase = createSupabaseAdminClient(env);
 
   // 2. Resolve job_id -> opportunity_id via the existing Zoho job-sync
@@ -161,11 +270,11 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     .maybeSingle();
   if (stagedJobError) {
     console.error('[zoho-webhook] Failed to look up zoho_staged_records', stagedJobError);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to resolve job_id', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to resolve job_id');
   }
   if (!stagedJob) {
     console.warn(`[zoho-webhook] job_id ${jobId} has no matching zoho_staged_records row`);
-    return apiError(422, 'JOB_NOT_FOUND', 'job_id does not resolve to a known opportunity', request);
+    return fail(422, 'JOB_NOT_FOUND', 'job_id does not resolve to a known opportunity');
   }
 
   const { data: jobLink, error: jobLinkError } = await supabase
@@ -175,15 +284,15 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     .maybeSingle();
   if (jobLinkError) {
     console.error('[zoho-webhook] Failed to look up zoho_job_links', jobLinkError);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to resolve job_id', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to resolve job_id');
   }
   if (!jobLink) {
     console.warn(`[zoho-webhook] job_id ${jobId} not yet approved/published into opportunities`);
-    return apiError(422, 'JOB_NOT_FOUND', 'job_id does not resolve to a known opportunity', request);
+    return fail(422, 'JOB_NOT_FOUND', 'job_id does not resolve to a known opportunity');
   }
   const opportunityId = jobLink.target_id as string;
 
-  const incomingStatus = mapZohoStatus(payload.status);
+  const incomingStatus = mapZohoStatus(event.status);
 
   // 3. Primary dedup: has this exact (candidate, job) pair been recorded
   // from Zoho before, regardless of event_type?
@@ -195,7 +304,7 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     .maybeSingle();
   if (existingZohoError) {
     console.error('[zoho-webhook] Failed to look up applied_jobs by zoho_candidate_id', existingZohoError);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to check existing application', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to check existing application');
   }
 
   if (existingZohoRow) {
@@ -210,10 +319,10 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
         .eq('id', existingZohoRow.id);
       if (updateError) {
         console.error('[zoho-webhook] Failed to update application_status', updateError);
-        return apiError(500, 'INTERNAL_ERROR', 'Failed to update application status', request);
+        return fail(500, 'INTERNAL_ERROR', 'Failed to update application status');
       }
     }
-    return apiSuccess({ status: 'status_updated', applied_job_id: existingZohoRow.id }, request);
+    return done({ status: 'status_updated', applied_job_id: existingZohoRow.id });
   }
 
   // 4. Not a known Zoho-sourced application - resolve or create the
@@ -226,7 +335,7 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     ssoUser = await ssoGetUserByEmail(env as any, email);
   } catch (err) {
     console.error('[zoho-webhook] ssoGetUserByEmail failed', err);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to look up account', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to look up account');
   }
 
   let tempPasswordIssued = false;
@@ -234,17 +343,16 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     const created = await ssoCreateCandidateUser(env as any, { email, name: name || email });
     if (!created.success || !created.user_id) {
       console.error('[zoho-webhook] ssoCreateCandidateUser failed', created.error);
-      return apiError(500, 'INTERNAL_ERROR', created.error || 'Failed to create candidate account', request);
+      return fail(500, 'INTERNAL_ERROR', created.error || 'Failed to create candidate account');
     }
     ssoUser = { id: created.user_id, email, is_email_verified: true };
     tempPasswordIssued = true;
   }
 
   const { first, last } = splitNameForSignup(name || email);
-  // handleUnifiedSignup() derives the login link in its own welcome email
-  // from this request's origin (new URL(request.url).origin) - so this must
-  // be the real public app URL, not a placeholder, or that email's login
-  // link breaks (e.g. "https://internal/login").
+  // handleUnifiedSignup() derives its base URL from this request's origin
+  // (new URL(request.url).origin), so this must be the real public app URL,
+  // not a placeholder (e.g. "https://internal").
   const unifiedSignupRequest = new Request(`${env.APP_URL}/api/user/signup/unified`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -256,11 +364,14 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
       role: 'learner',
     }),
   });
-  const signupResponse = await handleUnifiedSignup(unifiedSignupRequest, env, ssoUser.id);
+  const signupResponse = await handleUnifiedSignup(unifiedSignupRequest, env, ssoUser.id, {
+    // The invitation email from the SSO worker already holds the password and a login button.
+    sendWelcomeEmail: false,
+  });
   if (!signupResponse.ok) {
     const signupBody = await signupResponse.json().catch(() => null);
     console.error('[zoho-webhook] handleUnifiedSignup failed', signupBody);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to create application profile', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to create application profile');
   }
 
   const { data: learnerRow, error: learnerError } = await supabase
@@ -270,7 +381,7 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     .maybeSingle();
   if (learnerError || !learnerRow) {
     console.error('[zoho-webhook] Failed to resolve learners row after signup', learnerError);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to resolve learner profile', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to resolve learner profile');
   }
   const learnerId = learnerRow.id as string;
 
@@ -285,7 +396,7 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     .maybeSingle();
   if (nativeRowError) {
     console.error('[zoho-webhook] Failed to look up native applied_jobs row', nativeRowError);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to check existing application', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to check existing application');
   }
 
   if (nativeRow) {
@@ -300,9 +411,9 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
       .eq('id', nativeRow.id);
     if (reconcileError) {
       console.error('[zoho-webhook] Failed to reconcile native applied_jobs row', reconcileError);
-      return apiError(500, 'INTERNAL_ERROR', 'Failed to reconcile existing application', request);
+      return fail(500, 'INTERNAL_ERROR', 'Failed to reconcile existing application');
     }
-    return apiSuccess({ status: 'reconciled', applied_job_id: nativeRow.id }, request);
+    return done({ status: 'reconciled', applied_job_id: nativeRow.id });
   }
 
   // 6. New application.
@@ -322,21 +433,18 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
     // Unique index on (zoho_candidate_id, opportunity_id) - a retried
     // webhook delivery for a pair we raced on fails harmlessly here.
     if (insertError.code === '23505') {
-      return apiSuccess({ status: 'already_recorded' }, request);
+      return done({ status: 'already_recorded' });
     }
     console.error('[zoho-webhook] Failed to insert applied_jobs row', insertError);
-    return apiError(500, 'INTERNAL_ERROR', 'Failed to record application', request);
+    return fail(500, 'INTERNAL_ERROR', 'Failed to record application');
   }
 
-  return apiSuccess(
-    {
-      status: 'created',
-      applied_job_id: insertedRow?.id,
-      account_created: tempPasswordIssued,
-    },
-    request,
-  );
-};
+  return done({
+    status: 'created',
+    applied_job_id: insertedRow?.id,
+    account_created: tempPasswordIssued,
+  });
+}
 
 function splitNameForSignup(fullName: string): { first: string; last: string } {
   const parts = fullName.trim().split(/\s+/);

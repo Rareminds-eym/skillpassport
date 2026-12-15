@@ -30,7 +30,12 @@ import {
  * The `userId` field in the request body is the SSO user ID (from ssoClient.signup/signupMember).
  * The `authenticatedUserId` is extracted from the JWT via withAuth middleware.
  */
-export async function handleUnifiedSignup(request: Request, env: PagesEnv, authenticatedUserId?: string): Promise<Response> {
+export async function handleUnifiedSignup(
+  request: Request,
+  env: PagesEnv,
+  authenticatedUserId?: string,
+  options: { sendWelcomeEmail?: boolean } = {},
+): Promise<Response> {
   const supabaseAdmin = createSupabaseAdminClient(env);
 
   try {
@@ -197,7 +202,11 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
       const baseUrl = new URL(request.url).origin;
       let emailSent = true;
       try {
-        await sendWelcomeEmail(env, baseUrl, email, fullName, body.role, '');
+        if (options.sendWelcomeEmail === false) {
+          emailSent = false;
+        } else {
+          await sendWelcomeEmail(env, baseUrl, email, fullName, body.role, '');
+        }
       } catch (emailError) {
         emailSent = false;
         apiLogger.error('Welcome email failed', emailError as Error);

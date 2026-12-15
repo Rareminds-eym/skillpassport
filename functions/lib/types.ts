@@ -70,6 +70,26 @@ export type PagesEnv = {
   // ZOHO-WEBHOOK-01: Zoho Recruit candidate-application webhook
   /** Shared secret sent as a body parameter (`secret`) by the Zoho Recruit Workflow Rule webhook action. */
   ZOHO_WEBHOOK_SECRET?: string;
+  /** sp-dashboard's private Recruit read; its Zoho token never leaves that Worker. */
+  ZOHO_CANDIDATE_LOOKUP?: {
+    lookupCandidate(candidateId: string): Promise<
+      | {
+          ok: true;
+          candidate: {
+            id: string;
+            name: string;
+            email: string;
+            status: string;
+            expectedSalary: string;
+            experienceYears: string;
+            currentJobTitle: string;
+          };
+          /** `status` is this job's pipeline status; empty when Recruit has none. */
+          jobs: { id: string; status: string }[];
+        }
+      | { ok: false; reason: string; retryAfterSeconds: number }
+    >;
+  };
 
   // Realtime Worker configuration
   /** Cloudflare Durable Object binding to RealtimeHub (hosted in realtime-worker) */
