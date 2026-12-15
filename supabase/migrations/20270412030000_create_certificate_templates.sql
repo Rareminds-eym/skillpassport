@@ -66,6 +66,10 @@ COMMENT ON COLUMN public.certificate_template_assignments.updated_by IS
 -- Which design an issued certificate used. NULL for certificates issued before this migration.
 ALTER TABLE public.certificates
   ADD COLUMN template_id uuid REFERENCES public.certificate_templates(id) ON DELETE RESTRICT;
+-- Lets the ON DELETE RESTRICT check find a design's certificates without reading the whole table.
+-- Only rows with a design are indexed, so building it is instant on existing data (all NULL).
+CREATE INDEX certificates_template_id_idx
+  ON public.certificates (template_id) WHERE template_id IS NOT NULL;
 
 ALTER TABLE public.certificate_templates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.certificate_template_assignments ENABLE ROW LEVEL SECURITY;
