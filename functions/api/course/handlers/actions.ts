@@ -1,4 +1,7 @@
-import { withAuth } from '../../../lib/auth';
+import { z } from 'zod';
+import { getContextUser, withAuth } from '../../../lib/auth';
+import { certificateAvailability, certificateInput, isOwnCertificateLink, resolveCertificateTemplate } from '../../../lib/certificate-templates';
+import { courseProgressOwner } from '../../../lib/course-progress-access';
 import { getServiceClient } from '../../../lib/supabase';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../../lib/response';
@@ -263,22 +266,90 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiSuccess({ success: true }, context.request, { startTime });
       }
 
+      case 'get-certificate-availability':
+      case 'get-certificate-template': {
+        const courseId = z.string().uuid().safeParse(params.courseId);
+        if (action === 'get-certificate-template' && !courseId.success) return apiError(400, 'VALIDATION_ERROR', 'A valid courseId is required', context.request, { startTime });
+
+        // The learner comes from the login, never from the request body.
+        const user = getContextUser(context);
+        const { data: learner, error: learnerError } = await supabase
+          .from('learners')
+          .select('learner_type')
+          .eq('user_id', user.id)
+          .not('is_deleted', 'is', true)
+          .maybeSingle();
+        if (learnerError) return apiDbError(learnerError, context.request, { startTime });
+        if (!learner) return apiError(403, 'FORBIDDEN', 'Learner account required', context.request, { startTime });
+
+        const certificateLearner = { learnerType: learner.learner_type };
+        if (!courseId.success || action === 'get-certificate-availability') {
+          return apiSuccess(await certificateAvailability(supabase, certificateLearner), context.request, { startTime });
+        }
+
+        const template = await resolveCertificateTemplate(supabase, { ...certificateLearner, courseId: courseId.data });
+        if (!template) return apiError(404, 'TEMPLATE_NOT_FOUND', 'No certificate template for this course', context.request, { startTime });
+        return apiSuccess(template, context.request, { startTime });
+      }
+
       case 'save-certificate': {
         const { certificateData, learnerId, courseId } = params;
         if (!certificateData || !learnerId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request, { startTime });
 
-        const { error: certificateError } = await supabase.from('certificates').insert(certificateData);
+        const user = getContextUser(context);
+        const certificate = certificateInput.safeParse(certificateData);
+        if (!certificate.success || !z.string().uuid().safeParse(courseId).success
+          || !isOwnCertificateLink(certificate.data.link, user.id, context.request)) {
+          return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate data', context.request, { startTime });
+        }
+
+        // A learner can only save a certificate for their own learner record.
+        const ownerId = await courseProgressOwner(supabase, user.id, learnerId, context.request);
+        if (ownerId instanceof Response) return ownerId;
+
+        // Only for a finished course (set by /courses/course-complete), and only once per course.
+        const { data: enrollment, error: enrollmentReadError } = await supabase
+          .from('course_enrollments')
+          .select('status, progress, certificate_url')
+          .eq('learner_id', ownerId)
+          .eq('course_id', courseId)
+          .maybeSingle();
+        if (enrollmentReadError) return apiDbError(enrollmentReadError, context.request, { startTime });
+        if (!enrollment || (enrollment.status !== 'completed' && (enrollment.progress ?? 0) < 100)) {
+          return apiError(403, 'COURSE_NOT_COMPLETED', 'Complete the course to get its certificate', context.request, { startTime });
+        }
+        if (enrollment.certificate_url) {
+          return apiSuccess({ success: true, certificate_url: enrollment.certificate_url }, context.request, { startTime });
+        }
+
+        // The design must be the one this learner gets for this course, not any design the browser names.
+        const { data: learnerRow, error: learnerTypeError } = await supabase
+          .from('learners').select('learner_type').eq('id', ownerId).maybeSingle();
+        if (learnerTypeError) return apiDbError(learnerTypeError, context.request, { startTime });
+        const design = await resolveCertificateTemplate(supabase, { learnerType: learnerRow?.learner_type ?? null, courseId });
+        if (!design || design.id !== certificate.data.template_id) {
+          return apiError(409, 'TEMPLATE_CHANGED', 'The certificate design was changed. Please try again.', context.request, { startTime });
+        }
+
+        const { error: certificateError } = await supabase.from('certificates').insert({
+          ...certificate.data,
+          document_url: certificate.data.link,
+          learner_id: ownerId,
+          status: 'active',
+          approval_status: 'approved',
+          enabled: true,
+        });
         if (certificateError) return apiDbError(certificateError, context.request, { startTime });
 
         const { error: enrollmentError } = await supabase
           .from('course_enrollments')
-          .update({ certificate_url: certificateData.link || certificateData.document_url })
-          .eq('learner_id', learnerId)
+          .update({ certificate_url: certificate.data.link })
+          .eq('learner_id', ownerId)
           .eq('course_id', courseId);
 
         if (enrollmentError) return apiDbError(enrollmentError, context.request, { startTime });
 
-        return apiSuccess({ success: true }, context.request, { startTime });
+        return apiSuccess({ success: true, certificate_url: certificate.data.link }, context.request, { startTime });
       }
 
       case 'mark-lesson-complete': {
