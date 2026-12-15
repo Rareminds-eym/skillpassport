@@ -1,7 +1,7 @@
 /**
  * Middle School Report Generation Service
  *
- * Generates 8 outputs from growth_map data via OpenRouter:
+ * Generates 8 outputs from growth_map data through the generic AI Worker:
  * 1. capability_insights - Personalized feedback per 8-area capability wheel
  * 2. assessmentReport - Educator-facing narrative (PRD 18.3)
  * 3. mission_recommendations - Structured for future LTE RAG lookup
@@ -23,7 +23,9 @@
  * Per PRD Section 5: Non-comparative, developmental language
  */
 
-import { callCloudflareWithRetry, getCloudflareConfig, repairAndParseJSON, CLOUDFLARE_MODELS } from '../../../shared/ai-config';
+import { repairAndParseJSON } from '../../../shared/ai-config';
+import { assessmentCompletion, type AssessmentExecutionContext } from '../../../ai/platform/assessment';
+import type { PagesEnv } from '../../../../lib/types';
 import { buildMiddleSchoolReportPrompt } from '../../prompts/reports';
 import type { BuildMiddleSchoolReportPromptInput } from '../../prompts/reports';
 import { MIDDLE_SCHOOL_CAPABILITIES, MIDDLE_SCHOOL_STAGE_CONTRACT, MIDDLE_SCHOOL_THINKING_STYLES } from '../../prompts/reports/middle-school-contract';
@@ -182,21 +184,7 @@ export interface MiddleSchoolReports {
   stage_guidance: StageGuidance;
 }
 
-const REPORT_GENERATION_CONFIG = {
-  models: CLOUDFLARE_MODELS,
-  // 8 reports incl. explorer insights for up to ~15 worlds — 2500 tokens truncated
-  // the JSON mid-array and broke parsing, so give the response ample headroom.
-  // Kept at 8000 (not raised for the 9th output, stage_guidance) — measured
-  // estimate for all 9 outputs combined is ~5600 tokens, comfortably under
-  // 8000, so no increase was needed. A live test at 10000 hit OpenRouter's
-  // account credit ceiling (402, account could only afford ~9199 at test
-  // time) even before stage_guidance content was generated — raising this
-  // further trades token headroom for real request failures against a
-  // credit balance that fluctuates, which is a worse trade than keeping the
-  // existing, already-proven-safe 8000 value.
-  maxTokens: 8000,
-  temperature: 0.1,
-};
+const REPORT_GENERATION_CONFIG = { maxTokens: 8000, temperature: 0.1 };
 
 const REQUIRED_CAPABILITIES = MIDDLE_SCHOOL_CAPABILITIES;
 const REQUIRED_STAGE_IDS = Object.keys(MIDDLE_SCHOOL_STAGE_CONTRACT) as Array<keyof typeof MIDDLE_SCHOOL_STAGE_CONTRACT>;
@@ -417,19 +405,10 @@ export async function generateMiddleSchoolReports(
   learnerName: string,
   learnerGrade: string,
   schoolName: string,
-  env: Record<string, string>,
-  aptitudeScores?: any
+  env: PagesEnv,
+  aptitudeScores?: any,
+  execution?: AssessmentExecutionContext
 ): Promise<MiddleSchoolReports | null> {
-  // Non-fatal by design: the assessment completes without AI reports when the
-  // Cloudflare AI binding is absent. getCloudflareConfig returns null instead
-  // of throwing, so this guard (unlike the old getAPIKeys check) cannot turn
-  // an optional report into a total assessment failure.
-  const cfConfig = getCloudflareConfig(env);
-
-  if (!cfConfig) {
-    console.error('[REPORT-GEN-MS] Cloudflare AI binding not configured (non-fatal)');
-    return null;
-  }
 
   try {
     console.log('[REPORT-GEN-MS] Generating reports for', learnerName, 'Grade', learnerGrade);
@@ -451,13 +430,11 @@ export async function generateMiddleSchoolReports(
       { role: 'system', content: system },
       { role: 'user', content: user },
     ];
+    const complete = assessmentCompletion(env, execution ?? { actorId: '', scope: '' }, 'assessment.middle.report');
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const rawResponse = await callCloudflareWithRetry(
+      const rawResponse = await complete(
         env,
-        [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
+        messages,
         REPORT_GENERATION_CONFIG
       );
 
@@ -476,6 +453,8 @@ export async function generateMiddleSchoolReports(
 
       if (!parsed || typeof parsed !== 'object') {
         console.error(`[REPORT-GEN-MS] Invalid JSON response (attempt ${attempt}/${MAX_ATTEMPTS})`);
+        messages.push({ role: 'assistant', content: rawResponse });
+        messages.push({ role: 'user', content: 'Return the complete report as a JSON object matching the supplied template, not a primitive JSON value.' });
         continue;
       }
 

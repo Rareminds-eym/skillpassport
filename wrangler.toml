@@ -164,3 +164,9 @@ HEAL_MODE = "enabled"
 binding = "FACILITATOR_EMBEDDING_SERVICE"
 service = "ai-api"
 entrypoint = "EmbeddingService"
+
+# Generic AI Worker embeddings; college assessment retrieval remains platform-funded.
+[[services]]
+binding = "AI_EMBEDDING_SERVICE"
+service = "ai-api"
+entrypoint = "EmbeddingService"

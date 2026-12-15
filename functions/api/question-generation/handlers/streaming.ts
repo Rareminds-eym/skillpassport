@@ -32,10 +32,10 @@ export async function handleStreamingAptitude(
   if (lookup.error || !lookup.data) return apiError(400, 'VALIDATION_ERROR', 'Invalid streamId', request);
   let questions: any[];
   try {
-    // This existing generator uses getCloudflareConfig + callCloudflareWithRetry
-    // and get_or_create_shared_questions. Reuse that provider/canonical path.
+    // The authoritative stream grade selects Worker execution for college;
+    // canonical persistence and keyless learner delivery remain unchanged.
     const generated = await generateAptitudeQuestions(
-      env, streamId, questionsPerCategory, learnerId, attemptId, lookup.data.grade_level,
+      env, streamId, questionsPerCategory, learnerId, attemptId, lookup.data.grade_level, { actorId: context.data.user.sub, scope: attemptId || streamId },
     );
     questions = await deliverGeneratedQuestions(context, {
       attemptId, streamId, questionType: 'aptitude', questions: generated,

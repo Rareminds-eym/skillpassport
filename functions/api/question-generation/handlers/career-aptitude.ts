@@ -1,3 +1,4 @@
+import { collegeCompletion, type CollegeExecutionContext } from '../../ai/platform/assessment';
 
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import { PagesEnv } from '../../../lib/types';
@@ -78,7 +79,8 @@ export async function generateAptitudeQuestions(
     questionsPerCategory: number = 5,
     learnerId?: string,
     attemptId?: string,
-    gradeLevel?: string
+    gradeLevel?: string,
+    execution?: CollegeExecutionContext
 ) {
     console.log('🧠 ============================================');
     console.log('🧠 APTITUDE QUESTION GENERATION STARTED');
@@ -129,9 +131,10 @@ export async function generateAptitudeQuestions(
     console.log(`📊 Total questions expected: ${totalQuestions}`);
     console.log(`📝 Generating fresh aptitude questions in 2 batches for stream: ${streamId}`);
 
-    const cfConfig = getCloudflareConfig(env);
-
-    if (!cfConfig) {
+    const complete = gradeLevel === 'college'
+        ? collegeCompletion(env, execution ?? { actorId: '', scope: '' }, 'assessment.college.questions')
+        : callCloudflareWithRetry;
+    if (gradeLevel !== 'college' && !getCloudflareConfig(env)) {
         throw new Error('Cloudflare AI binding not configured');
     }
 
@@ -219,7 +222,7 @@ Before responding, verify you have EXACTLY ${batchTotal} questions. Generate ONL
         const estimatedTokens = batchTotal * 150 + 500;
         console.log(`🔑 Batch ${batchNum}: Using Cloudflare AI with retry for ${batchTotal} questions (maxTokens: ${estimatedTokens})`);
 
-        const jsonText = await callCloudflareWithRetry(env, [
+        const jsonText = await complete(env, [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: prompt }
         ], {
@@ -481,7 +484,7 @@ IMPORTANT: Avoid these words that suggest images: "shown below", "shown above", 
             try {
                 console.log(`🔄 Generating additional batch with ${requestAmount} questions...`);
                 
-                const additionalJsonText = await callCloudflareWithRetry(env, [
+                const additionalJsonText = await complete(env, [
                     { role: 'system', content: additionalSystemPrompt },
                     { role: 'user', content: additionalPrompt }
                 ], {
@@ -543,6 +546,7 @@ IMPORTANT: Avoid these words that suggest images: "shown below", "shown above", 
                     console.log(`✅ Added ${addedCount} additional valid questions (total now: ${uniqueQuestions.length}/${totalQuestions})`);
                 }
             } catch (error) {
+                if (gradeLevel === 'college') throw error;
                 console.error(`❌ Failed to generate additional questions:`, error);
             }
         }

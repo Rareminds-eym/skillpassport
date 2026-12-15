@@ -20,6 +20,7 @@ import type {
  */
 export interface PagesEnv {
   AI_SERVICE?: import('../api/ai/lib/aiBinding').AiServiceBinding;
+  AI_EMBEDDING_SERVICE?: import('../api/ai/lib/embeddingBinding').AiEmbeddingEnv['AI_EMBEDDING_SERVICE'];
   AI_ASSERT_SECRET?: string;
   /** Dedicated private context namespace; conversations and AI responses are excluded. */
   AI_CONTEXT_CACHE?: import('../api/ai/lib/context-cache').ContextCacheBinding;

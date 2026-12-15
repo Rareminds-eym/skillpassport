@@ -94,6 +94,18 @@ test('service-role keys are rejected even when accidentally supplied as an anon 
   }).env.VITE_SUPABASE_URL, database);
 });
 
+test('college embedding RPC is configured for every Pages target and local startup', () => {
+  for (const file of ['wrangler.toml', 'wrangler.dev.toml', 'wrangler.qa.toml']) {
+    const { rawConfig } = experimental_readRawConfig({ config: join(root, file) });
+    const bindings = rawConfig.services.filter(service => service.binding === 'AI_EMBEDDING_SERVICE');
+    assert.equal(bindings.length, 1);
+    assert.equal(bindings[0].service, 'ai-api');
+    assert.equal(bindings[0].entrypoint, 'EmbeddingService');
+  }
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
+  for (const key of ['pages:dev', 'pages:start']) assert.ok(scripts[key].includes('--service AI_EMBEDDING_SERVICE=ai-api#EmbeddingService'));
+});
+
 test('the Pages adapter redirect selects a real config without overwriting the tracked file', () => {
   const directory = mkdtempSync(join(tmpdir(), 'pages-config-'));
   const cwd = process.cwd();

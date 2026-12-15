@@ -1,3 +1,5 @@
+import { collegeCompletion, type CollegeExecutionContext } from '../../../ai/platform/assessment';
+import type { PagesEnv } from '../../../../lib/types';
 /**
  * Career Cluster Generator — Simplified Pipeline
  *
@@ -5,13 +7,15 @@
  *
  * Flow:
  * 1. RAG retrieval: hybrid (keyword + semantic) search for candidate occupations.
- * 2. OpenRouter: select 6-9, group into 3 clusters + narratives (no scoring).
+ * 2. Model execution: select 6-9, group into 3 clusters + narratives (no scoring).
+ *    College uses the generic AI Worker; other grades retain their provider path.
  * 3. Deterministic scoring: 6-component match scores + fit bands, card reconciliation.
  */
 
 import { callCloudflareWithRetry, getCloudflareConfig, repairAndParseJSON, CLOUDFLARE_MODELS } from '../../../shared/ai-config';
 import type { StudentProfile, GradeLevel } from '../../types';
 import { callEmbeddingWorker } from '../../../embedding/services/embeddingWorkerClient';
+import { callAiEmbedding, type AiEmbeddingEnv } from '../../../ai/lib/embeddingBinding';
 import { EMBEDDING_TASK_TYPES } from '../../../embedding/config/constants';
 import { getClusterPrompt } from '../../prompts';
 import type { ClusterNarrativeContext } from '../../types';
@@ -94,9 +98,10 @@ export function generateCollegeCareerClusters(
   supabase: any,
   student: StudentProfile,
   env: Record<string, string>,
-  context: ClusterNarrativeContext = {}
+  context: ClusterNarrativeContext = {},
+  execution?: CollegeExecutionContext
 ): Promise<{ clusters: unknown[]; specificOptions?: unknown; overallSummary?: string } | null> {
-  return generateCareerClusters(supabase, student, env, context, 'college');
+  return generateCareerClusters(supabase, student, env, context, 'college', execution);
 }
 
 /**
@@ -113,7 +118,8 @@ async function generateCareerClusters(
   student: StudentProfile,
   env: Record<string, string>,
   context: ClusterNarrativeContext,
-  gradeLevel: GradeLevel
+  gradeLevel: GradeLevel,
+  execution?: CollegeExecutionContext
 ): Promise<{ clusters: unknown[]; specificOptions?: unknown; overallSummary?: string } | null> {
   const riasecCode = (student.riasec_code || '').slice(0, 3);
   if (!riasecCode) {
@@ -143,8 +149,7 @@ async function generateCareerClusters(
   const llmCandidates = candidates.slice(0, 50);
   console.log(`[LLM-INPUT] Sending ${llmCandidates.length} candidates to LLM (top 50 by RAG score, descriptions stripped)`);
 
-  const cfConfig = getCloudflareConfig(env);
-  if (!cfConfig) {
+  if (gradeLevel !== 'college' && !getCloudflareConfig(env)) {
     console.error('[CLUSTER-GEN] Cloudflare AI binding not configured — skipping');
     return null;
   }
@@ -173,8 +178,11 @@ async function generateCareerClusters(
     { role: 'user', content: user },
   ];
 
-  const raw = await callCloudflareWithRetry(env, messages, {
-    models: CLUSTER_GENERATION_CONFIG.models,
+  const complete = gradeLevel === 'college'
+    ? collegeCompletion(env as unknown as PagesEnv, execution ?? { actorId: '', scope: '' }, 'assessment.college.tracks')
+    : callCloudflareWithRetry;
+  const raw = await complete(env, messages, {
+    ...(gradeLevel === 'college' ? {} : { models: CLUSTER_GENERATION_CONFIG.models }),
     maxTokens: CLUSTER_GENERATION_CONFIG.maxTokens,
     temperature: CLUSTER_GENERATION_CONFIG.temperature,
   });
@@ -423,7 +431,9 @@ async function retrieveByEmbedding(
     console.log(`[RAG-CONTEXT] Stream: ${student.stream} | RIASEC: ${riasecCode} | Grade: ${gradeLevel}`);
 
     // STEP 2: Embed the context
-    const queryVec = await callEmbeddingWorker(text, env, EMBEDDING_TASK_TYPES.RETRIEVAL_QUERY);
+    const queryVec = gradeLevel === 'college'
+      ? await callAiEmbedding(text, env as unknown as AiEmbeddingEnv, EMBEDDING_TASK_TYPES.RETRIEVAL_QUERY)
+      : await callEmbeddingWorker(text, env, EMBEDDING_TASK_TYPES.RETRIEVAL_QUERY);
     const literal = '[' + queryVec.map((x) => x.toFixed(6)).join(',') + ']';
     console.log(`[RAG-EMBED] Vector generated: ${queryVec.length} dimensions`);
 

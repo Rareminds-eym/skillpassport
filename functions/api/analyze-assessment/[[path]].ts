@@ -53,7 +53,7 @@ hasCloudflareAi: getCloudflareConfig(env) !== null
 
     // Program career paths endpoint
     if (path === '/generate-program-career-paths' && request.method === 'POST') {
-      return await handleGenerateProgramCareerPaths(request, env as unknown as PagesEnv);
+      return await handleGenerateProgramCareerPaths(request, env as unknown as PagesEnv, userId);
     }
 
     // 404 for unknown routes

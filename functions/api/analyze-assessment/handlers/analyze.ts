@@ -1,3 +1,4 @@
+import { collegeCompletion } from '../../ai/platform/assessment';
 /**
  * Assessment Analysis Handler
  * Main handler for /analyze-assessment endpoint
@@ -565,9 +566,14 @@ function validateAssessmentStructure(result: any, gradeLevel?: string): { valid:
  */
 async function analyzeAssessment(
   env: PagesEnv,
-  assessmentData: AssessmentData
+  assessmentData: AssessmentData,
+  actorId?: string
 ): Promise<any> {
   const gradeLevel = assessmentData.gradeLevel || 'after12';
+  const complete = gradeLevel === 'college'
+    ? collegeCompletion(env, { actorId: actorId ?? '', scope: 'college-compatibility-report' }, 'assessment.college.analysis')
+    : callCloudflareWithRetry;
+  const selectedModels = gradeLevel === 'college' ? ['reasoning_primary'] : ASSESSMENT_MODELS;
   
   console.log(`[ASSESSMENT] === STARTING AI ANALYSIS ===`);
   console.log(`[ASSESSMENT] Grade Level: ${gradeLevel}`);
@@ -653,12 +659,11 @@ async function analyzeAssessment(
   console.log('[ASSESSMENT] 📏 System message length:', systemMessage.length, 'characters');
 
   console.log(`[ASSESSMENT] Using deterministic seed: ${seed} for consistent results`);
-  console.log(`[ASSESSMENT] Available models: ${ASSESSMENT_MODELS.length}`);
-  console.log(`[ASSESSMENT] Models: ${ASSESSMENT_MODELS.join(', ')}`);
+  console.log(`[ASSESSMENT] Available models: ${selectedModels.length}`);
+  console.log(`[ASSESSMENT] Models: ${selectedModels.join(', ')}`);
 
   console.log('[ASSESSMENT] === CHECKING CLOUDFLARE AI BINDING ===');
-  const cfConfig = getCloudflareConfig(env);
-  if (!cfConfig) {
+  if (gradeLevel !== 'college' && !getCloudflareConfig(env)) {
     console.error('[ASSESSMENT] ❌ CRITICAL: Cloudflare AI binding not configured');
     throw new Error('Cloudflare AI binding not configured');
   }
@@ -672,10 +677,10 @@ async function analyzeAssessment(
   let lastError: Error | null = null;
 
   // Try each model in sequence until one produces valid results
-  for (let modelIndex = 0; modelIndex < ASSESSMENT_MODELS.length; modelIndex++) {
-    const currentModel = ASSESSMENT_MODELS[modelIndex];
+  for (let modelIndex = 0; modelIndex < selectedModels.length; modelIndex++) {
+    const currentModel = selectedModels[modelIndex];
     
-    console.log(`\n[ASSESSMENT] 🎯 === TRYING MODEL ${modelIndex + 1}/${ASSESSMENT_MODELS.length} ===`);
+    console.log(`\n[ASSESSMENT] 🎯 === TRYING MODEL ${modelIndex + 1}/${selectedModels.length} ===`);
     console.log(`[ASSESSMENT] 🎯 Model: ${currentModel}`);
     
     try {
@@ -686,11 +691,11 @@ async function analyzeAssessment(
 
       // Call Cloudflare with ONLY the current model (no fallback at API level)
       // This ensures we can control validation-based fallback
-      const content = await callCloudflareWithRetry(env, [
+      const content = await complete(env, [
         { role: 'system', content: systemMessage },
         { role: 'user', content: basePrompt }
       ], {
-        models: [currentModel], // Single model - we handle fallback here
+        ...(gradeLevel === 'college' ? {} : { models: [currentModel] }),
         maxTokens: ASSESSMENT_CONFIG.maxTokens,
         temperature: ASSESSMENT_CONFIG.temperature,
       });
@@ -814,7 +819,7 @@ async function analyzeAssessment(
         });
         
         // If this is not the last model, try the next one
-        if (modelIndex < ASSESSMENT_MODELS.length - 1) {
+        if (modelIndex < selectedModels.length - 1) {
           console.log(`[ASSESSMENT] 🔄 Validation failed for ${currentModel}, trying next model...`);
           continue; // Try next model
         } else {
@@ -871,7 +876,7 @@ async function analyzeAssessment(
       lastError = error as Error;
       
       // If this is not the last model, try the next one
-      if (modelIndex < ASSESSMENT_MODELS.length - 1) {
+      if (modelIndex < selectedModels.length - 1) {
         console.log(`[ASSESSMENT] 🔄 ${currentModel} failed, trying next model...`);
         continue; // Try next model
       }
@@ -900,7 +905,7 @@ async function analyzeAssessment(
   ).join('\n');
   
   throw new Error(
-    `AI analysis failed after trying all ${ASSESSMENT_MODELS.length} models.\n\nAttempt details:\n${errorDetails}\n\nLast error: ${lastError?.message || 'Unknown error'}`
+    `AI analysis failed after trying all ${selectedModels.length} models.\n\nAttempt details:\n${errorDetails}\n\nLast error: ${lastError?.message || 'Unknown error'}`
   );
 }
 
@@ -1106,7 +1111,7 @@ export async function handleAnalyzeAssessment(
   try {
     console.log('[ASSESSMENT-API] === STARTING AI ANALYSIS ===');
     // Analyze with AI
-    const results = await analyzeAssessment(env, assessmentData);
+    const results = await analyzeAssessment(env, assessmentData, userId);
 
     console.log('[ASSESSMENT-API] === AI ANALYSIS COMPLETED ===');
     console.log('[ASSESSMENT-API] ✅ Successfully analyzed for learner:', learnerId);

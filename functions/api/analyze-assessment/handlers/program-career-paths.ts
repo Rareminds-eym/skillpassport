@@ -5,7 +5,7 @@
 
 import { apiSuccess, apiError } from '../../../lib/response';
 import type { PagesEnv } from '../../../lib/types';
-import { callCloudflareWithRetry, getCloudflareConfig } from '../../shared/ai-config';
+import { collegeCompletion } from '../../ai/platform/assessment';
 
 interface CareerPath {
   role: string;
@@ -156,7 +156,8 @@ function parseCareerPaths(content: string): CareerPath[] {
  */
 export async function handleGenerateProgramCareerPaths(
   request: Request,
-  env: PagesEnv
+  env: PagesEnv,
+  actorId: string
 ): Promise<Response> {
   try {
     // Parse request body
@@ -169,18 +170,11 @@ export async function handleGenerateProgramCareerPaths(
 
     console.log(`🎓 Generating career paths for: ${body.programName}`);
 
-// Get Cloudflare AI binding
-const cfConfig = getCloudflareConfig(env);
-
-if (!cfConfig) {
-return apiError(500, 'INTERNAL_ERROR', 'Cloudflare AI binding not configured', request);
-}
-
     // Build prompt
     const prompt = buildCareerPathPrompt(body);
 
     // Call AI
-    const content = await callCloudflareWithRetry(
+    const content = await collegeCompletion(env, { actorId, scope: 'program-career-paths' }, 'assessment.college.tracks')(
       env,
       [
         {

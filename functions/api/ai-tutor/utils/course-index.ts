@@ -1,4 +1,4 @@
-ckimport type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { analyzeResource, type AnalysisEnv } from './resource-analysis';
 import type { AiServiceEnv } from '../../ai/lib/aiBinding';
 import { voiceEmbedding } from '../../ai/platform/embedding';

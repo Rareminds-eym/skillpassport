@@ -1,3 +1,5 @@
+import { collegeCompletion, type CollegeExecutionContext } from '../../../ai/platform/assessment';
+import type { PagesEnv } from '../../../../lib/types';
 /**
  * College Profile-Synthesis Generator.
  *
@@ -7,7 +9,7 @@
  *
  * Fully non-fatal: returns null on any failure so analysis + clusters still complete.
  */
-import { callCloudflareWithRetry, getCloudflareConfig, repairAndParseJSON, CLOUDFLARE_MODELS } from '../../../shared/ai-config';
+import { repairAndParseJSON } from '../../../shared/ai-config';
 import type { StudentProfile, ClusterNarrativeContext } from '../../types';
 import { buildCollegeSynthesisPrompt } from '../../prompts/synthesis/college';
 
@@ -26,7 +28,6 @@ export interface CollegeSynthesis {
 }
 
 const SYNTHESIS_CONFIG = {
-  models: CLOUDFLARE_MODELS,
   maxTokens: 2500,
   temperature: 0.1,
 };
@@ -34,21 +35,16 @@ const SYNTHESIS_CONFIG = {
 export async function generateCollegeSynthesis(
   student: StudentProfile,
   context: ClusterNarrativeContext,
-  env: Record<string, string>
+  env: PagesEnv,
+  execution: CollegeExecutionContext
 ): Promise<CollegeSynthesis | null> {
-  const cfConfig = getCloudflareConfig(env);
-  if (!cfConfig) {
-    console.error('[COLLEGE-SYNTH] Cloudflare AI binding not configured — skipping synthesis');
-    return null;
-  }
 
   try {
     const { system, user } = buildCollegeSynthesisPrompt(student, context);
-    const raw = await callCloudflareWithRetry(env, [
+    const raw = await collegeCompletion(env, execution, 'assessment.college.analysis')(env, [
       { role: 'system', content: system },
       { role: 'user', content: user },
     ], {
-      models: SYNTHESIS_CONFIG.models,
       maxTokens: SYNTHESIS_CONFIG.maxTokens,
       temperature: SYNTHESIS_CONFIG.temperature,
     });

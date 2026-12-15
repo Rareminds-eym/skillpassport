@@ -1,3 +1,4 @@
+import { collegeCompletion, type CollegeExecutionContext } from '../../ai/platform/assessment';
 
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import { PagesEnv } from '../../../lib/types';
@@ -62,7 +63,8 @@ export async function generateKnowledgeQuestions(
     learnerId?: string,
     attemptId?: string,
     gradeLevel?: string,
-    isCollegeLearner?: boolean
+    isCollegeLearner?: boolean,
+    execution?: CollegeExecutionContext
 ) {
     const requestedQuestionCount = questionCount;
     questionCount = STREAM_KNOWLEDGE_QUESTION_COUNT;
@@ -114,9 +116,10 @@ export async function generateKnowledgeQuestions(
         }
     }
 
-    const cfConfig = getCloudflareConfig(env);
-
-    if (!cfConfig) {
+    const complete = gradeLevel === 'college'
+        ? collegeCompletion(env, execution ?? { actorId: '', scope: '' }, 'assessment.college.questions')
+        : callCloudflareWithRetry;
+    if (gradeLevel !== 'college' && !getCloudflareConfig(env)) {
         throw new Error('Cloudflare AI binding not configured');
     }
 
@@ -220,7 +223,7 @@ Before responding, verify you have EXACTLY ${totalQuestions} questions. Generate
         const estimatedTokens = totalQuestions * 150 + 500;
         console.log(`🔑 Batch ${batchNum}/${batchCount}: Using Cloudflare AI with retry for ${totalQuestions} ${streamName} questions (maxTokens: ${estimatedTokens})`);
 
-        const jsonText = await callCloudflareWithRetry(env, [
+        const jsonText = await complete(env, [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: prompt }
         ], {
@@ -468,7 +471,7 @@ Generate ONLY valid JSON with no markdown.`;
         try {
             console.log(`🔄 Generating additional batch with ${requestAmount} questions...`);
             
-            const additionalJsonText = await callCloudflareWithRetry(env, [
+            const additionalJsonText = await complete(env, [
                 { role: 'system', content: additionalSystemPrompt },
                 { role: 'user', content: additionalPrompt }
             ], {
@@ -530,6 +533,7 @@ Generate ONLY valid JSON with no markdown.`;
                 console.log(`✅ Added ${addedCount} additional valid questions (total now: ${uniqueQuestions.length}/${questionCount})`);
             }
         } catch (error) {
+            if (gradeLevel === 'college') throw error;
             console.error(`❌ Failed to generate additional questions:`, error);
         }
     }

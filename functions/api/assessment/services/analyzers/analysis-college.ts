@@ -1,3 +1,4 @@
+import type { PagesEnv } from '../../../../lib/types';
 /**
  * College Assessment Analysis
  *
@@ -638,7 +639,8 @@ export async function analyzeCollege(
     const synthesis = await generateCollegeSynthesis(
       studentProfile,
       narrativeContext,
-      context.env as Record<string, string>
+      context.env as PagesEnv,
+      { actorId: context.data.user.sub, scope: attemptId }
     );
 
     // Step 14: Build profile snapshot
@@ -743,7 +745,8 @@ export async function analyzeCollege(
         supabase,
         studentProfile,
         context.env as Record<string, string>,
-        finalNarrativeContext
+        finalNarrativeContext,
+        { actorId: context.data.user.sub, scope: attemptId }
       );
 
       // gemini_results holds ONLY what has no dedicated column:

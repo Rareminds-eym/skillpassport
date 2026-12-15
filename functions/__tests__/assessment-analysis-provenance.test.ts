@@ -20,8 +20,9 @@ beforeEach(() => {
   mocks.analyze.mockResolvedValue(Response.json({ success: true })); mocks.rpc.mockResolvedValue({ data: { receiptId: 'receipt' } });
 });
 describe('assessment analysis owner and grading boundary', () => {
-  it('checks the owned attempt even when a grade is supplied, then grades persisted answers', async () => {
-    expect((await analyzeHandler(context({ attemptId: attempt, gradeLevel: 'after12' }))).status).toBe(200);
+  it.each(['middle', 'college', 'after12'])('checks the owned %s attempt, then grades persisted answers', async gradeLevel => {
+    mocks.attempt.grade_level = gradeLevel;
+    expect((await analyzeHandler(context({ attemptId: attempt, gradeLevel }))).status).toBe(200);
     expect(mocks.eq).toHaveBeenCalledWith('learner_id', 'learner');
     expect(mocks.rpc).toHaveBeenCalledWith('grade_owned_assessment', { p_owner: owner, p_attempt: attempt });
   });

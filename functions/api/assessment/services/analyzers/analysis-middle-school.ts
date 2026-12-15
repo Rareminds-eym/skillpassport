@@ -1,3 +1,5 @@
+import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { PagesEnv } from '../../../../lib/types';
 /**
  * Middle School Assessment Analysis (Grades 6-8)
  *
@@ -502,8 +504,9 @@ export async function analyzeMiddleSchool(
       learnerName,
       attempt.grade_level,
       schoolName,
-      context.env as Record<string, string>,
-      adaptiveData  // ← Pass adaptive aptitude data for thinking_styles
+      context.env as PagesEnv,
+      adaptiveData,
+      { actorId: context.data.user.sub, scope: attemptId }
     );
 
     // Step 13: Store reports in gemini_results (non-fatal update)

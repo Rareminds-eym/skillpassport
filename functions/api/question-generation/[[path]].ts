@@ -133,7 +133,7 @@ hasCloudflareAi: getCloudflareConfig(env) !== null
 
         try { await ownQuestionLearner(authContext,learnerId,attemptId); }
         catch { return apiError(403,'ACCESS_DENIED','Question attempt access denied',request); }
-        const result = await generateAptitudeQuestions(env as unknown as PagesEnv, streamId, questionsPerCategory, learnerId, attemptId, gradeLevel);
+        const result = await generateAptitudeQuestions(env as unknown as PagesEnv, streamId, questionsPerCategory, learnerId, attemptId, gradeLevel, { actorId: authContext.data.user.sub, scope: attemptId || streamId });
         console.log(`✅ Aptitude generation complete: ${result?.length || 0} questions`);
         // Wrap in {questions: [...]} format for frontend compatibility
         let questions;
@@ -190,7 +190,7 @@ hasCloudflareAi: getCloudflareConfig(env) !== null
 
         try { await ownQuestionLearner(authContext,learnerId,attemptId); }
         catch { return apiError(403,'ACCESS_DENIED','Question attempt access denied',request); }
-        const result = await generateKnowledgeQuestions(env as unknown as PagesEnv, streamId, streamName, topics, questionCount, learnerId, attemptId, gradeLevel, isCollegeLearner);
+        const result = await generateKnowledgeQuestions(env as unknown as PagesEnv, streamId, streamName, topics, questionCount, learnerId, attemptId, gradeLevel, isCollegeLearner, { actorId: authContext.data.user.sub, scope: attemptId || streamId });
         console.log(`✅ Knowledge generation complete: ${result?.length || 0} questions`);
         // Wrap in {questions: [...]} format for frontend compatibility
         let questions;
