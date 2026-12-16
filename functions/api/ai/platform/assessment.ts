@@ -58,9 +58,15 @@ export function assessmentCompletion(env: Environment, context: AssessmentExecut
       let status;
       try { status = await worker.getExecutionStatus(control); }
       catch { throw new CoreExecutionPendingError(request.operationId); }
-      if (!status.ok || status.data.executionId !== duplicate.executionId || status.data.state !== 'failed') {
-        throw new CoreExecutionPendingError(request.operationId);
+      if (!status.ok || status.data.executionId !== duplicate.executionId) throw new CoreExecutionPendingError(request.operationId);
+      // A duplicate can finish between admission replay and this status read.
+      // Recover its persisted output rather than discard a completed correction.
+      if (status.data.state === 'completed' && status.data.result) {
+        const recovered = CoreOutputSchema.parse(JSON.parse(status.data.result));
+        if (recovered.executionId !== duplicate.executionId) throw new CoreExecutionPendingError(request.operationId);
+        return recovered.text;
       }
+      if (status.data.state !== 'failed') throw new CoreExecutionPendingError(request.operationId);
       params.operationId = `assessment-retry:${duplicate.executionId}`;
     }
     throw new CoreExecutionPendingError(params.operationId);

@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { NavigateFunction } from 'react-router-dom';
 import * as assessmentService from '../api/assessmentService';
-import { retryClusterGeneration } from '../api/assessmentApiService';
+import { analyzeAssessment, retryClusterGeneration } from '../api/assessmentApiService';
 import { transformAssessmentResults } from '../api/assessmentResultTransformer';
 
 /**
@@ -12,7 +12,7 @@ import { transformAssessmentResults } from '../api/assessmentResultTransformer';
  * The hook holds UI state only. All data access goes through
  * assessmentService.getResult() (GET /api/assessment/result), which verifies
  * ownership and returns the stored result row, attempt metadata, and learner info.
- * No direct Supabase calls, no AI regeneration.
+ * No direct Supabase calls. Incomplete middle-school analysis retries only on an explicit user action.
  */
 
 // ===== TYPE DEFINITIONS =====
@@ -123,6 +123,7 @@ interface TransformedResults {
 }
 
 interface ServicePayload {
+  analysisRequired?: boolean;
   hasResult?: boolean;
   result?: any;
   attempt?: AttemptData;
@@ -182,6 +183,7 @@ export const useAssessmentResults = (): UseAssessmentResultsReturn => {
   const [results, setResults] = useState<TransformedResults | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [analysisRequired, setAnalysisRequired] = useState(false);
   const [retrying, setRetrying] = useState<boolean>(false);
   const [regenerating, setRegenerating] = useState<boolean>(false);
   const [isClusterRetry, setIsClusterRetry] = useState<boolean>(false);
@@ -206,13 +208,16 @@ export const useAssessmentResults = (): UseAssessmentResultsReturn => {
     try {
       const payload = await assessmentService.getResult(attemptId) as ServicePayload;
 
+      setAnalysisRequired(payload.analysisRequired === true);
       if (payload?.attempt?.gradeLevel) setGradeLevel(payload.attempt.gradeLevel);
       if (payload?.learnerInfo) setLearnerInfo(payload.learnerInfo);
 
       if (!payload?.hasResult || !payload.result) {
         setResults(null);
         // Detect if this is a cluster generation failure (college level with no result)
-        if (payload?.attempt?.gradeLevel === 'college') {
+        if (payload.analysisRequired) {
+          setError('Your answers and scores are saved. The report could not finish. Choose Try Again to complete it.');
+        } else if (payload?.attempt?.gradeLevel === 'college') {
           setIsClusterGenerationFailed(true);
           setError('We\'re still analyzing your career recommendations. Please try again in a moment.');
         } else {
@@ -239,8 +244,21 @@ export const useAssessmentResults = (): UseAssessmentResultsReturn => {
   }, [loadResults]);
 
   const handleRetry = useCallback((): void => {
-    loadResults(true);
-  }, [loadResults]);
+    if (!analysisRequired || !attemptId) { void loadResults(true); return; }
+    // Explicit user retry only: loading a stored report never starts paid work.
+    void (async () => {
+      setRetrying(true); setLoading(true); setError(null);
+      try {
+        const outcome = await analyzeAssessment(attemptId, gradeLevel);
+        if (!outcome.success) throw new Error(outcome.error || 'Report generation could not finish. Please try again.');
+        await loadResults(true);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Report generation could not finish. Please try again.');
+      } finally {
+        setRetrying(false); setLoading(false);
+      }
+    })();
+  }, [analysisRequired, attemptId, gradeLevel, loadResults]);
 
   const handleRegenerate = useCallback(async (): Promise<void> => {
     if (!attemptId) return;

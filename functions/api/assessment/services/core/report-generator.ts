@@ -16,7 +16,7 @@
  * When LTE missions database is available, recommendations can be matched and ranked.
  *
  * Follows same structure as career-cluster-generator for consistency.
- * Non-fatal: Returns null on failure so analysis completes.
+ * Returns null on failure; the analyzer preserves scores and reports incomplete analysis.
  *
  * Per BRD Section 8.1: Interest & Exposure discovery
  * Per BRD Section 11: Assessment-to-LTE Mapping Logic

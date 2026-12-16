@@ -79,6 +79,24 @@ describe('college assessment execution boundary', () => {
     await expect(collegeCompletion(env, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).rejects.toThrow('EXECUTION_PENDING');
     expect(intelligentCore).toHaveBeenCalledTimes(1);
   });
+  it('recovers a completed result when an admitted duplicate finishes during reconciliation', async () => {
+    const { env, intelligentCore } = setup();
+    intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'prior', duplicate: true } }));
+    env.AI_SERVICE.getExecutionStatus = vi.fn(async () => ({ ok: true, data: {
+      executionId: 'prior', state: 'completed', result: JSON.stringify({ executionId: 'prior', text: 'Saved correction' }),
+    } }));
+    await expect(collegeCompletion(env, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).resolves.toBe('Saved correction');
+    expect(intelligentCore).toHaveBeenCalledTimes(1);
+  });
+  it('does not accept completed output belonging to a different execution', async () => {
+    const { env, intelligentCore } = setup();
+    intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'prior', duplicate: true } }));
+    env.AI_SERVICE.getExecutionStatus = vi.fn(async () => ({ ok: true, data: {
+      executionId: 'prior', state: 'completed', result: JSON.stringify({ executionId: 'other', text: 'Wrong result' }),
+    } }));
+    await expect(collegeCompletion(env, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).rejects.toThrow('EXECUTION_PENDING');
+    expect(intelligentCore).toHaveBeenCalledTimes(1);
+  });
   it('runs the existing synthesis prompt through the Worker without a local AI binding', async () => {
     const { env, intelligentCore } = setup();
     const result = await generateCollegeSynthesis({ riasec_scores: { I: 80 }, riasec_code: 'IRA', strength_scores: [], stream: 'Engineering' }, {}, env, { actorId: 'actor', scope: 'attempt' });

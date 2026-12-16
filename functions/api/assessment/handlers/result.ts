@@ -11,6 +11,7 @@
 
 import { getServiceClient } from '../../../lib/supabase';
 import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { MIDDLE_SCHOOL_STAGE_CONTRACT } from '../prompts/reports/middle-school-contract';
 
 const UNIVERSITY_GRADES = new Set(['after12', 'college', 'university']);
 const SCHOOL_GRADES = new Set(['middle', 'middle_school', 'middleschool', 'high', 'high_school', 'highschool', 'higher_secondary', 'after10']);
@@ -125,10 +126,17 @@ export async function resultHandler(context: AuthenticatedContext) {
     return Response.json({ error: 'Failed to load result', message: resultError.message }, { status: 500 });
   }
 
+  // Older failed analyses saved scores but no report. A stored row alone
+  // does not make the eight-stage middle-school report ready for display.
+  const reportIncomplete = attempt.grade_level === 'middle' && !!result &&
+    (!result.gemini_results?.assessmentReport || Object.keys(MIDDLE_SCHOOL_STAGE_CONTRACT)
+      .some(stage => !result.gemini_results?.stage_guidance?.[stage]));
+
   return Response.json({
     success: true,
-    hasResult: !!result,
-    result: result || null,
+    analysisRequired: reportIncomplete,
+    hasResult: !!result && !reportIncomplete,
+    result: reportIncomplete ? null : result || null,
     attempt: {
       id: attempt.id,
       gradeLevel: attempt.grade_level,

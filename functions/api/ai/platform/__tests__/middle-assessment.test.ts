@@ -43,6 +43,23 @@ describe('Grades 6–8 report migration', () => {
     expect(second.input.message).toMatch(/previous response|failed validation/);
     expect(first.operationId).not.toBe(second.operationId);
   });
+  it('recovers a completed correction after the three-versus-two highlight validation failure', async () => {
+    const invalid = validReport();
+    invalid.stage_guidance.whatIHaveNeed.sections.parent.highlights.push('Extra point');
+    invalid.stage_guidance.whatIHaveNeed.sections.action.highlights.push('Extra point');
+    invalid.stage_guidance.missions.sections.teacher.highlights.push('Extra point');
+    const corrected = validReport();
+    const { env, run, intelligentCore } = setup([JSON.stringify(invalid)]);
+    intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'initial', text: JSON.stringify(invalid) } }));
+    intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'correction', duplicate: true } }));
+    env.AI_SERVICE.getExecutionStatus = vi.fn(async () => ({ ok: true, data: {
+      executionId: 'correction', state: 'completed', result: JSON.stringify({ executionId: 'correction', text: JSON.stringify(corrected) }),
+    } }));
+    expect(await run()).toEqual(corrected);
+    expect(intelligentCore).toHaveBeenCalledTimes(2);
+    expect(env.AI_SERVICE.getExecutionStatus).toHaveBeenCalledTimes(1);
+    expect(intelligentCore.mock.calls[1]![0].input.message).toContain('exactly 2');
+  });
   it('bounds invalid-result repair to two Worker calls', async () => {
     const { run, intelligentCore } = setup(['{}', '{}']);
     expect(await run()).toBeNull(); expect(intelligentCore).toHaveBeenCalledTimes(2);

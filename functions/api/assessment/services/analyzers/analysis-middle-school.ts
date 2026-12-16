@@ -496,7 +496,7 @@ export async function analyzeMiddleSchool(
       schoolName = school.name;
     }
 
-    // Step 12: Generate reports using LLM (non-fatal: continues if fails)
+    // Step 12: Required report generation. Preserve scores on failure, but do not publish a partial report.
     // Generates all 8 outputs: character strengths, capability insights, assessment report, missions, interest worlds, explorer insights, thinking styles, what I have/need
     // Pass aptitude scores so thinking_styles is based on actual problem-solving performance
     const reports = await generateMiddleSchoolReports(
@@ -509,7 +509,14 @@ export async function analyzeMiddleSchool(
       { actorId: context.data.user.sub, scope: attemptId }
     );
 
-    // Step 13: Store reports in gemini_results (non-fatal update)
+    if (!reports) {
+      return Response.json({
+        success: false, code: 'ASSESSMENT_REPORT_INCOMPLETE',
+        message: 'Your answers and scores are saved. Report generation could not finish. Please try again.',
+      }, { status: 503 });
+    }
+
+    // Step 13: Persist the required report before acknowledging analysis success.
     // Stores complete growthMap (evaluated data) + all LLM-generated insights.
     // what_i_have/what_i_need (BRD FR-33) are deterministic, not LLM-generated —
     // see growthMap.what_i_have/what_i_need_next above (Step 3c).
@@ -552,7 +559,10 @@ export async function analyzeMiddleSchool(
 
       if (reportUpdateError) {
         console.error('[MIDDLE-SCHOOL-ANALYSIS] Failed to store reports:', reportUpdateError.message);
-        // Non-fatal — continue even if report storage fails
+        return Response.json({
+          success: false, code: 'ASSESSMENT_REPORT_INCOMPLETE',
+          message: 'Your answers and scores are saved. The report could not be saved. Please try again.',
+        }, { status: 503 });
       }
     }
 
