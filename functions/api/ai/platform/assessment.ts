@@ -1,6 +1,6 @@
 import { CoreOutputSchema } from '@rareminds-eym/ai-protocol';
 import { getAiWorker, type AiServiceEnv } from '../lib/aiBinding';
-import { prepareCoreRequest } from '../lib/core-request';
+import { prepareCoreControlRequest, prepareCoreRequest } from '../lib/core-request';
 import { CoreExecutionPendingError } from './inference';
 
 export type CollegeAction = 'assessment.college.questions' | 'assessment.college.analysis' | 'assessment.college.tracks';
@@ -30,21 +30,40 @@ export function assessmentCompletion(env: Environment, context: AssessmentExecut
     const hash = [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('');
     // Stable UUID-shaped session, bound to the same signed input identity.
     const sessionId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-    const request = await prepareCoreRequest(env.AI_ASSERT_SECRET, {
+    const params: Parameters<typeof prepareCoreRequest>[1] = {
       requestId: crypto.randomUUID(), operationId: `${action === 'assessment.middle.report' ? 'assessment' : 'college'}:${hash}`, actor: { actorId: context.actorId, product: 'skillpassport' },
       action, actionVersion: '1', mode: 'response', input: {
         sessionId, prompt: { id: `skillpassport.${action}`, version: '1', system },
         message, history: [], evidence: [], generation,
       },
-    }, [action === 'assessment.middle.report' ? 'assessment.middle' : 'assessment.college']);
+    };
+    const entitlements = [action === 'assessment.middle.report' ? 'assessment.middle' : 'assessment.college'];
     const worker = getAiWorker(env);
-    let response: Response;
-    try { response = await worker.intelligentCore(request); }
-    catch { throw new CoreExecutionPendingError(request.operationId); }
-    const body = await response.json() as { data?: unknown; error?: { code?: string; message?: string } };
-    if (!response.ok) throw new Error(`${body.error?.code ?? 'DEPENDENCY_UNAVAILABLE'}: ${body.error?.message ?? 'Assessment execution unavailable'}`);
-    if ((body.data as { duplicate?: boolean })?.duplicate) throw new CoreExecutionPendingError(request.operationId);
-    return CoreOutputSchema.parse(body.data).text;
+    // Only a signed, ownership-checked terminal failure permits a replacement.
+    // Its identity is deterministic so concurrent retries converge on one execution.
+    for (let recovery = 0; recovery <= 2; recovery++) {
+      const request = await prepareCoreRequest(env.AI_ASSERT_SECRET, params, entitlements);
+      let response: Response;
+      try { response = await worker.intelligentCore(request); }
+      catch { throw new CoreExecutionPendingError(request.operationId); }
+      const body = await response.json() as { data?: unknown; error?: { code?: string; message?: string } };
+      if (!response.ok) throw new Error(`${body.error?.code ?? 'DEPENDENCY_UNAVAILABLE'}: ${body.error?.message ?? 'Assessment execution unavailable'}`);
+      const duplicate = body.data as { duplicate?: boolean; executionId?: string } | undefined;
+      if (!duplicate?.duplicate) return CoreOutputSchema.parse(body.data).text;
+      if (!duplicate.executionId || !worker.getExecutionStatus || recovery === 2) throw new CoreExecutionPendingError(request.operationId);
+      const control = await prepareCoreControlRequest(env.AI_ASSERT_SECRET, {
+        requestId: crypto.randomUUID(), operationId: request.operationId,
+        actor: params.actor, action: 'execution.status', input: { executionId: duplicate.executionId },
+      });
+      let status;
+      try { status = await worker.getExecutionStatus(control); }
+      catch { throw new CoreExecutionPendingError(request.operationId); }
+      if (!status.ok || status.data.executionId !== duplicate.executionId || status.data.state !== 'failed') {
+        throw new CoreExecutionPendingError(request.operationId);
+      }
+      params.operationId = `assessment-retry:${duplicate.executionId}`;
+    }
+    throw new CoreExecutionPendingError(params.operationId);
   };
 }
 

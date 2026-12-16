@@ -55,6 +55,30 @@ describe('college assessment execution boundary', () => {
     intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'execution', duplicate: true } }));
     await expect(call(env, messages)).rejects.toThrow('EXECUTION_PENDING');
   });
+  it('recovers confirmed failed executions using a stable replacement identity', async () => {
+    const { env, intelligentCore } = setup();
+    intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'failed-execution', duplicate: true } }));
+    env.AI_SERVICE.getExecutionStatus = vi.fn(async () => ({ ok: true, data: { executionId: 'failed-execution', state: 'failed' } }));
+    const call = collegeCompletion(env, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis');
+    await expect(call(env, messages)).resolves.toContain('Measured evidence');
+    expect(intelligentCore).toHaveBeenCalledTimes(2);
+    expect(intelligentCore.mock.calls[1]![0].operationId).toBe('assessment-retry:failed-execution');
+    expect(env.AI_SERVICE.getExecutionStatus.mock.calls[0][0]).toMatchObject({ actor: { actorId: 'actor' }, action: 'execution.status', input: { executionId: 'failed-execution' } });
+  });
+  it.each(['running', 'completed', 'cancelled', 'unknown'])('never replaces a %s execution', async state => {
+    const { env, intelligentCore } = setup();
+    intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'prior', duplicate: true } }));
+    env.AI_SERVICE.getExecutionStatus = vi.fn(async () => ({ ok: true, data: { executionId: 'prior', state } }));
+    await expect(collegeCompletion(env, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).rejects.toThrow('EXECUTION_PENDING');
+    expect(intelligentCore).toHaveBeenCalledTimes(1);
+  });
+  it('does not replace an execution when the status identity does not match', async () => {
+    const { env, intelligentCore } = setup();
+    intelligentCore.mockResolvedValueOnce(Response.json({ data: { executionId: 'prior', duplicate: true } }));
+    env.AI_SERVICE.getExecutionStatus = vi.fn(async () => ({ ok: true, data: { executionId: 'other', state: 'failed' } }));
+    await expect(collegeCompletion(env, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).rejects.toThrow('EXECUTION_PENDING');
+    expect(intelligentCore).toHaveBeenCalledTimes(1);
+  });
   it('runs the existing synthesis prompt through the Worker without a local AI binding', async () => {
     const { env, intelligentCore } = setup();
     const result = await generateCollegeSynthesis({ riasec_scores: { I: 80 }, riasec_code: 'IRA', strength_scores: [], stream: 'Engineering' }, {}, env, { actorId: 'actor', scope: 'attempt' });
