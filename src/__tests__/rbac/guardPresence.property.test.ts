@@ -137,7 +137,6 @@ const ROUTER_PARENT_ALLOWLIST = new Set<string>([
     'api/email/send-bulk-countdown.ts',
     'api/email/send.ts',
     'api/email/verification.ts',
-    'api/internal/maintenance/status/index.ts',
     'api/internal/maintenance/update/index.ts',
     'api/internal/webhooks/payment.ts',
     'api/invites/request-resend.ts',
