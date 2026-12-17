@@ -34,11 +34,10 @@ export interface EntitlementManifest {
   is_subscribed: boolean;
   subscription_id: string | null;
   subscription_status: string;
-  plan_id: string;
-  plan_code: string;
-  plan_name: string;
+  plan_id: string | null;
+  plan_code: string | null;
+  plan_name: string | null;
   plan_family: 'recruiter' | 'individual' | 'institution';
-  hierarchy_order: number;
   is_sales_only: boolean;
   features: Record<string, FeatureEntitlement>;
   synced_at: string;
@@ -48,8 +47,7 @@ export interface EntitlementManifest {
 /**
  * Gen2 manifest builder: resolves the tenant's current subscription + plan
  * projection via the live owner read (requireSubscriptionAccess), then composes
- * the legacy response shape. Free/unsubscribed tenants get the family default
- * plan's grants (fail-closed features otherwise). Metered balances come from
+ * the legacy response shape. Unsubscribed tenants get every feature off. Metered balances come from
  * the Gen2 credit usage RPC; numeric add-on grants keep their SP composition.
  */
 export async function getGen2TenantEntitlements(
@@ -66,11 +64,11 @@ export async function getGen2TenantEntitlements(
 
   const access = await requireSubscriptionAccess({ env, request, actorId: user.id, subject, mode: 'read' });
 
-  // Unsubscribed / setup-required: free baseline from the family's default plan.
+  // Unsubscribed / setup-required: no plan, every feature off.
   if (access instanceof Response) {
     if (access.status === 503) throw new Error('Entitlement owner unavailable');
     const family = preferredFamily ?? 'individual';
-    return freeBaselineManifest(supabase, tenantId, family);
+    return unsubscribedManifest(supabase, tenantId, family);
   }
 
   const current = access.current;
@@ -179,45 +177,20 @@ export async function getGen2TenantEntitlements(
     plan_code: draft.plan.code,
     plan_name: draft.name,
     plan_family: family as EntitlementManifest['plan_family'],
-    hierarchy_order: 0,
     is_sales_only: draft.purchaseMode === 'contact_sales',
     features,
     synced_at: new Date().toISOString(),
   };
 }
 
-async function freeBaselineManifest(
+/** No current subscription: every feature is off and there is no plan. */
+async function unsubscribedManifest(
   supabase: SupabaseClient,
   tenantId: string,
   family: 'recruiter' | 'individual' | 'institution',
 ): Promise<EntitlementManifest> {
-  const defaultCode = family === 'recruiter' ? 'recruiter_free' : 'freemium';
-  const { data: defaultPlan } = await supabase
-    .from('subscription_plan_projections')
-    .select('plan_id, projection')
-    .eq('product_id', '912d5049-e195-46e9-a319-49e3502bf7e7')
-    .order('staged_at', { ascending: false })
-    .limit(20);
-  let planRow: { id: string; plan_code: string; name: string; plan_family: string; hierarchy_order: number; entity_config: Record<string, unknown> } | null = null;
-  for (const row of defaultPlan ?? []) {
-    const draft = (row.projection as { bundle?: { draft?: { plan?: { code?: string; id?: string }; name?: string } } })?.bundle?.draft;
-    if (draft?.plan?.code === defaultCode) {
-      planRow = { id: draft.plan.id ?? row.plan_id, plan_code: defaultCode, name: draft.name ?? defaultCode,
-        plan_family: family, hierarchy_order: 0, entity_config: {} };
-      break;
-    }
-  }
-  planRow = planRow || {
-    id: defaultCode === 'recruiter_free' ? 'b0000000-0000-4000-8000-000000000010' : 'a0000000-0000-4000-8000-000000000001',
-    plan_code: defaultCode,
-    name: defaultCode === 'recruiter_free' ? 'Recruiter Free' : 'Freemium',
-    plan_family: family,
-    hierarchy_order: 0,
-    entity_config: {},
-  };
   const features: Record<string, FeatureEntitlement> = {};
-  const featureRows = await readApplicationFeatureInventory(supabase);
-  for (const raw of featureRows) {
+  for (const raw of await readApplicationFeatureInventory(supabase)) {
     const def = applicationFeatureDefinition(raw) as { key: string; type: string; name: string; category: string; options?: string[] };
     const item: FeatureEntitlement = {
       enabled: false,
@@ -230,8 +203,6 @@ async function freeBaselineManifest(
       item.value = null;
     } else if (def.type === 'numeric_limit') {
       item.limit = 0;
-      if (def.key === 'active_job_posts') item.current_usage = 0;
-      else if (def.key === 'recruiter_seats') item.current_usage = 1;
     } else if (def.type === 'metered') {
       item.allocated = 0; item.consumed = 0; item.remaining = 0; item.limit = null;
     }
@@ -242,12 +213,11 @@ async function freeBaselineManifest(
     is_subscribed: false,
     subscription_id: null,
     subscription_status: 'none',
-    plan_id: planRow.id,
-    plan_code: planRow.plan_code,
-    plan_name: planRow.name,
+    plan_id: null,
+    plan_code: null,
+    plan_name: null,
     plan_family: family,
-    hierarchy_order: planRow.hierarchy_order ?? planRow.display_order ?? 0,
-    is_sales_only: planRow.entity_config?.recruitment?.purchase_mode === 'contact_sales',
+    is_sales_only: false,
     features,
     synced_at: new Date().toISOString(),
   };

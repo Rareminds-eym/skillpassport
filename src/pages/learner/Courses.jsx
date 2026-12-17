@@ -33,7 +33,7 @@ import {
 import { apiPost, apiGet } from '@/shared/api/apiClient';
 import { enrollmentService as courseEnrollmentService, recordCourseInterest } from '@/features/courses';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
-import { PLAN_IDS, PLAN_HIERARCHY_LEVELS } from '@/shared/config/subscriptionPlans';
+import { canOpenCourse } from '@/shared/lib/planGrants';
 import { getLogger } from '@/shared/config/logging';
 import toast from 'react-hot-toast';
 import { useCertificateModal } from '@/features/certificate-generation';
@@ -47,7 +47,6 @@ const Courses = () => {
   const navigate = useNavigate();
   const user = useUser();
   const { subscriptionData } = useSubscriptionQuery();
-  const userPlan = subscriptionData?.plan ?? PLAN_IDS.FREEMIUM;
   
   const [courses, setCourses] = useState([]);
   const [assignedCourseIds, setAssignedCourseIds] = useState([]);
@@ -101,21 +100,7 @@ const Courses = () => {
   const userEmailRef = useRef(user?.email);
   const preparingCertificateRef = useRef(new Set()); // Track certificates currently being prepared
   
-  // Helper function to check if user has access to a course
-  const canAccessCourse = useCallback((course) => {
-    const coursePlanType = course.plan_type?.toLowerCase() || 'freemium';
-    
-    // If course is freemium, everyone can access
-    if (coursePlanType === 'freemium') {
-      return true;
-    }
-    
-    // For non-freemium courses, check user's plan level using shared constant
-    const userPlanLevel = PLAN_HIERARCHY_LEVELS[userPlan?.toLowerCase()] || 0;
-    const coursePlanLevel = PLAN_HIERARCHY_LEVELS[coursePlanType] || 0;
-    
-    return userPlanLevel >= coursePlanLevel;
-  }, [userPlan]);
+  const canAccessCourse = useCallback((course) => canOpenCourse(subscriptionData, course), [subscriptionData]);
 
   // Memoized callback for fetching enrollments
   const fetchEnrollments = useCallback(async () => {

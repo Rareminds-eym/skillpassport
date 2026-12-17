@@ -156,10 +156,6 @@ export async function ssoGetSubscriptionByPayment(env: SsoEnv, paymentId: string
   return env.SSO_SERVICE.getSubscriptionByPayment(paymentId);
 }
 
-export async function ssoCreateFreemiumSubscription(env: SsoEnv, data: any): Promise<any> {
-  return env.SSO_SERVICE.createFreemiumSubscription(data);
-}
-
 export async function ssoRecordTransaction(env: SsoEnv, data: any): Promise<any> {
   return env.SSO_SERVICE.recordTransaction(data);
 }

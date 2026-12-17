@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useUser } from '@/shared/model/authStore';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
-import { PLAN_IDS, PLAN_HIERARCHY_LEVELS } from '@/shared/config/subscriptionPlans';
+import { canOpenCourse } from '@/shared/lib/planGrants';
 
 const CourseDetailModal = ({ course, isOpen, onClose, onStartCourse, enrollmentProgress, isRecordingInterest = false, readOnly=false }) => {
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
@@ -15,18 +15,10 @@ const CourseDetailModal = ({ course, isOpen, onClose, onStartCourse, enrollmentP
   const navigate = useNavigate();
   const user = useUser();
   const { subscriptionData } = useSubscriptionQuery({enabled:!readOnly});
-  const userPlan = subscriptionData?.plan || PLAN_IDS.FREEMIUM;
 
   if (!isOpen || !course) return null;
 
-  // Check if user has access to this course based on course's plan_type
-  const coursePlanType = course.plan_type?.toLowerCase() || 'freemium';
-  
-  // Calculate access and required plan using const with ternary and shared constant
-  const userPlanLevel = PLAN_HIERARCHY_LEVELS[userPlan?.toLowerCase()] || 0;
-  const coursePlanLevel = PLAN_HIERARCHY_LEVELS[coursePlanType] || 0;
-  const hasAccess = coursePlanType === 'freemium' ? true : userPlanLevel >= coursePlanLevel;
-  const requiredPlan = coursePlanType === 'freemium' ? null : coursePlanType;
+  const hasAccess = canOpenCourse(subscriptionData, course);
 
   // Get progress for this course
   const progress = enrollmentProgress?.[course.course_id];
@@ -94,10 +86,7 @@ const CourseDetailModal = ({ course, isOpen, onClose, onStartCourse, enrollmentP
             </div>
             <h3 className="text-xl font-semibold text-center mb-2">Upgrade Required</h3>
             <p className="text-gray-600 text-center mb-6">
-              {requiredPlan 
-                ? `This course requires a ${requiredPlan.charAt(0).toUpperCase() + requiredPlan.slice(1)} plan or higher. Upgrade to access this course.`
-                : 'Course enrollment is not available on your current plan. Upgrade to start learning.'
-              }
+              This course is included in paid plans. Upgrade to start learning.
             </p>
             <div className="flex gap-3">
               <button

@@ -51,7 +51,7 @@ const pools = [{ key: 'org_pool', featureKey: 'reports', recipient: 'organizatio
 const features = [{ key: 'custom_reports', type: 'numeric_limit', enabled: true, limit: { kind: 'finite', value: 8 } }];
 const current = {
   schemaVersion: 1, actorId: actor, state, access: 'full', audience: 'educator', activatedAt: 500,
-  subscriptionEndsAt: 3000, pools, plan: { id: plan, code: 'configured', productId: product, name: 'Configured membership', revisionNumber: 3 }, features
+  subscriptionEndsAt: 3000, pools, plan: { id: plan, code: 'configured', productId: product, name: 'Configured membership', revisionNumber: 3, purchaseMode: 'self_service' }, features
 };
 const catalog = {
   schemaVersion: 1, actorId: actor, productId: product, audience: 'educator', subjectKind: 'user', tax: { kind: 'gst', rateBasisPoints: 1800, priceDisplay: 'exclusive' }, plans: [{

@@ -31,9 +31,7 @@ import { PROFILE_MENU_ITEMS } from "../config/profileMenuItems";
 
 import { useUser, useAuthActions } from '@/shared/model/authStore';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
-import { checkFeatureAccess } from '@/features/subscription/lib/featureGating';
-import { PLAN_IDS } from '@/shared/config/subscriptionPlans';
-import { isFreemiumPlan } from '@/shared/lib/isFreemiumPlan';
+import { planRestricts } from '@/shared/lib/planGrants';
 const ICON_MAP = {
   BookmarkIcon,
   Cog6ToothIcon,
@@ -46,7 +44,7 @@ const Header = ({ activeTab }) => {
   const [activeModal, setActiveModal] = useState(null);
   const [sideDrawerOpen, setSideDrawerOpen] = useState(false);
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
-  const [showFreemiumBanner, setShowFreemiumBanner] = useState(true);
+  const [showFreePlanBanner, setShowFreePlanBanner] = useState(true);
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
   const [lastScrollY, setLastScrollY] = useState(0);
   const navigate = useNavigate();
@@ -68,43 +66,21 @@ const Header = ({ activeTab }) => {
 
   // Get subscription data for feature gating
   const { subscriptionData } = useSubscriptionQuery();
-  const userPlan = subscriptionData?.plan || PLAN_IDS.FREEMIUM;
-  const isFreemium = isFreemiumPlan(userPlan);
+  const isFreePlan = subscriptionData?.isFreePlan === true;
 
-  // Map navigation items to feature keys
-  const featureKeyMap = {
-    "training": "course_enrollment",
-    "courses": "courses_listing_access",
-    "digital-portfolio": "portfolio",
-    "opportunities": "opportunities_listing_access",
-    "career-ai": "career_paths",
-    "assignments": "assessments",
-    "messages": "priority_support",
-  };
-
-  // Check feature access for each navigation item
+  // Each item is gated by the published plan feature it depends on; items without one are always open.
   const navigationItems = useMemo(() => {
     const items = [
-      { id: "training", label: "My Learning", icon: AcademicCapIcon, path: "/learner/my-learning", featureKey: "course_enrollment" },
-      { id: "courses", label: "Courses", icon: BookOpenIcon, path: "/learner/courses", featureKey: "courses_listing_access" },
-      { id: "digital-portfolio", label: "Digital Portfolio", icon: BriefcaseIcon, path: "/learner/digital-portfolio", featureKey: "portfolio" },
-      { id: "opportunities", label: "Opportunities", icon: RocketLaunchIcon, path: "/learner/opportunities", featureKey: "opportunities_listing_access" },
-      { id: "career-ai", label: "Career AI", icon: null, path: "/learner/career-ai", featureKey: "career_paths" },
-      ...(isPartOfSchoolOrCollege ? [{ id: "assignments", label: "My Class", icon: ClipboardDocumentListIcon, path: "/learner/my-class", featureKey: "assessments" }] : []),
-      { id: "messages", label: "Messages", icon: EnvelopeIcon, path: "/learner/messages", featureKey: "priority_support" },
+      { id: "training", label: "My Learning", icon: AcademicCapIcon, path: "/learner/my-learning", featureKey: "course_lte_assignments" },
+      { id: "courses", label: "Courses", icon: BookOpenIcon, path: "/learner/courses" },
+      { id: "digital-portfolio", label: "Digital Portfolio", icon: BriefcaseIcon, path: "/learner/digital-portfolio", featureKey: "learner_portfolio" },
+      { id: "opportunities", label: "Opportunities", icon: RocketLaunchIcon, path: "/learner/opportunities" },
+      { id: "career-ai", label: "Career AI", icon: null, path: "/learner/career-ai", featureKey: "career_roadmap" },
+      ...(isPartOfSchoolOrCollege ? [{ id: "assignments", label: "My Class", icon: ClipboardDocumentListIcon, path: "/learner/my-class", featureKey: "assessment_access" }] : []),
+      { id: "messages", label: "Messages", icon: EnvelopeIcon, path: "/learner/messages", featureKey: "support_tier" },
     ];
-
-    // Add access check to each item
-    return items.map(item => {
-      const accessResult = checkFeatureAccess(userPlan, item.featureKey, [], {}, user?.id);
-      return {
-        ...item,
-        hasAccess: accessResult.hasAccess,
-        locked: !accessResult.hasAccess,
-        upgradeRequired: accessResult.upgradeRequired,
-      };
-    });
-  }, [isPartOfSchoolOrCollege, userPlan, user?.id]);
+    return items.map(item => ({ ...item, locked: Boolean(item.featureKey) && planRestricts(subscriptionData, item.featureKey) }));
+  }, [isPartOfSchoolOrCollege, subscriptionData]);
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (notificationRef.current && !notificationRef.current.contains(event.target) &&
@@ -209,12 +185,12 @@ const Header = ({ activeTab }) => {
 
   return (
     <>
-      {/* Thin Freemium Banner - Above navbar */}
-      {isFreemium && showFreemiumBanner && (
+      {/* Free plan banner - above navbar */}
+      {isFreePlan && showFreePlanBanner && (
         <div className="bg-gradient-to-r from-blue-500 via-blue-600 to-blue-500 text-white py-2 px-4 text-center text-sm font-medium sticky top-0 z-[60]">
           <div className="flex items-center justify-center gap-2 relative">
             <SparklesIcon className="w-4 h-4" />
-            <span>You're on Freemium Plan.</span>
+            <span>You're on the {subscriptionData.planName} plan.</span>
             <button
               onClick={() => navigate('/subscription/plans?type=learner')}
               className="ml-2 px-3 py-0.5 bg-white text-blue-600 rounded-full text-xs font-semibold hover:bg-blue-50 transition-colors"
@@ -223,7 +199,7 @@ const Header = ({ activeTab }) => {
             </button>
             {/* Close button */}
             <button
-              onClick={() => setShowFreemiumBanner(false)}
+              onClick={() => setShowFreePlanBanner(false)}
               className="absolute right-2 p-1 hover:bg-white/20 rounded-full transition-colors"
               aria-label="Close banner"
             >
@@ -235,7 +211,7 @@ const Header = ({ activeTab }) => {
 
       <header 
         className={`bg-white border-b border-gray-200 shadow-sm sticky z-50 transition-transform duration-300 ease-in-out ${
-          isFreemium && showFreemiumBanner ? 'top-[30px]' : 'top-0'
+          isFreePlan && showFreePlanBanner ? 'top-[30px]' : 'top-0'
         } ${
           isHeaderVisible ? 'translate-y-0' : '-translate-y-full'
         }`}
@@ -419,7 +395,7 @@ const Header = ({ activeTab }) => {
               </div>
               <h3 className="text-xl font-semibold text-center mb-2">Upgrade Required</h3>
               <p className="text-gray-600 text-center mb-6">
-                This feature is not available on the Freemium plan. Upgrade to a paid plan to unlock all features.
+                This feature isn't included in your plan. Upgrade to unlock it.
               </p>
               <div className="flex gap-3">
                 <button
