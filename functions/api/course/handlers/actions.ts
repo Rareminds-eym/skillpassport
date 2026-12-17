@@ -318,31 +318,64 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!enrollment || (enrollment.status !== 'completed' && (enrollment.progress ?? 0) < 100)) {
           return apiError(403, 'COURSE_NOT_COMPLETED', 'Complete the course to get its certificate', context.request, { startTime });
         }
-        if (enrollment.certificate_url) {
-          return apiSuccess({ success: true, certificate_url: enrollment.certificate_url }, context.request, { startTime });
-        }
-
         // The design must be the one this learner gets for this course, not any design the browser names.
-        const { data: learnerRow, error: learnerTypeError } = await supabase
-          .from('learners').select('learner_type').eq('id', ownerId).maybeSingle();
-        if (learnerTypeError) return apiDbError(learnerTypeError, context.request, { startTime });
-        const design = await resolveCertificateTemplate(supabase, { learnerType: learnerRow?.learner_type ?? null, courseId });
-        if (!design || design.id !== certificate.data.template_id) {
-          return apiError(409, 'TEMPLATE_CHANGED', 'The certificate design was changed. Please try again.', context.request, { startTime });
-        }
+        const designMismatch = async (): Promise<Response | null> => {
+          const { data: learnerRow, error: learnerTypeError } = await supabase
+            .from('learners').select('learner_type').eq('id', ownerId).maybeSingle();
+          if (learnerTypeError) return apiDbError(learnerTypeError, context.request, { startTime });
+          const design = await resolveCertificateTemplate(supabase, { learnerType: learnerRow?.learner_type ?? null, courseId });
+          return !design || design.id !== certificate.data.template_id
+            ? apiError(409, 'TEMPLATE_CHANGED', 'The certificate design was changed. Please try again.', context.request, { startTime })
+            : null;
+        };
+        // Saves the certificate row for this link. (learner_id, link) is unique, so a second save of the
+        // same link (a parallel request, or a repair) is not an error.
+        const saveCertificateRow = async (link: string) => {
+          const { error } = await supabase.from('certificates').insert({
+            ...certificate.data,
+            link,
+            document_url: link,
+            learner_id: ownerId,
+            status: 'active',
+            approval_status: 'approved',
+            enabled: true,
+          });
+          return error?.code === '23505' ? null : error;
+        };
 
-        // Claim the course first: only one request can fill an empty certificate_url, so a double-click
-        // or a retry cannot save a second certificate.
-        const { data: claimed, error: claimError } = await supabase
-          .from('course_enrollments')
-          .update({ certificate_url: certificate.data.link })
-          .eq('learner_id', ownerId)
-          .eq('course_id', courseId)
-          .is('certificate_url', null)
-          .select('certificate_url');
-        if (claimError) return apiDbError(claimError, context.request, { startTime });
-        if (!claimed?.length) {
-          // Another request claimed it first: return that certificate.
+        let certificateUrl: string | null = enrollment.certificate_url;
+        if (!certificateUrl) {
+          const mismatch = await designMismatch();
+          if (mismatch) return mismatch;
+
+          // Claim the course first: only one request can fill an empty certificate_url, so a double-click
+          // or a retry cannot save a second certificate.
+          const { data: claimed, error: claimError } = await supabase
+            .from('course_enrollments')
+            .update({ certificate_url: certificate.data.link })
+            .eq('learner_id', ownerId)
+            .eq('course_id', courseId)
+            .is('certificate_url', null)
+            .select('certificate_url');
+          if (claimError) return apiDbError(claimError, context.request, { startTime });
+
+          if (claimed?.length) {
+            const certificateError = await saveCertificateRow(certificate.data.link);
+            if (certificateError) {
+              // Free the course again so the learner can retry.
+              const { error: releaseError } = await supabase
+                .from('course_enrollments')
+                .update({ certificate_url: null })
+                .eq('learner_id', ownerId)
+                .eq('course_id', courseId)
+                .eq('certificate_url', certificate.data.link);
+              if (releaseError) console.error('[course/actions] save-certificate: could not free the course after a failed save', releaseError.code);
+              return apiDbError(certificateError, context.request, { startTime });
+            }
+            return apiSuccess({ success: true, certificate_url: certificate.data.link }, context.request, { startTime });
+          }
+
+          // Another request claimed it first: use that certificate.
           const { data: saved, error: savedError } = await supabase
             .from('course_enrollments')
             .select('certificate_url')
@@ -351,30 +384,24 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .maybeSingle();
           if (savedError) return apiDbError(savedError, context.request, { startTime });
           if (!saved?.certificate_url) return apiError(409, 'CONFLICT', 'Please try again.', context.request, { startTime });
-          return apiSuccess({ success: true, certificate_url: saved.certificate_url }, context.request, { startTime });
+          certificateUrl = saved.certificate_url as string;
         }
 
-        const { error: certificateError } = await supabase.from('certificates').insert({
-          ...certificate.data,
-          document_url: certificate.data.link,
-          learner_id: ownerId,
-          status: 'active',
-          approval_status: 'approved',
-          enabled: true,
-        });
-        if (certificateError) {
-          // Free the course again so the learner can retry.
-          const { error: releaseError } = await supabase
-            .from('course_enrollments')
-            .update({ certificate_url: null })
-            .eq('learner_id', ownerId)
-            .eq('course_id', courseId)
-            .eq('certificate_url', certificate.data.link);
-          if (releaseError) console.error('[course/actions] save-certificate: could not free the course after a failed save', releaseError.code);
-          return apiDbError(certificateError, context.request, { startTime });
+        // The course already has a certificate link (saved earlier, or by a parallel request). Make sure its
+        // certificate row exists too: if a save was cut off after the claim, this finishes it, so the learner
+        // is never stuck. Only for this learner's own certificate files.
+        if (isOwnCertificateLink(certificateUrl, user.id, context.request)) {
+          const { data: existing, error: existingError } = await supabase
+            .from('certificates').select('id').eq('learner_id', ownerId).eq('link', certificateUrl).maybeSingle();
+          if (existingError) return apiDbError(existingError, context.request, { startTime });
+          if (!existing) {
+            const mismatch = await designMismatch();
+            if (mismatch) return mismatch;
+            const repairError = await saveCertificateRow(certificateUrl);
+            if (repairError) return apiDbError(repairError, context.request, { startTime });
+          }
         }
-
-        return apiSuccess({ success: true, certificate_url: certificate.data.link }, context.request, { startTime });
+        return apiSuccess({ success: true, certificate_url: certificateUrl }, context.request, { startTime });
       }
 
       case 'mark-lesson-complete': {

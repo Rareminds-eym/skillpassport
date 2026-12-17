@@ -278,6 +278,53 @@ describe('save-certificate', () => {
     expect(inserted()).toBeUndefined();
   });
 
+  describe('when the course already has one of this learner\'s certificate links', () => {
+    const earlier = `https://qa.example/api/storage/course-certificate?key=${encodeURIComponent(`uploads/${actor}/0-old.png`)}`;
+    beforeEach(() => {
+      results.course_enrollments = { data: { status: 'completed', progress: 100, certificate_url: earlier }, error: null };
+    });
+
+    it('returns it without saving again when its certificate row exists', async () => {
+      results['certificates:select'] = { data: { id: 'c1' }, error: null };
+      const { status, body } = await save();
+      expect([status, body.data]).toEqual([200, { success: true, certificate_url: earlier }]);
+      expect(inserted()).toBeUndefined();
+    });
+
+    it('finishes a save that was cut off after the claim, so the learner is not stuck', async () => {
+      const { status, body } = await save();
+      expect([status, body.data]).toEqual([200, { success: true, certificate_url: earlier }]);
+      expect(inserted()).toEqual({ ...certificateData, link: earlier, document_url: earlier });
+      expect(called('course_enrollments', 'update')).toEqual([]);
+    });
+
+    it('does not finish it with a design this learner does not get', async () => {
+      const { status, body } = await save({}, { template_id: purple });
+      expect([status, body.error.code]).toEqual([409, 'TEMPLATE_CHANGED']);
+      expect(inserted()).toBeUndefined();
+    });
+  });
+
+  it('makes sure the winning certificate is saved when another request claimed the course first', async () => {
+    const first = `https://qa.example/api/storage/course-certificate?key=${encodeURIComponent(`uploads/${actor}/2-first.png`)}`;
+    results.course_enrollments = [
+      { data: { status: 'completed', progress: 100, certificate_url: null }, error: null },
+      { data: { certificate_url: first }, error: null },
+    ];
+    results['course_enrollments:update'] = { data: [], error: null };
+    results['certificates:insert'] = { data: null, error: { code: '23505', message: 'duplicate key' } };
+    const { status, body } = await save();
+    expect([status, body.data]).toEqual([200, { success: true, certificate_url: first }]);
+    expect(inserted()).toMatchObject({ link: first });
+  });
+
+  it('treats saving the same certificate twice as success', async () => {
+    results['certificates:insert'] = { data: null, error: { code: '23505', message: 'duplicate key' } };
+    const { status, body } = await save();
+    expect([status, body.data]).toEqual([200, { success: true, certificate_url: link }]);
+    expect(called('course_enrollments', 'update')).toEqual([[{ certificate_url: link }]]);
+  });
+
   it('returns 500 and saves nothing when the claim fails', async () => {
     results['course_enrollments:update'] = { data: null, error: { code: 'XX000', message: 'private detail' } };
     const { status, body } = await save();
