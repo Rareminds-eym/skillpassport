@@ -13,14 +13,16 @@ const generate = () => generateCourseCertificate(
 describe('generateCourseCertificate', () => {
   let drawn: string;
   let cornerAlpha: number;
+  let encoded: number; // how many times the drawing was turned into a PNG
   beforeEach(() => {
     vi.clearAllMocks();
     drawn = '';
     cornerAlpha = 255;
+    encoded = 0;
     m.html2canvas.mockImplementation(async (element: HTMLElement, { width, height }: { width: number; height: number }) => {
       drawn = element.textContent ?? '';
       return {
-        width, height, toDataURL: () => 'data:image/png;base64,AAAA',
+        width, height, toDataURL: () => { encoded += 1; return 'data:image/png;base64,AAAA'; },
         getContext: () => ({ getImageData: () => ({ data: [255, 255, 255, cornerAlpha] }) }),
       };
     });
@@ -46,6 +48,7 @@ describe('generateCourseCertificate', () => {
     });
     cornerAlpha = 0;
     expect(await generate()).toEqual({ success: false, error: expect.stringContaining('could not be created') });
+    expect(encoded).toBe(0); // checked before the large PNG encode
     expect(m.upload).not.toHaveBeenCalled();
     expect(m.apiPost).not.toHaveBeenCalled();
   });

@@ -197,14 +197,15 @@ const generateCertificateImage = async (
       logger.warn(`Canvas dimensions mismatch. Expected: ${certificateWidth}x${certificateHeight}, Got: ${canvas.width}x${canvas.height}`);
     }
 
-    // Convert canvas to data URL with high quality
-    const dataUrl = canvas.toDataURL('image/png', 1.0);
-
     // When the browser runs out of memory it returns an empty canvas without an error. A drawn certificate
     // always has a solid background, so a see-through corner means nothing was drawn: never save that.
+    // Checked before the PNG is made, so a failed drawing does not also pay for the large encode.
     if (canvas.getContext('2d')?.getImageData(0, 0, 1, 1).data[3] !== 255) {
       throw new Error('Your certificate could not be created. Please close other tabs or apps and try again.');
     }
+
+    // Convert canvas to data URL with high quality
+    const dataUrl = canvas.toDataURL('image/png', 1.0);
 
     return { dataUrl, templateId };
   } catch (error) {
