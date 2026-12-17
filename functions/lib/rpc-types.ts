@@ -40,6 +40,15 @@ export interface SsoWorkerRpc {
   removeMembershipRole(data: { membership_id: string; role_id: string }): Promise<{ success: boolean }>;
   // User lookups
   getUserByEmail(email: string): Promise<{ id: string; email: string; is_email_verified: boolean } | null>;
+  // ZOHO-WEBHOOK-01: career-site candidate account creation
+  createCandidateUser(data: { email: string; name: string }): Promise<{
+    success: boolean;
+    user_id?: string;
+    temp_password?: string;
+    error?: string;
+    errorCode?: string;
+    sync_warning?: string;
+  }>;
   getSubscriptionCatalogInventory(): Promise<unknown>;
   getSubscriptionPlanAuthoringContext(planId: string): Promise<unknown>;
   getSubscriptionCreditAuthoringContext(planId: string): Promise<unknown>;
