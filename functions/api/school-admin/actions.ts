@@ -2,7 +2,7 @@ import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../li
 import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
-import { apiError, apiSuccess } from '../../lib/response';
+import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
 import { CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
@@ -1019,27 +1019,68 @@ async function handleGetCompetitionResults(supabase: any, context: Authenticated
   return apiSuccess(data || [], context.request);
 }
 
+async function resolveCompetitionWriteSchool(supabase: any, context: AuthenticatedContext, requestedSchoolId: unknown): Promise<string | Response> {
+  try {
+    const scope = await resolveCurricularScope(supabase, context);
+    if (requestedSchoolId !== scope.schoolId) {
+      return apiError(403, 'FORBIDDEN', 'You cannot save results or certificates for another school.', context.request);
+    }
+    return scope.schoolId;
+  } catch (error) {
+    if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request);
+    return apiDbError(error, context.request);
+  }
+}
+
 async function handleSaveCompetitionResults(supabase: any, context: AuthenticatedContext, body: any) {
-  const { schoolId, competitionId, results } = body;
-  if (!schoolId || !competitionId || !results) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request);
+  const { schoolId: requestedSchoolId, competitionId, results } = body;
+  if (!requestedSchoolId || !competitionId || !results) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request);
   if (!Array.isArray(results) || results.some(r => !isValidCompetitionScore(r?.score))) {
     return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
   }
+  const schoolId = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
+  if (schoolId instanceof Response) return schoolId;
   if (!(await verifyCompetitionOwnership(supabase, competitionId, schoolId))) {
     return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
   }
 
-  const resultsData = results.map((r: any) => ({
-    ...r,
-    comp_id: competitionId
-  }));
+  const updates = results.filter((r: any) => r.result_id != null);
+  const resultIds = updates.map((r: any) => r.result_id);
+  if (resultIds.some((id: unknown) => typeof id !== 'string' || !id.trim()) || new Set(resultIds).size !== resultIds.length) {
+    return apiError(400, 'VALIDATION_ERROR', 'Result IDs must be non-empty and unique.', context.request);
+  }
+  // Validate the whole batch before writing, including updates mixed with new results.
+  if (resultIds.length > 0) {
+    const { data: existing, error: lookupError } = await supabase.from('competition_results')
+      .select('result_id').eq('comp_id', competitionId).in('result_id', resultIds);
+    if (lookupError) return apiDbError(lookupError, context.request);
+    const ownedIds = new Set((existing || []).map((r: any) => r.result_id));
+    if (resultIds.some((id: string) => !ownedIds.has(id))) {
+      return apiError(403, 'FORBIDDEN', 'One or more results do not belong to this competition.', context.request);
+    }
+  }
 
-  const { data, error } = await supabase
-    .from('competition_results')
-    .upsert(resultsData, { onConflict: 'result_id' })
-    .select();
-
-  if (error) throw error;
+  const allowedFields = ['registration_id', 'learner_email', 'rank', 'score', 'award', 'category',
+    'performance_notes', 'recorded_by_type', 'recorded_by_educator_id', 'recorded_by_admin_id'];
+  const payload = (result: any) => ({
+    ...Object.fromEntries(allowedFields.filter(key => Object.prototype.hasOwnProperty.call(result, key))
+      .map(key => [key, result[key]])),
+    comp_id: competitionId,
+  });
+  const data: any[] = [];
+  for (const result of updates) {
+    // Scope the write too: never use an unscoped result_id upsert.
+    const { data: updated, error: updateError } = await supabase.from('competition_results')
+      .update(payload(result)).eq('comp_id', competitionId).eq('result_id', result.result_id).select().single();
+    if (updateError) return apiDbError(updateError, context.request);
+    data.push(updated);
+  }
+  const newResults = results.filter((r: any) => r.result_id == null).map(payload);
+  if (newResults.length > 0) {
+    const { data: inserted, error: insertError } = await supabase.from('competition_results').insert(newResults).select();
+    if (insertError) return apiDbError(insertError, context.request);
+    data.push(...(inserted || []));
+  }
 
   // Fire-and-forget, same pattern as competitions.ts's register/delete-registration
   // notifications — never blocks or fails the save response itself. A learner with no
@@ -1085,12 +1126,18 @@ async function handleUpdateCompetitionStatus(supabase: any, context: Authenticat
 }
 
 async function handleSaveCertificates(supabase: any, context: AuthenticatedContext, body: any) {
-  const { schoolId, certs } = body;
-  if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
-  if (!Array.isArray(certs) || certs.some(c => !c ||
-    ((c.certificate_type === 'competition' || c.related_comp_id) && !isValidCompetitionScore(c.metadata?.score)))) {
+  const { schoolId: requestedSchoolId, certs } = body;
+  if (!requestedSchoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
+  if (!Array.isArray(certs) || certs.some(c => !c || typeof c !== 'object' || Array.isArray(c) ||
+    typeof c.certificate_type !== 'string' || !c.certificate_type.trim() ||
+    (c.metadata != null && (typeof c.metadata !== 'object' || Array.isArray(c.metadata))))) {
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate data.', context.request);
+  }
+  if (certs.some(c => (c.certificate_type === 'competition' || c.related_comp_id) && !isValidCompetitionScore(c.metadata?.score))) {
     return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
   }
+  const schoolId = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
+  if (schoolId instanceof Response) return schoolId;
 
   const certsData = (certs || []).map((c: any) => ({
     ...c,
