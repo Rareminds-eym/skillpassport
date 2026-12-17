@@ -3,6 +3,7 @@ import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 import { OrganizationGuard } from "@/app/guards";
 const AdminLayout = lazy(() => import("../layouts/AdminLayout"));
+const NotFound = lazy(() => import("@/pages/NotFound"));
 import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 
 // Role constants
@@ -392,6 +393,7 @@ export const collegeAdminRoutes = (
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/college-admin/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );
 
@@ -450,6 +452,7 @@ export const schoolAdminRoutes = (
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/school-admin/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );
 
@@ -518,5 +521,6 @@ export const universityAdminRoutes = (
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/university-admin/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );

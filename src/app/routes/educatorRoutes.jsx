@@ -2,6 +2,7 @@ import { lazy } from "react";
 import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 const EducatorLayout = lazy(() => import("../layouts/EducatorLayout"));
+const NotFound = lazy(() => import("@/pages/NotFound"));
 const ExternalEducatorGate = lazy(() => import('@/features/external-teaching/ui/ExternalEducatorGate'));
 import EducatorStatusGate from '@/features/educator/ui/EducatorStatusGate';
 
@@ -115,5 +116,6 @@ export const educatorRoutes = (
     <Route path="mark-attendance" element={<MarkAttendance />} />
     <Route path="clubs" element={<SkillCurriculars />} />
     <Route path="" element={<Navigate to="/educator/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );

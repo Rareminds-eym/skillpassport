@@ -1470,8 +1470,13 @@ async function updateMemberRoleHandler(context: AuthenticatedContext, body: any)
 
 async function removeMemberHandler(context: AuthenticatedContext, body: Record<string, string>) {
   const supabase = getSupabase(context);
-  const denied = await authorizeSeatOrganization(supabase, getUserId(context), body.organizationId, context.request, true);
+  const denied = await authorizeSeatOrganization(supabase, getUserId(context), body.organizationId, context.request);
   if (denied) return denied;
+  // member.remove is resolved for the token's active org; another org must not inherit it.
+  const user = getContextUser(context) as { org_id?: string };
+  if (user.org_id !== body.organizationId || !hasPermission(user, 'member.remove')) {
+    return apiError(403, 'FORBIDDEN', 'The member.remove permission is required to remove members', context.request);
+  }
   const accessDenied = await requireOrganizationWrite(context, body.organizationId);
   if (accessDenied) return accessDenied;
   if (!body.memberId || !['learner', 'educator'].includes(body.memberType) || !['school', 'college', 'university'].includes(body.organizationType)) {
