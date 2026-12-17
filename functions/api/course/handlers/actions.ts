@@ -237,13 +237,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'complete-course': {
         const { userId, courseId } = params;
         if (!userId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId or courseId', context.request, { startTime });
+        // Only the logged-in learner's own enrollment: save-certificate trusts this status.
+        const ownerId = await courseProgressOwner(supabase, getContextUser(context).id, userId, context.request);
+        if (ownerId instanceof Response) return ownerId;
         const { error } = await supabase
           .from('course_enrollments')
           .update({
             status: 'completed',
             completed_at: new Date().toISOString(),
           })
-          .eq('learner_id', userId)
+          .eq('learner_id', ownerId)
           .eq('course_id', courseId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -252,6 +255,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'update-course-progress': {
         const { userId, courseId, completedLessons, totalLessons, progressPercentage } = params;
         if (!userId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId or courseId', context.request, { startTime });
+        // Only the logged-in learner's own enrollment: save-certificate trusts this progress.
+        const ownerId = await courseProgressOwner(supabase, getContextUser(context).id, userId, context.request);
+        if (ownerId instanceof Response) return ownerId;
         const { error } = await supabase
           .from('course_enrollments')
           .update({
@@ -260,7 +266,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             progress: progressPercentage,
             last_accessed: new Date().toISOString(),
           })
-          .eq('learner_id', userId)
+          .eq('learner_id', ownerId)
           .eq('course_id', courseId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -407,10 +413,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'mark-lesson-complete': {
         const { userId, courseId, lessonId } = params;
         if (!userId || !courseId || !lessonId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId, courseId, or lessonId', context.request, { startTime });
+        // Only the logged-in learner's own lesson progress.
+        const ownerId = await courseProgressOwner(supabase, getContextUser(context).id, userId, context.request);
+        if (ownerId instanceof Response) return ownerId;
         const { error } = await supabase
           .from('learner_course_progress')
           .upsert({
-            learner_id: userId,
+            learner_id: ownerId,
             course_id: courseId,
             lesson_id: lessonId,
             status: 'completed',

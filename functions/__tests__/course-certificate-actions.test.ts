@@ -342,3 +342,30 @@ describe('save-certificate', () => {
     ]);
   });
 });
+
+describe('course progress actions (save-certificate trusts what they write)', () => {
+  const lesson = '50000000-0000-4000-8000-000000000001';
+  const cases = [
+    ['complete-course', 'course_enrollments', 'update', {}],
+    ['update-course-progress', 'course_enrollments', 'update', { completedLessons: 3, totalLessons: 3, progressPercentage: 100 }],
+    ['mark-lesson-complete', 'learner_course_progress', 'upsert', { lessonId: lesson }],
+  ] as const;
+
+  it.each(cases)('%s refuses another learner and writes nothing', async (action, table, method, extra) => {
+    const { status, body } = await post({ action, userId: otherLearner, courseId: course, ...extra });
+    expect([status, body.error.code]).toEqual([403, 'FORBIDDEN']);
+    expect(called(table, method)).toEqual([]);
+  });
+
+  it.each(cases)('%s still works for the logged-in learner, on their learner record', async (action, table, method, extra) => {
+    for (const userId of [actor, learner]) {
+      calls = [];
+      expect((await post({ action, userId, courseId: course, ...extra })).status).toBe(200);
+      expect(called(table, method)).toHaveLength(1);
+      const learnerFilter = method === 'upsert'
+        ? (called(table, method)[0][0] as { learner_id: string }).learner_id
+        : called(table, 'eq').find(([column]) => column === 'learner_id')?.[1];
+      expect(learnerFilter).toBe(learner);
+    }
+  });
+});
