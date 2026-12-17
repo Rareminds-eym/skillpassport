@@ -33,11 +33,6 @@ export interface RateLimitResult {
  * Predefined rate limit configurations
  */
 export const RATE_LIMITS = {
-  FREEMIUM_CREATION: {
-    maxRequests: 5,
-    windowSeconds: 60,
-    keyPrefix: 'ratelimit:freemium:',
-  },
   SUBSCRIPTION_UPGRADE: {
     maxRequests: 10,
     windowSeconds: 60,

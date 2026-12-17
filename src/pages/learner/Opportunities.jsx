@@ -48,8 +48,7 @@ import { isSchoolLearner, isCollegeLearner, isLearner } from '@/entities/learner
 import { getLogger } from '@/shared/config/logging';
 import { useUser } from '@/shared/model/authStore';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
-import { checkFeatureAccess } from '@/features/subscription/lib/featureGating';
-import { PLAN_IDS } from '@/shared/config/subscriptionPlans';
+import { isPaidPlan } from '@/shared/lib/planGrants';
 
 const logger = getLogger('Opportunities');
 
@@ -94,11 +93,9 @@ const Opportunities = () => {
   // Feature gating for job applications
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
   const { subscriptionData, loading: accessCheckLoading, error: subscriptionError, hasAccess: hasCurrentSubscriptionAccess, refreshSubscription } = useSubscriptionQuery();
-  const userPlan = subscriptionData?.plan || PLAN_IDS.FREEMIUM;
 
-  // Check feature access for job applications
-  const accessResult = checkFeatureAccess(userPlan, 'opportunities_access', [], {}, user?.id);
-  const canAccessOpportunities = accessResult.hasAccess;
+  // Applying for jobs is included in paid plans.
+  const canAccessOpportunities = isPaidPlan(subscriptionData);
   // A background refetch failure does not revoke still-valid cached access.
   // Initial failures and expired/invalid cached subscriptions remain blocked.
   const accessCheckError = subscriptionData && hasCurrentSubscriptionAccess && canAccessOpportunities ? null : subscriptionError;
@@ -633,7 +630,6 @@ const Opportunities = () => {
   const submitApplication = async (opportunity) => {
     // Check feature access first
     if (!canAccessOpportunities) {
-      console.log('[Feature Gating] Blocking job application - Freemium user');
       setShowUpgradePrompt(true);
       toast.error('Upgrade required to apply for jobs');
       return false;

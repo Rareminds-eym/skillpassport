@@ -82,13 +82,6 @@ export {
   getSubscriptionStatusChecks
 } from './lib/subscriptionHelpers';
 
-export {
-  hasFeatureAccess,
-  getRequiredAddOn,
-  isFeatureInBasePlan,
-  getFeatureAccessLevel
-} from './lib/featureGating';
-
 // Types (re-export from model if needed)
 export type {
   Subscription,

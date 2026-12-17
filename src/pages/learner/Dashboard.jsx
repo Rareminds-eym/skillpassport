@@ -88,9 +88,7 @@ import { useLearnerRealtimeActivities } from '@/entities/learner/model/useLearne
 import { isSchoolLearner, isCollegeLearner, isLearner } from '@/entities/learner/lib/learnerType';
 import { useUserRole } from '@/shared/model/authStore';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
-import { PLAN_IDS } from '@/shared/config/subscriptionPlans';
-import { isFreemiumPlan } from '@/shared/lib/isFreemiumPlan';
-import { checkFeatureAccess } from '@/features/subscription/lib/featureGating';
+import { isPaidPlan } from '@/shared/lib/planGrants';
 import { apiPost } from '@/shared/api/apiClient';
 import { getWSClient } from '@/shared/api/wsRealtimeClient';
 import {
@@ -663,9 +661,7 @@ const LearnerDashboard = () => {
   // Query user subscription data
   const { subscriptionData, loading: subscriptionLoading } = useSubscriptionQuery();
 
-  // Check if user is on Freemium plan
-  const isFreemium = isFreemiumPlan(subscriptionData?.plan);
-  const userPlan = subscriptionData?.plan || PLAN_IDS.FREEMIUM;
+  const isFreePlan = subscriptionData?.isFreePlan === true;
 
   // State for upgrade prompt
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
@@ -907,12 +903,8 @@ const LearnerDashboard = () => {
   // Check if user is a learner
   const isLearnerUser = isLearner(learnerData);
 
-  // Check feature access for analytics (placed here after all data is loaded)
-  const canAccessAnalytics = useMemo(() => {
-    if (!userPlan) return false;
-    const analyticsAccessResult = checkFeatureAccess(userPlan, 'analytics', [], {}, userEmail);
-    return analyticsAccessResult.hasAccess;
-  }, [userPlan, userEmail]);
+  // Analytics is included in paid plans.
+  const canAccessAnalytics = isPaidPlan(subscriptionData);
 
   const [activeModal, setActiveModal] = useState(null);
   React.useEffect(() => {
@@ -2959,8 +2951,8 @@ const LearnerDashboard = () => {
 
           return (
             <div key={cardName} className="dashboard-overview-item self-start relative">
-              {/* Disabled overlay for freemium users - just blur, no text */}
-              {isFreemium && !isViewingOthersProfile && (
+              {/* Disabled overlay on the free plan - just blur, no text */}
+              {isFreePlan && !isViewingOthersProfile && (
                 <div className="absolute inset-0 rounded-xl z-10 cursor-not-allowed pointer-events-auto" />
               )}
               {card}
@@ -3408,7 +3400,7 @@ const LearnerDashboard = () => {
             </div>
             <h3 className="text-xl font-semibold text-center mb-2">Upgrade Required</h3>
             <p className="text-gray-600 text-center mb-6">
-              Analytics is not available on the Freemium plan. Upgrade to a paid plan to track your learning progress and performance insights.
+              Analytics is included in paid plans. Upgrade to track your learning progress and performance insights.
             </p>
             <div className="flex gap-3">
               <button

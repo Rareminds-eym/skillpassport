@@ -49,7 +49,8 @@ export const currentSchema = z.object({
     key: text, featureKey: text, recipient: z.enum(['subscriber', 'organization', 'managed_learner']),
     audiences: z.array(text).min(1)
   }).strict()),
-  plan: planIdentity.extend({ name: text, revisionNumber: positive }).strict(), features: z.array(featureGrant),
+  plan: planIdentity.extend({ name: text, revisionNumber: positive, purchaseMode: z.enum(['free', 'self_service', 'contact_sales']) }).strict(),
+  features: z.array(featureGrant),
 }).strict().refine(value => value.state.planId === value.plan.id && value.state.productId === value.plan.productId
   && (value.state.periodEndsAt === null || value.state.periodStartsAt < value.state.periodEndsAt) && value.activatedAt <= value.state.periodStartsAt
   && (value.state.downgradedAt == null || value.state.downgradedAt >= value.activatedAt)
