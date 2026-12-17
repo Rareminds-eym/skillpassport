@@ -42,7 +42,8 @@ function isSafeTemplate(html: string): boolean {
     if (tag === 'style' && UNSAFE_CSS.test(element.textContent ?? '')) return false;
     return Array.from(element.attributes).every(({ name, value }) => {
       if (name === 'src') return tag === 'img' && IMAGE_SOURCE.test(value);
-      if (name === 'href') return tag === 'link' && FONT_STYLESHEET.test(value);
+      // A placeholder here would send learner details to Google.
+      if (name === 'href') return tag === 'link' && FONT_STYLESHEET.test(value) && !value.includes('{{');
       if (name === 'http-equiv') return value === 'X-UA-Compatible';
       if (name === 'style') return !UNSAFE_CSS.test(value);
       return ALLOWED_ATTRIBUTES.has(name);
@@ -79,10 +80,15 @@ export function renderCertificateTemplate(
   }));
 
   let complete = true;
-  const html = template.html_template.replace(/\{\{([^{}]*)\}\}/g, (_match, name: string) => {
-    const value = placeholders.get(name);
+  const fill = (filled: Map<string, string>) => template.html_template.replace(/\{\{([^{}]*)\}\}/g, (_match, name: string) => {
+    const value = filled.get(name);
     if (typeof value !== 'string') { complete = false; return ''; }
     return escapeHtml(value);
   });
-  return complete ? html : null;
+  const html = fill(placeholders);
+  // Checked again with the learner's details filled in: escaping stops quotes and tags, but a value in an
+  // attribute written without quotes (class={{learner_name}}) could still add attributes such as onmouseover.
+  // {{base_url}} stays in place for this check, as image addresses must start with it.
+  const filledForCheck = fill(new Map([...placeholders, ['base_url', '{{base_url}}']]));
+  return complete && isSafeTemplate(filledForCheck) ? html : null;
 }

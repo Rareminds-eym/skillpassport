@@ -67,6 +67,24 @@ describe('renderCertificateTemplate', () => {
     expect(render(body)).toBeNull();
   });
 
+  it.each([
+    ['class', '<p class={{learner_name}}>x</p>'],
+    ['alt', '<img src="{{base_url}}/a.png" alt={{course_name}}>'],
+  ])('refuses learner text that would add attributes through an unquoted %s', (_name, body) => {
+    expect(render(body, { learnerName: 'x onmouseover=alert(1)', courseName: 'x onerror=alert(1)' })).toBeNull();
+  });
+
+  it('still shows learner text in quoted attributes and our images once filled in', () => {
+    const html = render('<img src="{{base_url}}/a.png" alt="{{course_name}}"><p class="{{learner_id}}">x</p>',
+      { courseName: 'x onerror=alert(1)' });
+    expect(html).toContain('src="https://app.example/a.png"');
+    expect(html).toContain('alt="x onerror=alert(1)"');
+  });
+
+  it('never sends learner details to Google Fonts', () => {
+    expect(render('<link rel="stylesheet" href="https://fonts.googleapis.com/css?family={{learner_name}}">')).toBeNull();
+  });
+
   it('rejects a design without the .background element the image is made from', () => {
     expect(renderCertificateTemplate({ ...template(''), html_template: '<div>x</div>' }, values, '')).toBeNull();
   });
