@@ -7,7 +7,7 @@ import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { ROLE_CATEGORIES } from '../../lib/roleCategories';
 import { getServiceClient } from '../../lib/supabase';
 import { createLogger } from '../../lib/logger';
-import { authorizeSeatOrganization, seatRpcError } from '../../lib/seat-access';
+import { authorizeSeatMemberRemoval, authorizeSeatOrganization, seatRpcError } from '../../lib/seat-access';
 import { requireSubscriptionAccess, getServiceSubscriptionOrg, refreshSubscriptionCapacitySnapshot } from '../../shared/lib/subscription-access';
 import { subscriptionActionAuthorization } from '../../lib/subscriptions/action';
 import {
@@ -1482,6 +1482,9 @@ async function removeMemberHandler(context: AuthenticatedContext, body: Record<s
   if (!body.memberId || !['learner', 'educator'].includes(body.memberType) || !['school', 'college', 'university'].includes(body.organizationType)) {
     return apiError(400, 'VALIDATION_ERROR', 'Valid member and organization type are required', context.request);
   }
+  const targetDenied = await authorizeSeatMemberRemoval(supabase, getUserId(context), body.organizationId,
+    { id: body.memberId, type: body.memberType, organizationType: body.organizationType }, context.request);
+  if (targetDenied) return targetDenied;
   const { data, error } = await supabase.rpc('remove_organization_seat_member', {
     p_actor: getUserId(context), p_organization: body.organizationId, p_member: body.memberId,
     p_member_type: body.memberType, p_organization_type: body.organizationType,

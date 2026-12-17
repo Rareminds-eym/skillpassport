@@ -92,6 +92,24 @@ it('member removal follows member.remove, not a hardcoded admin role list', asyn
   expect((await handleOrganizationPost(removal(body, 'educator', ['member.remove']))).status).toBe(200);
   expect(rpc.mock.calls[0][1]).toMatchObject({ p_actor: 'educator', p_organization: 'org' });
 });
+it('a delegated member.remove cannot remove the actor or an organization administrator', async () => {
+  const body = (memberId: string) => ({ action: 'removeMember', memberId, memberType: 'learner', organizationType: 'school', organizationId: 'org' });
+  const rpc = vi.spyOn(fake, 'rpc').mockResolvedValue({ data: { success: true }, error: null } as never);
+  fake.seed('organization_members', [
+    { user_id: 'educator', organization_id: 'org', role: 'member', status: 'active' },
+    { user_id: 'owner-user', organization_id: 'org', role: 'owner', status: 'active' },
+  ]);
+  fake.seed('learners', [
+    { id: 'self-profile', user_id: 'educator', school_id: 'org' },
+    { id: 'owner-profile', user_id: 'owner-user', school_id: 'org' },
+  ]);
+  expect((await handleOrganizationPost(removal(body('self-profile'), 'educator', ['member.remove']))).status).toBe(403);
+  expect((await handleOrganizationPost(removal(body('owner-profile'), 'educator', ['member.remove']))).status).toBe(403);
+  expect(rpc).not.toHaveBeenCalled();
+  fake.seed('organization_members', [{ user_id: 'admin', organization_id: 'org', role: 'admin', status: 'active' }]);
+  expect((await handleOrganizationPost(removal(body('owner-profile'), 'admin', ['member.remove']))).status).toBe(200);
+  expect(rpc).toHaveBeenCalledTimes(1);
+});
 it('pool-linked invitation acceptance delegates the complete transaction', async () => {
   fake.seed('organization_invitations', [{ id: 'inv', invitation_token: 'token', status: 'pending', expires_at: '2099-01-01', invitee_role: 'learner', invitee_email: 'synthetic@example.invalid', license_pool_id: 'pool' }]);
   const rpc = vi.spyOn(fake,'rpc').mockResolvedValue({ data: { status: 'accepted' }, error: null } as never);
