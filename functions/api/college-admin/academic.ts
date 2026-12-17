@@ -270,11 +270,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         // Validate faculty if provided
         if (faculty_id) {
+          const facultyCollegeId = await getUserCollegeId(user.id, supabase);
           const { data: facultyCheck } = await supabase
             .from('users')
-            .select('id')
+            .select('id, user_roles_shadow!inner(role_name)')
             .eq('id', faculty_id)
-            .eq('role', 'college_educator')
+            .eq('user_roles_shadow.role_name', 'college_educator')
+            .eq('user_roles_shadow.organization_id', facultyCollegeId)
+            .limit(1)
             .maybeSingle();
 
           if (!facultyCheck) {
@@ -452,8 +455,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: educatorUsers } = await supabase
           .from('users')
-          .select('id, firstName, lastName, email')
-          .eq('role', 'college_educator')
+          .select('id, firstName, lastName, email, user_roles_shadow!inner(role_name)')
+          .eq('user_roles_shadow.role_name', 'college_educator')
+          .eq('user_roles_shadow.organization_id', collegeId)
           .eq('organizationId', collegeId);
 
         const facultyMap = new Map<string, any>();

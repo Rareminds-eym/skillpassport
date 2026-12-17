@@ -7,6 +7,7 @@ import { KPICard } from '@/features/analytics';
 import { getLogger } from '@/shared/config/logging';
 import { useAuthStore } from '@/shared/model/authStore';
 import { apiPost } from '@/shared/api/apiClient';
+import { COMPETITION_SCORE_ERROR, isValidCompetitionScore } from '@/shared/lib/validation/competitionScore';
 
 
 
@@ -256,6 +257,11 @@ const CompetitionResults = () => {
       }
 
       // Auto-assign ranks and awards based on scores
+      if (competitionResults.some(r => !isValidCompetitionScore(Number(r.score)))) {
+        setNotice({ type: 'error', text: COMPETITION_SCORE_ERROR });
+        return;
+      }
+
       const sorted = [...competitionResults].sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
       const withRanks = sorted.map((result, index) => ({
         ...result,
@@ -1275,16 +1281,16 @@ const CompetitionResults = () => {
 
                           <div>
                             <label className="block text-xs font-medium text-gray-700 mb-1">
-                              Score * (0-100)
+                              Score * (1-100)
                             </label>
                             <input
                               type="number"
-                              min="0"
+                              min="1"
                               max="100"
                               step="0.1"
                               value={result.score || ''}
                               onChange={(e) => handleResultChange(result.learner_email, 'score', e.target.value)}
-                              placeholder="0-100"
+                              placeholder="1-100"
                               className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                             />
                           </div>

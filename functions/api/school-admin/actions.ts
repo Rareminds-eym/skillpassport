@@ -8,6 +8,7 @@ import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-ca
 import { CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
 import { readAllRows } from '../../lib/read-all-rows';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
+import { COMPETITION_SCORE_ERROR, isValidCompetitionScore } from '../../../src/shared/lib/validation/competitionScore';
 
 interface AssessmentLearnerRow {
   id: string;
@@ -45,7 +46,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'fetchEducators': return handleFetchEducators(supabase, context, body);
       case 'fetchLearners': return handleFetchLearners(supabase, context, body);
       case 'createClass': return handleCreateClass(supabase, context, body);
-      case 'updateClass': return handleUpdateClass(supabase, context, body);
+      case 'updateClass': return await handleUpdateClass(supabase, context, body);
       case 'deleteClass': return handleDeleteClass(supabase, context, body);
 
       // --- Courses ---
@@ -91,9 +92,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'fetchCompetitionCertificates': return handleFetchCompetitionCertificates(supabase, context, body);
       case 'getCompetitionRegistrations': return handleGetCompetitionRegistrations(supabase, context, body);
       case 'getCompetitionResults': return handleGetCompetitionResults(supabase, context, body);
-      case 'saveCompetitionResults': return handleSaveCompetitionResults(supabase, context, body);
+      case 'saveCompetitionResults': return await handleSaveCompetitionResults(supabase, context, body);
       case 'updateCompetitionStatus': return handleUpdateCompetitionStatus(supabase, context, body);
-      case 'saveCertificates': return handleSaveCertificates(supabase, context, body);
+      case 'saveCertificates': return await handleSaveCertificates(supabase, context, body);
       case 'deleteCertificate': return handleDeleteCertificate(supabase, context, body);
       case 'getEducatorAndSchool': return handleGetEducatorAndSchool(supabase, context, body);
       case 'getCurricularLearners': return handleGetCurricularLearners(supabase, context, body);
@@ -1021,6 +1022,9 @@ async function handleGetCompetitionResults(supabase: any, context: Authenticated
 async function handleSaveCompetitionResults(supabase: any, context: AuthenticatedContext, body: any) {
   const { schoolId, competitionId, results } = body;
   if (!schoolId || !competitionId || !results) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request);
+  if (!Array.isArray(results) || results.some(r => !isValidCompetitionScore(r?.score))) {
+    return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
+  }
   if (!(await verifyCompetitionOwnership(supabase, competitionId, schoolId))) {
     return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
   }
@@ -1083,6 +1087,10 @@ async function handleUpdateCompetitionStatus(supabase: any, context: Authenticat
 async function handleSaveCertificates(supabase: any, context: AuthenticatedContext, body: any) {
   const { schoolId, certs } = body;
   if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
+  if (!Array.isArray(certs) || certs.some(c => !c ||
+    ((c.certificate_type === 'competition' || c.related_comp_id) && !isValidCompetitionScore(c.metadata?.score)))) {
+    return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
+  }
 
   const certsData = (certs || []).map((c: any) => ({
     ...c,
