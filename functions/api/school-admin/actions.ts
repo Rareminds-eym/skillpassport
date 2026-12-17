@@ -1063,11 +1063,23 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
     }
   }
 
+  const validatedLearners = new Set<string>();
+  // Validate every effective learner, including updates that omit learner_email.
   // Check registration links against the effective learner, including partial updates.
   for (const result of results) {
     const previous = previousResults.get(result.result_id);
     const registrationId = result.registration_id !== undefined ? result.registration_id : previous?.registration_id;
     const learnerEmail = result.learner_email !== undefined ? result.learner_email : previous?.learner_email;
+    if (typeof learnerEmail !== 'string' || !learnerEmail.trim()) {
+      return apiError(400, 'VALIDATION_ERROR', 'Learner email is required for every result.', context.request);
+    }
+    if (!validatedLearners.has(learnerEmail)) {
+      const learner = await supabase.from('learners').select('id')
+        .eq('email', learnerEmail).eq('school_id', schoolId).eq('is_deleted', false).maybeSingle();
+      if (learner.error) return apiDbError(learner.error, context.request);
+      if (!learner.data) return apiError(403, 'FORBIDDEN', 'Result learner must belong to your school.', context.request);
+      validatedLearners.add(learnerEmail);
+    }
     if (registrationId != null) {
       if (typeof registrationId !== 'string' || !registrationId.trim()) return apiError(400, 'VALIDATION_ERROR', 'Invalid registration ID.', context.request);
       const registration = await supabase.from('competition_registrations').select('registration_id, learner_email')
@@ -1089,20 +1101,15 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
     comp_id: competitionId,
     ...recorder,
   });
-  const data: any[] = [];
-  for (const result of updates) {
-    // Scope the write too: never use an unscoped result_id upsert.
-    const { data: updated, error: updateError } = await supabase.from('competition_results')
-      .update(payload(result)).eq('comp_id', competitionId).eq('result_id', result.result_id).select().single();
-    if (updateError) return apiDbError(updateError, context.request);
-    data.push(updated);
-  }
-  const newResults = results.filter((r: any) => r.result_id == null).map(payload);
-  if (newResults.length > 0) {
-    const { data: inserted, error: insertError } = await supabase.from('competition_results').insert(newResults).select();
-    if (insertError) return apiDbError(insertError, context.request);
-    data.push(...(inserted || []));
-  }
+  const { data, error: saveError } = await supabase.rpc('save_competition_results_batch', {
+    p_school_id: schoolId,
+    p_comp_id: competitionId,
+    p_results: results.map((result: any) => ({
+      ...payload(result),
+      ...(result.result_id != null ? { result_id: result.result_id } : {}),
+    })),
+  });
+  if (saveError) return apiDbError(saveError, context.request);
 
   // Fire-and-forget, same pattern as competitions.ts's register/delete-registration
   // notifications — never blocks or fails the save response itself. A learner with no
@@ -1113,7 +1120,7 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
       if (learnerEmails.length === 0) return;
       const [{ data: competition }, { data: learners }] = await Promise.all([
         supabase.from('competitions').select('name').eq('comp_id', competitionId).maybeSingle(),
-        supabase.from('learners').select('email, user_id').in('email', learnerEmails),
+        supabase.from('learners').select('email, user_id').eq('school_id', schoolId).eq('is_deleted', false).in('email', learnerEmails),
       ]);
       const userIdByEmail = Object.fromEntries((learners || []).filter((l: any) => l.user_id).map((l: any) => [l.email, l.user_id]));
       await Promise.all(
@@ -1162,26 +1169,52 @@ async function handleSaveCertificates(supabase: any, context: AuthenticatedConte
   if (scope instanceof Response) return scope;
   const schoolId = scope.schoolId;
 
-  const certsData = (certs || []).map((c: any) => ({
-    ...c,
-    school_id: schoolId
+  const allowedFields = ['learner_email', 'title', 'description', 'certificate_type', 'issuer',
+    'issued_date', 'valid_until', 'related_club_id', 'related_comp_id', 'related_badge_id', 'template_used', 'metadata'];
+  const issuer = scope.type === 'educator'
+    ? { issued_by_type: 'educator', issued_by_educator_id: scope.id, issued_by_admin_id: null }
+    : { issued_by_type: 'admin', issued_by_educator_id: null, issued_by_admin_id: context.data.user.sub };
+  const certsData = certs.map((cert: any) => ({
+    ...Object.fromEntries(allowedFields.filter(key => Object.hasOwn(cert, key)).map(key => [key, cert[key]])),
+    school_id: schoolId,
+    ...issuer,
   }));
-
-  // Re-generating certificates for a competition (e.g. after editing a score and re-saving
-  // results) must replace the previous batch, not append to it. club_certificates has no
-  // uniqueness constraint on (learner_email, related_comp_id), and the client never supplies
-  // certificate_id, so an upsert always inserts a fresh row — delete the prior batch for each
-  // affected competition first so re-saves don't pile up duplicate certificates.
-  const compIds = [...new Set(certsData.map((c: any) => c.related_comp_id).filter(Boolean))];
-
-  // Unlike the sibling competition-results handlers above, this one previously trusted the
-  // client-supplied schoolId without checking that related_comp_id actually belongs to it —
-  // a caller could otherwise write certificates against another school's competition.
-  for (const compId of compIds) {
-    if (!(await verifyCompetitionOwnership(supabase, compId as string, schoolId))) {
-      return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
+  const checkedLearners = new Set<string>();
+  const checkedReferences = new Set<string>();
+  // Validate the entire batch before deleting any existing certificates.
+  for (const cert of certsData) {
+    if (typeof cert.learner_email !== 'string' || !cert.learner_email.trim() ||
+      typeof cert.title !== 'string' || !cert.title.trim() ||
+      typeof cert.issued_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(cert.issued_date) ||
+      !['course_completion', 'skill_achievement', 'competition', 'workshop', 'leadership', 'participation', 'excellence'].includes(cert.certificate_type) ||
+      (cert.certificate_type === 'competition' && !cert.related_comp_id)) {
+      return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate data.', context.request);
+    }
+    if (!checkedLearners.has(cert.learner_email)) {
+      const learner = await supabase.from('learners').select('id').eq('email', cert.learner_email)
+        .eq('school_id', schoolId).eq('is_deleted', false).maybeSingle();
+      if (learner.error) return apiDbError(learner.error, context.request);
+      if (!learner.data) return apiError(403, 'FORBIDDEN', 'Certificate learner must belong to your school.', context.request);
+      checkedLearners.add(cert.learner_email);
+    }
+    for (const [field, table, key] of [
+      ['related_comp_id', 'competitions', 'comp_id'],
+      ['related_club_id', 'clubs', 'club_id'],
+      ['related_badge_id', 'skill_badges', 'badge_id'],
+    ]) {
+      const id = cert[field];
+      if (id == null) continue;
+      if (typeof id !== 'string' || !id.trim()) return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate reference.', context.request);
+      const reference = `${table}:${id}`;
+      if (checkedReferences.has(reference)) continue;
+      const found = await supabase.from(table).select(key).eq(key, id).eq('school_id', schoolId).maybeSingle();
+      if (found.error) return apiDbError(found.error, context.request);
+      if (!found.data) return apiError(403, 'FORBIDDEN', 'Certificate reference must belong to your school.', context.request);
+      checkedReferences.add(reference);
     }
   }
+  // Re-generation replaces the prior batch for each validated competition.
+  const compIds = [...new Set(certsData.map((cert: any) => cert.related_comp_id).filter(Boolean))];
 
   if (compIds.length > 0) {
     const { error: delError } = await supabase
@@ -1223,10 +1256,10 @@ async function handleSaveCertificates(supabase: any, context: AuthenticatedConte
       const certCompIds = [...new Set(data.map((c: any) => c.related_comp_id).filter(Boolean))];
       const [{ data: learners }, { data: competitions }] = await Promise.all([
         learnerEmails.length > 0
-          ? supabase.from('learners').select('email, user_id').in('email', learnerEmails)
+          ? supabase.from('learners').select('email, user_id').eq('school_id', schoolId).eq('is_deleted', false).in('email', learnerEmails)
           : Promise.resolve({ data: [] as any[] }),
         certCompIds.length > 0
-          ? supabase.from('competitions').select('comp_id, name').in('comp_id', certCompIds)
+          ? supabase.from('competitions').select('comp_id, name').eq('school_id', schoolId).in('comp_id', certCompIds)
           : Promise.resolve({ data: [] as any[] }),
       ]);
       const userIdByEmail = Object.fromEntries((learners || []).filter((l: any) => l.user_id).map((l: any) => [l.email, l.user_id]));

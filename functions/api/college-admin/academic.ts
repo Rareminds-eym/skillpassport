@@ -236,6 +236,24 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'program_id and semester are required', context.request, { startTime });
         }
 
+        const { data: actorCollege, error: collegeError } = await supabase
+          .from('users').select('organizationId').eq('id', user.id).single();
+        if (collegeError) return apiDbError(collegeError, context.request, { startTime });
+        const collegeId = actorCollege?.organizationId;
+        if (!collegeId) {
+          return apiError(400, 'AFFILIATION_ERROR', 'Unable to determine user college', context.request, { startTime });
+        }
+        const { data: program, error: programError } = await supabase.from('programs')
+          .select('id').eq('id', program_id).eq('college_id', collegeId).maybeSingle();
+        if (programError) return apiDbError(programError, context.request, { startTime });
+        if (!program) return apiError(403, 'FORBIDDEN', 'Program must belong to your college', context.request, { startTime });
+        if (course_id) {
+          const { data: course, error: courseError } = await supabase.from('college_courses')
+            .select('id').eq('id', course_id).eq('college_id', collegeId).maybeSingle();
+          if (courseError) return apiDbError(courseError, context.request, { startTime });
+          if (!course) return apiError(403, 'FORBIDDEN', 'Course must belong to your college', context.request, { startTime });
+        }
+
         // Check if semester is locked
         const { data: lockCheck, error: lockError } = await supabase
           .from('college_course_mappings')
@@ -254,13 +272,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         // Validate faculty if provided
         if (faculty_id) {
-          const { data: facultyCollege, error: facultyCollegeError } = await supabase
-            .from('users').select('organizationId').eq('id', user.id).single();
-          if (facultyCollegeError) return apiDbError(facultyCollegeError, context.request, { startTime });
-          const facultyCollegeId = facultyCollege?.organizationId;
-          if (!facultyCollegeId) {
-            return apiError(400, 'AFFILIATION_ERROR', 'Unable to determine user college', context.request, { startTime });
-          }
+          const facultyCollegeId = collegeId;
           const { data: facultyCheck, error: facultyError } = await supabase
             .from('users')
             .select('id, user_roles_shadow!inner(role_name)')
@@ -291,18 +303,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         let resolvedCourseId = course_id;
 
         if (!resolvedCourseId && course_code && course_name) {
-          const collegeId = await getUserCollegeId(user.id, supabase);
-          if (!collegeId) {
-            return apiError(400, 'AFFILIATION_ERROR', 'Unable to determine user college', context.request, { startTime });
-          }
-
-          const { data: existingCourse } = await supabase
+          const { data: existingCourse, error: existingCourseError } = await supabase
             .from('college_courses')
             .select('id')
             .eq('college_id', collegeId)
             .eq('course_code', course_code)
             .maybeSingle();
 
+          if (existingCourseError) return apiDbError(existingCourseError, context.request, { startTime });
           if (existingCourse) {
             resolvedCourseId = existingCourse.id;
           } else {
