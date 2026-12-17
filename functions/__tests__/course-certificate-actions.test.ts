@@ -19,20 +19,28 @@ const purple = '40000000-0000-4000-8000-000000000003';
 
 type Result = { data: unknown; error: unknown };
 type Call = { table: string; method: string; args: unknown[] };
-let results: Record<string, Result>;
+let results: Record<string, Result | Result[]>;
 let calls: Call[];
 
-/** Records every call. A table answers with results[table]; templates answer by the id asked for. */
+/**
+ * Records every call. A query answers with results['table:firstMethod'] (e.g. 'course_enrollments:update'),
+ * else results[table]; a list answers one entry per query, in order. Templates answer by the id asked for.
+ */
 function query(table: string) {
   let id: unknown;
+  let first: string | undefined;
   const builder: unknown = new Proxy({}, {
     get: (_target, method: string) => {
       if (method === 'then') {
-        const result = table === 'certificate_templates' && !results[table]
-          ? { data: { id, code: 'x' }, error: null } : results[table] ?? { data: null, error: null };
+        const key = first && `${table}:${first}` in results ? `${table}:${first}` : table;
+        const answer = results[key];
+        const result = table === 'certificate_templates' && !answer
+          ? { data: { id, code: 'x' }, error: null }
+          : (Array.isArray(answer) ? answer.shift() : answer) ?? { data: null, error: null };
         return (resolve: (value: Result) => unknown) => Promise.resolve(result).then(resolve);
       }
       return (...args: unknown[]) => {
+        first ??= method;
         calls.push({ table, method, args });
         if (method === 'eq' && args[0] === 'id') id = args[1];
         return builder;
@@ -61,6 +69,8 @@ beforeEach(() => {
       { template_id: gold, course_id: null, learner_group: 'teacher' },
     ], error: null },
     course_enrollments: { data: { status: 'completed', progress: 100, certificate_url: null }, error: null },
+    // This request wins the claim on the course (one row updated).
+    'course_enrollments:update': { data: [{ certificate_url: 'claimed' }], error: null },
   };
 });
 
@@ -248,10 +258,40 @@ describe('save-certificate', () => {
     expect(inserted()).toBeUndefined();
   });
 
-  it('returns 500 and leaves the enrolment alone when the insert fails', async () => {
+  it('claims the course only while it has no certificate, before saving one', async () => {
+    await save();
+    expect(called('course_enrollments', 'is')).toEqual([['certificate_url', null]]);
+    const order = calls.filter(c => c.method === 'update' || c.method === 'insert').map(c => c.table);
+    expect(order).toEqual(['course_enrollments', 'certificates']);
+  });
+
+  it('saves nothing and returns the first certificate when another request claimed the course first', async () => {
+    const first = 'https://qa.example/api/storage/course-certificate?key=uploads%2Ffirst.png';
+    results.course_enrollments = [
+      { data: { status: 'completed', progress: 100, certificate_url: null }, error: null },
+      { data: { certificate_url: first }, error: null },
+    ];
+    results['course_enrollments:update'] = { data: [], error: null };
+    const { status, body } = await save();
+    expect(status).toBe(200);
+    expect(body.data).toEqual({ success: true, certificate_url: first });
+    expect(inserted()).toBeUndefined();
+  });
+
+  it('returns 500 and saves nothing when the claim fails', async () => {
+    results['course_enrollments:update'] = { data: null, error: { code: 'XX000', message: 'private detail' } };
+    const { status, body } = await save();
+    expect([status, body.error.code]).toEqual([500, 'INTERNAL_ERROR']);
+    expect(inserted()).toBeUndefined();
+  });
+
+  it('returns 500 and frees the course again when the insert fails, so a retry works', async () => {
     results.certificates = { data: null, error: { code: 'XX000', message: 'private detail' } };
     const { status, body } = await save();
     expect([status, body.error.code]).toEqual([500, 'INTERNAL_ERROR']);
-    expect(called('course_enrollments', 'update')).toEqual([]);
+    expect(called('course_enrollments', 'update')).toEqual([[{ certificate_url: link }], [{ certificate_url: null }]]);
+    expect(called('course_enrollments', 'eq').slice(-3)).toEqual([
+      ['learner_id', learner], ['course_id', course], ['certificate_url', link],
+    ]);
   });
 });

@@ -12,7 +12,19 @@ export async function handleCertificateDesignImage({ request, env }: { request: 
   const id = new URL(request.url).searchParams.get('id') || '';
   if (!IMAGE_ID.test(id)) return apiError(400, 'VALIDATION_ERROR', 'Invalid image', request);
 
-  const object = await env.R2_BUCKET?.get(`certificate-designs/${id}.webp`);
+  // A missing bucket or a storage failure is our problem, not a missing image: say so (503) and keep the
+  // details in the logs, because anyone can call this endpoint.
+  if (!env.R2_BUCKET) {
+    console.error('[storage] certificate-design-image: R2_BUCKET binding is missing');
+    return apiError(503, 'UNAVAILABLE', 'Image storage is unavailable', request);
+  }
+  let object;
+  try {
+    object = await env.R2_BUCKET.get(`certificate-designs/${id}.webp`);
+  } catch (error) {
+    console.error('[storage] certificate-design-image: R2 read failed', error instanceof Error ? error.message : String(error));
+    return apiError(503, 'UNAVAILABLE', 'Image storage is unavailable', request);
+  }
   if (!object || object.httpMetadata?.contentType !== 'image/webp') {
     return apiError(404, 'NOT_FOUND', 'Image not found', request);
   }

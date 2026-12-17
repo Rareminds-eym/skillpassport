@@ -33,6 +33,23 @@ describe('certificate design image', () => {
     expect((await call(`?id=${ID}`, { body: 'x', httpMetadata: { contentType: 'text/html' } }).response).status).toBe(404);
   });
 
+  it('answers 503, not 404, when the bucket is not connected', async () => {
+    const request = new Request(`https://sp.test/api/storage/certificate-design-image?id=${ID}`);
+    const result = await handleCertificateDesignImage({ request, env: {} });
+    expect(result.status).toBe(503);
+  });
+
+  it('answers 503 without the storage error text when the bucket fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const request = new Request(`https://sp.test/api/storage/certificate-design-image?id=${ID}`);
+    const get = vi.fn(async () => { throw new Error('private storage detail'); });
+    const result = await handleCertificateDesignImage({ request, env: { R2_BUCKET: { get } } });
+    expect(result.status).toBe(503);
+    expect(await result.text()).not.toContain('private storage detail');
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it('only answers GET', async () => {
     expect((await call(`?id=${ID}`, null, 'POST').response).status).toBe(405);
   });
