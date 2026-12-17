@@ -15,6 +15,47 @@ async function getUserCollegeId(userId: string, supabase: any): Promise<string |
   return data.organizationId;
 }
 
+async function validateMappingFaculty(supabase: any, context: AuthenticatedContext, faculty_id: unknown, facultyCollegeId: string): Promise<Response | null> {
+  if (faculty_id == null) return null;
+  if (typeof faculty_id !== 'string' || !faculty_id.trim()) return apiError(400, 'VALIDATION_ERROR', 'Invalid faculty ID', context.request);
+  const { data: facultyCheck, error: facultyError } = await supabase
+    .from('users')
+    .select('id, user_roles_shadow!inner(role_name)')
+    .eq('id', faculty_id)
+    .eq('user_roles_shadow.role_name', 'college_educator')
+    .eq('user_roles_shadow.organization_id', facultyCollegeId)
+    .limit(1)
+    .maybeSingle();
+
+  if (facultyError) return apiDbError(facultyError, context.request);
+  if (!facultyCheck) {
+    const { data: lecturerCheck, error: lecturerError } = await supabase
+      .from('college_lecturers')
+      .select('id')
+      .eq('user_id', faculty_id)
+      .eq('collegeId', facultyCollegeId)
+      .eq('accountStatus', 'active')
+      .maybeSingle();
+
+    if (lecturerError) return apiDbError(lecturerError, context.request);
+    if (!lecturerCheck) {
+      return apiError(400, 'VALIDATION_ERROR', 'Faculty must belong to your college and have an educator role or active lecturer account', context.request);
+    }
+  }
+  return null;
+}
+
+async function authorizeMapping(supabase: any, context: AuthenticatedContext, userId: string, mappingId: string) {
+  const collegeId = await getUserCollegeId(userId, supabase);
+  if (!collegeId) return apiError(403, 'FORBIDDEN', 'Active college affiliation required', context.request);
+  const { data, error } = await supabase.from('college_course_mappings')
+    .select('id, is_locked, offering_type, course_id, program_id, college_courses!inner(college_id), programs!inner(college_id)')
+    .eq('id', mappingId).eq('college_courses.college_id', collegeId).eq('programs.college_id', collegeId).maybeSingle();
+  if (error) return apiDbError(error, context.request);
+  if (!data) return apiError(403, 'FORBIDDEN', 'Course mapping is outside your college', context.request);
+  return { mapping: data, collegeId };
+}
+
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
   const env = context.env as Record<string, string>;
@@ -337,19 +378,25 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'Missing mapping_id', context.request, { startTime });
         }
 
-        // Check if locked
-        const { data: existing, error: fetchError } = await supabase
-          .from('college_course_mappings')
-          .select('is_locked, offering_type')
-          .eq('id', mapping_id)
-          .single();
-
-        if (fetchError) return apiDbError(fetchError, context.request, { startTime });
+        const scope = await authorizeMapping(supabase, context, user.id, mapping_id);
+        if (scope instanceof Response) return scope;
+        const existing = scope.mapping;
+        if (updates.faculty_id !== undefined) {
+          const denied = await validateMappingFaculty(supabase, context, updates.faculty_id, scope.collegeId);
+          if (denied) return denied;
+        }
+        // Ownership references cannot be reassigned through a mapping update.
+        for (const key of ['course_id', 'program_id']) {
+          if (updates[key] !== undefined && updates[key] !== existing[key]) {
+            return apiError(400, 'VALIDATION_ERROR', 'Mapping course and program cannot be changed', context.request);
+          }
+        }
         if (existing?.is_locked) {
           return apiError(400, 'INVALID_STATE', 'Course mapping is locked and cannot be modified', context.request, { startTime });
         }
 
-        const finalUpdates: Record<string, any> = { ...updates };
+        const finalUpdates: Record<string, any> = Object.fromEntries(
+          ['semester', 'offering_type', 'faculty_id', 'capacity', 'metadata'].filter(key => Object.hasOwn(updates, key)).map(key => [key, updates[key]]));
 
         // Handle capacity constraints based on offering_type
         if (finalUpdates.offering_type) {
@@ -568,9 +615,15 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'mapping_id and faculty_id are required', context.request, { startTime });
         }
 
+        const scope = await authorizeMapping(supabase, context, user.id, mapping_id);
+        if (scope instanceof Response) return scope;
+        if (scope.mapping.is_locked) return apiError(400, 'INVALID_STATE', 'Course mapping is locked and cannot be modified', context.request);
+        const denied = await validateMappingFaculty(supabase, context, faculty_id, scope.collegeId);
+        if (denied) return denied;
+
         const { error } = await supabase
           .from('college_course_mappings')
-          .update({ faculty_id, updated_at: new Date().toISOString() })
+          .update({ faculty_id, updated_by: user.id, updated_at: new Date().toISOString() })
           .eq('id', mapping_id);
 
         if (error) return apiDbError(error, context.request, { startTime });

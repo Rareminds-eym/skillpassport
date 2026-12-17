@@ -1019,13 +1019,13 @@ async function handleGetCompetitionResults(supabase: any, context: Authenticated
   return apiSuccess(data || [], context.request);
 }
 
-async function resolveCompetitionWriteSchool(supabase: any, context: AuthenticatedContext, requestedSchoolId: unknown): Promise<string | Response> {
+async function resolveCompetitionWriteSchool(supabase: any, context: AuthenticatedContext, requestedSchoolId: unknown): Promise<Awaited<ReturnType<typeof resolveCurricularScope>> | Response> {
   try {
     const scope = await resolveCurricularScope(supabase, context);
     if (requestedSchoolId !== scope.schoolId) {
       return apiError(403, 'FORBIDDEN', 'You cannot save results or certificates for another school.', context.request);
     }
-    return scope.schoolId;
+    return scope;
   } catch (error) {
     if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request);
     return apiDbError(error, context.request);
@@ -1038,8 +1038,9 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
   if (!Array.isArray(results) || results.some(r => !isValidCompetitionScore(r?.score))) {
     return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
   }
-  const schoolId = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
-  if (schoolId instanceof Response) return schoolId;
+  const scope = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
+  if (scope instanceof Response) return scope;
+  const schoolId = scope.schoolId;
   if (!(await verifyCompetitionOwnership(supabase, competitionId, schoolId))) {
     return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
   }
@@ -1049,23 +1050,44 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
   if (resultIds.some((id: unknown) => typeof id !== 'string' || !id.trim()) || new Set(resultIds).size !== resultIds.length) {
     return apiError(400, 'VALIDATION_ERROR', 'Result IDs must be non-empty and unique.', context.request);
   }
+  const previousResults = new Map<string, any>();
   // Validate the whole batch before writing, including updates mixed with new results.
   if (resultIds.length > 0) {
     const { data: existing, error: lookupError } = await supabase.from('competition_results')
-      .select('result_id').eq('comp_id', competitionId).in('result_id', resultIds);
+      .select('result_id, registration_id, learner_email').eq('comp_id', competitionId).in('result_id', resultIds);
     if (lookupError) return apiDbError(lookupError, context.request);
+    for (const row of existing || []) previousResults.set(row.result_id, row);
     const ownedIds = new Set((existing || []).map((r: any) => r.result_id));
     if (resultIds.some((id: string) => !ownedIds.has(id))) {
       return apiError(403, 'FORBIDDEN', 'One or more results do not belong to this competition.', context.request);
     }
   }
 
+  // Check registration links against the effective learner, including partial updates.
+  for (const result of results) {
+    const previous = previousResults.get(result.result_id);
+    const registrationId = result.registration_id !== undefined ? result.registration_id : previous?.registration_id;
+    const learnerEmail = result.learner_email !== undefined ? result.learner_email : previous?.learner_email;
+    if (registrationId != null) {
+      if (typeof registrationId !== 'string' || !registrationId.trim()) return apiError(400, 'VALIDATION_ERROR', 'Invalid registration ID.', context.request);
+      const registration = await supabase.from('competition_registrations').select('registration_id, learner_email')
+        .eq('comp_id', competitionId).eq('registration_id', registrationId).maybeSingle();
+      if (registration.error) return apiDbError(registration.error, context.request);
+      if (!registration.data || registration.data.learner_email !== learnerEmail) {
+        return apiError(403, 'FORBIDDEN', 'Registration must belong to this competition and learner.', context.request);
+      }
+    }
+  }
+  const recorder = scope.type === 'educator'
+    ? { recorded_by_type: 'educator', recorded_by_educator_id: scope.id, recorded_by_admin_id: null }
+    : { recorded_by_type: 'admin', recorded_by_educator_id: null, recorded_by_admin_id: context.data.user.sub };
   const allowedFields = ['registration_id', 'learner_email', 'rank', 'score', 'award', 'category',
-    'performance_notes', 'recorded_by_type', 'recorded_by_educator_id', 'recorded_by_admin_id'];
+    'performance_notes'];
   const payload = (result: any) => ({
     ...Object.fromEntries(allowedFields.filter(key => Object.prototype.hasOwnProperty.call(result, key))
       .map(key => [key, result[key]])),
     comp_id: competitionId,
+    ...recorder,
   });
   const data: any[] = [];
   for (const result of updates) {
@@ -1136,8 +1158,9 @@ async function handleSaveCertificates(supabase: any, context: AuthenticatedConte
   if (certs.some(c => (c.certificate_type === 'competition' || c.related_comp_id) && !isValidCompetitionScore(c.metadata?.score))) {
     return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
   }
-  const schoolId = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
-  if (schoolId instanceof Response) return schoolId;
+  const scope = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
+  if (scope instanceof Response) return scope;
+  const schoolId = scope.schoolId;
 
   const certsData = (certs || []).map((c: any) => ({
     ...c,
