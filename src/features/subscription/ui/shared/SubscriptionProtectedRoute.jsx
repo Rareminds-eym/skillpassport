@@ -28,6 +28,7 @@ import SubscriptionBanner from './SubscriptionBanner';
 
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
 import { ACCESS_REASONS } from '@/features/subscription/model/subscriptionStore';
+import { resolveGuardRole } from '@/features/subscription/lib/guardRole';
 import { useUser, useIsAuthenticated, useAuthLoading, useUserRole } from '@/shared/model/authStore';
 // ============================================================================
 // CONSTANTS
@@ -352,7 +353,7 @@ const SubscriptionProtectedRoute = ({
   const { role: primaryRole } = useUserRole();
   const authLoading = useAuthLoading();
   const user = useUser();
-  const role = allowedRoles.find(allowed => user?.roles?.includes(allowed)) ?? primaryRole;
+  const role = resolveGuardRole(allowedRoles, primaryRole, user?.roles);
   const location = useLocation();
 
   // Relays a referral code lost when post-signup navigation bypassed the

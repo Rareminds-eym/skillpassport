@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { can, type PermissionContextLike } from '@rareminds-eym/entitlements';
 
 export interface OrgContext {
     org_id: string;
@@ -75,8 +76,7 @@ export async function verifyOrgPermission(
 ): Promise<{ allowed: boolean; error?: Response }> {
     const membership = await verifyOrgAccess(supabase, (user.id ?? user.sub) as string, orgId);
     if (!membership.allowed) return membership;
-    const permissions = (user as { permissions?: unknown }).permissions;
-    const held = Array.isArray(permissions) && permissions.includes(permission);
+    const held = can({ user } as PermissionContextLike, permission);
     if (!user.org_id || user.org_id !== orgId || !held) {
         return {
             allowed: false,

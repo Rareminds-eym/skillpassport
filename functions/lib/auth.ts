@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import type { VerifiedAuthUser as SSOAuthUser, VerifiedAuthContext } from "@rareminds-eym/auth-core";
 import { createAuth } from "@rareminds-eym/auth-core";
+import { can, type PermissionContextLike } from "@rareminds-eym/entitlements";
 import { createSsoGateway } from "@rareminds-eym/sso-gateway";
 import { APPROVED_ORIGINS } from "./app-origins";
 import { requireAdminRequestFeature } from './admin-gate';
@@ -336,8 +337,7 @@ export function hasPermission(
   permission: string,
 ): boolean {
   if (!user || typeof user !== "object") return false;
-  const permissions = (user as { permissions?: unknown }).permissions;
-  return Array.isArray(permissions) && permissions.includes(permission);
+  return can({ user } as PermissionContextLike, permission);
 }
 
 export function requirePermission(permission: string, handler: AuthHandler): AuthHandler;
