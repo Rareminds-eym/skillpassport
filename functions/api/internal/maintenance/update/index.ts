@@ -77,8 +77,8 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
         }
       }
 
-      // Send queue announcement for realtime WebSocket updates
-      await notifyBroadcast(env, 'maintenance-config-updates', 'update', { key: 'maintenance_bypass_token', value: token }, 'skillpassport');
+      // Signal the change only: the token is a secret and clients re-verify their code with the server.
+      await notifyBroadcast(env, 'maintenance-config-updates', 'update', { key: 'maintenance_bypass_token' }, 'skillpassport');
 
       return apiSuccess({ success: true, message: 'Bypass token updated' });
     } else {
