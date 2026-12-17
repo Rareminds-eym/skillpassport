@@ -56,6 +56,11 @@ binding = "JOB_INDEX_SERVICE"
 service = "sp-dash-2-qa"
 entrypoint = "JobIndexService"
 
+[[services]]
+binding = "ZOHO_CANDIDATE_LOOKUP"
+service = "sp-dash-2-qa"
+entrypoint = "ZohoCandidateLookup"
+
 [[queues.producers]]
 binding = "REALTIME_EVENTS_QUEUE"
 queue = "realtime-events-queue-qa"
@@ -119,6 +124,8 @@ HEAL_MODE = "enabled"
 # - CRON_SECRET (subscription reconciliation, must match the invoking SSO worker)
 # - DEEPGRAM_API_KEY (course transcription)
 # - GROQ_API_KEY (existing alternate transcription provider, only if approved)
+# - ZOHO_WEBHOOK_SECRET (shared secret checked against the `secret` body param
+#   on incoming Zoho Recruit webhook calls, functions/api/integrations/zoho-recruit/webhook.ts)
 #
 # Canonical SKILLPASSPORT_PRODUCT_ID and HYBRID_PLAN_ID are named constants in
 # functions/lib/subscription-config.ts, shared by every environment.

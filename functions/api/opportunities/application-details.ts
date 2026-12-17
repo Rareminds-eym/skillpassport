@@ -33,7 +33,7 @@ export const onRequestGet = withAuth(async (context) => {
   const { data, error } = await db
     .from('applied_jobs')
     .select(
-      `id,opportunity_id,application_status,applied_at,updated_at,opportunity:opportunities!fk_applied_jobs_opportunity(${JOB_FIELDS})`,
+      `id,opportunity_id,application_status,applied_at,updated_at,zoho_candidate_profile,opportunity:opportunities!fk_applied_jobs_opportunity(${JOB_FIELDS})`,
     )
     .eq('id', id)
     .eq('learner_id', learner.id)
