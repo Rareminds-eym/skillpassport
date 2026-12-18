@@ -25,12 +25,20 @@ function query(table: string) {
   let mode: 'read' | 'insert' | 'update' | 'delete' = 'read';
   let payload: Row | Row[];
   let single = false;
+  let bounds: [number, number] | undefined;
+  const ordering: { key: string; ascending: boolean }[] = [];
   const builder = {
     select: () => builder,
     eq: (key: string, value: unknown) => { filters.push(row => row[key] === value); return builder; },
     is: (key: string, value: unknown) => { filters.push(row => (row[key] ?? null) === value); return builder; },
     in: (key: string, values: unknown[]) => { filters.push(row => values.includes(row[key])); return builder; },
-    order: () => builder,
+    order: (key: string, options?: { ascending?: boolean }) => { ordering.push({ key, ascending: options?.ascending !== false }); return builder; },
+    range: (start: number, end: number) => { bounds = [start, end]; return builder; },
+    or: (expression: string) => {
+      const term = /ilike\."%(.*?)%"/.exec(expression)?.[1]?.toLowerCase() ?? '';
+      filters.push(row => ['title', 'code', 'description'].some(key => String(row[key] ?? '').toLowerCase().includes(term)));
+      return builder;
+    },
     maybeSingle: () => { single = true; return builder; },
     single: () => { single = true; return builder; },
     insert: (value: Row | Row[]) => { mode = 'insert'; payload = value; return builder; },
@@ -41,6 +49,18 @@ function query(table: string) {
         if (unavailable === table) return Promise.resolve({ data: null, error: { message: 'synthetic database failure' } }).then(resolve, reject);
         const rows = tables[table] ?? [];
         let selected = rows.filter(row => filters.every(filter => filter(row)));
+        const count = selected.length;
+        selected.sort((a, b) => {
+          for (const { key, ascending } of ordering) {
+            if (a[key] == null && b[key] == null) continue;
+            if (a[key] == null) return 1;
+            if (b[key] == null) return -1;
+            const comparison = a[key]! < b[key]! ? -1 : a[key]! > b[key]! ? 1 : 0;
+            if (comparison) return ascending ? comparison : -comparison;
+          }
+          return 0;
+        });
+        if (bounds) selected = selected.slice(bounds[0], bounds[1] + 1);
         if (mode === 'read') reads.push(table);
         else {
           writes.push(table);
@@ -52,7 +72,7 @@ function query(table: string) {
           } else if (mode === 'update') selected.forEach(row => Object.assign(row, payload));
           else tables[table] = rows.filter(row => !selected.includes(row));
         }
-        return Promise.resolve({ data: single ? selected[0] ?? null : selected, error: null }).then(resolve, reject);
+        return Promise.resolve({ data: single ? selected[0] ?? null : selected, error: null, count }).then(resolve, reject);
       } catch (error) { return Promise.reject(error).then(resolve, reject); }
     },
   };
@@ -127,7 +147,7 @@ it.each(['school_educator', 'college_educator', 'educator'])('lets %s browse pla
   );
   const response = await handlers.handleBrowseCourses({ status: { in: ['Draft'] }, schoolId: 'school-b' }, context([role]), 0);
   expect(response.status).toBe(200);
-  expect((await response.json() as { data: Row[] }).data.map(row => row.course_id).sort()).toEqual(['library', 'upcoming']);
+  expect((await response.json() as { data: { courses: Row[] } }).data.courses.map(row => row.course_id).sort()).toEqual(['library', 'upcoming']);
   expect(writes).toEqual([]);
   // Catalog access must never confer authoring rights.
   expect((await handlers.handleUpdateCourse({ courseId: 'library', updates: { title: 'Denied' } }, context([role]), 0)).status).toBe(403);
@@ -138,6 +158,32 @@ it.each(['school_educator', 'college_educator', 'educator'])('lets %s browse pla
 it('reports a Resource Studio database failure instead of an empty catalog', async () => {
   unavailable = 'courses';
   expect((await handlers.handleBrowseCourses({}, context(), 0)).status).toBe(500);
+});
+
+it('pages beyond 1,000 rows and reports the full filtered count', async () => {
+  tables.courses = Array.from({ length: 1013 }, (_, i) => ({
+    course_id: String(i).padStart(4, '0'), title: 'Shared course', status: 'Active', school_id: null, deleted_at: null,
+  }));
+  const response = await handlers.handleBrowseCourses({ page: 168, pageSize: 6 }, context(), 0);
+  const result = (await response.json()).data;
+  expect(result.total).toBe(1013);
+  expect(result.courses.map((row: Row) => row.course_id)).toEqual(['1002', '1003', '1004', '1005', '1006', '1007']);
+});
+
+it('applies search, status and ordering before slicing a catalog page', async () => {
+  tables.courses = [
+    { course_id: 'a', title: 'Physics B', status: 'Active' },
+    { course_id: 'b', title: 'Physics A', status: 'Active' },
+    { course_id: 'c', title: 'Physics C', status: 'Upcoming' },
+    { course_id: 'd', title: 'Mathematics', status: 'Active' },
+  ];
+  const response = await handlers.handleBrowseCourses({ search: 'Physics', filterStatus: 'Active', sortBy: 'title', pageSize: 1, page: 2 }, context(), 0);
+  expect((await response.json()).data).toMatchObject({ total: 2, courses: [{ course_id: 'a' }] });
+});
+
+it.each([{page: 0}, {page: 1.5}, {pageSize: 1001}, {pageSize: -1}, {sortBy: 'password_hash'}, {filterStatus: 'Draft'}, {search: 'x'.repeat(201)}])('rejects invalid catalog input %j', async params => {
+  expect((await handlers.handleBrowseCourses(params, context(), 0)).status).toBe(400);
+  expect(mocks.client).not.toHaveBeenCalled();
 });
 
 it.each([

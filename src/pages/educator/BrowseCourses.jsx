@@ -36,6 +36,7 @@ const BrowseCourses = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [courses, setCourses] = useState([]);
+  const [totalCourses, setTotalCourses] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState('grid'); // 'grid' or 'list'
@@ -51,52 +52,40 @@ const BrowseCourses = () => {
     const searchParam = searchParams.get('search');
     if (searchParam) {
       setSearchTerm(searchParam);
+      setCurrentPage(1);
     }
   }, [searchParams]);
 
-  // Fetch courses from Supabase
+  // Request only the visible catalog page. Ignore responses from superseded requests.
   useEffect(() => {
-    fetchCourses();
-  }, []);
-
-  const fetchCourses = async () => {
-    const startTime = Date.now();
-
-    try {
-      setLoading(true);
-
-      if(assignedTeaching){setCourses((await teaching('courses')).map(course=>({...course,description:course.description||'',code:course.code||'',status:'Active'})));return;}
-      // Fetch courses with status Active or Upcoming (learners shouldn't see Drafts)
-      const coursesResult = await apiPost('/educator/actions', {
-        action: 'list-courses',
-        status: { in: ['Active', 'Upcoming'] }
-      });
-
-      if (!coursesResult?.data) throw new Error('Failed to fetch courses');
-      const data = coursesResult.data;
-
-      // Catalog includes public author names without course-management access.
-      setCourses(data || []);
-
-      // Ensure loader displays for at least 1 second
-      const elapsedTime = Date.now() - startTime;
-      const remainingTime = Math.max(0, 1000 - elapsedTime);
-
-      if (remainingTime > 0) {
-        await new Promise(resolve => setTimeout(resolve, remainingTime));
+    let cancelled = false;
+    setLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        if (assignedTeaching) {
+          const mapped = await teaching('courses');
+          if (!cancelled) setCourses(mapped.map(course => ({...course, description: course.description || '', code: course.code || '', status: 'Active'})));
+        } else {
+          const result = await apiPost('/educator/actions', {
+            action: 'list-courses', page: currentPage, pageSize: coursesPerPage,
+            search: searchTerm, filterStatus, sortBy,
+          });
+          if (!result?.data || !Array.isArray(result.data.courses)) throw new Error('Failed to fetch courses');
+          if (!cancelled) {
+            setCourses(result.data.courses);
+            setTotalCourses(result.data.total);
+            const lastPage = Math.max(1, Math.ceil(result.data.total / coursesPerPage));
+            if (currentPage > lastPage) setCurrentPage(lastPage);
+          }
+        }
+      } catch (error) {
+        if (!cancelled) { logger.error('Error fetching courses', error); setCourses([]); setTotalCourses(0); }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch (error) {
-      logger.error('Error fetching courses', error);
-      // Still wait for 1 second even on error
-      const elapsedTime = Date.now() - startTime;
-      const remainingTime = Math.max(0, 1000 - elapsedTime);
-      if (remainingTime > 0) {
-        await new Promise(resolve => setTimeout(resolve, remainingTime));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [assignedTeaching, currentPage, searchTerm, filterStatus, sortBy]);
 
   // Check if a course is new (posted within last 24 hours)
   const isNewCourse = (createdAt) => {
@@ -107,13 +96,9 @@ const BrowseCourses = () => {
     return hoursDifference <= 24;
   };
 
-  // Reset to page 1 when search or filter changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, filterStatus, sortBy]);
-
   // Filter and search courses
   const filteredCourses = useMemo(() => {
+    if (!assignedTeaching) return courses;
     const filtered = courses.filter(course => {
       const matchesSearch = course.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
                            course.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -139,13 +124,13 @@ const BrowseCourses = () => {
     });
 
     return filtered;
-  }, [courses, searchTerm, filterStatus, sortBy]);
+  }, [courses, searchTerm, filterStatus, sortBy, assignedTeaching]);
 
   // Pagination logic
-  const totalPages = Math.ceil(filteredCourses.length / coursesPerPage);
+  const totalPages = Math.ceil((assignedTeaching ? filteredCourses.length : totalCourses) / coursesPerPage);
   const indexOfLastCourse = currentPage * coursesPerPage;
   const indexOfFirstCourse = indexOfLastCourse - coursesPerPage;
-  const currentCourses = filteredCourses.slice(indexOfFirstCourse, indexOfLastCourse);
+  const currentCourses = assignedTeaching ? filteredCourses.slice(indexOfFirstCourse, indexOfLastCourse) : courses;
 
   // Generate page numbers for pagination
   const getPageNumbers = () => {
@@ -283,7 +268,7 @@ const BrowseCourses = () => {
                 type="text"
                 placeholder="Search resources by title, code, or description..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
                 className="w-full h-12 pl-10 pr-4 bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm"
               />
             </div>
@@ -293,7 +278,7 @@ const BrowseCourses = () => {
               {/* Status Filter */}
               <select
                 value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
+                onChange={(e) => { setFilterStatus(e.target.value); setCurrentPage(1); }}
                 className="h-12 px-4 bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm flex-1 lg:flex-none lg:min-w-[150px]"
               >
                 <option value="all">All Status</option>
@@ -306,7 +291,7 @@ const BrowseCourses = () => {
                 <ArrowDownAZ className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
                 <select
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
+                  onChange={(e) => { setSortBy(e.target.value); setCurrentPage(1); }}
                   className="h-12 pl-10 pr-4 w-full bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
                 >
                   <option value="created_at">Newest First</option>
@@ -341,6 +326,7 @@ const BrowseCourses = () => {
                     setFilterStatus('all');
                     setSearchTerm('');
                     setSortBy('created_at');
+                    setCurrentPage(1);
                   }}
                   className="h-12 px-4 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors whitespace-nowrap"
                 >
