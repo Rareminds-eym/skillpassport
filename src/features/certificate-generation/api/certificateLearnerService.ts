@@ -268,10 +268,7 @@ export async function generateCertificateWithNameUpdate(
     hadCollegeName: !!passedCollegeName
   });
   
-  // Fetch learner_type from backend API to determine certificate template
-  logger.info('Fetching learner type from API', { learnerId });
-  
-  let learnerType = 'learner'; // Default fallback
+  // Fetch the saved college name. The server picks the certificate design itself.
   let collegeName: string | undefined = undefined;
   
   try {
@@ -285,25 +282,20 @@ export async function generateCertificateWithNameUpdate(
     });
     
     if (response.success && response.data) {
-      // Normalize imported values so variants such as "Teacher" or values with
-      // surrounding whitespace still select the educator certificate.
-      learnerType = response.data.learner_type?.trim().toLowerCase() || 'learner';
       collegeName = response.data.college_school_name || undefined;
       
       logger.info('Fetched learner data for certificate generation', { 
-        rawLearnerType: response.data.learner_type,
-        learnerType, 
         collegeName,
         collegeNameSource: 'database (post-update)'
       });
     } else {
-      logger.warn('Could not fetch learner type from API, using default', { 
+      logger.warn('Could not fetch college name from API', { 
         error: response.error,
         learnerId 
       });
     }
   } catch (error) {
-    logger.warn('Error fetching learner data from API, using default', { 
+    logger.warn('Error fetching college name from API', { 
       error: error instanceof Error ? error.message : String(error),
       learnerId 
     });
@@ -318,8 +310,7 @@ export async function generateCertificateWithNameUpdate(
     learnerIdText,
     courseType,
     issuedOnDate,
-    learnerType, // Pass learner type for template selection
-    collegeName // Pass college/school name for educator certificates
+    collegeName
   );
   
   // Check if aborted after certificate generation
