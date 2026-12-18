@@ -59,8 +59,8 @@ const BrowseCourses = () => {
   // Request only the visible catalog page. Ignore responses from superseded requests.
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     const timer = setTimeout(async () => {
+      setLoading(true);
       try {
         if (assignedTeaching) {
           const mapped = await teaching('courses');
@@ -83,7 +83,7 @@ const BrowseCourses = () => {
       } finally {
         if (!cancelled) setLoading(false);
       }
-    }, 250);
+    }, 350);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [assignedTeaching, currentPage, searchTerm, filterStatus, sortBy]);
 
@@ -226,40 +226,8 @@ const BrowseCourses = () => {
           </div>
           <div id="course-source-panel" role={isInstitutionEducator ? "tabpanel" : undefined} aria-labelledby={isInstitutionEducator ? `course-source-${sourceTab}` : undefined} tabIndex={0}>
           {isInstitutionEducator && sourceTab === "course" ? (isSchoolEducator ? <SchoolEducatorCourses embedded /> : <EducatorMappedCourses embedded />) : <>
-          {/* Loading State */}
-          {loading && (
-            <div className="flex flex-col items-center justify-center min-h-[80vh]">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.5 }}
-                className="text-center"
-              >
-                <div className="relative">
-                  <div className="inline-block animate-spin rounded-full h-16 w-16 border-4 border-indigo-200 border-t-indigo-600"></div>
-                  <img
-                    src="/assets/HomePage/RMLogo.webp"
-                    alt="RareMinds Logo"
-                    className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-8 h-8 object-contain"
-                  />
-                </div>
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.3 }}
-                  className="mt-6"
-                >
-                  <p className="text-xl font-semibold text-gray-800 mb-2">Loading Resource Studio...</p>
-                  <p className="text-sm text-gray-500 flex items-center justify-center gap-2">
-                    Powered by <span className="font-semibold text-indigo-600">RareMinds</span>
-                  </p>
-                </motion.div>
-              </motion.div>
-            </div>
-          )}
-
         {/* Search and Filters */}
-        {!loading && (
+        <>
           <div className="mb-6 flex flex-col lg:flex-row items-center gap-4">
             {/* Search Bar */}
             <div className="flex-1 w-full relative">
@@ -335,7 +303,7 @@ const BrowseCourses = () => {
               )}
             </div>
           </div>
-        )}
+        </>
 
         {/* Empty State */}
         {!loading && filteredCourses.length === 0 && (
@@ -351,7 +319,7 @@ const BrowseCourses = () => {
         )}
 
         {/* Courses Grid View */}
-        {!loading && viewMode === 'grid' && currentCourses.length > 0 && (
+        {viewMode === 'grid' && currentCourses.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {currentCourses.map((course) => (
               <motion.div
@@ -439,7 +407,7 @@ const BrowseCourses = () => {
         )}
 
         {/* Courses List View */}
-        {!loading && viewMode === 'list' && currentCourses.length > 0 && (
+        {viewMode === 'list' && currentCourses.length > 0 && (
           <div className="space-y-4">
             {currentCourses.map((course) => (
               <motion.div
@@ -520,7 +488,7 @@ const BrowseCourses = () => {
         )}
 
         {/* Pagination */}
-        {!loading && filteredCourses.length > 0 && totalPages > 1 && (
+        {filteredCourses.length > 0 && totalPages > 1 && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
