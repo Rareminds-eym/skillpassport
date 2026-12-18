@@ -129,6 +129,57 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (denied) return denied;
       }
     }
+    const departmentWrites = ['delete-department', 'assign-hod', 'assign-faculty', 'add-learners-to-department',
+      'create-program-section', 'assign-learners-to-department'];
+    if (departmentWrites.includes(action)) {
+      if (!params.department_id) return apiError(400, 'VALIDATION_ERROR', 'Department is required.', context.request);
+      const denied = await owned('departments', 'id', params.department_id);
+      if (denied) return denied;
+    }
+    // Check every batch member before the first write; mixed-tenant batches fail entirely.
+    const checkIds = async (table: string, ids: unknown, column = 'college_id', active = false) => {
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id.trim())) {
+        return apiError(400, 'VALIDATION_ERROR', 'Invalid record IDs.', context.request);
+      }
+      for (const id of new Set(ids)) {
+        let query = supabase.from(table).select('id').eq('id', id).eq(column, callerCollegeId);
+        if (active) query = query.eq('accountStatus', 'active');
+        const found = await query.maybeSingle();
+        if (found.error) return apiDbError(found.error, context.request);
+        if (!found.data) return apiError(403, 'FORBIDDEN', 'Record is outside your college.', context.request);
+      }
+      return null;
+    };
+    if (action === 'update-department-status') {
+      const denied = await checkIds('departments', params.ids);
+      if (denied) return denied;
+    }
+    if (action === 'assign-faculty' || action === 'assign-hod' || (action === 'create-department' && params.metadata?.hod_id)) {
+      const ids = action === 'assign-faculty' ? params.lecturer_ids : [params.lecturer_id || params.metadata?.hod_id];
+      const denied = await checkIds('college_lecturers', ids, 'collegeId', true);
+      if (denied) return denied;
+    }
+    if (action === 'create-department' && params.school_id != null) {
+      return apiError(403, 'FORBIDDEN', 'College departments cannot be created for a school.', context.request);
+    }
+    if (action === 'create-program-section' && params.faculty_id != null) {
+      const denied = await validateMappingFaculty(supabase, context, params.faculty_id, callerCollegeId);
+      if (denied) return denied;
+    }
+    if (action === 'unassign-lecturer') {
+      const found = await supabase.from('program_sections').select('id, programs!inner(college_id)')
+        .eq('id', params.program_section_id).eq('programs.college_id', callerCollegeId).maybeSingle();
+      if (found.error) return apiDbError(found.error, context.request);
+      if (!found.data) return apiError(403, 'FORBIDDEN', 'Section is outside your college.', context.request);
+    }
+    if (['add-learner-to-program', 'remove-learner-from-program', 'remove-learner-from-department', 'assign-learners-to-department'].includes(action)) {
+      const denied = await checkIds('learners', action === 'assign-learners-to-department' ? params.learner_ids : [params.learner_id]);
+      if (denied) return denied;
+    }
+    if (action === 'add-learner-to-program') {
+      const denied = await owned('programs', 'id', params.program_id);
+      if (denied) return denied;
+    }
     switch (action) {
 
       // ──────────────────────────────────────────────
@@ -450,6 +501,24 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
         if (existing?.is_locked) {
           return apiError(400, 'INVALID_STATE', 'Course mapping is locked and cannot be modified', context.request, { startTime });
+        }
+
+        if (Object.hasOwn(updates, 'semester')) {
+          if (!Number.isSafeInteger(updates.semester) || updates.semester < 1) {
+            return apiError(400, 'VALIDATION_ERROR', 'Semester must be a positive integer', context.request, { startTime });
+          }
+          const { data: lockedDestination, error: lockError } = await supabase
+            .from('college_course_mappings')
+            .select('id')
+            .eq('program_id', existing.program_id)
+            .eq('semester', updates.semester)
+            .eq('is_locked', true)
+            .limit(1)
+            .maybeSingle();
+          if (lockError) return apiDbError(lockError, context.request, { startTime });
+          if (lockedDestination) {
+            return apiError(400, 'INVALID_STATE', 'Destination semester is locked and cannot be modified', context.request, { startTime });
+          }
         }
 
         const finalUpdates: Record<string, any> = Object.fromEntries(
@@ -1038,21 +1107,35 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'Missing department_id', context.request, { startTime });
         }
 
+        const denied = await owned('departments', 'id', department_id);
+        if (denied) return denied;
+        const editable = Object.fromEntries(
+          ['name', 'code', 'description', 'status', 'metadata']
+            .filter(key => Object.hasOwn(updates, key)).map(key => [key, updates[key]]));
+        // HOD assignment is a related write and must stay within the same college.
+        if (editable.metadata?.hod_id) {
+          const lecturer = await supabase.from('college_lecturers').select('id')
+            .eq('id', editable.metadata.hod_id).eq('collegeId', callerCollegeId)
+            .eq('accountStatus', 'active').maybeSingle();
+          if (lecturer.error) return apiDbError(lecturer.error, context.request);
+          if (!lecturer.data) return apiError(403, 'FORBIDDEN', 'Head of department must belong to your college.', context.request);
+        }
+
         const { data, error } = await supabase
           .from('departments')
           .update({
-            ...updates,
+            ...editable,
             updated_by: user.id,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', department_id)
+          .eq('id', department_id).eq('college_id', callerCollegeId)
           .select()
           .single();
 
         if (error) return apiDbError(error, context.request, { startTime });
 
         // Handle HOD change if hod_id in metadata
-        if (data && updates.metadata?.hod_id) {
+        if (data && editable.metadata?.hod_id) {
           const { data: currentHOD } = await supabase
             .from('department_faculty_assignments')
             .select('lecturer_id')
@@ -1061,8 +1144,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .eq('is_active', true)
             .maybeSingle();
 
-          if (!currentHOD || currentHOD.lecturer_id !== updates.metadata.hod_id) {
-            await assignHodInternal(supabase, department_id, updates.metadata.hod_id, user.id);
+          if (!currentHOD || currentHOD.lecturer_id !== editable.metadata.hod_id) {
+            await assignHodInternal(supabase, department_id, editable.metadata.hod_id, user.id);
           }
         }
 
@@ -1078,7 +1161,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('departments')
           .delete()
-          .eq('id', department_id);
+          .eq('id', department_id).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -1319,7 +1402,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('departments')
           .update({ status, updated_by: user.id, updated_at: new Date().toISOString() })
-          .in('id', ids);
+          .in('id', ids).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -1398,7 +1481,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data: dept, error: deptError } = await supabase
           .from('departments')
           .select('college_id')
-          .eq('id', department_id)
+          .eq('id', department_id).eq('college_id', callerCollegeId)
           .single();
 
         if (deptError) return apiDbError(deptError, context.request, { startTime });
@@ -1512,13 +1595,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
 
         // Find or create program
-        let { data: existingProgram } = await supabase
+        const { data: existingProgram, error: lookupError } = await supabase
           .from('programs')
           .select('id')
-          .eq('department_id', department_id)
+          .eq('department_id', department_id).eq('college_id', callerCollegeId)
           .eq('code', program_code)
           .maybeSingle();
 
+        if (lookupError) return apiDbError(lookupError, context.request);
         let programId = existingProgram?.id;
 
         if (!programId) {
@@ -1526,6 +1610,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .from('programs')
             .insert([{
               department_id,
+              college_id: callerCollegeId,
               name: program_name || program_code,
               code: program_code,
               degree_level: degree_level || 'undergraduate',
@@ -1784,7 +1869,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             section: section || null,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', learner_id);
+          .eq('id', learner_id).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -1806,19 +1891,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data: learner, error: fetchError } = await supabase
           .from('learners')
           .select('program_id, semester, section')
-          .eq('id', learner_id)
+          .eq('id', learner_id).eq('college_id', callerCollegeId)
           .single();
 
         if (fetchError || !learner) {
           return apiError(404, 'NOT_FOUND', 'Learner not found', context.request, { startTime });
         }
 
+        if (learner.program_id) {
+          const denied = await owned('programs', 'id', learner.program_id);
+          if (denied) return denied;
+        }
         const { program_id: oldProgramId, semester: oldSemester, section: oldSection } = learner;
 
         const { error } = await supabase
           .from('learners')
           .update({ program_id: null, semester: null, section: null, updated_at: new Date().toISOString() })
-          .eq('id', learner_id);
+          .eq('id', learner_id).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -1884,7 +1973,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('learners')
           .update(updates)
-          .in('id', learner_ids);
+          .in('id', learner_ids).eq('college_id', callerCollegeId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
       }
@@ -1895,7 +1984,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('learners')
           .update({ department_id: null, updated_at: new Date().toISOString() })
-          .eq('id', learner_id);
+          .eq('id', learner_id).eq('college_id', callerCollegeId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
       }
