@@ -32,6 +32,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action } = body;
   try {
+    const scopedCurricularActions = ['getCompetitionRegistrations', 'getCompetitionResults', 'updateCompetitionStatus',
+      'deleteCertificate', 'fetchCompetitionCertificates', 'fetchSkillBadges', 'saveSkillBadgeCerts',
+      'fetchSkillCurricular', 'getEducatorAndSchool'];
+    if (scopedCurricularActions.includes(action)) {
+      const scope = await resolveCurricularScope(supabase, context);
+      if (body.schoolId != null && body.schoolId !== scope.schoolId) {
+        return apiError(403, 'FORBIDDEN', 'School is outside your scope.', context.request);
+      }
+      body.schoolId = scope.schoolId;
+    }
     switch (action) {
       // --- Shared / Init ---
       case 'initUser': return handleInitUser(supabase, context, body);
@@ -115,6 +125,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request);
     }
   } catch (error) {
+    if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request);
     console.error('[SchoolAdmin/Actions] Error:', error);
     return apiError(500, 'INTERNAL_ERROR', error instanceof Error ? error.message : 'Unknown error', context.request);
   }
