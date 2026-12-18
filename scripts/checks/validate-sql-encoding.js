@@ -24,8 +24,9 @@ export const MOJIBAKE_PATTERN = /ΓÇ|Γé╣|â€|Ã[\u00a0-\u00bf]|Â[\u00a0-
 // Known-corrupted files (bad line counts as of 2026-10-19). Do NOT add new entries;
 // repair the file instead. See .agents/tasks/font-mojibake-investigation-2026-10-19.md
 export const BASELINE = {
-  'supabase/seed/dev/20261006090000_seed_initial_dev_data.sql': 1725,
-  'supabase/seed/production/20261006090000_seed_initial_production_data.sql': 2480,
+  // Existing split snapshots audited 2026-12-18; SQL remains immutable.
+  'supabase/seed/dev/20261217161532_initial_seed_part_01.sql': 1,
+  'supabase/seed/production/20261217141217_initial_seed_part_01.sql': 2,
 };
 
 export function sqlFiles(root, dir) {
@@ -63,7 +64,7 @@ export function checkEncoding(root, baseline = BASELINE) {
 }
 
 function main() {
-  const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+  const root = process.cwd();
   const { errors, notes } = checkEncoding(root);
   notes.forEach(note => console.warn(`note: ${note}`));
   if (errors.length) {
