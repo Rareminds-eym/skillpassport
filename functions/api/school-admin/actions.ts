@@ -1,13 +1,12 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
-import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 import { getContextUser, withAuth } from '../../lib/auth';
-import { resolveUserOrganization } from '../../lib/resolve-organization';
-import { apiError, apiSuccess } from '../../lib/response';
+import { apiDbError, apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
 import { CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
 import { readAllRows } from '../../lib/read-all-rows';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
+import { COMPETITION_SCORE_ERROR, isValidCompetitionScore } from '../../../src/shared/lib/validation/competitionScore';
 
 interface AssessmentLearnerRow {
   id: string;
@@ -31,6 +30,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action } = body;
   try {
+    // Saves retain their early payload validation and resolve their own scope.
+    if (!['saveCompetitionResults', 'saveCertificates', 'getCurricularLearners'].includes(action)) {
+      const scope = await resolveCurricularScope(supabase, context);
+      if (body.schoolId != null && body.schoolId !== scope.schoolId) {
+        return apiError(403, 'FORBIDDEN', 'School is outside your scope.', context.request);
+      }
+      const educatorActions = ['initUser', 'fetchSchoolId', 'findClassId', 'fetchClasses', 'fetchEducators',
+        'fetchLearners', 'fetchCourses', 'fetchBrowseCourses', 'fetchAssessmentResults', 'fetchAttendance',
+        'fetchAttendanceLearners', 'getCompetitionRegistrations', 'getCompetitionResults', 'fetchCompetitionCertificates',
+        'fetchSkillBadges', 'fetchSkillCurricular', 'getEducatorAndSchool', 'getEducatorUserId', 'testConnection'];
+      if (scope.type !== 'admin' && !educatorActions.includes(action)) {
+        return apiError(403, 'FORBIDDEN', 'School administration required.', context.request);
+      }
+      body.schoolId = scope.schoolId;
+      const denied = await authorizeSchoolActionRecords(supabase, context, action, body, scope.schoolId);
+      if (denied) return denied;
+    }
     switch (action) {
       // --- Shared / Init ---
       case 'initUser': return handleInitUser(supabase, context, body);
@@ -45,7 +61,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'fetchEducators': return handleFetchEducators(supabase, context, body);
       case 'fetchLearners': return handleFetchLearners(supabase, context, body);
       case 'createClass': return handleCreateClass(supabase, context, body);
-      case 'updateClass': return handleUpdateClass(supabase, context, body);
+      case 'updateClass': return await handleUpdateClass(supabase, context, body);
       case 'deleteClass': return handleDeleteClass(supabase, context, body);
 
       // --- Courses ---
@@ -91,9 +107,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'fetchCompetitionCertificates': return handleFetchCompetitionCertificates(supabase, context, body);
       case 'getCompetitionRegistrations': return handleGetCompetitionRegistrations(supabase, context, body);
       case 'getCompetitionResults': return handleGetCompetitionResults(supabase, context, body);
-      case 'saveCompetitionResults': return handleSaveCompetitionResults(supabase, context, body);
+      case 'saveCompetitionResults': return await handleSaveCompetitionResults(supabase, context, body);
       case 'updateCompetitionStatus': return handleUpdateCompetitionStatus(supabase, context, body);
-      case 'saveCertificates': return handleSaveCertificates(supabase, context, body);
+      case 'saveCertificates': return await handleSaveCertificates(supabase, context, body);
       case 'deleteCertificate': return handleDeleteCertificate(supabase, context, body);
       case 'getEducatorAndSchool': return handleGetEducatorAndSchool(supabase, context, body);
       case 'getCurricularLearners': return handleGetCurricularLearners(supabase, context, body);
@@ -114,6 +130,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request);
     }
   } catch (error) {
+    if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request);
     console.error('[SchoolAdmin/Actions] Error:', error);
     return apiError(500, 'INTERNAL_ERROR', error instanceof Error ? error.message : 'Unknown error', context.request);
   }
@@ -122,6 +139,38 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 // ──────────────────────────────────────────────
 // Shared helpers
 // ──────────────────────────────────────────────
+
+async function authorizeSchoolActionRecords(db: any, context: AuthenticatedContext, action: string, body: any, schoolId: string): Promise<Response | null> {
+  const owned = async (table: string, key: string, id: unknown) => {
+    if (typeof id !== 'string' || !id.trim()) return apiError(400, 'VALIDATION_ERROR', 'Record ID is required.', context.request);
+    const found = await db.from(table).select(key).eq(key, id).eq('school_id', schoolId).maybeSingle();
+    if (found.error) return apiDbError(found.error, context.request);
+    return found.data ? null : apiError(403, 'FORBIDDEN', 'Record is outside your school.', context.request);
+  };
+  const targets: Record<string, [string, string, unknown][]> = {
+    updateClass: [['school_classes', 'id', body.id]], deleteClass: [['school_classes', 'id', body.id]],
+    deleteCourse: [['courses', 'course_id', body.courseId]],
+    updateCourseEducator: [['courses', 'course_id', body.courseId], ['school_educators', 'id', body.educatorId]],
+    getEducatorUserId: [['school_educators', 'id', body.educatorId]],
+    updateLibraryBook: [['library_books_school', 'id', body.bookId]], deleteLibraryBook: [['library_books_school', 'id', body.bookId]],
+    renewBook: [['library_book_issues_school', 'id', body.issueId]], returnBook: [['library_book_issues_school', 'id', body.issueId]],
+    markBookOverdue: [['library_book_issues_school', 'id', body.issueId]],
+    issueBook: [['library_books_school', 'id', body.issueData?.book_id], ['learners', 'id', body.issueData?.learner_id]],
+  };
+  for (const [table, key, id] of targets[action] || []) {
+    const denied = await owned(table, key, id);
+    if (denied) return denied;
+  }
+  if (['approveLessonPlan', 'rejectLessonPlan', 'requestLessonPlanRevision'].includes(action)) {
+    const plan = await db.from('lesson_plans').select('class_id').eq('id', body.planId).maybeSingle();
+    if (plan.error) return apiDbError(plan.error, context.request);
+    const denied = await owned('school_classes', 'id', plan.data?.class_id);
+    if (denied) return denied;
+    // Retain the validated class on the write predicate as well.
+    body.authorizedClassId = plan.data.class_id;
+  }
+  return null;
+}
 
 async function handleInitUser(supabase: any, context: AuthenticatedContext, body: any) {
   const user = getContextUser(context);
@@ -132,28 +181,16 @@ async function handleInitUser(supabase: any, context: AuthenticatedContext, body
   // a canonical SSO role, so this is a JWT-role authorization read.
   result.isSchoolAdmin = user.roles.includes('school_admin');
 
-  const { data: educator } = await supabase.from('school_educators').select('id, school_id').eq('user_id', user.id).maybeSingle();
-  if (educator) {
-    result.educatorData = educator;
-  } else {
-    const { data: org } = await supabase.from('organizations').select('id').eq('organization_type', 'school').or(`admin_id.eq.${user.id},email.eq.${user.email}`).maybeSingle();
-    if (org?.id) {
-      result.educatorData = { id: user.id, school_id: org.id };
-    }
-  }
+  const { data: educator, error } = await supabase.from('school_educators').select('id, school_id')
+    .eq('user_id', user.id).eq('school_id', body.schoolId).eq('account_status', 'active').maybeSingle();
+  if (error) return apiDbError(error, context.request);
+  result.educatorData = educator || { id: user.id, school_id: body.schoolId };
 
   return apiSuccess(result, context.request);
 }
 
 async function handleFetchSchoolId(supabase: any, context: AuthenticatedContext, body: any) {
-  const user = getContextUser(context);
-  try {
-    const scope = await resolveCurriculumSchool(supabase, user);
-    return apiSuccess({ schoolId: scope.schoolId }, context.request);
-  } catch (error) {
-    if (error instanceof SchoolCurriculumError) return apiError(error.status, 'FORBIDDEN', error.message, context.request);
-    throw error;
-  }
+  return apiSuccess({ schoolId: body.schoolId }, context.request);
 }
 
 async function handleFindClassId(supabase: any, context: AuthenticatedContext, body: any) {
@@ -162,11 +199,6 @@ async function handleFindClassId(supabase: any, context: AuthenticatedContext, b
 
   if (schoolId) {
     const { data } = await supabase.from('school_classes').select('id').eq('school_id', schoolId).eq('grade', grade).eq('academic_year', academicYear).limit(1);
-    classData = data?.[0] || null;
-  }
-
-  if (!classData) {
-    const { data } = await supabase.from('school_classes').select('id, school_id').eq('grade', grade).eq('academic_year', academicYear).limit(1);
     classData = data?.[0] || null;
   }
 
@@ -209,7 +241,7 @@ async function handleFetchClasses(supabase: any, context: AuthenticatedContext, 
   if (error) throw error;
 
   const enriched = await Promise.all((data || []).map(async (cls: any) => {
-    const { data: classlearners } = await supabase.from('learners').select('id, name, email, updated_at').eq('school_class_id', cls.id).eq('is_deleted', false);
+    const { data: classlearners } = await supabase.from('learners').select('id, name, email, updated_at').eq('school_id', schoolId).eq('school_class_id', cls.id).eq('is_deleted', false);
     const learnerCount = classlearners?.length || 0;
     if (cls.current_learners !== learnerCount) {
       await supabase.from('school_classes').update({ current_learners: learnerCount }).eq('id', cls.id);
@@ -274,7 +306,7 @@ async function handleUpdateClass(supabase: any, context: AuthenticatedContext, b
     updateData.metadata = { skillAreas: skills };
   }
 
-  const { error } = await supabase.from('school_classes').update(updateData).eq('id', id);
+  const { error } = await supabase.from('school_classes').update(updateData).eq('id', id).eq('school_id', body.schoolId);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -283,7 +315,7 @@ async function handleDeleteClass(supabase: any, context: AuthenticatedContext, b
   const { id } = body;
   if (!id) return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
 
-  const { error } = await supabase.from('school_classes').delete().eq('id', id);
+  const { error } = await supabase.from('school_classes').delete().eq('id', id).eq('school_id', body.schoolId);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -308,7 +340,7 @@ async function handleDeleteCourse(supabase: any, context: AuthenticatedContext, 
   const { courseId } = body;
   if (!courseId) return apiError(400, 'VALIDATION_ERROR', 'courseId is required', context.request);
 
-  const { error } = await supabase.from('courses').update({ deleted_at: new Date().toISOString() }).eq('course_id', courseId);
+  const { error } = await supabase.from('courses').update({ deleted_at: new Date().toISOString() }).eq('course_id', courseId).eq('school_id', body.schoolId);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -316,7 +348,7 @@ async function handleDeleteCourse(supabase: any, context: AuthenticatedContext, 
 async function handleUpdateCourseEducator(supabase: any, context: AuthenticatedContext, body: any) {
   const { courseId, educatorId, educatorName } = body;
   if (!courseId || !educatorId) return apiError(400, 'VALIDATION_ERROR', 'courseId and educatorId are required', context.request);
-  const { error } = await supabase.from('courses').update({ educator_id: educatorId, educator_name: educatorName, updated_at: new Date().toISOString() }).eq('course_id', courseId);
+  const { error } = await supabase.from('courses').update({ educator_id: educatorId, educator_name: educatorName, updated_at: new Date().toISOString() }).eq('course_id', courseId).eq('school_id', body.schoolId);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -325,66 +357,12 @@ async function handleUpdateCourseEducator(supabase: any, context: AuthenticatedC
 // Assessment Results
 // ──────────────────────────────────────────────
 
-async function resolveAssessmentSchoolOrg(
-  supabase: any,
-  user: ReturnType<typeof getContextUser>,
-): Promise<{ id: string; name: string } | null> {
-  if (user.org_id) {
-    const { data: jwtOrg, error: jwtOrgError } = await supabase
-      .from('organizations')
-      .select('id, name, admin_id, email')
-      .eq('id', user.org_id)
-      .eq('organization_type', 'school')
-      .maybeSingle();
-    if (jwtOrgError) throw jwtOrgError;
-
-    if (jwtOrg) {
-      const isDirectAdmin =
-        jwtOrg.admin_id === user.id ||
-        (!!user.email && !!jwtOrg.email && jwtOrg.email.toLowerCase() === user.email.toLowerCase());
-      if (isDirectAdmin) return { id: jwtOrg.id, name: jwtOrg.name };
-
-      const [{ data: member }, { data: educator }] = await Promise.all([
-        supabase
-          .from('organization_members')
-          .select('id')
-          .eq('organization_id', jwtOrg.id)
-          .eq('user_id', user.id)
-          .eq('status', 'active')
-          .maybeSingle(),
-        supabase
-          .from('school_educators')
-          .select('id')
-          .eq('school_id', jwtOrg.id)
-          .eq('user_id', user.id)
-          .maybeSingle(),
-      ]);
-      if (member || educator) return { id: jwtOrg.id, name: jwtOrg.name };
-    }
-  }
-
-  const resolved = await resolveUserOrganization(supabase, {
-    userId: user.id,
-    email: user.email ?? null,
-    orgType: 'school',
-  });
-  if (!resolved?.organizationId) return null;
-
-  const { data: org, error: orgError } = await supabase
-    .from('organizations')
-    .select('id, name')
-    .eq('id', resolved.organizationId)
-    .eq('organization_type', 'school')
-    .maybeSingle();
-  if (orgError) throw orgError;
-  return org ? { id: org.id, name: org.name } : null;
-}
-
 async function handleFetchAssessmentResults(supabase: any, context: AuthenticatedContext, body: any) {
   const user = getContextUser(context);
   if (!user.id && !user.email) return apiError(400, 'VALIDATION_ERROR', 'User email not found', context.request);
 
-  const org = await resolveAssessmentSchoolOrg(supabase, user);
+  const { data: org, error: orgError } = await supabase.from('organizations').select('id, name').eq('id', body.schoolId).maybeSingle();
+  if (orgError) return apiDbError(orgError, context.request);
   if (!org) return apiSuccess({ schoolName: '', results: [] }, context.request);
 
   const { data: learnersData } = await supabase.from('learners').select('id, user_id, name, email, enrollmentNumber, grade, program_id, programs(id, name)').eq('school_id', org.id);
@@ -484,7 +462,11 @@ async function handleFetchLearnerReports(supabase: any, context: AuthenticatedCo
 // ──────────────────────────────────────────────
 
 async function handleFetchPendingLessonPlans(supabase: any, context: AuthenticatedContext, body: any) {
-  const { data, error } = await supabase.from('lesson_plans').select('*, teachers!inner(first_name, last_name)').in('status', ['submitted', 'revision_required']).order('submitted_at', { ascending: true });
+  const classes = await supabase.from('school_classes').select('id').eq('school_id', body.schoolId);
+  if (classes.error) return apiDbError(classes.error, context.request);
+  const classIds = (classes.data || []).map((row: any) => row.id);
+  if (!classIds.length) return apiSuccess([], context.request);
+  const { data, error } = await supabase.from('lesson_plans').select('*, teachers!inner(first_name, last_name)').in('class_id', classIds).in('status', ['submitted', 'revision_required']).order('submitted_at', { ascending: true });
   if (error) throw error;
 
   const formatted = (data || []).map((lp: any) => ({ ...lp, teacher_name: `${lp.teachers.first_name} ${lp.teachers.last_name}` }));
@@ -496,7 +478,7 @@ async function handleApproveLessonPlan(supabase: any, context: AuthenticatedCont
   const user = getContextUser(context);
   if (!planId) return apiError(400, 'VALIDATION_ERROR', 'planId is required', context.request);
 
-  const { error } = await supabase.from('lesson_plans').update({ status: 'approved', reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_comments: reviewComments || 'Approved' }).eq('id', planId);
+  const { error } = await supabase.from('lesson_plans').update({ status: 'approved', reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_comments: reviewComments || 'Approved' }).eq('id', planId).eq('class_id', body.authorizedClassId);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -507,7 +489,7 @@ async function handleRejectLessonPlan(supabase: any, context: AuthenticatedConte
   if (!planId) return apiError(400, 'VALIDATION_ERROR', 'planId is required', context.request);
   if (!reviewComments?.trim()) return apiError(400, 'VALIDATION_ERROR', 'reviewComments required for rejection', context.request);
 
-  const { error } = await supabase.from('lesson_plans').update({ status: 'rejected', reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_comments: reviewComments }).eq('id', planId);
+  const { error } = await supabase.from('lesson_plans').update({ status: 'rejected', reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_comments: reviewComments }).eq('id', planId).eq('class_id', body.authorizedClassId);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -518,7 +500,7 @@ async function handleRequestLessonPlanRevision(supabase: any, context: Authentic
   if (!planId) return apiError(400, 'VALIDATION_ERROR', 'planId is required', context.request);
   if (!reviewComments?.trim()) return apiError(400, 'VALIDATION_ERROR', 'reviewComments required for revision', context.request);
 
-  const { error } = await supabase.from('lesson_plans').update({ status: 'revision_required', reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_comments: reviewComments }).eq('id', planId);
+  const { error } = await supabase.from('lesson_plans').update({ status: 'revision_required', reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_comments: reviewComments }).eq('id', planId).eq('class_id', body.authorizedClassId);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -643,24 +625,7 @@ async function handleFetchSkillCurricular(supabase: any, context: AuthenticatedC
 // ──────────────────────────────────────────────
 
 async function handleFetchCommunicationSchoolData(supabase: any, context: AuthenticatedContext, body: any) {
-  const user = getContextUser(context);
-  let schoolId: string | null = null;
-
-  // FINALIZED in P4 task 22.3: this is a DATA-SCOPE read, NOT an authorization use of
-  // `school_educators.role`. It resolves the current user's `school_id` (a COLUMN that
-  // `resolveSchoolRole` does not return), and the `role = 'school_admin'` clause is a query
-  // FILTER selecting the school-admin educator record — not a permission lookup against
-  // `college_role_module_permissions`. Authorization for this endpoint is enforced separately
-  // from the verified JWT. Preserved as-is (converting would change which `school_id` resolves).
-  const { data: educator } = await supabase.from('school_educators').select('school_id').eq('user_id', user.id).eq('role', 'school_admin').maybeSingle();
-  if (educator?.school_id) {
-    schoolId = educator.school_id;
-  } else {
-    const { data: org } = await supabase.from('organizations').select('id').eq('organization_type', 'school').or(`admin_id.eq.${user.id},email.eq.${user.email}`).maybeSingle();
-    schoolId = org?.id || null;
-  }
-
-  return apiSuccess({ schoolId }, context.request);
+  return apiSuccess({ schoolId: body.schoolId }, context.request);
 }
 
 // ──────────────────────────────────────────────
@@ -732,7 +697,7 @@ async function handleFetchActiveEducatorConversations(supabase: any, context: Au
   const { data: educators, error: educatorError } = await supabase
     .from('school_educators')
     .select('id, first_name, last_name, email, phone_number, photo_url, user_id')
-    .in('id', educatorIds);
+    .eq('school_id', schoolId).in('id', educatorIds);
 
   if (educatorError) throw educatorError;
 
@@ -772,7 +737,7 @@ async function handleFetchArchivedEducatorConversations(supabase: any, context: 
   const { data: educators, error: educatorError } = await supabase
     .from('school_educators')
     .select('id, first_name, last_name, email, phone_number, photo_url, user_id')
-    .in('id', educatorIds);
+    .eq('school_id', schoolId).in('id', educatorIds);
 
   if (educatorError) throw educatorError;
 
@@ -792,7 +757,7 @@ async function handleGetEducatorUserId(supabase: any, context: AuthenticatedCont
   const { data: educator, error } = await supabase
     .from('school_educators')
     .select('user_id')
-    .eq('id', educatorId)
+    .eq('id', educatorId).eq('school_id', body.schoolId)
     .maybeSingle();
 
   if (error) throw error;
@@ -824,7 +789,7 @@ async function handleAddLibraryBook(supabase: any, context: AuthenticatedContext
   const { data, error } = await supabase
     .from('library_books_school')
     .insert({
-      ...bookData,
+      ...Object.fromEntries(['title', 'author', 'isbn', 'total_copies', 'status', 'category', 'publisher', 'publication_year', 'description', 'location_shelf'].filter(key => Object.hasOwn(bookData, key)).map(key => [key, bookData[key]])),
       school_id: schoolId,
       available_copies: bookData.total_copies
     })
@@ -840,7 +805,7 @@ async function handleUpdateLibraryBook(supabase: any, context: AuthenticatedCont
 
   const { data, error } = await supabase
     .from('library_books_school')
-    .update(bookData)
+    .update(Object.fromEntries(['title', 'author', 'isbn', 'total_copies', 'available_copies', 'status', 'category', 'publisher', 'publication_year', 'description', 'location_shelf'].filter(key => Object.hasOwn(bookData, key)).map(key => [key, bookData[key]])))
     .eq('id', bookId)
     .eq('school_id', schoolId)
     .select();
@@ -900,7 +865,7 @@ async function handleIssueBook(supabase: any, context: AuthenticatedContext, bod
   const { data, error } = await supabase
     .from('library_book_issues_school')
     .insert({
-      ...issueData,
+      ...Object.fromEntries(['book_id', 'learner_id', 'learner_name', 'roll_number', 'class', 'academic_year', 'issue_date', 'due_date', 'remarks'].filter(key => Object.hasOwn(issueData, key)).map(key => [key, issueData[key]])),
       school_id: schoolId
     })
     .select();
@@ -1018,24 +983,97 @@ async function handleGetCompetitionResults(supabase: any, context: Authenticated
   return apiSuccess(data || [], context.request);
 }
 
+async function resolveCompetitionWriteSchool(supabase: any, context: AuthenticatedContext, requestedSchoolId: unknown): Promise<Awaited<ReturnType<typeof resolveCurricularScope>> | Response> {
+  try {
+    const scope = await resolveCurricularScope(supabase, context);
+    if (requestedSchoolId !== scope.schoolId) {
+      return apiError(403, 'FORBIDDEN', 'You cannot save results or certificates for another school.', context.request);
+    }
+    return scope;
+  } catch (error) {
+    if (error instanceof CurricularAccessError) return apiError(error.status, error.code, error.message, context.request);
+    return apiDbError(error, context.request);
+  }
+}
+
 async function handleSaveCompetitionResults(supabase: any, context: AuthenticatedContext, body: any) {
-  const { schoolId, competitionId, results } = body;
-  if (!schoolId || !competitionId || !results) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request);
+  const { schoolId: requestedSchoolId, competitionId, results } = body;
+  if (!requestedSchoolId || !competitionId || !results) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request);
+  if (!Array.isArray(results) || results.some(r => !isValidCompetitionScore(r?.score))) {
+    return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
+  }
+  const scope = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
+  if (scope instanceof Response) return scope;
+  const schoolId = scope.schoolId;
   if (!(await verifyCompetitionOwnership(supabase, competitionId, schoolId))) {
     return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
   }
 
-  const resultsData = results.map((r: any) => ({
-    ...r,
-    comp_id: competitionId
-  }));
+  const updates = results.filter((r: any) => r.result_id != null);
+  const resultIds = updates.map((r: any) => r.result_id);
+  if (resultIds.some((id: unknown) => typeof id !== 'string' || !id.trim()) || new Set(resultIds).size !== resultIds.length) {
+    return apiError(400, 'VALIDATION_ERROR', 'Result IDs must be non-empty and unique.', context.request);
+  }
+  const previousResults = new Map<string, any>();
+  // Validate the whole batch before writing, including updates mixed with new results.
+  if (resultIds.length > 0) {
+    const { data: existing, error: lookupError } = await supabase.from('competition_results')
+      .select('result_id, registration_id, learner_email').eq('comp_id', competitionId).in('result_id', resultIds);
+    if (lookupError) return apiDbError(lookupError, context.request);
+    for (const row of existing || []) previousResults.set(row.result_id, row);
+    const ownedIds = new Set((existing || []).map((r: any) => r.result_id));
+    if (resultIds.some((id: string) => !ownedIds.has(id))) {
+      return apiError(403, 'FORBIDDEN', 'One or more results do not belong to this competition.', context.request);
+    }
+  }
 
-  const { data, error } = await supabase
-    .from('competition_results')
-    .upsert(resultsData, { onConflict: 'result_id' })
-    .select();
-
-  if (error) throw error;
+  const validatedLearners = new Set<string>();
+  // Validate every effective learner, including updates that omit learner_email.
+  // Check registration links against the effective learner, including partial updates.
+  for (const result of results) {
+    const previous = previousResults.get(result.result_id);
+    const registrationId = result.registration_id !== undefined ? result.registration_id : previous?.registration_id;
+    const learnerEmail = result.learner_email !== undefined ? result.learner_email : previous?.learner_email;
+    if (typeof learnerEmail !== 'string' || !learnerEmail.trim()) {
+      return apiError(400, 'VALIDATION_ERROR', 'Learner email is required for every result.', context.request);
+    }
+    if (!validatedLearners.has(learnerEmail)) {
+      const learner = await supabase.from('learners').select('id')
+        .eq('email', learnerEmail).eq('school_id', schoolId).eq('is_deleted', false).maybeSingle();
+      if (learner.error) return apiDbError(learner.error, context.request);
+      if (!learner.data) return apiError(403, 'FORBIDDEN', 'Result learner must belong to your school.', context.request);
+      validatedLearners.add(learnerEmail);
+    }
+    if (registrationId != null) {
+      if (typeof registrationId !== 'string' || !registrationId.trim()) return apiError(400, 'VALIDATION_ERROR', 'Invalid registration ID.', context.request);
+      const registration = await supabase.from('competition_registrations').select('registration_id, learner_email')
+        .eq('comp_id', competitionId).eq('registration_id', registrationId).maybeSingle();
+      if (registration.error) return apiDbError(registration.error, context.request);
+      if (!registration.data || registration.data.learner_email !== learnerEmail) {
+        return apiError(403, 'FORBIDDEN', 'Registration must belong to this competition and learner.', context.request);
+      }
+    }
+  }
+  const recorder = scope.type === 'educator'
+    ? { recorded_by_type: 'educator', recorded_by_educator_id: scope.id, recorded_by_admin_id: null }
+    : { recorded_by_type: 'admin', recorded_by_educator_id: null, recorded_by_admin_id: context.data.user.sub };
+  const allowedFields = ['registration_id', 'learner_email', 'rank', 'score', 'award', 'category',
+    'performance_notes'];
+  const payload = (result: any) => ({
+    ...Object.fromEntries(allowedFields.filter(key => Object.prototype.hasOwnProperty.call(result, key))
+      .map(key => [key, result[key]])),
+    comp_id: competitionId,
+    ...recorder,
+  });
+  const { data, error: saveError } = await supabase.rpc('save_competition_results_batch', {
+    p_school_id: schoolId,
+    p_comp_id: competitionId,
+    p_results: results.map((result: any) => ({
+      ...payload(result),
+      ...(result.result_id != null ? { result_id: result.result_id } : {}),
+    })),
+  });
+  if (saveError) return apiDbError(saveError, context.request);
 
   // Fire-and-forget, same pattern as competitions.ts's register/delete-registration
   // notifications — never blocks or fails the save response itself. A learner with no
@@ -1046,7 +1084,7 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
       if (learnerEmails.length === 0) return;
       const [{ data: competition }, { data: learners }] = await Promise.all([
         supabase.from('competitions').select('name').eq('comp_id', competitionId).maybeSingle(),
-        supabase.from('learners').select('email, user_id').in('email', learnerEmails),
+        supabase.from('learners').select('email, user_id').eq('school_id', schoolId).eq('is_deleted', false).in('email', learnerEmails),
       ]);
       const userIdByEmail = Object.fromEntries((learners || []).filter((l: any) => l.user_id).map((l: any) => [l.email, l.user_id]));
       await Promise.all(
@@ -1081,29 +1119,66 @@ async function handleUpdateCompetitionStatus(supabase: any, context: Authenticat
 }
 
 async function handleSaveCertificates(supabase: any, context: AuthenticatedContext, body: any) {
-  const { schoolId, certs } = body;
-  if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
+  const { schoolId: requestedSchoolId, certs } = body;
+  if (!requestedSchoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
+  if (!Array.isArray(certs) || certs.some(c => !c || typeof c !== 'object' || Array.isArray(c) ||
+    typeof c.certificate_type !== 'string' || !c.certificate_type.trim() ||
+    (c.metadata != null && (typeof c.metadata !== 'object' || Array.isArray(c.metadata))))) {
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate data.', context.request);
+  }
+  if (certs.some(c => (c.certificate_type === 'competition' || c.related_comp_id) && !isValidCompetitionScore(c.metadata?.score))) {
+    return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
+  }
+  const scope = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
+  if (scope instanceof Response) return scope;
+  const schoolId = scope.schoolId;
 
-  const certsData = (certs || []).map((c: any) => ({
-    ...c,
-    school_id: schoolId
+  const allowedFields = ['learner_email', 'title', 'description', 'certificate_type', 'issuer',
+    'issued_date', 'valid_until', 'related_club_id', 'related_comp_id', 'related_badge_id', 'template_used', 'metadata'];
+  const issuer = scope.type === 'educator'
+    ? { issued_by_type: 'educator', issued_by_educator_id: scope.id, issued_by_admin_id: null }
+    : { issued_by_type: 'admin', issued_by_educator_id: null, issued_by_admin_id: context.data.user.sub };
+  const certsData = certs.map((cert: any) => ({
+    ...Object.fromEntries(allowedFields.filter(key => Object.hasOwn(cert, key)).map(key => [key, cert[key]])),
+    school_id: schoolId,
+    ...issuer,
   }));
-
-  // Re-generating certificates for a competition (e.g. after editing a score and re-saving
-  // results) must replace the previous batch, not append to it. club_certificates has no
-  // uniqueness constraint on (learner_email, related_comp_id), and the client never supplies
-  // certificate_id, so an upsert always inserts a fresh row — delete the prior batch for each
-  // affected competition first so re-saves don't pile up duplicate certificates.
-  const compIds = [...new Set(certsData.map((c: any) => c.related_comp_id).filter(Boolean))];
-
-  // Unlike the sibling competition-results handlers above, this one previously trusted the
-  // client-supplied schoolId without checking that related_comp_id actually belongs to it —
-  // a caller could otherwise write certificates against another school's competition.
-  for (const compId of compIds) {
-    if (!(await verifyCompetitionOwnership(supabase, compId as string, schoolId))) {
-      return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
+  const checkedLearners = new Set<string>();
+  const checkedReferences = new Set<string>();
+  // Validate the entire batch before deleting any existing certificates.
+  for (const cert of certsData) {
+    if (typeof cert.learner_email !== 'string' || !cert.learner_email.trim() ||
+      typeof cert.title !== 'string' || !cert.title.trim() ||
+      typeof cert.issued_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(cert.issued_date) ||
+      !['course_completion', 'skill_achievement', 'competition', 'workshop', 'leadership', 'participation', 'excellence'].includes(cert.certificate_type) ||
+      (cert.certificate_type === 'competition' && !cert.related_comp_id)) {
+      return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate data.', context.request);
+    }
+    if (!checkedLearners.has(cert.learner_email)) {
+      const learner = await supabase.from('learners').select('id').eq('email', cert.learner_email)
+        .eq('school_id', schoolId).eq('is_deleted', false).maybeSingle();
+      if (learner.error) return apiDbError(learner.error, context.request);
+      if (!learner.data) return apiError(403, 'FORBIDDEN', 'Certificate learner must belong to your school.', context.request);
+      checkedLearners.add(cert.learner_email);
+    }
+    for (const [field, table, key] of [
+      ['related_comp_id', 'competitions', 'comp_id'],
+      ['related_club_id', 'clubs', 'club_id'],
+      ['related_badge_id', 'skill_badges', 'badge_id'],
+    ]) {
+      const id = cert[field];
+      if (id == null) continue;
+      if (typeof id !== 'string' || !id.trim()) return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate reference.', context.request);
+      const reference = `${table}:${id}`;
+      if (checkedReferences.has(reference)) continue;
+      const found = await supabase.from(table).select(key).eq(key, id).eq('school_id', schoolId).maybeSingle();
+      if (found.error) return apiDbError(found.error, context.request);
+      if (!found.data) return apiError(403, 'FORBIDDEN', 'Certificate reference must belong to your school.', context.request);
+      checkedReferences.add(reference);
     }
   }
+  // Re-generation replaces the prior batch for each validated competition.
+  const compIds = [...new Set(certsData.map((cert: any) => cert.related_comp_id).filter(Boolean))];
 
   if (compIds.length > 0) {
     const { error: delError } = await supabase
@@ -1145,10 +1220,10 @@ async function handleSaveCertificates(supabase: any, context: AuthenticatedConte
       const certCompIds = [...new Set(data.map((c: any) => c.related_comp_id).filter(Boolean))];
       const [{ data: learners }, { data: competitions }] = await Promise.all([
         learnerEmails.length > 0
-          ? supabase.from('learners').select('email, user_id').in('email', learnerEmails)
+          ? supabase.from('learners').select('email, user_id').eq('school_id', schoolId).eq('is_deleted', false).in('email', learnerEmails)
           : Promise.resolve({ data: [] as any[] }),
         certCompIds.length > 0
-          ? supabase.from('competitions').select('comp_id, name').in('comp_id', certCompIds)
+          ? supabase.from('competitions').select('comp_id, name').eq('school_id', schoolId).in('comp_id', certCompIds)
           : Promise.resolve({ data: [] as any[] }),
       ]);
       const userIdByEmail = Object.fromEntries((learners || []).filter((l: any) => l.user_id).map((l: any) => [l.email, l.user_id]));

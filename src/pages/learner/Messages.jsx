@@ -1000,8 +1000,7 @@ const Messages = () => {
             throw new Error('No school admin available to receive message');
           }
 
-          // Note: School admin notifications are handled differently since multiple admins can see the message
-          // The notification will be sent to all school admins via the RLS policies
+          // The message insert trigger notifies the receiving school admin.
         } else if (activeTab === 'college_admin') {
           // Send message to college admin
           // Get a college admin from the college to send the message to
