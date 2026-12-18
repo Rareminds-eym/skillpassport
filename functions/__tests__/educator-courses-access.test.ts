@@ -79,6 +79,7 @@ beforeEach(() => {
 });
 
 const cases = [
+  ['handleBrowseCourses', {}],
   ['handleGetAllCourses', {}],
   ['handleGetCoursesBySchool', { schoolId: 'school-a' }],
   ['handleGetCoursesByEducator', { educatorId: 'actor' }],
@@ -114,6 +115,29 @@ it('lists only owned or co-taught courses in the verified school', async () => {
   const response = await handlers.handleGetAllCourses({}, context(), 0);
   const result = await response.json() as { data: Row[] };
   expect(result.data.map(row => row.course_id).sort()).toEqual(['owned', 'shared']);
+});
+
+it.each(['school_educator', 'college_educator', 'educator'])('lets %s browse platform resources without ownership or co-teaching grants', async role => {
+  tables.courses.push(
+    { course_id: 'library', educator_id: 'publisher', school_id: null, status: 'Active', deleted_at: null },
+    { course_id: 'upcoming', educator_id: 'publisher', school_id: null, status: 'Upcoming', deleted_at: null },
+    { course_id: 'draft', educator_id: 'publisher', school_id: null, status: 'Draft', deleted_at: null },
+    { course_id: 'deleted', educator_id: 'publisher', school_id: null, status: 'Active', deleted_at: '2026-12-18' },
+    { course_id: 'private', educator_id: 'publisher', school_id: 'school-b', status: 'Active', deleted_at: null },
+  );
+  const response = await handlers.handleBrowseCourses({ status: { in: ['Draft'] }, schoolId: 'school-b' }, context([role]), 0);
+  expect(response.status).toBe(200);
+  expect((await response.json() as { data: Row[] }).data.map(row => row.course_id).sort()).toEqual(['library', 'upcoming']);
+  expect(writes).toEqual([]);
+  // Catalog access must never confer authoring rights.
+  expect((await handlers.handleUpdateCourse({ courseId: 'library', updates: { title: 'Denied' } }, context([role]), 0)).status).toBe(403);
+  expect((await handlers.handleDeleteCourse({ courseId: 'library' }, context([role]), 0)).status).toBe(403);
+  expect(writes).toEqual([]);
+});
+
+it('reports a Resource Studio database failure instead of an empty catalog', async () => {
+  unavailable = 'courses';
+  expect((await handlers.handleBrowseCourses({}, context(), 0)).status).toBe(500);
 });
 
 it.each([

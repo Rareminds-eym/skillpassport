@@ -2,7 +2,35 @@
 import { withEducatorCourseAccess } from '../../../lib/educator-course-access';
 import { apiSuccess, apiDbError, apiError } from '../../../lib/response';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../../lib/course-catalog';
+import { getServiceClient } from '../../../lib/supabase';
+import { ROLE_CATEGORIES } from '../../../lib/roleCategories';
 
+/** Resource Studio is a learning catalog, separate from course management grants. */
+export async function handleBrowseCourses(_params: any, context: AuthenticatedContext, startTime: number) {
+  const user = context.data.user;
+  if (!user?.sub || !ROLE_CATEGORIES.educator.some(role => user.roles?.includes(role))) {
+    return apiError(403, 'FORBIDDEN', 'Educator access is required', context.request, { startTime });
+  }
+  const db = getServiceClient(context.env);
+  const { data, error } = await db
+    .from('courses')
+    .select(COURSE_CATALOG_SELECT)
+    .is('school_id', null)
+    .is('deleted_at', null)
+    .in('status', ['Active', 'Upcoming'])
+    .order('created_at', { ascending: false });
+  if (error) return apiDbError(error, context.request, { startTime });
+  const ownerIds = [...new Set((data || []).map(course => course.educator_id).filter(Boolean))];
+  const names = new Map<string, string>();
+  if (ownerIds.length) {
+    const owners = await db.from('users').select('id,firstName,lastName').in('id', ownerIds);
+    if (owners.error) return apiDbError(owners.error, context.request, { startTime });
+    for (const owner of owners.data || []) names.set(owner.id, `${owner.firstName || ''} ${owner.lastName || ''}`.trim());
+  }
+  return apiSuccess((data || []).map(course => ({
+    ...presentCatalogCourse(course), educator_name: names.get(course.educator_id) || null,
+  })), context.request, { startTime });
+}
 
 export const handleGetAllCourses = withEducatorCourseAccess("list", async (params: any, context: AuthenticatedContext, startTime: number, access) => {
   const supabase = access.db;

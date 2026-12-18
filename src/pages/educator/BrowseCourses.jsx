@@ -75,34 +75,8 @@ const BrowseCourses = () => {
       if (!coursesResult?.data) throw new Error('Failed to fetch courses');
       const data = coursesResult.data;
 
-      // Get unique educator IDs to fetch their names from users table
-      const educatorIds = [...new Set((data || []).map(c => c.educator_id).filter(Boolean))];
-      
-      let educatorMap = {};
-      if (educatorIds.length > 0) {
-        const usersResult = await apiPost('/educator/actions', {
-          action: 'get-user-by-id',
-          ids: educatorIds,
-          select: 'id, firstName, lastName'
-        });
-        
-        const educators = usersResult?.data || [];
-        if (educators.length > 0) {
-          educatorMap = educators.reduce((acc, edu) => {
-            acc[edu.id] = `${edu.firstName || ''} ${edu.lastName || ''}`.trim();
-            return acc;
-          }, {});
-        }
-      }
-
-      // Map educator name from the fetched data
-      const coursesWithEducatorName = (data || []).map(course => ({
-        ...course,
-        educator_name: course.educator_id ? educatorMap[course.educator_id] || null : null
-      }));
-
-      logger.info('Fetched courses for learners', { count: coursesWithEducatorName?.length || 0 });
-      setCourses(coursesWithEducatorName);
+      // Catalog includes public author names without course-management access.
+      setCourses(data || []);
 
       // Ensure loader displays for at least 1 second
       const elapsedTime = Date.now() - startTime;
