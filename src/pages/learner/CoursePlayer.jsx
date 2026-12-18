@@ -44,6 +44,8 @@ const CoursePlayer = () => {
     if (assignedTeaching) return '/educator/browse-courses';
     switch (user?.role) {
       case 'educator':
+      case 'school_educator':
+      case 'college_educator':
         return '/educator/browse-courses';
       case 'learner':
         return '/learner/courses';
