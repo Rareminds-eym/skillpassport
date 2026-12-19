@@ -310,16 +310,6 @@ class UserManagementService {
     return response?.data ?? { total: 0, active: 0, inactive: 0, by_role: {} };
   }
 
-  async resetUserPassword(userId: string, newPassword: string): Promise<void> {
-    const res = (await apiPost('/auth/admin-reset-password', {
-      user_id: userId,
-      new_password: newPassword
-    })) as any;
-    if (!res.success) {
-      throw new Error(res.error || 'Failed to reset password');
-    }
-  }
-
   async getUserRoleHistory(userId: string): Promise<UserRoleHistoryRecord[]> {
     const response: any = await apiGet(`/user/role-history?userId=${encodeURIComponent(userId)}`);
     return response?.data?.history ?? [];
