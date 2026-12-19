@@ -7,3 +7,20 @@
 
 # Protect the CODEOWNERS file itself
 /.github/CODEOWNERS @gokulrajrz @gokulrajr-r
+
+# Database validation and its enforcement require owner review.
+/.github/workflows/ @gokulrajrz @gokulrajr-r
+/.githooks/ @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-database* @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-sql-encoding.js @gokulrajrz @gokulrajr-r
+/scripts/checks/database-* @gokulrajrz @gokulrajr-r
+/scripts/checks/execute-database.mjs @gokulrajrz @gokulrajr-r
+/scripts/checks/install-database-hooks.mjs @gokulrajrz @gokulrajr-r
+/supabase/config.toml @gokulrajrz @gokulrajr-r
+/supabase/roles.sql @gokulrajrz @gokulrajr-r
+/supabase/migrations/ @gokulrajrz @gokulrajr-r
+/supabase/seed/ @gokulrajrz @gokulrajr-r
+/package.json @gokulrajrz @gokulrajr-r
+/package-lock.json @gokulrajrz @gokulrajr-r
+/.npmrc @gokulrajrz @gokulrajr-r
+/docs/database-validation*.md @gokulrajrz @gokulrajr-r

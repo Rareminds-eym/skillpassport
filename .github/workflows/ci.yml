@@ -18,35 +18,144 @@ permissions:
 
 jobs:
   lint-and-validate:
+    name: ${{ matrix.check }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: migration-validation
+            scope: migration
+          - check: seed-validation
+            scope: seed
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Checkout exact merge candidate
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22.x
-
-      - name: Validate SQL Encoding (no mojibake)
-        run: npm run lint:sql-encoding
-
-      - name: Validate Database Rules
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Resolve and verify target
+        id: target
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            npm run lint:database -- --base "$BASE_SHA"
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            npm run lint:database -- --base "$BEFORE_SHA" --exact-base
-          else
-            npm run lint:database -- --base origin/dev
+          set -euo pipefail
+          if test -e .database-trusted || test -L .database-trusted; then
+            echo 'Reserved trusted checkout path is present in the candidate.'
+            exit 1
           fi
+          case "$EVENT_NAME" in
+            pull_request)
+              branch="${BASE_BRANCH#refs/heads/}"
+              case "$branch" in dev|qa-environment|main|production) ;; *) exit 1 ;; esac
+              git fetch --no-tags origin "refs/heads/$branch"
+              test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA" || { echo 'Target advanced; update this PR and rerun.'; exit 1; }
+              git merge-base --is-ancestor "$BASE_SHA" HEAD
+              ;;
+            push) test -n "$BASE_SHA" && test "$BASE_SHA" != '0000000000000000000000000000000000000000' ;;
+            workflow_dispatch) BASE_SHA="$(git rev-parse HEAD)" ;;
+            *) exit 1 ;;
+          esac
+          git cat-file -e "$BASE_SHA^{commit}"
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+      - name: Checkout trusted target validation code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          path: .database-trusted
+          persist-credentials: false
+          sparse-checkout: scripts/checks
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.x
+      - name: Require trusted validator bootstrap
+        run: |
+          test -f .database-trusted/scripts/checks/database-tools/package-lock.json || {
+            echo 'Trusted target lacks database tooling. Complete the reviewed bootstrap described in docs/database-validation.md.'
+            exit 1
+          }
+      - name: Install locked validation tools without lifecycle scripts
+        run: npm ci --prefix .database-trusted/scripts/checks/database-tools --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+      - name: Run validator regression tests
+        run: node --test .database-trusted/scripts/checks/validate-database.test.mjs .database-trusted/scripts/checks/database-validation.node-test.mjs .database-trusted/scripts/checks/database-workflow.node-test.mjs
+      - name: Validate SQL Encoding
+        run: node .database-trusted/scripts/checks/validate-sql-encoding.js
+      - name: Validate candidate SQL and immutable checksums
+        env:
+          BASE_SHA: ${{ steps.target.outputs.sha }}
+          SCOPE: ${{ matrix.scope }}
+        run: node .database-trusted/scripts/checks/validate-database.js --root "$GITHUB_WORKSPACE" --base "$BASE_SHA" --scope "$SCOPE"
+      - name: Validation summary
+        if: always()
+        env:
+          CHECK_NAME: ${{ matrix.check }}
+          CHECK_STATUS: ${{ job.status }}
+        run: |
+          printf '%s: %s\n' "$CHECK_NAME" "$CHECK_STATUS" >> "$GITHUB_STEP_SUMMARY"
+
+  database-execution:
+    name: database-execution
+    needs: [lint-and-validate]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Require both static checks to succeed
+        env:
+          UPSTREAM_RESULT: ${{ needs['lint-and-validate'].result }}
+        run: test "$UPSTREAM_RESULT" = success
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Resolve trusted target
+        id: target
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if test -e .database-trusted || test -L .database-trusted; then
+            echo 'Reserved trusted checkout path is present in the candidate.'
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = pull_request ]; then
+            branch="${BASE_BRANCH#refs/heads/}"
+            case "$branch" in dev|qa-environment|main|production) ;; *) exit 1 ;; esac
+            git fetch --no-tags origin "refs/heads/$branch"
+            test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA" || { echo 'Target advanced; update this PR and rerun.'; exit 1; }
+            git merge-base --is-ancestor "$BASE_SHA" HEAD
+          fi
+          git cat-file -e "$BASE_SHA^{commit}"
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          path: .database-trusted
+          persist-credentials: false
+          sparse-checkout: scripts/checks
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.x
+      - name: Install pinned SQL parser and Supabase CLI 2.109.1
+        run: npm ci --prefix .database-trusted/scripts/checks/database-tools --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+      - name: Execute isolated PostgreSQL 17 validation
+        env:
+          BASE_SHA: ${{ steps.target.outputs.sha }}
+        run: node .database-trusted/scripts/checks/execute-database.mjs "$GITHUB_WORKSPACE" "$BASE_SHA"
+      - name: Execution summary
+        if: always()
+        env:
+          CHECK_STATUS: ${{ job.status }}
+        run: |
+          printf 'database-execution: %s\n' "$CHECK_STATUS" >> "$GITHUB_STEP_SUMMARY"
 
   # Temporarily disabled: verify-build and quality jobs.
   # verify-build:

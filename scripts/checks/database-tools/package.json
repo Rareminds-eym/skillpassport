@@ -1,0 +1,10 @@
+{
+  "name": "skillpassport-database-validation",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "libpg-query": "17.8.3",
+    "supabase": "2.109.1",
+    "yaml": "2.9.0"
+  }
+}
