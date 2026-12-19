@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSupabase } from './helpers/fake-supabase';
 import { facultyLoginUrl, generateFacultyPassword, requireFacultyAdmin, resendFacultyCredentials, sendFacultyCredentials } from '../faculty-credentials';
-import { handleCreateCollegeStaff } from '../../api/user/handlers/authenticated';
+import { handleCreateCollegeStaff, handleCreateTeacher } from '../../api/user/handlers/authenticated';
 import type { PagesEnv } from '../types';
 
 let db: FakeSupabase;
@@ -93,7 +93,7 @@ describe('faculty credential email',()=>{
  });
  it('does not reflect provider errors containing secrets',async()=>{
   email.mockRejectedValue(new Error('secret-password'));
-  expect(await sendFacultyCredentials(env,'a@example.test','<script>name</script>','secret-password')).toBe('failed');
+  expect(await sendFacultyCredentials(env,'a@example.test','<script>name</script>','secret-password','http://localhost/login','college')).toBe('failed');
   expect(email.mock.calls[0][0].html).not.toContain('<script>');
  });
 });
@@ -161,5 +161,50 @@ describe('credential recovery regressions',()=>{
  it('creates an email with the local login link',async()=>{
   await handleCreateCollegeStaff(request(),env,actor);
   expect(email.mock.calls[0][0].text).toContain('http://localhost/login');
+ });
+});
+
+const teacherRequest=()=>new Request('http://localhost/api/user/create-teacher',{method:'POST',body:JSON.stringify({teacher:{first_name:'New',last_name:'Teacher',email:'teacher@example.test'}})});
+const asSchoolEducator=(org='sso-college')=>sso.getUserMemberships.mockImplementation(async id=>({memberships:[active([id==='admin'?'school_admin':'school_educator'],id==='admin'?'sso-college':org)]}));
+describe('school teacher onboarding',()=>{
+ beforeEach(()=>{ resolveOrg.mockResolvedValue({organizationId:'school'}); asSchoolEducator(); });
+ it('emails school-worded credentials for a new teacher',async()=>{
+  expect((await handleCreateTeacher(teacherRequest(),env,actor)).status).toBe(200);
+  expect(sso.createMember).toHaveBeenCalledTimes(1);
+  expect(sso.adminResetPassword).not.toHaveBeenCalled();
+  expect(email.mock.calls[0][0].text).toContain('Your school administrator');
+  expect(email.mock.calls[0][0].text).not.toContain('college');
+ });
+ it.each(['users','school_educators'])('recovers after %s insert failure without creating another SSO account',async table=>{
+  db.injected.push({table,op:'insert',error:{message:'unavailable'}});
+  expect((await handleCreateTeacher(teacherRequest(),env,actor)).status).toBe(400);
+  expect(email).not.toHaveBeenCalled();
+  db.injected=[];
+  sso.getUserByEmail.mockResolvedValue({id:'new-educator',email:'teacher@example.test'});
+  expect((await handleCreateTeacher(teacherRequest(),env,actor)).status).toBe(200);
+  expect(sso.createMember).toHaveBeenCalledTimes(1);
+  expect(sso.adminResetPassword).toHaveBeenCalledWith(expect.objectContaining({admin_org_id:'sso-college',target_user_id:'new-educator',admin_roles:['school_admin']}));
+  expect(db.rows('users')).toHaveLength(1);
+  expect(db.rows('school_educators').filter(r=>r.user_id==='new-educator')).toHaveLength(1);
+  expect(email).toHaveBeenCalledTimes(1);
+ });
+ it('refuses to recover an account from another organization',async()=>{
+  asSchoolEducator('other');
+  sso.getUserByEmail.mockResolvedValue({id:'foreign',email:'teacher@example.test'});
+  expect((await handleCreateTeacher(teacherRequest(),env,actor)).status).toBe(409);
+  expect(sso.adminResetPassword).not.toHaveBeenCalled();expect(email).not.toHaveBeenCalled();
+ });
+ it('does not overwrite a completed teacher account',async()=>{
+  db.seed('school_educators',[{id:'existing',user_id:'done-teacher',school_id:'school',email:'other@example.test'}]);
+  sso.getUserByEmail.mockResolvedValue({id:'done-teacher',email:'teacher@example.test'});
+  expect((await handleCreateTeacher(teacherRequest(),env,actor)).status).toBe(409);
+  expect(sso.adminResetPassword).not.toHaveBeenCalled();
+ });
+ it('sends no credentials when the recovered password reset fails',async()=>{
+  sso.getUserByEmail.mockResolvedValue({id:'new-educator',email:'teacher@example.test'});
+  sso.adminResetPassword.mockResolvedValue({success:false});
+  const body=await (await handleCreateTeacher(teacherRequest(),env,actor)).json() as any;
+  expect(body.data.emailStatus).toBe('failed');
+  expect(email).not.toHaveBeenCalled();
  });
 });
