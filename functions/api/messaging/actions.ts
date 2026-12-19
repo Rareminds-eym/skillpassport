@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { notifyRealtime } from '../../lib/realtime';
+import { publishMessageNotification } from '../../lib/message-notifications';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import {
@@ -759,37 +760,55 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'send-message': {
         const msgData = await handleSendMessage(supabase, params);
-        context.waitUntil(notifyRealtime(env as any, 'messages', 'INSERT', msgData));
+        context.waitUntil(Promise.all([
+          notifyRealtime(env as any, 'messages', 'INSERT', msgData),
+          publishMessageNotification(supabase, env as any, msgData.id),
+        ]));
         return apiSuccess(msgData, context.request, { startTime });
       }
 
       case 'send-learner-educator-message': {
         const msgData = await handleSendLearnerEducatorMessage(supabase, params);
-        context.waitUntil(notifyRealtime(env as any, 'messages', 'INSERT', msgData));
+        context.waitUntil(Promise.all([
+          notifyRealtime(env as any, 'messages', 'INSERT', msgData),
+          publishMessageNotification(supabase, env as any, msgData.id),
+        ]));
         return apiSuccess(msgData, context.request, { startTime });
       }
 
       case 'send-learner-admin-message': {
         const msgData = await handleSendLearnerAdminMessage(supabase, params);
-        context.waitUntil(notifyRealtime(env as any, 'messages', 'INSERT', msgData));
+        context.waitUntil(Promise.all([
+          notifyRealtime(env as any, 'messages', 'INSERT', msgData),
+          publishMessageNotification(supabase, env as any, msgData.id),
+        ]));
         return apiSuccess(msgData, context.request, { startTime });
       }
 
       case 'send-learner-college-admin-message': {
         const msgData = await handleSendLearnerCollegeAdminMessage(supabase, params);
-        context.waitUntil(notifyRealtime(env as any, 'messages', 'INSERT', msgData));
+        context.waitUntil(Promise.all([
+          notifyRealtime(env as any, 'messages', 'INSERT', msgData),
+          publishMessageNotification(supabase, env as any, msgData.id),
+        ]));
         return apiSuccess(msgData, context.request, { startTime });
       }
 
       case 'send-educator-admin-message': {
         const msgData = await handleSendEducatorAdminMessage(supabase, params);
-        context.waitUntil(notifyRealtime(env as any, 'messages', 'INSERT', msgData));
+        context.waitUntil(Promise.all([
+          notifyRealtime(env as any, 'messages', 'INSERT', msgData),
+          publishMessageNotification(supabase, env as any, msgData.id),
+        ]));
         return apiSuccess(msgData, context.request, { startTime });
       }
 
       case 'send-college-educator-admin-message': {
         const msgData = await handleSendCollegeEducatorAdminMessage(supabase, params);
-        context.waitUntil(notifyRealtime(env as any, 'messages', 'INSERT', msgData));
+        context.waitUntil(Promise.all([
+          notifyRealtime(env as any, 'messages', 'INSERT', msgData),
+          publishMessageNotification(supabase, env as any, msgData.id),
+        ]));
         return apiSuccess(msgData, context.request, { startTime });
       }
 

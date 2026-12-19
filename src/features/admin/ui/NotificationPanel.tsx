@@ -1,4 +1,5 @@
 import { CurriculumNotificationLink } from '@/features/notifications/ui/CurriculumNotificationLink';
+import { MessageNotificationLink } from '@/features/notifications/ui/MessageNotificationLink';
 import React, { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom';
 import {
@@ -349,6 +350,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                                         </p>
 
                                         <CurriculumNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
+                                        <MessageNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
                                         {['intervention_response_submitted', 'intervention_escalated'].includes(notification.type) && (
                                             <Link
                                                 to={notification.action_url || '/college-admin/mentors'}
