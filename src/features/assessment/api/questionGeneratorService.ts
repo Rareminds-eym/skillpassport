@@ -4,6 +4,7 @@
  */
 
 import { ssoClient } from '@/shared/api/ssoClient';
+import { getApiUrl } from '@/shared/api/apiUtils';
 import { STREAM_KNOWLEDGE_PROMPTS, APTITUDE_CATEGORIES } from '../lib/streamPrompts.js';
 import { normalizeStreamId } from '../lib/streamUtils.js';
 import { validateQuestionBatch } from '../lib/questionValidator.js';
@@ -156,7 +157,6 @@ export async function generateStreamKnowledgeQuestions(
     }
   }
 
-  const { getApiUrl } = await import('@/shared/api/apiUtils');
   const apiUrl = getApiUrl('question-generation');
   const maxRetries = 3;
   const requestCount = Math.ceil(questionCount * 1.4);
@@ -279,7 +279,6 @@ export async function generateAptitudeQuestions(
   }
 
 
-  const { getApiUrl } = await import('@/shared/api/apiUtils');
   const apiUrl = getApiUrl('question-generation');
   const maxRetries = 3;
   const questionsPerCategory = Math.ceil(questionCount / APTITUDE_CATEGORIES.length);

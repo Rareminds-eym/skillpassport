@@ -21,7 +21,7 @@ import {
 import { useUser, useUserRole } from '@/shared/model/authStore';
 import { usePortfolio } from '@/features/digital-portfolio/model/portfolioStore';
 import { useLearnerDataByEmail } from '@/entities/learner/model/useLearnerDataByEmail';
-import { getVideoPortfolioUrl } from '@/shared/api/storageApiService';
+import { getVideoPortfolioPublicUrl, getVideoPortfolioUrl } from '@/shared/api/storageApiService';
 import { ssoClient } from '@/shared/api/ssoClient';
 
 const MAX_VIDEOS = 3;
@@ -418,7 +418,6 @@ const VideoPortfolioPageContent: React.FC = () => {
 
     try {
       // Get the public Cloudflare R2 URL for sharing
-      const { getVideoPortfolioPublicUrl } = await import('@/shared/api/storageApiService');
       const publicUrl = await getVideoPortfolioPublicUrl(currentPlayingVideo.videoUrl);
       const shareText = `Check out "${currentPlayingVideo.title}"`;
 
