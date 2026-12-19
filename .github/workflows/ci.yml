@@ -31,6 +31,13 @@ jobs:
         with:
           node-version: 22.x
 
+      # One-time initialization: the full trusted-target workflow follows in #1806.
+      - name: Install reviewed database validation dependencies
+        run: npm ci --prefix scripts/checks/database-tools --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+
+      - name: Test initialized SQL and hook validators
+        run: node --test scripts/checks/validate-database.test.mjs scripts/checks/database-validation.node-test.mjs
+
       - name: Validate SQL Encoding (no mojibake)
         run: npm run lint:sql-encoding
 

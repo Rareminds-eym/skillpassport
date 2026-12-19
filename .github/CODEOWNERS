@@ -7,3 +7,10 @@
 
 # Protect the CODEOWNERS file itself
 /.github/CODEOWNERS @gokulrajrz @gokulrajr-r
+
+# Trusted database validator bootstrap and its enforcement.
+/.github/workflows/ @gokulrajrz @gokulrajr-r
+/scripts/checks/database-* @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-database* @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-sql-encoding.js @gokulrajrz @gokulrajr-r
+/scripts/checks/execute-database.mjs @gokulrajrz @gokulrajr-r
