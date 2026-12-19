@@ -365,7 +365,8 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         experience!experience_learner_id_fkey(id, learner_id, organization, role, start_date, end_date),
         trainings!trainings_learner_id_fkey(id, learner_id, title, organization, start_date, end_date)
       ` : '*';
-      let query = supabase.from('zoho_recruiter_learners').select(fields);
+      // Learners without an account have no privacy consent, so they are never discoverable.
+      let query = supabase.from('zoho_recruiter_learners').select(fields).not('user_id', 'is', null);
       if (body.include_details) query = query.eq('is_deleted', false).order('updated_at', { ascending: false }).limit(500);
       const { data, error } = await query;
       if (error) return apiDbError(error, context.request);

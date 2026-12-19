@@ -294,6 +294,15 @@ const privacy = z.object({ profileVisibility: z.enum(['public', 'recruiters', 'p
   showEmail: z.boolean(), showPhone: z.boolean() }).passthrough();
 export interface CandidateContactPermission { visible: boolean; unlocked: boolean; email: boolean; phone: boolean; location: boolean }
 interface RecruiterRequest { env: PagesEnv; request: Request; actorId: string; organizationId: string; database: SupabaseClient }
+/** PostgREST sends `.in()` filters in the GET URL; batches keep it under the gateway's URL limit (HTTP 414). */
+const IN_FILTER_BATCH = 100;
+async function selectInBatches(ids: readonly string[], select: (batch: string[]) => PromiseLike<{ data: unknown[] | null; error: unknown }>) {
+  const batches: string[][] = [];
+  for (let start = 0; start < ids.length; start += IN_FILTER_BATCH) batches.push(ids.slice(start, start + IN_FILTER_BATCH));
+  const results = await Promise.all(batches.map(select));
+  if (results.some(result => result.error)) return { data: null, error: true };
+  return { data: results.flatMap(result => result.data ?? []), error: null };
+}
 
 /** Consent is the learner's existing settings record; absent settings never imply consent. */
 export async function readRecruiterContactPermissions(input: RecruiterRequest, candidateValues: readonly unknown[], purpose: 'discovery' | 'profile') {
@@ -307,8 +316,8 @@ export async function readRecruiterContactPermissions(input: RecruiterRequest, c
     const result = new Map<string, CandidateContactPermission>();
     if (!candidates.length) return result;
     const [settings, unlocks] = await Promise.all([
-      input.database.from('user_settings').select('user_id,privacy_settings').in('user_id', [...new Set(candidates.map(row => row.user_id))]),
-      input.database.from('candidate_contact_unlocks').select('candidate_id').eq('organization_id', organizationId).in('candidate_id', candidates.map(row => row.id)),
+      selectInBatches([...new Set(candidates.map(row => row.user_id))], batch => input.database.from('user_settings').select('user_id,privacy_settings').in('user_id', batch)),
+      selectInBatches(candidates.map(row => row.id), batch => input.database.from('candidate_contact_unlocks').select('candidate_id').eq('organization_id', organizationId).in('candidate_id', batch)),
     ]);
     if (settings.error || unlocks.error) throw new Error('Recruiter consent or unlock evidence unavailable');
     const rows = z.array(z.object({ user_id: uuid, privacy_settings: z.unknown() }).strict()).parse(settings.data);
