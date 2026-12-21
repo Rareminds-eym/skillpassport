@@ -230,21 +230,15 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
   const [classLoad, setClassLoad] = useState<'loading' | 'ready' | 'error'>('loading')
   const [classReload, setClassReload] = useState(0)
   const [classChoices, setClassChoices] = useState<SchoolClassSeats[]>([])
-  const [schoolName, setSchoolName] = useState('')
 
   useEffect(() => {
     if (!isOpen || !showSchoolClass || mode !== 'manual') return
     let active = true
     setClassLoad('loading')
-    Promise.all([
-      // The name is display only, so a failure here must not block the form.
-      apiPost<{ data: { name?: string | null } }>('/college-admin/admissions', { action: 'get-admission-context' }).catch(() => null),
-      apiPost<{ data: SchoolClassSeats[] }>('/college-admin/admissions', { action: 'get-admission-classes' }),
-    ]).then(([context, result]) => {
+    apiPost<{ data: SchoolClassSeats[] }>('/college-admin/admissions', { action: 'get-admission-classes' }).then((result) => {
       if (!active) return
       // The sync cannot match a class without a section or with an unreadable year.
       const usable = (result?.data ?? []).filter(cls => cls.section?.trim() && normalizeAcademicYear(cls.academic_year))
-      setSchoolName(context?.data?.name ?? '')
       setClassChoices(usable)
       // Clear a chosen class that no longer exists, so the form never submits a hidden value.
       setFormData(prev => !prev.section || matchesClass(usable, prev) ? prev : { ...prev, academicYear: '', grade: '', section: '' })
@@ -1308,17 +1302,6 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
 
                 {showSchoolClass && (
                   <>
-                    <div>
-                      <label htmlFor="learner-school-name" className="block text-sm font-medium text-gray-700 mb-1">School Name</label>
-                      <input
-                        id="learner-school-name"
-                        type="text"
-                        value={classLoad === 'loading' && !schoolName ? 'Loading...' : schoolName || 'Your school'}
-                        readOnly
-                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm bg-gray-100 text-gray-700"
-                      />
-                    </div>
-
                     <div>
                       <label htmlFor="learner-academic-year" className="block text-sm font-medium text-gray-700 mb-1">
                         Academic Year <span className="text-red-500">*</span>

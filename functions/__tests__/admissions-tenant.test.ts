@@ -1,16 +1,12 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const f = vi.hoisted(() => ({ type: 'college', calls: [] as unknown[][], queue: vi.fn(), create: vi.fn(), batch: vi.fn(), classes: [] as unknown[], nameError: null as null | { message: string } }));
+const f = vi.hoisted(() => ({ type: 'college', calls: [] as unknown[][], queue: vi.fn(), create: vi.fn(), batch: vi.fn(), classes: [] as unknown[] }));
 vi.mock('../lib/auth', () => ({ withAuth: (fn: unknown) => fn, getContextUser: () => ({ id: 'member', roles: [`${f.type}_admin`], org_id: 'org' }) }));
 vi.mock('../lib/supabase', () => ({ getServiceClient: () => ({ from(table: string) {
   class Query {
-    columns: unknown;
-    select(...args: unknown[]) { this.columns = args[0]; f.calls.push([table, 'select', ...args]); return this; }
+    select(...args: unknown[]) { f.calls.push([table, 'select', ...args]); return this; }
     eq(...args: unknown[]) { f.calls.push([table, 'eq', ...args]); return this; }
-    async maybeSingle() {
-      if (this.columns === 'name') return { data: f.nameError ? null : { name: 'QA School' }, error: f.nameError };
-      return { data: { id: 'org', organization_type: f.type }, error: null };
-    }
+    async maybeSingle() { return { data: { id: 'org', organization_type: f.type }, error: null }; }
     then(resolve: (r: unknown) => unknown) {
       return Promise.resolve({ data: f.classes, error: null }).then(resolve);
     }
@@ -19,7 +15,7 @@ vi.mock('../lib/supabase', () => ({ getServiceClient: () => ({ from(table: strin
 } }) }));
 import { onRequestPost } from '../api/college-admin/admissions';
 const post = (body: unknown) => onRequestPost({ env: { SSO_SERVICE: { queueBulkLearnerUpload: f.queue, createLearnerUser: f.create, getBulkUploadStatus: f.batch } }, request: new Request('https://app.test/api/college-admin/admissions', { method: 'POST', body: JSON.stringify(body) }) } as never);
-beforeEach(() => { vi.clearAllMocks(); f.type = 'college'; f.nameError = null; f.calls = []; f.classes = [{ id: 'class', grade: '1', section: 'A' }]; f.queue.mockResolvedValue({ success: true, batch_id: 'batch' }); });
+beforeEach(() => { vi.clearAllMocks(); f.type = 'college'; f.calls = []; f.classes = [{ id: 'class', grade: '1', section: 'A' }]; f.queue.mockResolvedValue({ success: true, batch_id: 'batch' }); });
 it.each(['college', 'school'])('uses scoped %s class identifiers without faculty joins', async type => {
   f.type = type;
   expect((await post({ action: 'get-admission-classes' })).status).toBe(200);
@@ -65,23 +61,5 @@ describe('school bulk upload class check', () => {
   it('does not read classes for rows without a class', async () => {
     expect((await post({ action: 'bulk-upload-csv', organization_id: 'org', csv_data: 'name,email\nKabir,k@example.test' })).status).toBe(200);
     expect(f.calls.filter(([table]) => table === 'school_classes')).toEqual([]);
-  });
-});
-
-describe('get-admission-context', () => {
-  const context = async (body = {}) => {
-    const response = await post({ action: 'get-admission-context', ...body });
-    return { status: response.status, body: await response.json() as { data: unknown; error: unknown } };
-  };
-  it('returns the name of the verified organization', async () => {
-    expect(await context()).toMatchObject({ status: 200, body: { data: { id: 'org', organization_type: 'college', name: 'QA School' } } });
-    expect(f.calls).toContainEqual(['organizations', 'select', 'name']);
-  });
-  it('still answers when the name cannot be read', async () => {
-    f.nameError = { message: 'boom' };
-    expect(await context()).toMatchObject({ status: 200, body: { data: { id: 'org', name: null } } });
-  });
-  it('rejects another organization', async () => {
-    expect(await context({ organization_id: 'other' })).toMatchObject({ status: 403, body: { error: { code: 'FORBIDDEN' } } });
   });
 });

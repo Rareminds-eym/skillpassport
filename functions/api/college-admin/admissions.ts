@@ -79,11 +79,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             console.warn('[admissions] Failed to fetch seat availability:', err instanceof Error ? err.message : String(err));
           }
         }
-        // Display only: a failed read must not block enrollment.
-        const { data: organization, error: nameError } = await supabase.from('organizations')
-          .select('name').eq('id', scope!.organizationId).maybeSingle();
-        if (nameError) console.warn('[admissions] Failed to read organization name:', nameError.message);
-        return apiSuccess({ id: scope!.organizationId, organization_type: scope!.type, name: organization?.name ?? null, seat_availability }, context.request);
+        return apiSuccess({ id: scope!.organizationId, organization_type: scope!.type, seat_availability }, context.request);
       }
       case 'get-admission-classes': {
         const type = scope!.type;

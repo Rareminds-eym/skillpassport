@@ -14,7 +14,7 @@ const CLASSES = [cls('10', 'A'), cls('5', 'B', '2026-27', 2, 2), cls('5', 'A'), 
 
 beforeEach(() => {
   vi.clearAllMocks();
-  f.context.mockResolvedValue({ data: { id: 'school-id', organization_type: 'school', name: 'QA School' } });
+  f.context.mockResolvedValue({ data: { id: 'school-id', organization_type: 'school' } });
   f.classes.mockResolvedValue({ data: CLASSES });
   f.post.mockImplementation((_path: string, body: { action: string }) =>
     body.action === 'get-admission-classes' ? f.classes() : f.context());
@@ -62,8 +62,6 @@ const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Add Lea
 
 it('offers only the classes that exist for the choice before them', async () => {
   await openReady();
-  expect(screen.getByLabelText('School Name')).toHaveValue('QA School');
-  expect(screen.getByLabelText('School Name')).toHaveAttribute('readonly');
   expect(choices(year())).toEqual(['2027-2028', '2026-2027']);
   expect(grade()).toBeDisabled();
   expect(section()).toBeDisabled();
@@ -126,12 +124,6 @@ it('lets the admin retry when the classes cannot be loaded', async () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('still works when the school name cannot be read', async () => {
-  f.context.mockRejectedValueOnce(new Error('offline'));
-  await openReady();
-  expect(screen.getByLabelText('School Name')).toHaveValue('Your school');
-});
-
 it('keeps the entered data and refreshes the classes when the server rejects the class', async () => {
   f.create.mockRejectedValueOnce(new Error('Class 5-A (2026-2027) is full'));
   const container = await openReady();
@@ -161,7 +153,7 @@ it('clears a chosen class that no longer exists after the refresh', async () => 
 it('does not change the college form', async () => {
   f.context.mockResolvedValue({ data: { id: 'college-id', organization_type: 'college' } });
   const container = open({ showSchoolClass: false });
-  for (const label of [/^School Name/, /^Academic Year/, /^Grade/, /^Section/]) expect(screen.queryByLabelText(label)).toBeNull();
+  for (const label of [/^Academic Year/, /^Grade/, /^Section/]) expect(screen.queryByLabelText(label)).toBeNull();
   fillOthers(container);
   submit();
   await waitFor(() => expect(f.create).toHaveBeenCalledTimes(1));
