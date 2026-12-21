@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Club, Competition, CompetitionRegistration } from '@/features/college-admin';
 import { updateClub, updateCompetitionRegistration } from '@/features/college-admin';
 import { COMPETITION_STATUSES } from '../../../../../shared/curricular';
+import { competitionToday } from '../../../../../shared/competitionSchedule';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), error: vi.fn(), success: vi.fn(), notice: vi.fn(),
   actor: { id: 'admin-fixture', email: 'admin@example.test', orgId: 'school-fixture' } as { id: string; email: string; orgId: string } | null }));
@@ -25,7 +26,7 @@ const club: Club = {
 };
 const competition: Competition = {
   comp_id: 'competition-fixture', school_id: club.school_id, name: 'Science challenge', level: 'district',
-  competition_date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+  competition_date: competitionToday(),
   status: 'ongoing', team_size_min: 1, team_size_max: 1, created_at: club.created_at, updated_at: club.updated_at,
 };
 const registration: CompetitionRegistration = {

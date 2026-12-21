@@ -32,7 +32,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const { action } = body;
   try {
     // Saves retain their early payload validation and resolve their own scope.
-    if (!['saveCompetitionResults', 'saveCertificates', 'getCurricularLearners'].includes(action)) {
+    if (!['saveCompetitionResults', 'saveCertificates', 'generateCompetitionCertificates', 'getCurricularLearners'].includes(action)) {
       const scope = await resolveCurricularScope(supabase, context);
       if (body.schoolId != null && body.schoolId !== scope.schoolId) {
         return apiError(403, 'FORBIDDEN', 'School is outside your scope.', context.request);
@@ -108,6 +108,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'fetchCompetitionCertificates': return handleFetchCompetitionCertificates(supabase, context, body);
       case 'getCompetitionRegistrations': return handleGetCompetitionRegistrations(supabase, context, body);
       case 'getCompetitionResults': return handleGetCompetitionResults(supabase, context, body);
+      case 'generateCompetitionCertificates': return await handleGenerateCompetitionCertificates(supabase, context, body);
       case 'saveCompetitionResults': return await handleSaveCompetitionResults(supabase, context, body);
       case 'updateCompetitionStatus': return handleUpdateCompetitionStatus(supabase, context, body);
       case 'saveCertificates': return await handleSaveCertificates(supabase, context, body);
@@ -1000,7 +1001,7 @@ async function resolveCompetitionWriteSchool(supabase: any, context: Authenticat
 async function handleSaveCompetitionResults(supabase: any, context: AuthenticatedContext, body: any) {
   const { schoolId: requestedSchoolId, competitionId, results } = body;
   if (!requestedSchoolId || !competitionId || !results) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request);
-  if (!Array.isArray(results) || results.some(r => !isValidCompetitionScore(r?.score))) {
+  if (!Array.isArray(results) || results.length === 0 || results.some(r => !isValidCompetitionScore(r?.score))) {
     return apiError(400, 'VALIDATION_ERROR', COMPETITION_SCORE_ERROR, context.request);
   }
   const scope = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
@@ -1010,8 +1011,8 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
     .select('competition_date').eq('comp_id', competitionId).eq('school_id', schoolId).maybeSingle();
   if (competitionError) return apiDbError(competitionError, context.request);
   if (!competition) return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
-  // The results workflow completes the competition after saving scores. Reject
-  // ineligible schedules before the RPC so a failed status change cannot leave scores behind.
+  // Fast feedback only: the RPC rechecks the date under its row lock before
+  // writing results. Completion and certificates still run as separate steps.
   const scheduleError = validateCompetitionSchedule(competition.competition_date, 'completed');
   if (scheduleError) return apiError(400, 'VALIDATION_ERROR', `Results cannot be saved: ${scheduleError}`, context.request);
 
@@ -1079,6 +1080,9 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
       ...(result.result_id != null ? { result_id: result.result_id } : {}),
     })),
   });
+  if (saveError?.code === '40001') {
+    return apiError(409, 'CONFLICT', 'Competition schedule changed. Refresh and try saving results again.', context.request);
+  }
   if (saveError) return apiDbError(saveError, context.request);
 
   // Fire-and-forget, same pattern as competitions.ts's register/delete-registration
@@ -1132,6 +1136,37 @@ async function handleUpdateCompetitionStatus(supabase: any, context: Authenticat
   if (error) throw error;
   if (!data) return apiError(409, 'CONFLICT', 'Competition changed. Refresh and try again.', context.request);
   return apiSuccess(data, context.request);
+}
+
+async function handleGenerateCompetitionCertificates(supabase: any, context: AuthenticatedContext, body: any, legacyResponse = false) {
+  const { schoolId, competitionId } = body;
+  if (!schoolId || !competitionId) return apiError(400, 'VALIDATION_ERROR', 'schoolId and competitionId are required', context.request);
+  const scope = await resolveCompetitionWriteSchool(supabase, context, schoolId);
+  if (scope instanceof Response) return scope;
+  const { data, error } = await supabase.rpc('generate_competition_certificates', {
+    p_school_id: scope.schoolId, p_comp_id: competitionId, p_issuer_type: scope.type,
+    p_issuer_id: scope.type === 'educator' ? scope.id : context.data.user.sub,
+  });
+  if (error?.code === '40001') return apiError(409, 'CONFLICT', 'Competition changed. Refresh before retrying certificates.', context.request);
+  if (error?.code === '22023') return apiError(400, 'VALIDATION_ERROR', 'Valid saved results are required before generating certificates.', context.request);
+  if (error) return apiDbError(error, context.request);
+  // The RPC returns only newly issued certificates, so retries do not send duplicate alerts.
+  if (data?.length) context.waitUntil((async () => {
+    const emails = [...new Set(data.map((cert: any) => cert.learner_email))];
+    const [{ data: learners }, { data: competition }] = await Promise.all([
+      supabase.from('learners').select('email,user_id').eq('school_id', scope.schoolId).eq('is_deleted', false).in('email', emails),
+      supabase.from('competitions').select('name').eq('comp_id', competitionId).eq('school_id', scope.schoolId).maybeSingle(),
+    ]);
+    const recipients = new Map((learners || []).map((learner: any) => [learner.email, learner.user_id]));
+    await Promise.all(data.map((cert: any) => {
+      const recipient = recipients.get(cert.learner_email);
+      if (!recipient) return;
+      return publishErpNotification(supabase, context.env, 'certificate_issued', {
+        recipient_id: String(recipient), competition_name: competition?.name || 'a competition', certificate_title: cert.title,
+      });
+    }));
+  })());
+  return apiSuccess(legacyResponse ? (data || []) : { created: data?.length || 0 }, context.request);
 }
 
 async function handleSaveCertificates(supabase: any, context: AuthenticatedContext, body: any) {
@@ -1193,16 +1228,13 @@ async function handleSaveCertificates(supabase: any, context: AuthenticatedConte
       checkedReferences.add(reference);
     }
   }
-  // Re-generation replaces the prior batch for each validated competition.
   const compIds = [...new Set(certsData.map((cert: any) => cert.related_comp_id).filter(Boolean))];
-
   if (compIds.length > 0) {
-    const { error: delError } = await supabase
-      .from('club_certificates')
-      .delete()
-      .eq('school_id', schoolId)
-      .in('related_comp_id', compIds);
-    if (delError) throw delError;
+    // Older clients also use the retry-safe operation; never delete competition certificates.
+    if (compIds.length !== 1 || certsData.some((cert: any) => cert.certificate_type !== 'competition' || cert.related_comp_id !== compIds[0])) {
+      return apiError(400, 'VALIDATION_ERROR', 'Submit one competition certificate batch at a time.', context.request);
+    }
+    return handleGenerateCompetitionCertificates(supabase, context, { schoolId, competitionId: compIds[0] }, true);
   }
 
   const { data, error } = await supabase
@@ -1211,20 +1243,6 @@ async function handleSaveCertificates(supabase: any, context: AuthenticatedConte
     .select();
 
   if (error) throw error;
-
-  // This is the only place competition certificates actually get created, so flag the
-  // matching competition_results rows as issued here — the client always sends
-  // certificate_issued: false, and nothing else ever flips it.
-  for (const compId of compIds) {
-    const learnerEmails = certsData.filter((c: any) => c.related_comp_id === compId).map((c: any) => c.learner_email);
-    if (learnerEmails.length > 0) {
-      await supabase
-        .from('competition_results')
-        .update({ certificate_issued: true })
-        .eq('comp_id', compId)
-        .in('learner_email', learnerEmails);
-    }
-  }
 
   // Fire-and-forget, same pattern as competitions.ts's register notification — never
   // blocks or fails the save response itself, and fires once per certificate actually
