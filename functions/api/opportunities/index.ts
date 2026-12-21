@@ -1022,6 +1022,12 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     }
 
     case 'get-all-applications': {
+      const page = z.object({
+        limit: z.number().int().min(1).max(100).default(100),
+        offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 100).default(0),
+      }).safeParse(body);
+      if (!page.success) return apiError(400, 'VALIDATION_ERROR', 'limit must be an integer from 1 to 100 and offset must be a non-negative safe integer.', context.request);
+      const { limit, offset } = page.data;
       const { status, date_from, date_to, search, company_name, department, employment_type, college_id } = body;
       // 🔒 ORG SCOPING (OWASP API1): applied_jobs carries learner PII; listable
       // rows are only those whose opportunity belongs to the caller's active
@@ -1036,30 +1042,37 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Recruiter ownership lookups are not needed for a college-scoped read.
       const scope = collegeAdminView ? null : await resolveOrgScopeInfo(supabase, user);
       if (!collegeAdminView && (!scope?.oppIds || scope.oppIds.length === 0)) {
-        return apiSuccess({ applications: [] }, context.request);
+        return apiSuccess({ applications: [], nextOffset: null }, context.request);
       }
       let query: any = collegeAdminView
         ? supabase.from('applied_jobs').select(`${COLLEGE_APPLICATION_FIELDS.join(',')},college_scope:learners!fk_applied_jobs_learner!inner(college_id)`).eq('college_scope.college_id', college_id)
         : supabase.from('applied_jobs').select('*').in('opportunity_id', scope?.oppIds || []);
-      query = query.order('applied_at', { ascending: false });
+      query = query.order('applied_at', { ascending: false }).order('id', { ascending: false });
       if (status) query = query.eq('application_status', status);
       if (date_from) query = query.gte('applied_at', date_from);
       if (date_to) query = query.lte('applied_at', date_to);
-      const { data: appliedRows, error: appliedJobsError } = await query;
+      const { data: appliedRows, error: appliedJobsError } = await query.range(offset, offset + limit - 1);
+      // A full final page can require one extra request to discover the end.
+      if (appliedJobsError?.code === 'PGRST103' && offset > 0) {
+        return apiSuccess({ applications: [], nextOffset: null }, context.request);
+      }
       if (appliedJobsError) return apiDbError(appliedJobsError, context.request);
+      // Continue using the raw page, even if enrichment/post-filters remove every row.
+      const nextOffset = appliedRows?.length === limit ? offset + appliedRows.length : null;
       const appliedJobs = collegeAdminView
         ? (appliedRows || []).map((job: Record<string, unknown>) => collegeFields(job, COLLEGE_APPLICATION_FIELDS))
         : appliedRows;
-      if (!appliedJobs || appliedJobs.length === 0) return apiSuccess({ applications: [] }, context.request);
+      if (!appliedJobs || appliedJobs.length === 0) return apiSuccess({ applications: [], nextOffset: null }, context.request);
 
       const learnerIds = [...new Set(appliedJobs.map(job => job.learner_id))];
       const opportunityIds = [...new Set(appliedJobs.map(job => job.opportunity_id))];
 
-      const [{ data: learnerRows, error: learnerError }, { data: opportunityRows }] = await Promise.all([
+      const [{ data: learnerRows, error: learnerError }, { data: opportunityRows, error: opportunityError }] = await Promise.all([
         supabase.from('zoho_recruiter_learners').select('id, user_id, name, email, contact_number, university, universityId, branch_field, course_name, college_school_name, district_name, currentCgpa, expectedGraduationDate, approval_status, college_id').in('id', learnerIds),
         supabase.from('opportunities').select(collegeAdminView ? COLLEGE_OPPORTUNITY_FIELDS.join(',') : '*').in('id', opportunityIds),
       ]);
       if (learnerError) return apiDbError(learnerError, context.request);
+      if (opportunityError) return apiDbError(opportunityError, context.request);
       const opportunities = collegeAdminView
         ? (opportunityRows || []).map((row: Record<string, unknown>) => collegeFields(row, COLLEGE_OPPORTUNITY_FIELDS))
         : opportunityRows;
@@ -1071,7 +1084,8 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const companyNames = [...new Set((opportunities || []).map(o => o.company_name).filter(Boolean))];
       let companies: any[] = [];
       if (companyNames.length > 0) {
-        const { data: companiesData } = await supabase.from('companies').select('id, name, industry, companySize, hqCity, hqState, website, accountStatus').in('name', companyNames);
+        const { data: companiesData, error: companyError } = await supabase.from('companies').select('id, name, industry, companySize, hqCity, hqState, website, accountStatus').in('name', companyNames);
+        if (companyError) return apiDbError(companyError, context.request);
         companies = companiesData || [];
       }
 
@@ -1105,9 +1119,11 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (company_name) result = result.filter(a => a.opportunity?.company_name === company_name);
       if (department) result = result.filter(a => a.learner?.branch_field === department || a.learner?.course_name === department || a.opportunity?.department === department);
       if (employment_type) result = result.filter(a => a.opportunity?.employment_type === employment_type);
-      if (college_id) result = result.filter(a => a.learner?.college_id === college_id);
+      // College-admin rows are already scoped by the base learners join. The
+      // recruiter view can omit private profiles and must not undo that result.
+      if (college_id && !collegeAdminView) result = result.filter(a => a.learner?.college_id === college_id);
 
-      return apiSuccess({ applications: result }, context.request);
+      return apiSuccess({ applications: result, nextOffset }, context.request);
     }
 
     case 'get-application-stats': {

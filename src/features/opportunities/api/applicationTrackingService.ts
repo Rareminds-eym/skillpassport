@@ -94,10 +94,24 @@ class ApplicationTrackingService {
    */
   async getAllApplications(filters: ApplicationFilters = {}): Promise<ApplicationTrackingData[]> {
     try {
-      // First get applied jobs
-      const response: any = await apiPost('/opportunities', { action: 'get-all-applications', ...filters });
-      if (response?.error) throw new Error(response.error.message);
-      return response?.data?.applications || [];
+      // Keep the complete-list contract used by filtering, counts and exports,
+      // while bounding each database query and its related enrichment requests.
+      const applications: ApplicationTrackingData[] = [];
+      let offset = 0;
+      while (true) {
+        const response = await apiPost<{
+          data?: { applications: ApplicationTrackingData[]; nextOffset?: number | null };
+          error?: { message: string };
+        }>('/opportunities', { action: 'get-all-applications', ...filters, limit: 100, offset });
+        if (response?.error) throw new Error(response.error.message);
+        applications.push(...(response?.data?.applications || []));
+        const nextOffset = response?.data?.nextOffset;
+        if (nextOffset == null) return applications;
+        if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset) {
+          throw new Error('Invalid application pagination response.');
+        }
+        offset = nextOffset;
+      }
     } catch (error) {
       logger.error('Failed to fetch all applications', error as Error);
       throw error;
