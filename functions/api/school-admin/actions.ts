@@ -1006,9 +1006,14 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
   const scope = await resolveCompetitionWriteSchool(supabase, context, requestedSchoolId);
   if (scope instanceof Response) return scope;
   const schoolId = scope.schoolId;
-  if (!(await verifyCompetitionOwnership(supabase, competitionId, schoolId))) {
-    return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
-  }
+  const { data: competition, error: competitionError } = await supabase.from('competitions')
+    .select('competition_date').eq('comp_id', competitionId).eq('school_id', schoolId).maybeSingle();
+  if (competitionError) return apiDbError(competitionError, context.request);
+  if (!competition) return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
+  // The results workflow completes the competition after saving scores. Reject
+  // ineligible schedules before the RPC so a failed status change cannot leave scores behind.
+  const scheduleError = validateCompetitionSchedule(competition.competition_date, 'completed');
+  if (scheduleError) return apiError(400, 'VALIDATION_ERROR', `Results cannot be saved: ${scheduleError}`, context.request);
 
   const updates = results.filter((r: any) => r.result_id != null);
   const resultIds = updates.map((r: any) => r.result_id);

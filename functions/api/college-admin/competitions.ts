@@ -161,11 +161,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select('competition_date,status').eq('comp_id', comp_id).eq('school_id', ctx.schoolId).maybeSingle();
         if (dateError) return apiDbError(dateError, context.request, { startTime });
         if (!existingComp) return apiError(404, 'NOT_FOUND', 'Competition not found', context.request, { startTime });
-        const scheduleError = validateCompetitionSchedule(
-          updates.date === undefined ? existingComp.competition_date : updates.date,
-          updates.status === undefined ? existingComp.status : updates.status,
-        );
-        if (scheduleError) return apiError(400, 'VALIDATION_ERROR', scheduleError, context.request, { startTime });
+        const dateChanged = updates.date !== undefined && updates.date !== existingComp.competition_date;
+        const statusChanged = updates.status !== undefined && updates.status !== existingComp.status;
+        // Stale schedules must not block edits to unrelated competition details.
+        if (dateChanged || statusChanged) {
+          const scheduleError = validateCompetitionSchedule(
+            updates.date === undefined ? existingComp.competition_date : updates.date,
+            updates.status === undefined ? existingComp.status : updates.status,
+          );
+          if (scheduleError) return apiError(400, 'VALIDATION_ERROR', scheduleError, context.request, { startTime });
+        }
         const updateData: any = {};
         if (updates.name) updateData.name = updates.name;
         if (updates.level) updateData.level = updates.level;

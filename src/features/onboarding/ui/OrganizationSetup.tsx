@@ -17,7 +17,7 @@ import React, { useState } from 'react';
 
 import { apiGet, apiPost } from '@/shared/api/apiClient';
 import { useUser } from '@/shared/model/authStore';
-import { isValidOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '@/shared/lib/organizationPhone';
+import { isValidOrganizationPhone, normalizeOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '@/shared/lib/organizationPhone';
 interface OrganizationFormData {
   name: string;
   address: string;
@@ -136,16 +136,20 @@ const OrganizationSetup: React.FC<OrganizationSetupProps> = ({ organizationType 
   };
 
   const handleInputChange = (field: keyof OrganizationFormData, value: string) => {
-    if (field === 'phone' && !/^\+?\d*$/.test(value)) {
+    if (field === 'phone') value = normalizeOrganizationPhone(value);
+    if (field === 'phone' && !/^\d*$/.test(value)) {
+      setValidationErrors(prev => ({
+        ...prev,
+        phone: 'Letters and symbols are not allowed.',
+      }));
       return;
     }
     setFormData(prev => ({ ...prev, [field]: value }));
     if (field === 'phone') {
       const digits = value.replace(/\D/g, '');
-      const digitLimit = value.trim().startsWith('+91') ? 12 : 10;
       setValidationErrors(prev => ({
         ...prev,
-        phone: digits.length > digitLimit || (prev.phone && !isValidOrganizationPhone(value))
+        phone: digits.length > 10 || (prev.phone === ORGANIZATION_PHONE_ERROR && !isValidOrganizationPhone(value))
           ? ORGANIZATION_PHONE_ERROR
           : undefined,
       }));
@@ -393,7 +397,7 @@ const OrganizationSetup: React.FC<OrganizationSetupProps> = ({ organizationType 
                 <input
                   type="tel"
                   id="phone"
-                  inputMode="tel"
+                  inputMode="numeric"
                   maxLength={21}
                   aria-invalid={Boolean(validationErrors.phone)}
                   aria-describedby={validationErrors.phone ? 'phone-error' : undefined}

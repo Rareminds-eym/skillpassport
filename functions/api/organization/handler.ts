@@ -1,7 +1,7 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
-import { isValidOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '../../../src/shared/lib/organizationPhone';
+import { isValidOrganizationPhone, normalizeOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '../../../src/shared/lib/organizationPhone';
 import { getContextUser, hasPermission } from '../../lib/auth';
 import { pickPrimaryRole } from '../../lib/user-roles';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
@@ -707,7 +707,7 @@ async function createOrganizationHandler(context: AuthenticatedContext, body: an
     for (const field of ['address', 'city', 'state', 'country', 'phone', 'email', 'website']) {
       if (orgFields[field] !== undefined) {
         if (typeof orgFields[field] !== 'string') return apiError(400, 'VALIDATION_ERROR', `${field} must be text`, context.request);
-        profile[field] = orgFields[field].trim();
+        profile[field] = field === 'phone' ? normalizeOrganizationPhone(orgFields[field]) : orgFields[field].trim();
       }
     }
     if ((profile.name as string).length < 3 || (profile.name as string).length > 200 || !profile.city || !profile.state) {
@@ -810,6 +810,16 @@ async function updateOrganizationHandler(context: AuthenticatedContext, body: an
   delete safeUpdates.created_by;
   delete safeUpdates.created_at;
   delete safeUpdates.deleted_at;
+
+  if (Object.prototype.hasOwnProperty.call(safeUpdates, 'phone')) {
+    if (typeof safeUpdates.phone !== 'string') {
+      return apiError(400, 'VALIDATION_ERROR', 'phone must be text', context.request);
+    }
+    safeUpdates.phone = normalizeOrganizationPhone(safeUpdates.phone);
+    if (!isValidOrganizationPhone(safeUpdates.phone)) {
+      return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
+    }
+  }
 
   if (safeUpdates.metadata && typeof safeUpdates.metadata === 'object' && !Array.isArray(safeUpdates.metadata)) {
     const { data: existingOrg, error: existingError } = await supabase

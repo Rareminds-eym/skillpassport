@@ -1376,8 +1376,7 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
     };
 
     const handleEditCompetition = (comp: CompetitionView) => {
-        const date = comp.competition_date || comp.date;
-        if (!date) { setNotice({ type: "error", text: "Competition date is unavailable" }); return; }
+        const date = comp.competition_date || comp.date || "";
         setEditCompForm({
             name: comp.name,
             level: comp.level,
@@ -1397,25 +1396,24 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
             return;
         }
 
-        if (!editCompForm.date) {
-            setNotice({ type: "error", text: "Competition date is required" });
-            return;
-        }
-
-        const scheduleError = validateCompetitionSchedule(editCompForm.date, editCompForm.status);
-        if (scheduleError) {
-            setNotice({ type: 'error', text: scheduleError });
-            return;
+        const dateChanged = editCompForm.date !== (editCompModal.competition_date || editCompModal.date || '');
+        const statusChanged = editCompForm.status !== editCompModal.status;
+        if (dateChanged || statusChanged) {
+            const scheduleError = validateCompetitionSchedule(editCompForm.date, editCompForm.status);
+            if (scheduleError) {
+                setNotice({ type: 'error', text: scheduleError });
+                return;
+            }
         }
 
         try {
             await competitionsService.updateCompetition(editCompModal.comp_id, {
                 name: editCompForm.name,
                 level: editCompForm.level,
-                date: editCompForm.date,
+                ...(dateChanged ? { date: editCompForm.date } : {}),
                 description: editCompForm.description,
                 category: editCompForm.category,
-                status: editCompForm.status,
+                ...(statusChanged ? { status: editCompForm.status } : {}),
                 participatingClubs: editCompForm.participatingClubs
             });
 

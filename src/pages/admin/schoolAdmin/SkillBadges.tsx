@@ -7,6 +7,7 @@ import { KPICard } from '@/features/analytics';
 import { getLogger } from '@/shared/config/logging';
 import { useAuthStore } from '@/shared/model/authStore';
 import { apiPost } from '@/shared/api/apiClient';
+import { validateCompetitionSchedule } from '../../../../shared/competitionSchedule';
 import { COMPETITION_SCORE_ERROR, isValidCompetitionScore } from '@/shared/lib/validation/competitionScore';
 
 
@@ -248,6 +249,13 @@ const CompetitionResults = () => {
   const handleSaveResults = async () => {
     try {
       setSavingResults(true);
+
+      // Check completion eligibility before the first results write.
+      const scheduleError = validateCompetitionSchedule(resultsModal.competition?.competition_date, 'completed');
+      if (scheduleError) {
+        setNotice({ type: 'error', text: `Results cannot be saved: ${scheduleError}` });
+        return;
+      }
 
       // Validate all results have scores
       const incomplete = competitionResults.filter(r => r.score === null || r.score === '');
