@@ -14,6 +14,9 @@ const CLASSES = [cls('10', 'A'), cls('5', 'B', '2026-27', 2, 2), cls('5', 'A'), 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // jsdom has no object URLs.
+  URL.createObjectURL = vi.fn(() => 'blob:photo');
+  URL.revokeObjectURL = vi.fn();
   f.context.mockResolvedValue({ data: { id: 'school-id', organization_type: 'school' } });
   f.classes.mockResolvedValue({ data: CLASSES });
   f.post.mockImplementation((_path: string, body: { action: string }) =>
@@ -56,7 +59,7 @@ function fillOthers(container: HTMLElement) {
     if (option) choose(select, option.value);
   }
   const file = new File(['%PDF-1.4 synthetic'], 'document.pdf', { type: 'application/pdf' });
-  fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } });
+  fireEvent.change(container.querySelector('input[type=file][multiple]')!, { target: { files: [file] } });
 }
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Add Learner' }));
 
@@ -150,10 +153,78 @@ it('clears a chosen class that no longer exists after the refresh', async () => 
   expect(grade()).toHaveValue('');
 });
 
+const PHOTO = new File(['image'], 'photo.png', { type: 'image/png' });
+const choosePhoto = (file: File) => fireEvent.change(screen.getByLabelText(/^Profile Picture/), { target: { files: [file] } });
+const chooseClass = () => { choose(year(), '2026-2027'); choose(grade(), '5'); choose(section(), 'A'); };
+const photoUploads = () => f.upload.mock.calls.filter(([, options]) => options.context === 'profile_photo');
+
+it('adds a learner without a profile picture', async () => {
+  const container = await openReady();
+  fillOthers(container);
+  chooseClass();
+  submit();
+  await waitFor(() => expect(f.create).toHaveBeenCalledTimes(1));
+  expect(photoUploads()).toEqual([]);
+  expect(f.create.mock.calls[0][0].learner).not.toHaveProperty('profilePicture');
+});
+
+it('previews the profile picture, uploads it first and sends its link', async () => {
+  f.upload.mockResolvedValue({ success: true, url: 'https://storage.example.test/photo.png' });
+  const container = await openReady();
+  fillOthers(container);
+  chooseClass();
+  choosePhoto(PHOTO);
+  expect(screen.getByAltText('Selected profile picture')).toHaveAttribute('src', 'blob:photo');
+  submit();
+  await waitFor(() => expect(f.create).toHaveBeenCalledTimes(1));
+  expect(photoUploads()).toEqual([[PHOTO, { filename: 'photo.png', context: 'profile_photo' }]]);
+  expect(f.create.mock.calls[0][0].learner.profilePicture).toBe('https://storage.example.test/photo.png');
+});
+
+it('does not send a picture that was removed', async () => {
+  const container = await openReady();
+  fillOthers(container);
+  chooseClass();
+  choosePhoto(PHOTO);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove picture' }));
+  expect(screen.queryByAltText('Selected profile picture')).toBeNull();
+  submit();
+  await waitFor(() => expect(f.create).toHaveBeenCalledTimes(1));
+  expect(photoUploads()).toEqual([]);
+});
+
+it.each([
+  [new File(['x'], 'cv.pdf', { type: 'application/pdf' }), 'The profile picture must be a JPG, PNG or WebP image.'],
+  [Object.defineProperty(new File(['x'], 'big.png', { type: 'image/png' }), 'size', { value: 6 * 1024 * 1024 }), /too large/],
+])('refuses a file that cannot be a profile picture (%#)', async (file, message) => {
+  await openReady();
+  choosePhoto(file);
+  expect(screen.getByRole('alert')).toHaveTextContent(message);
+  expect(screen.queryByAltText('Selected profile picture')).toBeNull();
+});
+
+it('creates no account when the picture upload fails, and uploads it only once after that', async () => {
+  f.upload.mockRejectedValueOnce(new Error('offline'));
+  f.create.mockRejectedValueOnce(new Error('Try later'));
+  const container = await openReady();
+  fillOthers(container);
+  chooseClass();
+  choosePhoto(PHOTO);
+  submit();
+  expect(await screen.findByText(/profile picture could not be uploaded/)).toBeVisible();
+  expect(f.create).not.toHaveBeenCalled();
+  submit();
+  expect(await screen.findByText('Try later')).toBeVisible();
+  await waitFor(() => expect(year()).toBeEnabled());
+  submit();
+  await waitFor(() => expect(f.create).toHaveBeenCalledTimes(2));
+  expect(photoUploads()).toHaveLength(2); // the failed one and the one that worked
+});
+
 it('does not change the college form', async () => {
   f.context.mockResolvedValue({ data: { id: 'college-id', organization_type: 'college' } });
   const container = open({ showSchoolClass: false });
-  for (const label of [/^Academic Year/, /^Grade/, /^Section/]) expect(screen.queryByLabelText(label)).toBeNull();
+  for (const label of [/^Academic Year/, /^Grade/, /^Section/, /^Profile Picture/]) expect(screen.queryByLabelText(label)).toBeNull();
   fillOthers(container);
   submit();
   await waitFor(() => expect(f.create).toHaveBeenCalledTimes(1));

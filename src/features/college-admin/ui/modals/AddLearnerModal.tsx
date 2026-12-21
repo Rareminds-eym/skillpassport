@@ -69,7 +69,7 @@ interface Props {
   // Resolving to false means they did not all appear in time, so the modal does not report success.
   onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | boolean | Promise<void | boolean>
   seatAvailability?: SeatAvailability | null
-  /** School Admin only: show and require the learner's class in Manual Entry. */
+  /** School Admin only: show and require the learner's class, and offer a profile picture, in Manual Entry. */
   showSchoolClass?: boolean
 }
 
@@ -101,6 +101,8 @@ interface LearnerFormData {
 }
 
 const logger = getLogger('add-learner-modal')
+
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 const classHasNoSeat = (cls: SchoolClassSeats) => cls.max_learners != null && (cls.current_learners ?? 0) >= cls.max_learners
@@ -224,8 +226,46 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
       setShowEnhancedPreview(false)
       setDocumentUploadProgress([])
       setIsUploadingDocuments(false)
+      setPhoto(null)
+      setPhotoError(null)
+      uploadedPhoto.current = null
     }
   }, [isOpen])
+
+  const [photo, setPhoto] = useState<File | null>(null)
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null)
+  const [photoError, setPhotoError] = useState<string | null>(null)
+  // Kept so that a retry after a failed submit does not upload the same picture again.
+  const uploadedPhoto = useRef<{ file: File; url: string } | null>(null)
+  useEffect(() => {
+    if (!photo) return
+    const url = URL.createObjectURL(photo)
+    setPhotoPreview(url)
+    return () => { URL.revokeObjectURL(url); setPhotoPreview(null) }
+  }, [photo])
+
+  const handlePhotoSelection = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = '' // so the same file can be chosen again after removing it
+    if (!file) return
+    const size = validateFileSize(file, { context: 'profile_photo' })
+    const problem = PHOTO_TYPES.includes(file.type) ? size.error : 'The profile picture must be a JPG, PNG or WebP image.'
+    setPhotoError(problem ?? null)
+    if (!problem) setPhoto(file)
+  }
+
+  const uploadPhoto = async (file: File): Promise<string> => {
+    if (uploadedPhoto.current?.file === file) return uploadedPhoto.current.url
+    try {
+      const result = await uploadFile(file, { filename: file.name, context: 'profile_photo' })
+      if (!result?.success || !result.url) throw new Error(result?.error || 'Upload failed')
+      uploadedPhoto.current = { file, url: result.url }
+      return result.url
+    } catch (failure: unknown) {
+      logger.error('Could not upload the profile picture', failure instanceof Error ? failure : new Error(String(failure)))
+      throw new Error('The profile picture could not be uploaded, so the learner was not added. Try again, or remove the picture.')
+    }
+  }
 
   const [classLoad, setClassLoad] = useState<'loading' | 'ready' | 'error'>('loading')
   const [classReload, setClassReload] = useState(0)
@@ -497,6 +537,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
         throw new Error('Enrollment incomplete: sign in to the original administrator and institution before retrying documents.')
       }
       if (!pending) {
+        const profilePicture = showSchoolClass && photo ? await uploadPhoto(photo) : null
+
         // Call Cloudflare Worker via userApiService
 
         const data = await userApiService.createLearner({
@@ -512,6 +554,7 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
             enrollmentNumber: formData.enrollmentNumber.trim() || null,
             rollNumber: formData.rollNumber.trim() || null,
             ...(showSchoolClass ? { grade: formData.grade, section: formData.section, academicYear: formData.academicYear } : {}),
+            ...(profilePicture ? { profilePicture } : {}),
             category: formData.category || null,
             quota: formData.quota || null,
             guardianName: formData.guardianName.trim() || null,
@@ -1363,6 +1406,29 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
                         No classes found. Please create a class first, with an academic year like 2026-2027.
                       </p>
                     )}
+
+                    <div className="md:col-span-2">
+                      <label htmlFor="learner-photo" className="block text-sm font-medium text-gray-700 mb-1">
+                        Profile Picture
+                        <span className="text-xs text-gray-500 ml-1">(Optional. JPG, PNG or WebP, max {getFileSizeLimit('profile_photo').displaySize})</span>
+                      </label>
+                      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                        {photoPreview && <img src={photoPreview} alt="Selected profile picture" className="h-16 w-16 rounded-full border border-gray-200 object-cover" />}
+                        <input
+                          id="learner-photo"
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp"
+                          onChange={handlePhotoSelection}
+                          className="w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2 file:text-sm file:font-medium sm:w-auto"
+                        />
+                        {photo && (
+                          <button type="button" onClick={() => { setPhoto(null); setPhotoError(null) }} className="text-sm font-medium text-red-600 underline">
+                            Remove picture
+                          </button>
+                        )}
+                      </div>
+                      {photoError && <p role="alert" className="mt-1 text-xs text-red-600">{photoError}</p>}
+                    </div>
                   </>
                 )}
 

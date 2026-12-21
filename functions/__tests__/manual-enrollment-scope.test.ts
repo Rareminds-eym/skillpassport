@@ -47,10 +47,20 @@ it('rejects an educator targeting another institution', async () => {
   expect(f.create).not.toHaveBeenCalled();
 });
 
+it('rejects an invalid guardian email before any account is created', async () => {
+  const response = await post({ ...body, learner: { ...body.learner, guardianEmail: 'not-an-email' } });
+  expect(response.status).toBe(400);
+  expect((await response.json() as { error: unknown }).error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Invalid guardian email format' });
+  expect(f.create).not.toHaveBeenCalled();
+});
+it.each([{}, { guardianEmail: '' }, { guardianEmail: null }])('accepts a learner without a guardian email (%j)', async (guardian) => {
+  expect((await post({ ...body, learner: { ...body.learner, ...guardian } })).status).toBe(200);
+});
+
 describe('school class', () => {
   const schoolActor = { ...actor, roles: ['school_admin'] };
-  const add = (learner: Record<string, unknown>) =>
-    post({ userEmail: 'admin@example.test', schoolId: 'org', learner: { ...body.learner, ...learner } }, schoolActor);
+  const add = (learner: Record<string, unknown>, caller = schoolActor) =>
+    post({ userEmail: 'admin@example.test', schoolId: 'org', learner: { ...body.learner, ...learner } }, caller);
   const class5A = { id: '5A', grade: '5', section: 'A', academic_year: '2026-2027', max_learners: 30, current_learners: 29 };
   const metadata = () => f.create.mock.calls[0][0].metadata;
   beforeEach(() => { f.type = 'school'; f.classes.mockReturnValue({ data: [class5A], error: null }); });
@@ -79,6 +89,20 @@ describe('school class', () => {
     expect(f.create).not.toHaveBeenCalled();
   });
 
+  it('sends the profile picture, which is optional, to SSO', async () => {
+    const picture = 'https://files.example.test/uploads/admin/photo.png';
+    expect((await add({ profilePicture: picture })).status).toBe(200);
+    expect(metadata().profilePicture).toBe(picture);
+    f.create.mockClear();
+    expect((await add({})).status).toBe(200);
+    expect(metadata().profilePicture).toBeUndefined();
+  });
+
+  it.each(['javascript:alert(1)', 'photo.png', `https://files.example.test/${'a'.repeat(500)}`, 5])('rejects the picture link %s', async (profilePicture) => {
+    expect((await add({ profilePicture })).status).toBe(400);
+    expect(f.create).not.toHaveBeenCalled();
+  });
+
   it('creates no account when the classes cannot be read', async () => {
     f.classes.mockReturnValue({ data: null, error: { code: 'XX000', message: 'boom' } });
     expect((await add({ grade: '5', section: 'A', academicYear: '2026-2027' })).status).toBe(500);
@@ -87,9 +111,12 @@ describe('school class', () => {
 
   it.each([
     ['without a class', {}],
-    ['with grade, section and the CSV academicyear key', { grade: '9', section: 'Z', academicyear: '2026-27' }],
-  ])('keeps educator requests %s working', async (_case, learner) => {
-    expect((await add(learner)).status).toBe(200);
+    ['with an unknown class', { grade: '9', section: 'Z', academicYear: '2026-27' }],
+    ['with only an academic year', { academicYear: '2026-27' }],
+    ['with a picture', { profilePicture: 'from-csv.png' }],
+  ])('keeps educator requests %s working as before', async (_case, learner) => {
+    expect((await add(learner, { ...actor, roles: ['educator'] })).status).toBe(200);
+    expect(metadata().profilePicture).toBeUndefined();
     expect(f.classes).not.toHaveBeenCalled();
     expect(metadata()).toMatchObject('grade' in learner ? { grade: '9', section: 'Z' } : {});
     expect(metadata().admission_academic_year).toBeUndefined();

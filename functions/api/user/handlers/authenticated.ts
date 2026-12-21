@@ -23,6 +23,9 @@ import {
   validateEmail,
 } from '../utils/helpers';
 
+/** A web link that fits the 500 characters the learner sync keeps. */
+const isPictureUrl = (value: unknown) => typeof value === 'string' && value.length <= 500 && /^https?:\/\/\S+$/i.test(value);
+
 /**
  * Handle admin creating a learner
  */
@@ -44,6 +47,7 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
       guardianPhone?: string;
       guardianEmail?: string;
       guardianRelation?: string;
+      profilePicture?: string;
       rollNumber?: string;
       category?: string;
       quota?: string;
@@ -68,6 +72,9 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
 
   if (!validateEmail(learner.email)) {
     return apiError(400, 'VALIDATION_ERROR', 'Invalid email format', request);
+  }
+  if (learner.guardianEmail && !validateEmail(learner.guardianEmail)) {
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid guardian email format', request);
   }
 
   let scope;
@@ -96,12 +103,18 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
   const schoolId = scope.type === 'school' ? organizationId : null;
   const collegeId = scope.type === 'college' ? organizationId : null;
 
+  // The class and the picture are for school admins only; educator requests, including their CSV rows, stay as they were.
+  const isSchoolAdmin = Boolean(schoolId && actor.roles?.includes('school_admin'));
+  const profilePicture = isSchoolAdmin && learner.profilePicture ? learner.profilePicture : undefined;
+  if (profilePicture && !isPictureUrl(profilePicture)) {
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid profile picture link', request);
+  }
+
   // The sync only logs a missing or full class, so check it before the account exists.
-  // The educator form sends grade and section without academicYear; those pass through unchecked.
   let grade = learner.grade;
   let section = learner.section;
   let academicYear: string | null = null;
-  if (schoolId && learner.academicYear) {
+  if (isSchoolAdmin && schoolId && learner.academicYear) {
     const { data: classes, error } = await activeSchoolClasses(supabaseAdmin, schoolId);
     if (error) return apiDbError(error, request);
     const [placement] = placeLearnersInSchoolClasses([learner], classes);
@@ -137,6 +150,7 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
         guardianPhone: learner.guardianPhone || undefined,
         guardianEmail: learner.guardianEmail || undefined,
         guardianRelation: learner.guardianRelation || undefined,
+        profilePicture,
         roll_number: learner.rollNumber || undefined,
         category: learner.category || undefined,
         quota: learner.quota || undefined,
