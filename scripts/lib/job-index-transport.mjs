@@ -4,8 +4,8 @@ export async function createJobIndexTransport({ binding = false, embeddingUrl, e
   if (binding === Boolean(embeddingUrl)) throw new Error('Choose exactly one of --binding or --embedding-url');
   if (binding) {
     const runtime = await createProxy();
-    const worker = runtime.env.EMBEDDING_SERVICE;
-    if (!worker) { await runtime.dispose(); throw new Error('EMBEDDING_SERVICE is not configured'); }
+    const worker = runtime.env.AI_EMBEDDING_SERVICE;
+    if (!worker) { await runtime.dispose(); throw new Error('AI_EMBEDDING_SERVICE is not configured'); }
     return {
       async embed(input) {
         let result;

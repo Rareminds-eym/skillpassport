@@ -18,7 +18,7 @@ import { checkRateLimit, getRateLimitInfo } from '../utils/rate-limit';
 import { buildLearnerRecommendationContext } from '../../embedding/services/textBuilder';
 import { EmbeddingError } from '../../embedding/types';
 import { recommendationEnvelopeSchema } from '../../../../shared/contracts/job-recommendations';
-import { callEmbeddingWorker } from '../../embedding/services/embeddingWorkerClient';
+import { callJobMatchingEmbedding } from '../utils/job-matching-embedding';
 import { hydrateJobs } from '../../../lib/job-recommendations';
 import {
   readRecommendationState,
@@ -436,7 +436,7 @@ export async function handleRecommendOpportunities(
         );
 
         // Generate embedding vector
-        const embedding = await callEmbeddingWorker(text, env);
+        const embedding = await callJobMatchingEmbedding(text, env);
         console.log(
           `[AUTO-EMBED] Generated embedding with ${embedding.length} dimensions for learner ${learnerId}`,
         );

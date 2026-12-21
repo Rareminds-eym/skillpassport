@@ -79,6 +79,9 @@ const env = {
 };
 const aliases = ['recommend-opportunities', 'recommend'];
 
+// Keep the matching transport fixture independent of QA's access-control mocks.
+vi.mock('../../api/career/utils/job-matching-embedding', () => ({ callJobMatchingEmbedding: fixture.embed }));
+
 function makeQuery(table: string) {
   const filters: Array<[string, unknown]> = [];
   let columns = '*';

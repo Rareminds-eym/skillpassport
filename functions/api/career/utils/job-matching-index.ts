@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { callEmbeddingWorker } from '../../embedding/services/embeddingWorkerClient';
+import { callJobMatchingEmbedding } from './job-matching-embedding';
 
 /** Repairs a small changed-job backlog on demand. Bulk indexing uses the same
  * DB input/publication contract through scripts/index-job-matching.mjs. */
@@ -17,7 +17,7 @@ export async function refreshJobMatchingIndex(
   await Promise.all(
     data.map(
       async (job: { id: string; input_text: string; input_hash: string }) => {
-        const embedding = await callEmbeddingWorker(job.input_text, env);
+        const embedding = await callJobMatchingEmbedding(job.input_text, env);
         const { error: publishError } = await db.rpc(
           'publish_job_matching_vector',
           {

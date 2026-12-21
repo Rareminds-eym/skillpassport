@@ -1,7 +1,7 @@
 /** Explicit maintenance command; no deployment or automatic full-catalog rebuild.
  * npm run index:job-matching -- --binding  (running multi-worker stack)
- * npm run index:job-matching -- --embedding-url http://127.0.0.1:9004
- * Uses service-only DB contracts and the authenticated embedding worker. */
+ * npm run index:job-matching -- --embedding-url http://127.0.0.1:9025
+ * Uses service-only DB contracts and the authenticated AI Worker embedding API. */
 import { config } from 'dotenv';
 import { createJobIndexTransport } from './lib/job-index-transport.mjs';
 config({ path: '.dev.vars', quiet: true });
