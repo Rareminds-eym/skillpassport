@@ -37,6 +37,11 @@ a conflicting supplied URL. Never configure `VITE_SUPABASE_SERVICE_ROLE_KEY`;
 remove that variable from existing project settings. Only public keys belong in
 frontend variables. Build-time credentials and runtime credentials are distinct.
 
+Hosted `*.supabase.co` URLs also check the legacy anon key's project ref against
+the hostname. Custom database domains do not encode a project ref; optionally set
+`SUPABASE_PROJECT_REF` in the selected Wrangler file's `[vars]` to enforce this
+check for a custom domain. Always configure the public key belonging to that database.
+
 ### Subscription identities and integration settings
 
 The identities below are shared code constants; URLs and operational settings are

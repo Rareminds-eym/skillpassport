@@ -11,7 +11,7 @@ import { pagesBuildSettings, selectPagesConfiguration, resetPagesConfiguration }
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const publicKey = 'sb_publishable_test_fixture';
 const fixtureDatabase = 'https://database.invalid';
-const database = 'https://qidmndjtlbajwswufghf.supabase.co';
+const database = 'https://sp-qa.db.rareminds.in';
 const read = file => experimental_readRawConfig({ config: join(root, file) }).rawConfig;
 
 for (const [target, suffix, environment, branch] of [
@@ -26,7 +26,8 @@ for (const [target, suffix, environment, branch] of [
     assert.equal(config.pages_build_output_dir, 'dist');
     assert.equal(config.vars.ENVIRONMENT, environment);
     assert.equal(config.vars.SUPABASE_URL, target === 'production'
-      ? 'https://dpooleduinyyzxgrcwko.supabase.co' : database);
+      ? 'https://dpooleduinyyzxgrcwko.supabase.co'
+      : target === 'dev' ? 'https://sp-dev.db.rareminds.in' : database);
     assert.equal(settings.env.VITE_SUPABASE_URL, config.vars.SUPABASE_URL);
     assert.equal(settings.env.VITE_SUPABASE_ANON_KEY, publicKey);
     const services = Object.fromEntries(config.services.map(binding => [binding.binding, binding]));
@@ -41,7 +42,8 @@ for (const [target, suffix, environment, branch] of [
       assert.equal(services[binding].entrypoint, entrypoint);
       assert.equal(services[binding].environment, undefined);
     }
-    assert.equal(services.JOB_INDEX_SERVICE.service, target === 'qa' ? 'sp-dash-2-qa' : 'sp-dash-2');
+    assert.equal(services.JOB_INDEX_SERVICE.service,
+      { qa: 'sp-dash-2-qa', dev: 'sp-dash-dev', production: 'sp-dash-2' }[target]);
     assert.equal(services.JOB_INDEX_SERVICE.entrypoint, 'JobIndexService');
     assert.equal(config.durable_objects.bindings[0].script_name, `realtime-worker${suffix}`);
     assert.deepEqual(config.queues.producers.map(p => p.queue), [
@@ -88,9 +90,17 @@ test('service-role keys are rejected even when accidentally supplied as an anon 
   assert.throws(() => pagesBuildSettings('qa', {
     SUPABASE_ANON_KEY: jwt({ role: 'service_role' }),
   }), /public anon key/);
-  assert.throws(() => pagesBuildSettings('qa', {
+  assert.throws(() => pagesBuildSettings('production', {
     SUPABASE_ANON_KEY: jwt({ role: 'anon', ref: 'wrong-project' }),
   }), /public anon key/);
+  assert.equal(pagesBuildSettings('production', {
+    SUPABASE_ANON_KEY: jwt({ role: 'anon', ref: 'dpooleduinyyzxgrcwko' }),
+  }).env.VITE_SUPABASE_URL, 'https://dpooleduinyyzxgrcwko.supabase.co');
+  for (const target of ['dev', 'qa']) {
+    assert.doesNotThrow(() => pagesBuildSettings(target, {
+      SUPABASE_ANON_KEY: jwt({ role: 'anon', ref: 'custom-domain-project' }),
+    }));
+  }
   assert.equal(pagesBuildSettings('qa', {
     SUPABASE_ANON_KEY: jwt({ role: 'anon', ref: 'qidmndjtlbajwswufghf' }),
   }).env.VITE_SUPABASE_URL, database);

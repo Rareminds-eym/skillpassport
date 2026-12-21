@@ -31,8 +31,12 @@ export function pagesBuildSettings(target, env = process.env) {
     throw new Error('VITE_SUPABASE_URL does not match the selected deployment database.');
   }
   if (payload) {
-    const project = new URL(rawConfig.vars.SUPABASE_URL).hostname.split('.')[0];
-    if (payload.ref && payload.ref !== project) {
+    const hostname = new URL(rawConfig.vars.SUPABASE_URL).hostname;
+    // Only hosted Supabase URLs encode a project ref in the hostname.
+    // Custom domains may declare the ref explicitly in their configuration.
+    const project = rawConfig.vars.SUPABASE_PROJECT_REF
+      || /^([^.]+)\.supabase\.co$/.exec(hostname)?.[1];
+    if (project && payload.ref && payload.ref !== project) {
       throw new Error('Use the selected Supabase project’s public anon key.');
     }
   }
