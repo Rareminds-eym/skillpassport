@@ -342,8 +342,9 @@ const CompetitionResults = () => {
         text: `Results saved successfully for ${resultsModal.competition?.name}! Certificates generated.`
       });
       
-      // Don't close the modal, keep it open to show certificates
-      loadCompetitions(); // Refresh the list
+      setResultsModal({ open: false, competition: null });
+      setCompetitionResults([]);
+      setCompetitionCertificates([]);
     } catch (error) {
       logger.error('Error saving results', error as Error, { compId: resultsModal.competition?.comp_id });
       setNotice({ 

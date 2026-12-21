@@ -8,13 +8,7 @@ import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../li
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 import { authorizeCurricularAction, CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
-
-function isPastDateStr(dateStr: string | undefined | null): boolean {
-  if (!dateStr) return false;
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  return String(dateStr).slice(0, 10) < todayStr;
-}
+import { validateCompetitionSchedule } from '../../../shared/competitionSchedule';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as Record<string, string>;
@@ -54,6 +48,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'create': {
         const { name, level, date, participatingClubs, ...rest } = params;
         if (!date) return apiError(400, 'VALIDATION_ERROR', 'Competition date is required', context.request, { startTime });
+        const scheduleError = validateCompetitionSchedule(date, rest.status ?? 'upcoming');
+        if (scheduleError) return apiError(400, 'VALIDATION_ERROR', scheduleError, context.request, { startTime });
         const newCompetition: any = { ...rest, school_id: ctx.schoolId, name, level, competition_date: date, status: rest.status || 'upcoming', team_size_min: 1, team_size_max: 1, created_by_type: ctx.type };
         if (ctx.type === 'educator') newCompetition.created_by_educator_id = ctx.id;
         else newCompetition.created_by_admin_id = ctx.id;
@@ -161,16 +157,19 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       case 'update': {
         const { comp_id, ...updates } = params;
+        const { data: existingComp, error: dateError } = await supabase.from('competitions')
+          .select('competition_date,status').eq('comp_id', comp_id).eq('school_id', ctx.schoolId).maybeSingle();
+        if (dateError) return apiDbError(dateError, context.request, { startTime });
+        if (!existingComp) return apiError(404, 'NOT_FOUND', 'Competition not found', context.request, { startTime });
+        const scheduleError = validateCompetitionSchedule(
+          updates.date === undefined ? existingComp.competition_date : updates.date,
+          updates.status === undefined ? existingComp.status : updates.status,
+        );
+        if (scheduleError) return apiError(400, 'VALIDATION_ERROR', scheduleError, context.request, { startTime });
         const updateData: any = {};
         if (updates.name) updateData.name = updates.name;
         if (updates.level) updateData.level = updates.level;
         if (updates.date) {
-          const { data: existingComp, error: dateError } = await supabase.from('competitions').select('competition_date').eq('comp_id', comp_id).maybeSingle();
-          if (dateError) return apiDbError(dateError, context.request, { startTime });
-          const isDateChanging = !existingComp || existingComp.competition_date !== updates.date;
-          if (isDateChanging && isPastDateStr(updates.date)) {
-            return apiError(400, 'VALIDATION_ERROR', 'Competition date cannot be changed to a past date', context.request, { startTime });
-          }
           updateData.competition_date = updates.date;
         }
         if (updates.description !== undefined) updateData.description = updates.description;

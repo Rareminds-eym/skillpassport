@@ -17,6 +17,7 @@ import React, { useState } from 'react';
 
 import { apiGet, apiPost } from '@/shared/api/apiClient';
 import { useUser } from '@/shared/model/authStore';
+import { isValidOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '@/shared/lib/organizationPhone';
 interface OrganizationFormData {
   name: string;
   address: string;
@@ -121,9 +122,8 @@ const OrganizationSetup: React.FC<OrganizationSetupProps> = ({ organizationType 
       errors.state = 'State is required';
     }
 
-    // Phone validation (basic)
-    if (formData.phone && !/^[+]?[\d\s()-]{7,20}$/.test(formData.phone)) {
-      errors.phone = 'Please enter a valid phone number';
+    if (!isValidOrganizationPhone(formData.phone)) {
+      errors.phone = ORGANIZATION_PHONE_ERROR;
     }
 
     // Website validation
@@ -136,8 +136,22 @@ const OrganizationSetup: React.FC<OrganizationSetupProps> = ({ organizationType 
   };
 
   const handleInputChange = (field: keyof OrganizationFormData, value: string) => {
+    if (field === 'phone' && !/^\+?\d*$/.test(value)) {
+      return;
+    }
     setFormData(prev => ({ ...prev, [field]: value }));
-    // Clear validation error when user starts typing
+    if (field === 'phone') {
+      const digits = value.replace(/\D/g, '');
+      const digitLimit = value.trim().startsWith('+91') ? 12 : 10;
+      setValidationErrors(prev => ({
+        ...prev,
+        phone: digits.length > digitLimit || (prev.phone && !isValidOrganizationPhone(value))
+          ? ORGANIZATION_PHONE_ERROR
+          : undefined,
+      }));
+      return;
+    }
+    // Clear other field errors when the user starts typing.
     if (validationErrors[field]) {
       setValidationErrors(prev => ({ ...prev, [field]: undefined }));
     }
@@ -379,16 +393,21 @@ const OrganizationSetup: React.FC<OrganizationSetupProps> = ({ organizationType 
                 <input
                   type="tel"
                   id="phone"
+                  inputMode="tel"
+                  maxLength={21}
+                  aria-invalid={Boolean(validationErrors.phone)}
+                  aria-describedby={validationErrors.phone ? 'phone-error' : undefined}
                   value={formData.phone}
                   onChange={(e) => handleInputChange('phone', e.target.value)}
-                  className={`w-full pl-10 pr-4 py-3 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors ${
-                    validationErrors.phone ? 'border-red-500 bg-red-50' : 'border-gray-300'
-                  }`}
-                  placeholder="+91 98765 43210"
+                  onBlur={() => setValidationErrors(prev => ({
+                    ...prev,
+                    phone: isValidOrganizationPhone(formData.phone) ? undefined : ORGANIZATION_PHONE_ERROR,
+                  }))}
+                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors"
                 />
               </div>
               {validationErrors.phone && (
-                <p className="mt-1 text-sm text-red-600">{validationErrors.phone}</p>
+                <p id="phone-error" role="alert" className="mt-1 text-sm text-red-600">{validationErrors.phone}</p>
               )}
             </div>
 

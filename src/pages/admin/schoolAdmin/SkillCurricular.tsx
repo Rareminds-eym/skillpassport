@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Club as ClubRecord, Competition, CompetitionRegistration, ClubAttendanceRecord } from "@/features/college-admin";
 import { CLUB_CATEGORIES, COMPETITION_STATUSES, COMPETITION_LEVELS } from "@/features/college-admin";
+import { COMPETITION_DATE_MIN, COMPETITION_DATE_MAX, validateCompetitionSchedule } from '../../../../shared/competitionSchedule';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import * as clubsService from "@/features/college-admin";
@@ -97,20 +98,6 @@ function formatDate(d: string | null | undefined) {
     } catch {
         return 'TBD';
     }
-}
-
-// Local YYYY-MM-DD for today, used as the <input type="date"> min bound and for past-date checks.
-function getTodayDateStr() {
-    const now = new Date();
-    const yyyy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-}
-
-function isPastDateStr(dateStr: string | null | undefined) {
-    if (!dateStr) return false;
-    return String(dateStr).slice(0, 10) < getTodayDateStr();
 }
 
 function downloadCSV(filename: string, rows: ReportRow[]) {
@@ -1352,6 +1339,12 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
             return;
         }
 
+        const scheduleError = validateCompetitionSchedule(newCompForm.date, newCompForm.status);
+        if (scheduleError) {
+            setNotice({ type: 'error', text: scheduleError });
+            return;
+        }
+
         try {
             const createdCompetition = await competitionsService.createCompetition({
                 name: newCompForm.name,
@@ -1409,9 +1402,9 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
             return;
         }
 
-        const originalDate = editCompModal?.competition_date || editCompModal?.date;
-        if (editCompForm.date !== originalDate && isPastDateStr(editCompForm.date)) {
-            setNotice({ type: "error", text: "Competition date cannot be changed to a past date" });
+        const scheduleError = validateCompetitionSchedule(editCompForm.date, editCompForm.status);
+        if (scheduleError) {
+            setNotice({ type: 'error', text: scheduleError });
             return;
         }
 
@@ -2643,7 +2636,8 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
                             <label className="text-sm font-medium">Date *</label>
                             <input
                                 type="date"
-                                min={getTodayDateStr()}
+                                min={COMPETITION_DATE_MIN}
+                                max={COMPETITION_DATE_MAX}
                                 value={editCompForm.date}
                                 onChange={(e) => setEditCompForm({ ...editCompForm, date: e.target.value })}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
@@ -2879,6 +2873,8 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
                             <input
                                 type="date"
                                 value={newCompForm.date}
+                                min={COMPETITION_DATE_MIN}
+                                max={COMPETITION_DATE_MAX}
                                 onChange={(e) => setNewCompForm({ ...newCompForm, date: e.target.value })}
                                 className="w-full px-3 py-2 rounded-md border mt-1"
                             />

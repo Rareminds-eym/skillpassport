@@ -7,6 +7,7 @@ import { CurricularAccessError, resolveCurricularScope } from '../../lib/curricu
 import { readAllRows } from '../../lib/read-all-rows';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
 import { COMPETITION_SCORE_ERROR, isValidCompetitionScore } from '../../../src/shared/lib/validation/competitionScore';
+import { validateCompetitionSchedule } from '../../../shared/competitionSchedule';
 
 interface AssessmentLearnerRow {
   id: string;
@@ -1106,6 +1107,13 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
 async function handleUpdateCompetitionStatus(supabase: any, context: AuthenticatedContext, body: any) {
   const { competitionId, schoolId, status } = body;
   if (!competitionId || !schoolId || !status) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request);
+
+  const { data: competition, error: lookupError } = await supabase.from('competitions')
+    .select('competition_date').eq('comp_id', competitionId).eq('school_id', schoolId).maybeSingle();
+  if (lookupError) return apiDbError(lookupError, context.request);
+  if (!competition) return apiError(404, 'NOT_FOUND', 'Competition not found', context.request);
+  const scheduleError = validateCompetitionSchedule(competition.competition_date, status);
+  if (scheduleError) return apiError(400, 'VALIDATION_ERROR', scheduleError, context.request);
 
   const { data, error } = await supabase
     .from('competitions')

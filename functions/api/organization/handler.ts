@@ -1,6 +1,7 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
+import { isValidOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '../../../src/shared/lib/organizationPhone';
 import { getContextUser, hasPermission } from '../../lib/auth';
 import { pickPrimaryRole } from '../../lib/user-roles';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
@@ -711,6 +712,9 @@ async function createOrganizationHandler(context: AuthenticatedContext, body: an
     }
     if ((profile.name as string).length < 3 || (profile.name as string).length > 200 || !profile.city || !profile.state) {
       return apiError(400, 'VALIDATION_ERROR', 'Institution name, city and state are required', context.request);
+    }
+    if (typeof profile.phone === 'string' && !isValidOrganizationPhone(profile.phone)) {
+      return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
     }
     const saveProfile = async (id: string) => {
       const { error } = await getSupabase(context).from('organizations').upsert({
