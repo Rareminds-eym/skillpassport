@@ -131,11 +131,29 @@ const ProgramSectionManagement: FC = () => {
       setPrograms(progData || []);
 
       const transformedFaculty = (facultyData || []).map((f: any) => ({
-        id: f.user_id,
-        name: f.users ? `${f.users.firstName || ''} ${f.users.lastName || ''}`.trim() || f.users.email : 'Unknown',
-        email: f.users?.email || '',
+        id: f.user_id || f.id,
+        lecturer_id: f.id,
+        user_id: f.user_id,
+        name: f.users
+          ? `${f.users.firstName || ''} ${f.users.lastName || ''}`.trim() || f.users.email
+          : (f.first_name ? `${f.first_name} ${f.last_name || ''}`.trim() : 'Unknown'),
+        email: f.users?.email || f.email || '',
       }));
       setFaculty(transformedFaculty);
+
+      const facultyMap = new Map<string, string>();
+      transformedFaculty.forEach((f: any) => {
+        if (f.id) facultyMap.set(f.id, f.name);
+        if (f.lecturer_id) facultyMap.set(f.lecturer_id, f.name);
+        if (f.user_id) facultyMap.set(f.user_id, f.name);
+      });
+      (facultyData || []).forEach((f: any) => {
+        const name = f.users
+          ? `${f.users.firstName || ''} ${f.users.lastName || ''}`.trim() || f.users.email
+          : (f.first_name ? `${f.first_name} ${f.last_name || ''}`.trim() : 'Unknown');
+        if (f.id) facultyMap.set(f.id, name);
+        if (f.user_id) facultyMap.set(f.user_id, name);
+      });
 
       if (!sectionsData) {
         setSections([]);
@@ -158,7 +176,7 @@ const ProgramSectionManagement: FC = () => {
           max_learners: s.max_learners,
           current_learners: s.current_learners,
           faculty_id: s.faculty_id,
-          faculty_name: s.faculty_name || 'Not Assigned',
+          faculty_name: s.faculty_name || (s.faculty_id ? facultyMap.get(s.faculty_id) : undefined) || 'Not Assigned',
           status: s.status,
           created_at: s.created_at,
         }));
@@ -219,6 +237,7 @@ const ProgramSectionManagement: FC = () => {
         section.section.toLowerCase().includes(search) ||
         section.program_name.toLowerCase().includes(search) ||
         section.department_name.toLowerCase().includes(search) ||
+        (section.faculty_name && section.faculty_name.toLowerCase().includes(search)) ||
         getProgramSpecializations(section).join(', ').toLowerCase().includes(search)
       );
     }
@@ -519,6 +538,7 @@ const ProgramSectionManagement: FC = () => {
       {/* Section Form Modal */}
       {isModalOpen && (
         <SectionFormModal
+          key={selectedSection?.id || 'new-section'}
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           onSave={handleSaveSection}
@@ -542,13 +562,21 @@ const SectionFormModal: FC<{
   programs: Program[];
   faculty: Faculty[];
 }> = ({ isOpen, onClose, onSave, section, departments, programs, faculty }) => {
+  const initialFacultyId = (() => {
+    if (!section?.faculty_id) return "";
+    const matching = faculty.find(
+      (f: any) => f.id === section.faculty_id || f.lecturer_id === section.faculty_id || f.user_id === section.faculty_id
+    );
+    return matching ? matching.id : section.faculty_id;
+  })();
+
   const [formData, setFormData] = useState({
     department_id: section?.department_id || "",
     program_id: section?.program_id || "",
     semester: section?.semester || 1,
     section: section?.section || "",
     max_learners: section?.max_learners || 60,
-    faculty_id: section?.faculty_id || "",
+    faculty_id: initialFacultyId,
     status: section?.status || "active",
   });
 

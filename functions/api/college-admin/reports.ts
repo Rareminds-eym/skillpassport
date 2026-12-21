@@ -3,7 +3,7 @@
  * GET: Fetch saved reports
  * POST: Action-based report data retrieval (attendance, performance, placement, etc.)
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { buildCourseAnalyticsKpis } from '../../lib/courseAnalyticsKpis';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';

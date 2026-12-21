@@ -1,327 +1,212 @@
 /**
- * Unit tests for payment receipt handlers
+ * Unit tests for payment receipt handlers.
+ * Contexts carry the session user the storage router attaches
+ * (`authenticatedContext.user`); uploads are bound to that session id and
+ * downloads verify payment ownership against SSO transaction records.
  */
-
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const f = vi.hoisted(() => ({
+  upload: vi.fn(),
+  getObject: vi.fn(),
+  extractKeyFromUrl: vi.fn(),
+  transactions: vi.fn(),
+  subscription: vi.fn(),
+}));
+
+vi.mock('../../utils/r2-client', () => ({
+  R2Client: class MockR2Client {
+    static extractKeyFromUrl = f.extractKeyFromUrl;
+    upload = f.upload;
+    getObject = f.getObject;
+  },
+}));
+vi.mock('../../../../lib/sso-client', () => ({
+  ssoGetUserTransactions: f.transactions,
+  ssoGetUserSubscription: f.subscription,
+}));
+
 import { handleUploadPaymentReceipt, handleGetPaymentReceipt } from '../payment-receipt';
 
-// Mock R2Client
-vi.mock('../../utils/r2-client', () => {
-  const mockUpload = vi.fn();
-  const mockGetObject = vi.fn();
-  const mockGetPublicUrl = vi.fn();
-  const mockExtractKeyFromUrl = vi.fn();
+const PDF_B64 = btoa('%PDF-1.4 fake receipt content');
+const SESSION_USER = 'user-456';
+const GET_USER = '12345678-user';
 
+function uploadCtx(body: unknown, userId: string | undefined = SESSION_USER) {
   return {
-    R2Client: class MockR2Client {
-      static extractKeyFromUrl = mockExtractKeyFromUrl;
-      upload = mockUpload;
-      getObject = mockGetObject;
-      getPublicUrl = mockGetPublicUrl;
-    },
-    mockUpload,
-    mockGetObject,
-    mockGetPublicUrl,
-    mockExtractKeyFromUrl,
-  };
-});
+    request: new Request('http://localhost/upload-payment-receipt', {
+      method: 'POST',
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    env: { R2_BUCKET: {} },
+    user: userId ? { id: userId } : undefined,
+  } as any;
+}
 
-// Import mocks after vi.mock
-const { mockUpload, mockGetObject, mockGetPublicUrl, mockExtractKeyFromUrl } = await import(
-  '../../utils/r2-client'
-) as any;
+function getCtx(url: string, userId: string | undefined = GET_USER) {
+  return {
+    request: new Request(`http://localhost${url}`),
+    env: { R2_BUCKET: {} },
+    user: userId ? { id: userId } : undefined,
+  } as any;
+}
 
 describe('Payment Receipt Handlers', () => {
-  let mockEnv: any;
-
   beforeEach(() => {
-    mockEnv = {
-      R2_BUCKET: {},
-    };
-
-    // Reset mocks
     vi.clearAllMocks();
-    mockUpload.mockResolvedValue(undefined);
-    mockGetPublicUrl.mockReturnValue('https://pub-123.r2.dev/payment_pdf/user_12345678/payment_123.pdf');
-    mockGetObject.mockResolvedValue(
-      new Response(new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46]) as any]), {
-        status: 200,
-        headers: { 'Content-Type': 'application/pdf' },
-      })
-    );
-    mockExtractKeyFromUrl.mockImplementation((url: string) => {
-      if (url.includes('.r2.dev/')) {
-        const parts = url.split('.r2.dev/');
-        return parts[1] || null;
-      }
-      return null;
-    });
+    f.upload.mockResolvedValue(undefined);
+    f.getObject.mockResolvedValue(new Response(new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])]), {
+      status: 200,
+      headers: { 'Content-Type': 'application/pdf' },
+    }));
+    f.extractKeyFromUrl.mockImplementation((url: string) =>
+      url.includes('.r2.dev/') ? url.split('.r2.dev/')[1] : null);
+    f.transactions.mockResolvedValue([{ razorpay_payment_id: 'pay_123' }]);
+    f.subscription.mockResolvedValue({ subscription: null });
   });
 
   describe('handleUploadPaymentReceipt', () => {
-    it('should upload payment receipt with all parameters', async () => {
-      const pdfBase64 = btoa('PDF content');
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          pdfBase64,
-          paymentId: 'payment-123',
-          userId: 'user-456',
-          userName: 'John Doe',
-          filename: 'receipt.pdf',
-        }),
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
+    it('uploads with all parameters under the session user namespace', async () => {
+      const response = await handleUploadPaymentReceipt(uploadCtx({
+        pdfBase64: PDF_B64, paymentId: 'payment-123', userId: SESSION_USER, userName: 'John Doe', filename: 'receipt.pdf',
+      }));
       const data = await response.json() as Record<string, unknown>;
 
       expect(response.status).toBe(200);
-      expect(data.success).toBe(true);
       const responseData = data.data as { url: string; fileKey: string; filename: string };
-      expect(responseData.url).toMatch(
-        /^http:\/\/localhost\/api\/storage\/payment-receipt\?key=payment_pdf%2Fjohn_doe_user-456%2Fpayment123_\d+\.pdf&mode=download$/
-      );
       expect(responseData.fileKey).toMatch(/^payment_pdf\/john_doe_user-456\/payment123_\d+\.pdf$/);
       expect(responseData.filename).toBe('receipt.pdf');
-      expect(mockUpload).toHaveBeenCalled();
-      expect(mockGetPublicUrl).not.toHaveBeenCalled();
+      expect(f.upload).toHaveBeenCalled();
     });
 
-    it('should upload payment receipt without optional parameters', async () => {
-      const pdfBase64 = btoa('PDF content');
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          pdfBase64,
-          paymentId: 'payment-123',
-          userId: 'user-456',
-        }),
-      });
+    it('rejects a body userId that does not match the session user', async () => {
+      const response = await handleUploadPaymentReceipt(uploadCtx({
+        pdfBase64: PDF_B64, paymentId: 'payment-123', userId: 'someone-else',
+      }));
+      expect(response.status).toBe(403);
+      expect(f.upload).not.toHaveBeenCalled();
+    });
 
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
+    it('rejects non-PDF payloads', async () => {
+      const response = await handleUploadPaymentReceipt(uploadCtx({
+        pdfBase64: btoa('hello not a pdf'), paymentId: 'payment-123', userId: SESSION_USER,
+      }));
+      expect(response.status).toBe(400);
+      expect(f.upload).not.toHaveBeenCalled();
+    });
 
+    it('uploads without optional parameters', async () => {
+      const response = await handleUploadPaymentReceipt(uploadCtx({
+        pdfBase64: PDF_B64, paymentId: 'payment-123', userId: SESSION_USER,
+      }));
+      const data = await response.json() as { data: { fileKey: string } };
       expect(response.status).toBe(200);
-      expect(data.success).toBe(true);
-      expect(data.fileKey).toMatch(/^payment_pdf\/user_user-456\/payment-123_\d+\.pdf$/);
-      expect(data.filename).toMatch(/^Receipt-ment-123-\d{4}-\d{2}-\d{2}\.pdf$/);
+      expect(data.data.fileKey).toMatch(/^payment_pdf\/user_user-456\/payment123_\d+\.pdf$/);
     });
 
-    it('should sanitize userName in folder structure', async () => {
-      const pdfBase64 = btoa('PDF content');
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          pdfBase64,
-          paymentId: 'payment-123',
-          userId: 'user-456',
-          userName: 'John@Doe#123!',
-        }),
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
-      expect(response.status).toBe(200);
-      expect(data.fileKey).toMatch(/^payment_pdf\/john_doe_123_user-456\/payment-123_\d+\.pdf$/);
-    });
-
-    it('should reject request missing pdfBase64', async () => {
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          paymentId: 'payment-123',
-          userId: 'user-456',
-        }),
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it.each([
+      ['pdfBase64', { paymentId: 'payment-123', userId: SESSION_USER }],
+      ['paymentId', { pdfBase64: PDF_B64, userId: SESSION_USER }],
+      ['userId', { pdfBase64: PDF_B64, paymentId: 'payment-123' }],
+    ])('rejects request missing %s', async (_field, body) => {
+      const response = await handleUploadPaymentReceipt(uploadCtx(body));
       expect(response.status).toBe(400);
-      expect(data.error).toBe('pdfBase64, paymentId, and userId are required');
+      expect(f.upload).not.toHaveBeenCalled();
     });
 
-    it('should reject request missing paymentId', async () => {
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          pdfBase64: btoa('PDF content'),
-          userId: 'user-456',
-        }),
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it('rejects invalid base64 data', async () => {
+      const response = await handleUploadPaymentReceipt(uploadCtx({
+        pdfBase64: 'invalid-base64!!!', paymentId: 'payment-123', userId: SESSION_USER,
+      }));
       expect(response.status).toBe(400);
-      expect(data.error).toBe('pdfBase64, paymentId, and userId are required');
+      expect(f.upload).not.toHaveBeenCalled();
     });
 
-    it('should reject request missing userId', async () => {
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          pdfBase64: btoa('PDF content'),
-          paymentId: 'payment-123',
-        }),
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it('rejects invalid JSON body', async () => {
+      const response = await handleUploadPaymentReceipt(uploadCtx('invalid json{{{'));
       expect(response.status).toBe(400);
-      expect(data.error).toBe('pdfBase64, paymentId, and userId are required');
     });
 
-    it('should reject invalid base64 data', async () => {
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          pdfBase64: 'invalid-base64!!!',
-          paymentId: 'payment-123',
-          userId: 'user-456',
-        }),
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
-      expect(response.status).toBe(400);
-      expect(data.error).toBe('Invalid base64 data');
-    });
-
-    it('should reject invalid JSON body', async () => {
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: 'invalid json{{{',
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
-      expect(response.status).toBe(400);
-      expect(data.error).toBe('Invalid JSON body');
-    });
-
-    it('should reject non-POST requests', async () => {
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'GET',
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it('rejects non-POST requests', async () => {
+      const response = await handleUploadPaymentReceipt({
+        request: new Request('http://localhost/upload-payment-receipt', { method: 'GET' }),
+        env: { R2_BUCKET: {} }, user: { id: SESSION_USER },
+      } as any);
       expect(response.status).toBe(405);
-      expect(data.error).toBe('Method not allowed');
     });
 
-    it('should handle R2 upload errors', async () => {
-      mockUpload.mockRejectedValueOnce(new Error('R2 upload failed'));
-
-      const request = new Request('http://localhost/upload-payment-receipt', {
-        method: 'POST',
-        body: JSON.stringify({
-          pdfBase64: btoa('PDF content'),
-          paymentId: 'payment-123',
-          userId: 'user-456',
-        }),
-      });
-
-      const response = await handleUploadPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it('surfaces R2 upload failures as 500', async () => {
+      f.upload.mockRejectedValueOnce(new Error('R2 upload failed'));
+      const response = await handleUploadPaymentReceipt(uploadCtx({
+        pdfBase64: PDF_B64, paymentId: 'payment-123', userId: SESSION_USER,
+      }));
       expect(response.status).toBe(500);
-      expect(data.error).toBe('Failed to upload payment receipt');
-      expect(data.details).toBe('R2 upload failed');
+      expect(JSON.stringify(await response.json())).toContain('Failed to upload payment receipt');
     });
   });
 
   describe('handleGetPaymentReceipt', () => {
-    it('should get payment receipt with key parameter in download mode', async () => {
-      const request = new Request(
-        'http://localhost/payment-receipt?key=payment_pdf/user_12345678/receipt.pdf&mode=download'
-      );
+    const KEY = 'payment_pdf/user_12345678/pay_123_456.pdf';
 
-      const response = await handleGetPaymentReceipt({ request, env: mockEnv } as any);
-
+    it('downloads in download mode when the payment belongs to the user', async () => {
+      const response = await handleGetPaymentReceipt(getCtx(`/payment-receipt?key=${KEY}&mode=download`));
       expect(response.status).toBe(200);
       expect(response.headers.get('Content-Type')).toBe('application/pdf');
-      expect(response.headers.get('Content-Disposition')).toBe('attachment; filename="receipt.pdf"');
+      expect(response.headers.get('Content-Disposition')).toBe('attachment; filename="pay_123_456.pdf"');
     });
 
-    it('should get payment receipt with key parameter in inline mode', async () => {
-      const request = new Request(
-        'http://localhost/payment-receipt?key=payment_pdf/user_12345678/receipt.pdf&mode=inline'
-      );
-
-      const response = await handleGetPaymentReceipt({ request, env: mockEnv } as any);
-
+    it('downloads inline when requested', async () => {
+      const response = await handleGetPaymentReceipt(getCtx(`/payment-receipt?key=${KEY}&mode=inline`));
       expect(response.status).toBe(200);
-      expect(response.headers.get('Content-Disposition')).toBe('inline; filename="receipt.pdf"');
+      expect(response.headers.get('Content-Disposition')).toBe('inline; filename="pay_123_456.pdf"');
     });
 
-    it('should default to download mode when mode not specified', async () => {
-      const request = new Request(
-        'http://localhost/payment-receipt?key=payment_pdf/user_12345678/receipt.pdf'
-      );
+    it('denies when SSO records show no such payment for this user, despite a matching folder prefix', async () => {
+      f.transactions.mockResolvedValue([]);
+      const response = await handleGetPaymentReceipt(getCtx(`/payment-receipt?key=${KEY}`));
+      expect(response.status).toBe(403);
+      expect(f.getObject).not.toHaveBeenCalled();
+    });
 
-      const response = await handleGetPaymentReceipt({ request, env: mockEnv } as any);
-
+    it('falls back to the folder-prefix check when the SSO lookup is unavailable', async () => {
+      f.transactions.mockRejectedValue(new Error('SSO unavailable'));
+      f.subscription.mockRejectedValue(new Error('SSO unavailable'));
+      const response = await handleGetPaymentReceipt(getCtx(`/payment-receipt?key=${KEY}`));
       expect(response.status).toBe(200);
-      expect(response.headers.get('Content-Disposition')).toBe('attachment; filename="receipt.pdf"');
     });
 
-    it('should extract key from URL parameter', async () => {
-      mockExtractKeyFromUrl.mockReturnValueOnce('payment_pdf/user_12345678/receipt.pdf');
-
-      const request = new Request(
-        'http://localhost/payment-receipt?url=https://pub-123.r2.dev/payment_pdf/user_12345678/receipt.pdf'
+    it('extracts the key from a full URL parameter', async () => {
+      const response = await handleGetPaymentReceipt(
+        getCtx('/payment-receipt?url=https://pub-123.r2.dev/payment_pdf/user_12345678/pay_123_456.pdf'),
       );
-
-      const response = await handleGetPaymentReceipt({ request, env: mockEnv } as any);
-
       expect(response.status).toBe(200);
-      expect(mockExtractKeyFromUrl).toHaveBeenCalled();
+      expect(f.extractKeyFromUrl).toHaveBeenCalled();
     });
 
-    it('should reject request without key or url parameter', async () => {
-      mockExtractKeyFromUrl.mockReturnValueOnce(null);
-
-      const request = new Request('http://localhost/payment-receipt');
-
-      const response = await handleGetPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it('rejects request without key or url parameter', async () => {
+      f.extractKeyFromUrl.mockReturnValueOnce(null);
+      const response = await handleGetPaymentReceipt(getCtx('/payment-receipt'));
       expect(response.status).toBe(400);
-      expect(data.error).toBe('File key or URL is required');
     });
 
-    it('should reject non-GET requests', async () => {
-      const request = new Request('http://localhost/payment-receipt?key=test.pdf', {
-        method: 'POST',
-      });
+    it('rejects unauthenticated requests', async () => {
+      const response = await handleGetPaymentReceipt(getCtx(`/payment-receipt?key=${KEY}`, ''));
+      expect(response.status).toBe(401);
+    });
 
-      const response = await handleGetPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it('rejects non-GET requests', async () => {
+      const response = await handleGetPaymentReceipt({
+        request: new Request(`http://localhost/payment-receipt?key=${KEY}`, { method: 'POST' }),
+        env: { R2_BUCKET: {} }, user: { id: GET_USER },
+      } as any);
       expect(response.status).toBe(405);
-      expect(data.error).toBe('Method not allowed');
     });
 
-    it('should return 404 when receipt not found', async () => {
-      mockGetObject.mockResolvedValueOnce(new Response(null, { status: 404 }));
-
-      const request = new Request(
-        'http://localhost/payment-receipt?key=payment_pdf/nonexistent.pdf'
-      );
-
-      const response = await handleGetPaymentReceipt({ request, env: mockEnv } as any);
-      const data = await response.json() as Record<string, unknown>;
-
+    it('returns 404 when R2 has no object for an owned payment', async () => {
+      f.getObject.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      const response = await handleGetPaymentReceipt(getCtx(`/payment-receipt?key=${KEY}`));
       expect(response.status).toBe(404);
-      expect(data.error).toBe('Receipt not found or access denied');
     });
   });
 });

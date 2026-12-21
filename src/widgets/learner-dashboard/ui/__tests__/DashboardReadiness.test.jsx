@@ -5,6 +5,7 @@ import { parse } from '@babel/parser';
 import traverseModule from '@babel/traverse';
 import { transformSync } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { StaticRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import * as profileUI from '../RecommendationProfilePrompt';
 
@@ -33,16 +34,49 @@ traverse(parse(source, { sourceType: 'module', plugins: ['jsx'] }), {
 if (!card || !content) throw new Error('Dashboard opportunities card or its inner readiness guard not found');
 const compiled = transformSync(`const { useState } = React; const OpportunitiesCardContent = ${content}; module.exports = (${card});`, { loader: 'jsx', format: 'cjs' }).code;
 const evaluate = new Function('React', 'CardContent', 'Button', 'RecommendationProfilePrompt', 'RecommendationReadinessGate',
-  'opportunitiesLoading', 'opportunitiesError', 'opportunities', 'aiReadiness', 'learnerData', 'navigate', 'matchedJobs', 'refreshOpportunities', 'aiError', 'refreshAIRecommendations', 'aiProcessing',
+  'opportunitiesLoading', 'opportunitiesError', 'opportunities', 'aiReadiness', 'learnerData', 'navigate', 'matchedJobs', 'refreshOpportunities', 'aiError', 'refreshAIRecommendations', 'aiProcessing', 'aiErrorDetails',
   `const module = { exports: null }; ${compiled}; return module.exports;`);
 
-function renderCard(readiness, { loading = false, error = null, aiError = null, processing = null, jobs = [] } = {}) {
+function renderCard(readiness, { loading = false, error = null, aiError = null, errorDetails = null, processing = null, jobs = [] } = {}) {
   const fragment = ({ children }) => <>{children}</>;
-  return renderToStaticMarkup(evaluate(React, fragment, fragment, profileUI.default, profileUI.RecommendationReadinessGate,
-    loading, error, jobs, readiness, {}, () => {}, [], () => {}, aiError, () => {}, processing));
+  return renderToStaticMarkup(<StaticRouter>{evaluate(React, fragment, fragment, profileUI.default, profileUI.RecommendationReadinessGate,
+    loading, error, jobs, readiness, {}, () => {}, [], () => {}, aiError, () => {}, processing, errorDetails)}</StaticRouter>);
 }
 
 describe('Dashboard readiness before catalogue state', () => {
+  it.each([
+    ['FEATURE_ACCESS_DENIED', '/subscription/plans', 'View eligible plans'],
+    ['SUBSCRIPTION_REQUIRED', '/subscription/plans', 'View eligible plans'],
+    ['EMAIL_NOT_VERIFIED', '/verify-email', 'Verify email'],
+    ['PASSWORD_CHANGE_REQUIRED', '/reset-password?setup=educator', 'Change password'],
+  ])('shows an actionable %s denial without a misleading retry', (code, href, label) => {
+    const html = renderCard(null, { aiError: 'denied', errorDetails: { status: 403, code, message: 'Account action required' }, jobs: [{ id: 'job' }] });
+    expect(html).toContain(`href="${href}"`);
+    expect(html).toContain(label);
+    expect(html).toContain('Account action required');
+    expect(html).not.toContain('Retry recommendations');
+    expect(html).not.toContain('JOB_CONTENT');
+  });
+  it.each(['SUBSCRIPTION_SETUP_REQUIRED', 'SUBSCRIPTION_REVIEW_REQUIRED'])('routes %s to support without an ineffective retry', code => {
+    const html = renderCard(null, { aiError: 'Action required', errorDetails: { status: 409, code, message: 'Contact support to continue.' } });
+    expect(html).toContain('href="/contact"');
+    expect(html).toContain('Contact support');
+    expect(html).not.toContain('Retry recommendations');
+  });
+  it.each(['FEATURE_ACCESS_DENIED', 'SUBSCRIPTION_REQUIRED'])('keeps ordinary opportunity navigation available for %s', code => {
+    const html = renderCard(null, { aiError: 'Matching unavailable', errorDetails: { status: 403, code, message: 'Plan action required' } });
+    expect(html).toContain('href="/learner/opportunities"');
+    expect(html).toContain('Browse all opportunities');
+    expect(html).toContain('role="status"');
+    expect(html).not.toContain('could not be loaded');
+    expect(html).not.toContain('JOB_CONTENT');
+  });
+  it('shows the dependency error and permits explicit recovery', () => {
+    const html = renderCard(null, { aiError: 'unavailable', errorDetails: { status: 503, code: 'LEARNING_UNAVAILABLE', message: 'Learning verification is temporarily unavailable.' } });
+    expect(html).toContain('Learning verification is temporarily unavailable.');
+    expect(html).toContain('Retry recommendations');
+    expect(html).not.toContain('View eligible plans');
+  });
   for (const state of ['needs_profile', 'limited_context']) {
     it.each([
       ['empty', {}], ['loading', { loading: true }], ['failed', { error: 'catalogue unavailable' }], ['populated', { jobs: [{ id: 'job' }] }],

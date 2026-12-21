@@ -1,4 +1,5 @@
 import { ssoClient } from '@/shared/api/ssoClient';
+import { getApiUrl } from '@/shared/api/apiUtils';
 /**
  * Gemini API Service
  * Handles API communication with OpenRouter via Cloudflare Worker
@@ -7,7 +8,7 @@ import { ssoClient } from '@/shared/api/ssoClient';
  */
 
 import { prepareAssessmentData, validateResults } from '../lib/assessmentDataPrep.js';
-import { addCourseRecommendations } from './courseIntegrationService';
+
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('gemini-api-service');
@@ -100,7 +101,6 @@ export const callAssessmentApi = async (assessmentData: AssessmentData): Promise
     aptitudeScores: assessmentData.aptitudeScores
   });
 
-  const { getApiUrl } = await import('@/shared/api/apiUtils');
   const API_URL = getApiUrl('analyze-assessment');
 
   // Auth is handled by ssoClient.fetch() below (attaches the Bearer token via

@@ -1,11 +1,5 @@
 import React from 'react';
-import { 
-  RectangleStackIcon, 
-  DocumentTextIcon, 
-  BriefcaseIcon,
-  ChartBarIcon,
-  ClockIcon
-} from '@heroicons/react/24/outline';
+
 
 export type ProjectTab = 'all' | 'active-contracts' | 'proposals' | 'milestones' | 'analytics';
 

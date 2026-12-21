@@ -21,6 +21,7 @@ export const useAIJobMatching = (learnerProfile: any, enabled = true, topN = 3) 
     loading: query.loading,
     processing: query.processing,
     error: query.error,
+    errorDetails: query.errorDetails,
     cacheInfo: envelope ? { cached: envelope.cached, computedAt: envelope.computed_at } : {},
     readiness: envelope?.readiness || null,
     state: envelope?.state || null,

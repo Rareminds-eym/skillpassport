@@ -10,6 +10,7 @@ import {
 import { UIExam } from '@/features/exams';
 import StatusBadge from './StatusBadge';
 import TypeBadge from './TypeBadge';
+import { examReadiness } from '../model/workflow';
 
 interface ExamCardProps {
   exam: UIExam;
@@ -19,10 +20,9 @@ interface ExamCardProps {
 const ExamCard: React.FC<ExamCardProps> = React.memo(({ exam, onManage }) => {
   // Memoized calculations for performance
   const { nextAction, progress, progressColor } = useMemo(() => {
-    // Helper function to check if all sessions have invigilators
-    const allSessionsCovered = exam.timetable.length > 0 && exam.timetable.every(timetableEntry => 
-      exam.invigilation.some(duty => duty.timetableEntryId === timetableEntry.id)
-    );
+    const ready = examReadiness(exam);
+    const allSessionsCovered = ready.assignmentsComplete;
+
 
     let action;
     if (exam.status === "published") {
@@ -31,25 +31,27 @@ const ExamCard: React.FC<ExamCardProps> = React.memo(({ exam, onManage }) => {
         className: "bg-green-600 hover:bg-green-700 text-white", 
         icon: EyeIcon 
       };
-    } else if (exam.marks.length === exam.subjects.length) {
+    } else if (ready.marksComplete) {
       action = { 
-        label: "Publish Results", 
+        label: ready.moderationComplete ? "Publish Results" : "Review Moderation",
         className: "bg-green-600 hover:bg-green-700 text-white", 
         icon: BellAlertIcon 
       };
-    } else if (exam.timetable.length > 0 && allSessionsCovered && exam.marks.length < exam.subjects.length) {
+    } else if (ready.timetableComplete && !exam.timetablePublishedAt) {
+      action = {label: 'Publish Timetable', className: 'bg-indigo-600 hover:bg-indigo-700 text-white', icon: CalendarIcon};
+    } else if (ready.marksEntryOpen && exam.marks.length < exam.subjects.length) {
       action = { 
         label: "Enter Marks", 
         className: "bg-blue-600 hover:bg-blue-700 text-white", 
         icon: ClipboardDocumentListIcon 
       };
-    } else if (exam.timetable.length > 0 && !allSessionsCovered) {
+    } else if (ready.timetableComplete && !allSessionsCovered) {
       action = { 
         label: "Assign Invigilators", 
         className: "bg-purple-600 hover:bg-purple-700 text-white", 
         icon: UserGroupIcon 
       };
-    } else if (exam.timetable.length === 0) {
+    } else if (!ready.timetableComplete) {
       action = { 
         label: "Create Timetable", 
         className: "bg-indigo-600 hover:bg-indigo-700 text-white", 
@@ -64,9 +66,9 @@ const ExamCard: React.FC<ExamCardProps> = React.memo(({ exam, onManage }) => {
     }
 
     // Calculate progress based on workflow completion
-    const timetableComplete = exam.timetable.length > 0 ? 1 : 0;
+    const timetableComplete = ready.timetableComplete ? 1 : 0;
     const invigilationComplete = allSessionsCovered ? 1 : 0;
-    const marksComplete = exam.marks.length / Math.max(exam.subjects.length, 1);
+    const marksComplete = ready.marksComplete ? 1 : 0;
     
     const calculatedProgress = Math.round(((timetableComplete + invigilationComplete + marksComplete) / 3) * 100);
 

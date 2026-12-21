@@ -15,7 +15,7 @@
  */
 
 import { withAuth } from '../../lib/auth';
-import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+import { resolveAssessmentSubscriptionAccess } from '../../lib/assessment-subscription';
 import { apiNotFound, apiError } from '../../lib/response';
 import { startHandler } from './handlers/start';
 import { saveResponseHandler } from './handlers/save-response';
@@ -47,8 +47,8 @@ export const onRequestPost = withAuth(async (context: any) => {
 
   try {
     const actorId = context.data.user.sub;
-    const access = await requireSubscriptionAccess({ env: context.env, request: context.request, actorId,
-      subject: { kind: 'user', id: actorId }, mode: path === '/get-role-capabilities' ? 'read' : 'write' });
+    const access = await resolveAssessmentSubscriptionAccess({ env: context.env, request: context.request, actorId,
+      orgId: context.data.user.org_id ?? null, mode: path === '/get-role-capabilities' ? 'read' : 'write' });
     if (access instanceof Response) return access;
     if (path === '/start') {
       return startHandler(context);
@@ -105,8 +105,8 @@ export const onRequestGet = withAuth(async (context: any) => {
 
   try {
     const actorId = context.data.user.sub;
-    const access = await requireSubscriptionAccess({ env: context.env, request: context.request, actorId,
-      subject: { kind: 'user', id: actorId }, mode: 'read' });
+    const access = await resolveAssessmentSubscriptionAccess({ env: context.env, request: context.request, actorId,
+      orgId: context.data.user.org_id ?? null, mode: 'read' });
     if (access instanceof Response) return access;
     if (path === '/check-in-progress') {
       return checkInProgressHandler(context);

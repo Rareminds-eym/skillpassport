@@ -13,7 +13,7 @@ import { useDepartmentBudgets } from "./hooks/useDepartmentBudgets";
 import { useFeeStructures } from "./hooks/useFeeStructures";
 import { useFeeTracking } from "./hooks/useFeeTracking";
 import { usePrograms } from "./hooks/usePrograms";
-import { FeeStructure, LearnerFeeSummary } from '@/features/learner-profile/model';
+import type { FeeStructure, LearnerFeeSummary } from './types';
 import { useAuthStore } from '@/shared/model/authStore';
 
 

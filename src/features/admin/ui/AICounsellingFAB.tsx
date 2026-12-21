@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bot, Sparkles, X, MessageSquare, GraduationCap } from 'lucide-react';
+import { Bot, Sparkles, MessageSquare, GraduationCap } from 'lucide-react';
 
 const AICounsellingFAB: React.FC = () => {
   const navigate = useNavigate();

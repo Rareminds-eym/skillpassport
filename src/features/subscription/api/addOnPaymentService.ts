@@ -12,7 +12,7 @@ import { extractErrorMessage } from './paymentsApiService';
 // Use Pages Functions for payments (not direct worker access)
 const getBaseUrl = () => {
   const origin = window.location.origin;
-  return `${origin}/api/payments`;
+  return `${origin}/api/subscriptions/addons`;
 };
 
 /**
@@ -40,11 +40,12 @@ export const addOnPaymentService = {
   }) {
     try {
       const response = await ssoClient.fetch(
-        `${getBaseUrl()}/create-addon-order`,
+        `${getBaseUrl()}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            kind: 'create-addon-order',
             user_id: userId,
             feature_key: featureKey,
             billing_period: billingPeriod,
@@ -106,11 +107,12 @@ export const addOnPaymentService = {
   }) {
     try {
       const response = await ssoClient.fetch(
-        `${getBaseUrl()}/create-bundle-order`,
+        `${getBaseUrl()}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            kind: 'create-bundle-order',
             user_id: userId,
             bundle_id: bundleId,
             billing_period: billingPeriod,
@@ -223,10 +225,10 @@ export const addOnPaymentService = {
   ) {
     for (let attempt = 1; attempt <= retries; attempt += 1) {
       try {
-        const response = await ssoClient.fetch(`${getBaseUrl()}/${path}`, {
+        const response = await ssoClient.fetch(`${getBaseUrl()}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ kind: path, ...payload }),
         });
         const data = await response.json();
         if (response.ok && data.data?.verified === true)
@@ -279,11 +281,12 @@ export const addOnPaymentService = {
     const attemptVerification = async (attempt) => {
       try {
         const response = await ssoClient.fetch(
-          `${getBaseUrl()}/verify-bundle-payment`,
+          `${getBaseUrl()}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+              kind: 'verify-bundle-payment',
               razorpay_order_id: razorpayOrderId,
               razorpay_payment_id: razorpayPaymentId,
               razorpay_signature: razorpaySignature,

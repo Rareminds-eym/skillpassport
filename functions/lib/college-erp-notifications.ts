@@ -3,14 +3,22 @@ import { notifyRealtime } from './realtime';
 
 /**
  * ERP notification types for SK-89/90 (faculty assignment), SK-91 (low attendance),
- * SK-92 (missing attendance) and SK-93 (attendance submitted).
+ * SK-92 (missing attendance), SK-93 (attendance submitted), club enrollment/removal,
+ * competition registration/removal, and Competition Certificates' results-published/
+ * certificate-issued notifications.
  */
 export type ErpNotificationType =
   | 'faculty_assigned'
   | 'faculty_unassigned'
   | 'low_attendance'
   | 'missing_attendance'
-  | 'attendance_submitted';
+  | 'attendance_submitted'
+  | 'club_enrollment'
+  | 'club_removal'
+  | 'competition_registration'
+  | 'competition_removal'
+  | 'competition_results_published'
+  | 'certificate_issued';
 
 export const ERP_NOTIFICATION_TYPES: ErpNotificationType[] = [
   'faculty_assigned',
@@ -18,6 +26,12 @@ export const ERP_NOTIFICATION_TYPES: ErpNotificationType[] = [
   'low_attendance',
   'missing_attendance',
   'attendance_submitted',
+  'club_enrollment',
+  'club_removal',
+  'competition_registration',
+  'competition_removal',
+  'competition_results_published',
+  'certificate_issued',
 ];
 
 export interface ErpNotificationContext {
@@ -35,10 +49,18 @@ export interface ErpNotificationContext {
   attendance_percentage?: number;
   /** attendance_submitted */
   faculty_name?: string;
-  /** missing_attendance — recipient is already resolved by the caller (erp-notifications.ts) */
+  /** missing_attendance / club_enrollment / club_removal / competition_registration /
+   * competition_removal — recipient is already resolved by the caller */
   recipient_id?: string;
   /** missing_attendance — stored in notifications.assessment_id for SK-92 dedup */
   session_id?: string;
+  /** club_enrollment / club_removal */
+  club_name?: string;
+  /** competition_registration / competition_removal / competition_results_published /
+   * certificate_issued */
+  competition_name?: string;
+  /** certificate_issued */
+  certificate_title?: string;
 }
 
 function buildContent(type: ErpNotificationType, ctx: ErpNotificationContext): { title: string; message: string } {
@@ -60,6 +82,23 @@ function buildContent(type: ErpNotificationType, ctx: ErpNotificationContext): {
       return {
         title: 'Attendance Submitted',
         message: `${ctx.faculty_name} submitted attendance for ${ctx.subject_name} on ${ctx.session_date}.`,
+      };
+    case 'club_enrollment':
+      return { title: 'Added to Club', message: `You have been added to the ${ctx.club_name} club.` };
+    case 'club_removal':
+      return { title: 'Removed from Club', message: `You have been removed from the ${ctx.club_name} club.` };
+    case 'competition_registration':
+      return { title: 'Registered for Competition', message: `You have been registered for the ${ctx.competition_name} competition.` };
+    case 'competition_removal':
+      return { title: 'Registration Cancelled', message: `Your registration for the ${ctx.competition_name} competition has been cancelled.` };
+    case 'competition_results_published':
+      return { title: 'Results Published', message: `Results for the ${ctx.competition_name} competition have been published.` };
+    case 'certificate_issued':
+      return {
+        title: 'Certificate Issued',
+        message: ctx.certificate_title
+          ? `Your certificate "${ctx.certificate_title}" for the ${ctx.competition_name} competition has been issued.`
+          : `Your certificate for the ${ctx.competition_name} competition has been issued.`,
       };
   }
 }
@@ -93,6 +132,12 @@ async function resolveRecipients(db: SupabaseClient, type: ErpNotificationType, 
       return data?.admin_id ? [data.admin_id] : [];
     }
     case 'missing_attendance':
+    case 'club_enrollment':
+    case 'club_removal':
+    case 'competition_registration':
+    case 'competition_removal':
+    case 'competition_results_published':
+    case 'certificate_issued':
       return ctx.recipient_id ? [ctx.recipient_id] : [];
   }
 }
@@ -107,11 +152,12 @@ export interface PublishOutcome {
 
 /**
  * Inserts an ERP notification row per resolved recipient and pushes each one
- * through REALTIME_EVENTS_QUEUE. Three callers (faculty_assigned/unassigned,
- * low_attendance, attendance_submitted) invoke this via context.waitUntil and
- * never read the return value — for them, delivery is best-effort (see
- * notifyRealtime) and a missing-recipient or insert failure is logged, not
- * thrown, exactly as before.
+ * through REALTIME_EVENTS_QUEUE. Seven callers (faculty_assigned/unassigned,
+ * low_attendance, attendance_submitted, club_enrollment, club_removal,
+ * competition_registration, competition_removal) invoke this via
+ * context.waitUntil and never read the return value — for them, delivery is
+ * best-effort (see notifyRealtime) and a missing-recipient or insert failure
+ * is logged, not thrown, exactly as before.
  *
  * missing_attendance (SK-92) is awaited directly by its caller
  * (check-missing-attendance), which uses the returned outcomes to count only

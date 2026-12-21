@@ -1,5 +1,6 @@
-import { useAuthStore } from '@/shared/model/authStore';
+
 import { PASSWORD_MIN } from '@/shared/constants';
+import { useAuthStore } from '@/shared/model/authStore';
 // ============================================================================
 // CONSTANTS
 // ============================================================================
@@ -153,7 +154,6 @@ export const handleAuthError = async (error: any, context: Record<string, any> =
     
     // In SSO mode, auth-client handles token refresh automatically.
     // If we get here, the session is likely still valid (auth-client retried).
-    const { useAuthStore } = await import('@/shared/model/authStore');
     const isAuthenticated = useAuthStore.getState().isAuthenticated;
     
     if (isAuthenticated) {

@@ -1,7 +1,8 @@
 import { useAuthStore } from '@/shared/model/authStore';
 import { AlertCircle, CheckCircle, FileText, Shield, Upload, X } from "lucide-react";
-import React, { useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
 import RoleDebugger from '@/features/debug/ui/RoleDebugger';
+import PageLoader from '@/shared/ui/PageLoader';
 
 import { useUserRole } from "@/entities/user";
 import { apiPost } from '@/shared/api/apiClient';
@@ -11,6 +12,9 @@ import { validateDocument } from "@/entities/user/lib/teacherValidation";
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('TeacherOnboarding');
+
+// Bulk CSV import is loaded only when the admin opens it.
+const TeacherBulkImport = lazy(() => import('./TeacherBulkImport'));
 
 import { useUser } from '@/shared/model/authStore';
 interface SubjectExpertise {
@@ -70,6 +74,7 @@ const TeacherOnboardingPage: React.FC = () => {
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [documentUploadProgress, setDocumentUploadProgress] = useState<DocumentUploadProgress[]>([]);
   const [isUploadingDocuments, setIsUploadingDocuments] = useState(false);
+  const [mode, setMode] = useState<'manual' | 'bulk'>('manual');
 
   // Helper function to format phone number
   const formatPhoneNumber = (value: string) => {
@@ -473,7 +478,7 @@ const TeacherOnboardingPage: React.FC = () => {
       // ssoClient (JWT attached) and returns the API envelope { success, data }.
       const teacherResult = await apiPost('/user/create-teacher', teacherData) as {
         success: boolean;
-        data?: { authUserId: string; teacherId: string; password: string };
+        data?: { authUserId: string; teacherId: string; emailStatus?: string };
         error?: any;
       };
 
@@ -486,7 +491,7 @@ const TeacherOnboardingPage: React.FC = () => {
 
       const userId = teacherResult.data.authUserId;
       const teacherId = teacherResult.data.teacherId;
-      const tempPassword = teacherResult.data.password;
+      const emailStatus = teacherResult.data.emailStatus;
 
       // Step 2: Upload documents if any exist
       let documentUrls: {
@@ -526,9 +531,12 @@ const TeacherOnboardingPage: React.FC = () => {
       }
 
       const documentCount = (documentUrls.degreeUrl ? 1 : 0) + (documentUrls.idProofUrl ? 1 : 0) + documentUrls.experienceUrls.length;
+      const emailNote = emailStatus === 'sent'
+        ? `Login credentials have been sent to ${formData.email}.`
+        : `Account created, but the credentials email could not be delivered to ${formData.email}. Please contact support or ask the teacher to use the password reset flow.`;
       const successMsg = documentCount > 0
-        ? `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully with ${documentCount} document${documentCount > 1 ? 's' : ''}! Login credentials sent to ${formData.email}. Temporary password: ${tempPassword}`
-        : `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully! Login credentials sent to ${formData.email}. Temporary password: ${tempPassword}`;
+        ? `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully with ${documentCount} document${documentCount > 1 ? 's' : ''}! ${emailNote}`
+        : `Teacher ${action === "draft" ? "saved as draft" : action === "approve" ? "approved" : action === "reject" ? "rejected" : "onboarded"} successfully! ${emailNote}`;
 
       setMessage({
         type: "success",
@@ -611,6 +619,26 @@ const TeacherOnboardingPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Add one teacher manually, or many from a CSV file */}
+      <div role="group" aria-label="How do you want to add teachers?" className="grid grid-cols-1 gap-2 rounded-xl border border-gray-200 bg-white p-1 sm:inline-grid sm:grid-cols-2">
+        {([['manual', 'Add manually'], ['bulk', 'Bulk import (CSV)']] as const).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={mode === value}
+            onClick={() => setMode(value)}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 ${mode === value ? 'bg-indigo-600 text-white' : 'text-gray-700 hover:bg-gray-50'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'bulk' ? (
+        <Suspense fallback={<PageLoader message="Loading bulk teacher import..." />}>
+          <TeacherBulkImport />
+        </Suspense>
+      ) : (
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
 
         {/* Document Upload Progress (shown during upload after teacher creation) */}
@@ -1136,6 +1164,7 @@ const TeacherOnboardingPage: React.FC = () => {
           )}
         </form>
       </div>
+      )}
     </div>
   );
 };

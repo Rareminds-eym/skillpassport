@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { GraduationCap, Briefcase, Award, Code, Trophy, MapPin, Calendar, Github, ExternalLink, ChevronRight, BookOpen } from 'lucide-react';
+import { GraduationCap, Briefcase, Award, Code, Trophy, Calendar, Github, ExternalLink, ChevronRight, BookOpen } from 'lucide-react';
 
 import type { Learner, AnimationType, DisplayPreferences } from '@/features/types/learner';
 

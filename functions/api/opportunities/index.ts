@@ -1,6 +1,7 @@
 import { ApplicationResumeError, validateApplicationResume } from '../../lib/application-resume';
 import { wakeJobIndex } from '../../lib/wake-job-index';
-import { requireSubscriptionAccess, readRecruiterContactPermissions, recruiterCandidateView, readRecruiterInterviewViews } from '../../shared/lib/subscription-access';
+import { z } from 'zod';
+import { boostRecruiterOpportunity, requireSubscriptionAccess, readRecruiterContactPermissions, recruiterCandidateView, readRecruiterInterviewViews } from '../../shared/lib/subscription-access';
 import type { PagesEnv, AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { paginationParams, integerParam, readPage } from '../../lib/opportunity-pagination';
 import { opportunitySearchPredicate, workModeVariants, experienceLevelVariants, skillsPredicate, parseSalaryBound } from '../../lib/opportunity-search';
@@ -9,7 +10,8 @@ import { opportunitySearchPredicate, workModeVariants, experienceLevelVariants, 
  */
 import { getContextUser, withAuth } from '../../lib/auth';
 import { notifyLearnersOfNewOpportunity } from '../../lib/newOpportunityNotifications';
-import { verifyOrgAccess, PERMISSIONS } from '../../lib/permissions';
+import { verifyOrgAccess} from '../../lib/permissions';
+import { verifyOrgPermission } from '../../lib/permissions';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import { eligibleJobs, isEligibleJob, stringSkills, JOB_FIELDS } from '../../lib/job-recommendations';
@@ -57,7 +59,7 @@ async function getOrgOpportunityIds(
   }
 
   // Verify user has access to this organization
-  const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+  const access = await verifyOrgAccess(supabase, user.sub, orgId);
   if (!access.allowed) {
     return { error: access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request) };
   }
@@ -280,7 +282,7 @@ async function loadGatedShortlist(
   const orgId = await getActiveOrgId(supabase, user);
   const memberIds = orgId ? await getOrgMemberUserIds(supabase, orgId) : [];
   const createdBy = String(row.created_by ?? '');
-  if (!orgId||!memberIds.includes(user.id)||!(await verifyOrgAccess(supabase,user.id,orgId,PERMISSIONS.VIEW_CANDIDATES)).allowed|| (row.organization_id ? row.organization_id!==orgId : createdBy!==user.id)) {
+  if (!orgId||!memberIds.includes(user.id)||!(await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view')).allowed|| (row.organization_id ? row.organization_id!==orgId : createdBy!==user.id)) {
     return { id: rawId, row: null, error: apiError(403, 'FORBIDDEN', 'You do not have access to this shortlist', context.request) };
   }
   return { id: rawId, row, error: null };
@@ -289,7 +291,7 @@ async function loadGatedShortlist(
 async function recruiterProfiles(context: AuthenticatedContext, database: ReturnType<typeof getServiceClient>, rows: readonly Record<string, unknown>[]) {
   const user = getContextUser(context), organizationId = await getActiveOrgId(database, user);
   if (!organizationId) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
-  const access = await verifyOrgAccess(database, user.id, organizationId, PERMISSIONS.VIEW_CANDIDATES);
+  const access = await verifyOrgPermission(database, user, organizationId, 'recruitment.candidates_view');
   if (!access.allowed) return apiError(403, 'FORBIDDEN', 'Candidate viewing permission is required', context.request);
   const permissions = await readRecruiterContactPermissions({ env: context.env as PagesEnv, request: context.request,
     actorId: user.id, organizationId, database }, rows, 'profile');
@@ -302,7 +304,7 @@ async function recruiterProfiles(context: AuthenticatedContext, database: Return
 async function recruiterInterviewProfiles(context: AuthenticatedContext, database: ReturnType<typeof getServiceClient>, rows: readonly Record<string, unknown>[]) {
   const user = getContextUser(context), organizationId = await getActiveOrgId(database, user);
   if (!organizationId) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
-  const access = await verifyOrgAccess(database, user.id, organizationId, PERMISSIONS.VIEW_CANDIDATES);
+  const access = await verifyOrgPermission(database, user, organizationId, 'recruitment.candidates_view');
   if (!access.allowed) return apiError(403, 'FORBIDDEN', 'Candidate viewing permission is required', context.request);
   return readRecruiterInterviewViews({ env: context.env as PagesEnv, request: context.request,
     actorId: user.id, organizationId, database }, rows);
@@ -374,7 +376,7 @@ const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify recruiter has access to this organization
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.sub, orgId);
     if (!access.allowed) {
       return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
     }
@@ -492,7 +494,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const supabase = getServiceClient(env as any);
   const body: any = await context.request.json().catch(() => ({}));
   const { action } = body;
-  if(['create-shortlist','update-shortlist','delete-shortlist','add-candidate-to-shortlist','add-application-to-shortlist','remove-candidate-from-shortlist','update-shortlist-candidate-notes','update-interview','delete-interview','update-scorecard','update-interview-status','update-application-status','bulk-update-applications'].includes(action)){const user=getContextUser(context);const orgId=await getActiveOrgId(supabase,user);if(!orgId||!(await verifyOrgAccess(supabase,user.id,orgId,PERMISSIONS.MANAGE_CANDIDATES)).allowed)return apiError(403,'FORBIDDEN','Candidate management permission is required',context.request);}
+  if(['create-shortlist','update-shortlist','delete-shortlist','add-candidate-to-shortlist','add-application-to-shortlist','remove-candidate-from-shortlist','update-shortlist-candidate-notes','update-interview','delete-interview','update-scorecard','update-interview-status','update-application-status','bulk-update-applications'].includes(action)){const user=getContextUser(context);const orgId=await getActiveOrgId(supabase,user);if(!orgId||!(await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage')).allowed)return apiError(403,'FORBIDDEN','Candidate management permission is required',context.request);}
 
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'action is required', context.request);
 
@@ -562,126 +564,17 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       return apiSuccess({ incremented: true }, context.request);
     }
 
-    // Job boost fulfilment (spec §6): 1 job_boost_credits credit per boost event.
-    // Boosted posts surface above regular feed positions while the window is active.
-    //
-    // Idempotency (Stripe pattern): credit consumption is keyed on the caller's
-    // optional `requestId`. A replayed request finds the pre-existing
-    // credit_ledger consumption row for (tenant, feature, reference) and is
-    // treated as ALREADY CHARGED — the boost window is recomputed from the row's
-    // current state without a second deduction.
     case 'boost-opportunity': {
-      const user = getContextUser(context);
-      const { id } = body;
-      if (!id) return apiError(400, 'VALIDATION_ERROR', 'id required', context.request);
-      if (!user.org_id) return apiError(400, 'VALIDATION_ERROR', 'Organization ID is required', context.request);
-
-      const access = await verifyOrgAccess(supabase, user.sub, user.org_id, undefined);
-      if (!access.allowed) {
-        return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
-      }
-
-      // The post must belong to the calling organization and be eligible
-      const { data: existing, error: exErr } = await supabase
-        .from('opportunities')
-        .select('id, status, is_active, boosted_until')
-        .eq('id', String(id))
-        .eq('organization_id', user.org_id)
-        .maybeSingle();
-      if (exErr) return apiDbError(exErr, context.request);
-      const visible = existing && (existing.status === 'open' || existing.is_active === true);
-      if (!visible) return apiError(404, 'NOT_FOUND', 'Active opportunity not found in this organization', context.request);
-
-      // Re-boost EXTEND semantics: an already-boosted post gets its window
-      // extended by 7 days from the later of (existing expiry, now) — never
-      // shortened, never restarted from zero. The charge stays 1 credit.
-      const now = new Date();
-      const base = existing.boosted_until && new Date(existing.boosted_until).getTime() > now.getTime()
-        ? new Date(existing.boosted_until)
-        : now;
-      const boostedUntil = new Date(base.getTime() + 7 * 24 * 60 * 60 * 1000);
-
-      // Idempotency reference: client requestId when present, else a
-      // feature-scoped random id (Stripe idempotency-key pattern). Refunds use
-      // the identical reference so charge/refund rows stay linked.
-      const requestId =
-        typeof body.requestId === 'string' && body.requestId.trim()
-          ? body.requestId.trim()
-          : `job_boost_credits-${existing.id}-${crypto.randomUUID()}`;
-
-      // Pre-check (idempotency contract): if a consumption row already exists
-      // for (tenant, feature, reference) treat the request as ALREADY CHARGED
-      // and continue the flow — no second deduction, no failure.
-      let credit: { allowed: boolean; success: boolean; remaining?: number } | null = null;
-      const { data: priorCharge } = await supabase
-        .from('credit_ledger')
-        .select('id')
-        .eq('tenant_id', user.org_id)
-        .eq('feature_key', 'job_boost_credits')
-        .eq('reference_id', requestId)
-        .eq('transaction_type', 'consumption')
-        .limit(1)
-        .maybeSingle();
-      if (priorCharge) {
-        credit = { allowed: true, success: true };
-      } else {
-        // Pre-check the balance so we don't charge a credit whose downstream
-        // update then fails (charge compensation below covers the race window).
-        const { enforceAndConsumeCredits } = await import('../../shared/lib/credit-middleware');
-        credit = await enforceAndConsumeCredits(
-          supabase,
-          user.org_id,
-          'job_boost_credits',
-          1,
-          requestId,
-          JSON.stringify({ boosted_by: user.id, opportunity_id: existing.id, request_id: requestId }),
-          context.request
-        );
-        // Note on the 23505 arm of the idempotency contract: credit-ledger rows
-        // for transaction_type='consumption' carry no UNIQUE constraint (only
-        // allocation rows do, via uq_credit_ledger_alloc_ref), and
-        // enforceAndConsumeCredits does not surface the underlying error code —
-        // so the pre-check above is the app-level idempotency gate here. The
-        // 23505-treat-as-charged branch is enforced at the ledger level where
-        // the constraint exists (plan allocation / top-up replay paths).
-      }
-      if (!credit.allowed || !credit.success) {
-        return (credit as any).errorResponse || (credit as any).response || apiError(402, 'INSUFFICIENT_CREDITS', 'Credit deduction failed', context.request);
-      }
-      const chargedNow = !priorCharge;
-
-      const { data: updated, error: upErr } = await supabase
-        .from('opportunities')
-        .update({
-          boosted_until: boostedUntil.toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existing.id)
-        .select('id, boosted_until, featured_until')
-        .single();
-      if (upErr) {
-        // The charge already succeeded — refund it so a failed update never
-        // burns a credit silently (best-effort; the reference ties both rows so
-        // a replay with the same requestId never double-refunds... the ledger
-        // refund insert is app-level compensating action, same reference).
-        if (chargedNow) {
-          try {
-            await supabase.from('credit_ledger').insert({
-              tenant_id: user.org_id,
-              feature_key: 'job_boost_credits',
-              transaction_type: 'refund',
-              amount: 1,
-              reference_id: requestId,
-              notes: JSON.stringify({ reason: 'boost_update_failed', boosted_by: user.id, opportunity_id: existing.id }),
-            });
-          } catch (refundErr) {
-            console.error('[boost-opportunity] Failed to refund credit after failed update:', refundErr);
-          }
-        }
-        return apiDbError(upErr, context.request);
-      }
-
-      return apiSuccess({ boosted: true, opportunity: updated, credits_remaining: chargedNow ? (credit as any).remaining : undefined }, context.request);
+      if (!organizationId) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
+      const target = z.string().uuid().safeParse(body.id);
+      const key = z.string().uuid().optional().safeParse(body.requestId);
+      if (!target.success || !key.success) return apiError(400, 'VALIDATION_ERROR', 'A valid opportunity ID and request ID are required', context.request);
+      const access = await verifyOrgAccess(supabase, user.sub, organizationId);
+      if (!access.allowed) return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
+      const result = await boostRecruiterOpportunity({
+        env: context.env as PagesEnv, request: context.request, actorId: user.id, organizationId, database: supabase,
+      }, target.data, key.data ?? crypto.randomUUID());
+      return result instanceof Response ? result : apiSuccess({ boosted: true, ...result }, context.request);
     }
 
     case 'recruiter-saved-searches': {
@@ -756,7 +649,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', 'organizationId is required', context.request);
       }
       if ((user as any)?.org_id && (user as any)?.org_id !== organizationId) {
-        const access = await verifyOrgAccess(supabase, user.sub, organizationId, undefined);
+        const access = await verifyOrgAccess(supabase, user.sub, organizationId);
         if (!access.allowed) {
           return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
         }
@@ -771,7 +664,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // getNumericLimit is the bounded hot-path resolver; fail-closed at this
         // call site: an unresolvable plan/entitlement (null result, or a
         // disabled feature) denies the posting rather than allowing it unchecked.
-        const entitlement = await getNumericLimit(supabase, organizationId, 'active_job_posts');
+        const entitlement = await getNumericLimit(context.env as PagesEnv, supabase, organizationId, user.id, 'active_job_posts');
         if (!entitlement || !entitlement.enabled) {
           return apiError(
             402,
@@ -873,7 +766,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (becomesVisible && existing.data.organization_id) {
         // getNumericLimit hot-path resolver; fail-closed: an unresolvable or
         // disabled entitlement denies the publish rather than allowing it.
-        const entitlement = await getNumericLimit(supabase, existing.data.organization_id, 'active_job_posts');
+        const entitlement = await getNumericLimit(context.env as PagesEnv, supabase, existing.data.organization_id, user.id, 'active_job_posts');
         if (!entitlement || !entitlement.enabled) {
           return apiError(
             402,
@@ -1417,7 +1310,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if(!own.data)return apiError(403,'FORBIDDEN','You may only view your own pipeline application',context.request);
       }else{
         organizationId=await getActiveOrgId(supabase,user);
-        if(!organizationId||!(await verifyOrgAccess(supabase,user.id,organizationId,PERMISSIONS.VIEW_CANDIDATES)).allowed)
+        if(!organizationId||!(await verifyOrgPermission(supabase, user, organizationId, 'recruitment.candidates_view')).allowed)
           return apiError(403,'FORBIDDEN','Candidate viewing permission is required',context.request);
         const job=await supabase.from('opportunities').select('id').eq('id',opportunity_id).eq('organization_id',organizationId).maybeSingle();
         if(job.error)return apiDbError(job.error,context.request);
@@ -1504,7 +1397,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (user.roles?.includes('learner')) query = query.eq('learner_id', user.id);
       else {
         if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-        const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+        const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You cannot view interviews', context.request);
         query = query.eq('organization_id', orgId);
       }
@@ -1555,7 +1448,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (user.roles?.includes('learner')) query = query.eq('learner_id', user.id);
       else {
         if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-        const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+        const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You cannot view interviews', context.request);
         query = query.eq('organization_id', orgId);
       }
@@ -1571,7 +1464,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (user.roles?.includes('learner')) query = query.eq('learner_id', user.id);
       else {
         if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-        const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.VIEW_CANDIDATES);
+        const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
         if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You cannot view interviews', context.request);
         query = query.eq('organization_id', orgId);
       }
@@ -1603,7 +1496,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // any client-supplied created_by is stripped by the whitelist.
       const orgId = await getActiveOrgId(supabase, user);
       if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
-      const permission = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_CANDIDATES);
+      const permission = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
       if (!permission.allowed) return apiError(403, 'FORBIDDEN', 'You cannot schedule interviews', context.request);
       if (!canonical.candidate_name || !Number.isFinite(Date.parse(canonical.date)) || Date.parse(canonical.date) <= Date.now()) return apiError(400, 'VALIDATION_ERROR', 'Choose a candidate and a future interview time', context.request);
       if (canonical.duration != null && (!Number.isInteger(canonical.duration) || canonical.duration < 5 || canonical.duration > 480)) return apiError(400, 'VALIDATION_ERROR', 'Interview duration must be 5–480 minutes', context.request);
@@ -1934,7 +1827,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const user = getContextUser(context);
       const orgId = await getActiveOrgId(supabase, user);
       if (!orgId) return apiError(403, 'FORBIDDEN', 'No active organization', context.request);
-      const access = await verifyOrgAccess(supabase, user.id, orgId, 'manage_candidates');
+      const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
       if (!access.allowed) return apiError(403, 'FORBIDDEN', 'You do not have permission to manage candidates', context.request);
       // 🔒 Verify parent shortlist ownership BEFORE touching the junction rows,
       // and force added_by to the server-side user id (client value ignored).

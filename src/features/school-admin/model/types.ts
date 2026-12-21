@@ -410,8 +410,14 @@ export interface PendingSkill extends BasePendingItem {
  * Education submission pending approval
  */
 export interface PendingEducation extends BasePendingItem {
-  school_name: string;
+  school_name?: string;
+  level?: string;
   degree?: string;
+  department?: string;
+  university?: string;
+  year_of_passing?: string;
+  cgpa?: string;
+  status?: string;
   field_of_study?: string;
   start_date?: string;
   end_date?: string;
@@ -491,4 +497,9 @@ export interface ProjectDetailsModalProps extends BaseDetailModalProps<PendingPr
  */
 export interface SkillDetailsModalProps extends BaseDetailModalProps<PendingSkill> {
   skill: PendingSkill | null;
+}
+
+export interface EducationDetailsModalProps extends BaseDetailModalProps<PendingEducation> {
+  education: PendingEducation | null;
+  approvalAuthority?: 'college_admin' | 'school_admin';
 }

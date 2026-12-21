@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/shared/api/apiClient';
+import { apiPost } from '@/shared/api/apiClient';
 import { useAuthStore } from '@/shared/model/authStore';
 
 export interface LibraryBook {
@@ -83,14 +83,28 @@ class LibraryService {
     const user = useAuthStore.getState().user;
     if (!user) throw new Error('User not authenticated');
 
-    const collegeId = user.user_metadata?.college_id;
+    const collegeId =
+      user.user_metadata?.college_id ||
+      (user as { collegeId?: string }).collegeId;
     if (collegeId) return collegeId;
 
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-college-id',
-      userId: user.id,
+    const data = await this.post<{ college_id?: string }>('get-college-id', { userId: user.id }, false);
+    if (!data?.college_id) throw new Error('No college found for user');
+    return data.college_id;
+  }
+
+  private async post<T = unknown>(
+    action: string,
+    payload: Record<string, unknown> = {},
+    includeCollegeId = true,
+  ): Promise<T> {
+    const college_id = includeCollegeId ? await this.getCurrentCollegeId() : undefined;
+    const response = await apiPost<{ data: T }>('/college-admin/library', {
+      action,
+      ...(college_id ? { college_id } : {}),
+      ...payload,
     });
-    return response?.data?.college_id;
+    return response?.data;
   }
 
   async getBooks(filters?: {
@@ -100,56 +114,31 @@ class LibraryService {
     page?: number;
     limit?: number;
   }) {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-books-college',
-      college_id: collegeId,
-      search: filters?.search,
-      category: filters?.category,
-      status: filters?.status,
-      page: filters?.page,
-      limit: filters?.limit,
-    });
-    return { books: (response?.data?.books || []) as LibraryBook[], count: response?.data?.count || 0 };
+    const data = await this.post<{ books?: LibraryBook[]; count?: number }>('get-books-college', filters);
+    return { books: data?.books || [], count: data?.count || 0 };
   }
 
   async getBookById(id: string) {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-book-by-id',
-      id,
-      college_id: collegeId,
-    });
-    return response?.data?.book as LibraryBook;
+    return (await this.post<{ book: LibraryBook }>('get-book-by-id-college', { id })).book;
   }
 
   async addBook(book: Omit<LibraryBook, 'id' | 'created_at' | 'updated_at'>) {
-    const collegeId = await this.getCurrentCollegeId();
-    const bookData = {
-      ...book,
-      college_id: collegeId,
-      book_id: book.book_id || `BK-${Date.now()}`,
-      location: book.location || 'Main Library',
-      status: book.status || 'available',
-    };
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'add-book',
-      data: bookData,
-    });
-    return response?.data?.book as LibraryBook;
+    const college_id = await this.getCurrentCollegeId();
+    return (
+      await this.post<{ book: LibraryBook }>(
+        'add-book-college',
+        { data: { ...book, college_id, status: book.status || 'available' } },
+        false,
+      )
+    ).book;
   }
 
   async updateBook(id: string, updates: Partial<LibraryBook>) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'update-book',
-      id,
-      ...updates,
-    });
-    return response?.data?.book as LibraryBook;
+    return (await this.post<{ book: LibraryBook }>('update-book-college', { id, ...updates })).book;
   }
 
   async deleteBook(id: string) {
-    await apiPost('/college-admin/library', { action: 'delete-book', id });
+    await this.post('delete-book-college', { id });
   }
 
   async issueBook(issue: {
@@ -161,11 +150,7 @@ class LibraryService {
     academic_year: string;
     issued_by?: string;
   }) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'issue-book-v2',
-      ...issue,
-    });
-    return response?.data?.issue as LibraryBookIssue;
+    return (await this.post<{ issue: LibraryBookIssue }>('issue-book-v2', issue)).issue;
   }
 
   async returnBook(issueId: string, returnData: {
@@ -173,12 +158,7 @@ class LibraryService {
     returned_by?: string;
     remarks?: string;
   }) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'return-book-v2',
-      issueId,
-      ...returnData,
-    });
-    return response?.data?.issue as LibraryBookIssue;
+    return (await this.post<{ issue: LibraryBookIssue }>('return-book-v2', { issueId, ...returnData })).issue;
   }
 
   async getBookIssues(filters?: {
@@ -189,131 +169,83 @@ class LibraryService {
     page?: number;
     limit?: number;
   }) {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-book-issues',
-      college_id: collegeId,
-      ...(filters || {}),
-    });
-    return { issues: (response?.data?.issues || []) as LibraryBookIssue[], count: response?.data?.count || 0 };
+    const data = await this.post<{ issues?: LibraryBookIssue[]; count?: number }>('get-book-issues', filters);
+    return { issues: data?.issues || [], count: data?.count || 0 };
   }
 
   async searchIssuedBook(bookId?: string, learnerId?: string) {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'search-issued-book',
+    const data = await this.post<{ issue?: LibraryBookIssue | null }>('search-issued-book', {
       book_id: bookId,
       learner_id: learnerId,
-      college_id: learnerId ? undefined : collegeId,
     });
-    return (response?.data?.issue || null) as LibraryBookIssue | null;
+    return data?.issue || null;
   }
 
   async getOverdueBooks() {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-overdue-books-college',
-      college_id: collegeId,
-    });
-    return (response?.data?.overdue || []) as OverdueBook[];
+    return (await this.post<{ overdue?: OverdueBook[] }>('get-overdue-books-college'))?.overdue || [];
   }
 
   async getLibraryStats() {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-library-stats-college',
-      college_id: collegeId,
-    });
-    return response?.data as LibraryStats;
+    return this.post<LibraryStats>('get-library-stats-college');
   }
 
   async getSettings() {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-settings',
-    });
-    return (response?.data?.settings || []) as LibrarySetting[];
+    return (await this.post<{ settings?: LibrarySetting[] }>('get-settings'))?.settings || [];
   }
 
   async updateSetting(key: string, value: string) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'update-setting',
-      key,
-      value,
-    });
-    return response?.data?.setting as LibrarySetting;
+    return (await this.post<{ setting: LibrarySetting }>('update-setting', { key, value })).setting;
   }
 
   async getCategories() {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-categories-list',
-    });
-    return (response?.data?.categories || []) as LibraryCategory[];
+    return (await this.post<{ categories?: LibraryCategory[] }>('get-categories-list'))?.categories || [];
   }
 
   async addCategory(category: Omit<LibraryCategory, 'id' | 'college_id' | 'created_at' | 'updated_at'>) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'add-category',
-      ...category,
-    });
-    return response?.data?.category as LibraryCategory;
+    return (await this.post<{ category: LibraryCategory }>('add-category', category)).category;
   }
 
   async updateCategory(id: string, updates: Partial<LibraryCategory>) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'update-category',
-      id,
-      ...updates,
-    });
-    return response?.data?.category as LibraryCategory;
+    return (await this.post<{ category: LibraryCategory }>('update-category', { id, ...updates })).category;
   }
 
   async deleteCategory(id: string) {
-    await apiPost('/college-admin/library', { action: 'delete-category', id });
+    await this.post('delete-category', { id });
   }
 
   async calculateFine(issueDate: string, returnDate?: string) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'calculate-fine',
-      issue_date: issueDate,
-      return_date: returnDate,
-    });
-    return (response?.data?.fine || 0) as number;
+    return (
+      await this.post<{ fine?: number }>('calculate-fine', {
+        issue_date: issueDate,
+        return_date: returnDate,
+      })
+    )?.fine || 0;
   }
 
   async getlearnerIssuedBooksCount(learnerId: string) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-learner-issued-count',
-      learner_id: learnerId,
-    });
-    return (response?.data?.count || 0) as number;
+    return (
+      await this.post<{ count?: number }>('get-learner-issued-count', { learner_id: learnerId })
+    )?.count || 0;
   }
 
   async getlearnerBorrowHistory(learnerId: string) {
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-learner-borrow-history',
-      learner_id: learnerId,
-    });
-    return (response?.data?.issues || []) as LibraryBookIssue[];
+    return (
+      await this.post<{ issues?: LibraryBookIssue[] }>('get-learner-borrow-history', {
+        learner_id: learnerId,
+      })
+    )?.issues || [];
   }
 
   async searchlearners(searchTerm: string) {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'search-learners',
-      college_id: collegeId,
-      search_term: searchTerm,
-    });
-    return response?.data?.learners || [];
+    return (
+      await this.post<{ learners?: unknown[] }>('search-learners', { search_term: searchTerm })
+    )?.learners || [];
   }
 
   async getlearnerById(learnerId: string) {
-    const collegeId = await this.getCurrentCollegeId();
-    const response: any = await apiPost('/college-admin/library', {
-      action: 'get-learner-by-id',
-      learner_id: learnerId,
-      college_id: collegeId,
-    });
-    return response?.data?.learner;
+    return (
+      await this.post<{ learner?: unknown }>('get-learner-by-id', { learner_id: learnerId })
+    )?.learner;
   }
 }
 

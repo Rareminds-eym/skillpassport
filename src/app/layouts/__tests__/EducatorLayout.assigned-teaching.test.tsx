@@ -4,7 +4,7 @@ import {render,screen} from '@testing-library/react';
 import {MemoryRouter,Routes,Route} from 'react-router-dom';
 const api=vi.hoisted(()=>vi.fn());
 vi.mock('@/shared/api/apiClient',()=>({apiPost:api}));
-vi.mock('@/shared/model/authStore',()=>({useAuthStore:{getState:()=>({user:{id:'trainer'},logout:vi.fn()})}}));
+vi.mock('@/shared/model/authStore',()=>({useAuthStore:Object.assign((select: (state: {user: {id: string}}) => unknown)=>select({user:{id:'trainer'}}),{getState:()=>({user:{id:'trainer'},logout:vi.fn()})})}));
 vi.mock('@/features/educator/model/useEducatorSchool',()=>({useEducatorSchool:()=>({school:null,college:null,educatorType:null,loading:false})}));
 vi.mock('@/features/notifications',()=>({useNotifications:()=>({unreadCount:0})}));
 vi.mock('@/features/educator/ui/NotificationPanel',()=>({default:()=>null}));

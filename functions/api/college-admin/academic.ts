@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
@@ -13,6 +13,47 @@ async function getUserCollegeId(userId: string, supabase: any): Promise<string |
     .single();
   if (error || !data?.organizationId) return null;
   return data.organizationId;
+}
+
+async function validateMappingFaculty(supabase: any, context: AuthenticatedContext, faculty_id: unknown, facultyCollegeId: string): Promise<Response | null> {
+  if (faculty_id == null) return null;
+  if (typeof faculty_id !== 'string' || !faculty_id.trim()) return apiError(400, 'VALIDATION_ERROR', 'Invalid faculty ID', context.request);
+  const { data: facultyCheck, error: facultyError } = await supabase
+    .from('users')
+    .select('id, user_roles_shadow!inner(role_name)')
+    .eq('id', faculty_id)
+    .eq('user_roles_shadow.role_name', 'college_educator')
+    .eq('user_roles_shadow.organization_id', facultyCollegeId)
+    .limit(1)
+    .maybeSingle();
+
+  if (facultyError) return apiDbError(facultyError, context.request);
+  if (!facultyCheck) {
+    const { data: lecturerCheck, error: lecturerError } = await supabase
+      .from('college_lecturers')
+      .select('id')
+      .eq('user_id', faculty_id)
+      .eq('collegeId', facultyCollegeId)
+      .eq('accountStatus', 'active')
+      .maybeSingle();
+
+    if (lecturerError) return apiDbError(lecturerError, context.request);
+    if (!lecturerCheck) {
+      return apiError(400, 'VALIDATION_ERROR', 'Faculty must belong to your college and have an educator role or active lecturer account', context.request);
+    }
+  }
+  return null;
+}
+
+async function authorizeMapping(supabase: any, context: AuthenticatedContext, userId: string, mappingId: string) {
+  const collegeId = await getUserCollegeId(userId, supabase);
+  if (!collegeId) return apiError(403, 'FORBIDDEN', 'Active college affiliation required', context.request);
+  const { data, error } = await supabase.from('college_course_mappings')
+    .select('id, is_locked, offering_type, course_id, program_id, college_courses!inner(college_id), programs!inner(college_id)')
+    .eq('id', mappingId).eq('college_courses.college_id', collegeId).eq('programs.college_id', collegeId).maybeSingle();
+  if (error) return apiDbError(error, context.request);
+  if (!data) return apiError(403, 'FORBIDDEN', 'Course mapping is outside your college', context.request);
+  return { mapping: data, collegeId };
 }
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
@@ -30,17 +71,115 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const { action, ...params } = body;
   if (!action) return apiError(400, 'VALIDATION_ERROR', 'Missing action parameter', context.request);
 
-  if (!action.startsWith('get-') && !action.startsWith('is-') && !action.startsWith('validate-')) {
-    const { data: actor, error: actorError } = await supabase.from('users').select('role,isActive').eq('id', user.id).maybeSingle();
-    const jwtIsCollegeAdmin = Array.isArray(user.roles) && user.roles.includes('college_admin');
-    if (actorError || !actor?.isActive || (actor.role !== 'college_admin' && !jwtIsCollegeAdmin)) {
-      return apiError(403, 'FORBIDDEN', 'Only a college administrator can change course mappings.', context.request);
-    }
+  const selfEducatorRead = ['get-lecturer-program-sections', 'get-program-section-learners'].includes(action)
+    && user.roles?.includes('college_educator') && (!params.user_id || params.user_id === user.id);
+  if (!user.roles?.includes('college_admin') && !selfEducatorRead) {
+    return apiError(403, 'FORBIDDEN', 'College administration required.', context.request);
   }
+  const { data: actor, error: actorError } = await supabase.from('users')
+    .select('isActive, organizationId').eq('id', user.id).maybeSingle();
+  if (actorError) return apiDbError(actorError, context.request);
+  if (!actor?.isActive) return apiError(403, 'FORBIDDEN', 'Active account required.', context.request);
+  const callerCollegeId = actor.organizationId;
+  if (!callerCollegeId) return apiError(400, 'AFFILIATION_ERROR', 'Unable to determine user college', context.request);
+  if (params.college_id != null && params.college_id !== callerCollegeId) {
+    return apiError(403, 'FORBIDDEN', 'College is outside your scope.', context.request);
+  }
+  params.college_id = callerCollegeId;
 
   const startTime = Date.now();
 
   try {
+    const owned = async (table: string, key: string, id: unknown) => {
+      const found = await supabase.from(table).select(key).eq(key, id).eq('college_id', callerCollegeId).maybeSingle();
+      if (found.error) return apiDbError(found.error, context.request);
+      return found.data ? null : apiError(403, 'FORBIDDEN', 'Record is outside your college.', context.request);
+    };
+    const readAction = action.startsWith('get-') || action.startsWith('is-') || action.startsWith('validate-') || action === 'check-elective-capacity';
+    if (readAction) {
+      for (const [field, table] of [['department_id', 'departments'], ['program_id', 'programs']]) {
+        if (params[field] && params[field] !== 'null') {
+          const denied = await owned(table, 'id', params[field]);
+          if (denied) return denied;
+        }
+      }
+      if (params.mapping_id) {
+        const scope = await authorizeMapping(supabase, context, user.id, params.mapping_id);
+        if (scope instanceof Response) return scope;
+      }
+      if (params.program_section_id) {
+        const found = await supabase.from('program_sections').select('id, programs!inner(college_id)')
+          .eq('id', params.program_section_id).eq('programs.college_id', callerCollegeId).maybeSingle();
+        if (found.error) return apiDbError(found.error, context.request);
+        if (!found.data) return apiError(403, 'FORBIDDEN', 'Section is outside your college.', context.request);
+      }
+      if (action === 'get-program' || action === 'get-program-section') {
+        const found = action === 'get-program'
+          ? await supabase.from('programs').select('id').eq('id', params.id).eq('college_id', callerCollegeId).maybeSingle()
+          : await supabase.from('program_sections').select('id, programs!inner(college_id)').eq('id', params.id).eq('programs.college_id', callerCollegeId).maybeSingle();
+        if (found.error) return apiDbError(found.error, context.request);
+        if (!found.data) return apiError(403, 'FORBIDDEN', 'Record is outside your college.', context.request);
+      }
+    }
+    if (['lock-semester', 'unlock-semester', 'clone-semester-structure'].includes(action)) {
+      const ids = action === 'clone-semester-structure' ? [params.from_program_id, params.to_program_id] : [params.program_id];
+      for (const id of ids) {
+        if (!id) return apiError(400, 'VALIDATION_ERROR', 'Program is required.', context.request);
+        const denied = await owned('programs', 'id', id);
+        if (denied) return denied;
+      }
+    }
+    const departmentWrites = ['delete-department', 'assign-hod', 'assign-faculty', 'add-learners-to-department',
+      'create-program-section', 'assign-learners-to-department'];
+    if (departmentWrites.includes(action)) {
+      if (!params.department_id) return apiError(400, 'VALIDATION_ERROR', 'Department is required.', context.request);
+      const denied = await owned('departments', 'id', params.department_id);
+      if (denied) return denied;
+    }
+    // Check every batch member before the first write; mixed-tenant batches fail entirely.
+    const checkIds = async (table: string, ids: unknown, column = 'college_id', active = false) => {
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id.trim())) {
+        return apiError(400, 'VALIDATION_ERROR', 'Invalid record IDs.', context.request);
+      }
+      for (const id of new Set(ids)) {
+        let query = supabase.from(table).select('id').eq('id', id).eq(column, callerCollegeId);
+        if (active) query = query.eq('accountStatus', 'active');
+        const found = await query.maybeSingle();
+        if (found.error) return apiDbError(found.error, context.request);
+        if (!found.data) return apiError(403, 'FORBIDDEN', 'Record is outside your college.', context.request);
+      }
+      return null;
+    };
+    if (action === 'update-department-status') {
+      const denied = await checkIds('departments', params.ids);
+      if (denied) return denied;
+    }
+    if (action === 'assign-faculty' || action === 'assign-hod' || (action === 'create-department' && params.metadata?.hod_id)) {
+      const ids = action === 'assign-faculty' ? params.lecturer_ids : [params.lecturer_id || params.metadata?.hod_id];
+      const denied = await checkIds('college_lecturers', ids, 'collegeId', true);
+      if (denied) return denied;
+    }
+    if (action === 'create-department' && params.school_id != null) {
+      return apiError(403, 'FORBIDDEN', 'College departments cannot be created for a school.', context.request);
+    }
+    if (action === 'create-program-section' && params.faculty_id != null) {
+      const denied = await validateMappingFaculty(supabase, context, params.faculty_id, callerCollegeId);
+      if (denied) return denied;
+    }
+    if (action === 'unassign-lecturer') {
+      const found = await supabase.from('program_sections').select('id, programs!inner(college_id)')
+        .eq('id', params.program_section_id).eq('programs.college_id', callerCollegeId).maybeSingle();
+      if (found.error) return apiDbError(found.error, context.request);
+      if (!found.data) return apiError(403, 'FORBIDDEN', 'Section is outside your college.', context.request);
+    }
+    if (['add-learner-to-program', 'remove-learner-from-program', 'remove-learner-from-department', 'assign-learners-to-department'].includes(action)) {
+      const denied = await checkIds('learners', action === 'assign-learners-to-department' ? params.learner_ids : [params.learner_id]);
+      if (denied) return denied;
+    }
+    if (action === 'add-learner-to-program') {
+      const denied = await owned('programs', 'id', params.program_id);
+      if (denied) return denied;
+    }
     switch (action) {
 
       // ──────────────────────────────────────────────
@@ -119,14 +258,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'Missing course_id', context.request, { startTime });
         }
 
+        const denied = await owned('college_courses', 'id', course_id);
+        if (denied) return denied;
         const { data, error } = await supabase
           .from('college_courses')
           .update({
-            ...updates,
+            ...Object.fromEntries(['course_code', 'course_name', 'credits', 'description', 'prerequisites', 'course_type', 'is_active'].filter(key => Object.hasOwn(updates, key)).map(key => [key, updates[key]])),
             updated_by: user.id,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', course_id)
+          .eq('id', course_id).eq('college_id', callerCollegeId)
           .select()
           .single();
 
@@ -142,8 +283,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         let query = supabase
           .from('college_course_mappings')
-          .select(`*, course:college_courses(*)`)
-          .eq('program_id', program_id);
+          .select(`*, course:college_courses!inner(*)`)
+          .eq('course.college_id', callerCollegeId).eq('program_id', program_id);
 
         if (semester !== undefined && semester !== null) {
           query = query.eq('semester', semester);
@@ -173,8 +314,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { limit, offset } = params;
         let query = supabase
           .from('college_course_mappings')
-          .select(`*, course:college_courses(*)`)
-          .order('semester', { ascending: true });
+          .select(`*, course:college_courses!inner(*)`)
+          .eq('course.college_id', callerCollegeId).order('semester', { ascending: true });
         if (limit) query = query.limit(limit);
         if (offset) query = query.range(offset, offset + (limit || 50) - 1);
         const { data, error } = await query;
@@ -195,6 +336,24 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'program_id and semester are required', context.request, { startTime });
         }
 
+        const { data: actorCollege, error: collegeError } = await supabase
+          .from('users').select('organizationId').eq('id', user.id).single();
+        if (collegeError) return apiDbError(collegeError, context.request, { startTime });
+        const collegeId = actorCollege?.organizationId;
+        if (!collegeId) {
+          return apiError(400, 'AFFILIATION_ERROR', 'Unable to determine user college', context.request, { startTime });
+        }
+        const { data: program, error: programError } = await supabase.from('programs')
+          .select('id').eq('id', program_id).eq('college_id', collegeId).maybeSingle();
+        if (programError) return apiDbError(programError, context.request, { startTime });
+        if (!program) return apiError(403, 'FORBIDDEN', 'Program must belong to your college', context.request, { startTime });
+        if (course_id) {
+          const { data: course, error: courseError } = await supabase.from('college_courses')
+            .select('id').eq('id', course_id).eq('college_id', collegeId).maybeSingle();
+          if (courseError) return apiDbError(courseError, context.request, { startTime });
+          if (!course) return apiError(403, 'FORBIDDEN', 'Course must belong to your college', context.request, { startTime });
+        }
+
         // Check if semester is locked
         const { data: lockCheck, error: lockError } = await supabase
           .from('college_course_mappings')
@@ -211,22 +370,47 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const timestamp = new Date().toISOString();
 
+        // Validate faculty if provided
+        if (faculty_id) {
+          const facultyCollegeId = collegeId;
+          const { data: facultyCheck, error: facultyError } = await supabase
+            .from('users')
+            .select('id, user_roles_shadow!inner(role_name)')
+            .eq('id', faculty_id)
+            .eq('user_roles_shadow.role_name', 'college_educator')
+            .eq('user_roles_shadow.organization_id', facultyCollegeId)
+            .limit(1)
+            .maybeSingle();
+
+          if (facultyError) return apiDbError(facultyError, context.request, { startTime });
+          if (!facultyCheck) {
+            const { data: lecturerCheck, error: lecturerError } = await supabase
+              .from('college_lecturers')
+              .select('id')
+              .eq('user_id', faculty_id)
+              .eq('collegeId', facultyCollegeId)
+              .eq('accountStatus', 'active')
+              .maybeSingle();
+
+            if (lecturerError) return apiDbError(lecturerError, context.request, { startTime });
+            if (!lecturerCheck) {
+              return apiError(400, 'VALIDATION_ERROR', 'Faculty must belong to your college and have an educator role or active lecturer account', context.request, { startTime });
+            }
+          }
+        }
+
         // Resolve course_id (create if needed via legacy fields)
         let resolvedCourseId = course_id;
 
         if (!resolvedCourseId && course_code && course_name) {
-          const collegeId = await getUserCollegeId(user.id, supabase);
-          if (!collegeId) {
-            return apiError(400, 'AFFILIATION_ERROR', 'Unable to determine user college', context.request, { startTime });
-          }
-
-          const { data: existingCourse } = await supabase
+          const { data: existingCourse, error: existingCourseError } = await supabase
             .from('college_courses')
             .select('id')
             .eq('college_id', collegeId)
             .eq('course_code', course_code)
             .maybeSingle();
 
+          if (existingCourseError) return apiDbError(existingCourseError, context.request, { startTime });
           if (existingCourse) {
             resolvedCourseId = existingCourse.id;
           } else {
@@ -268,29 +452,6 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         };
         finalOfferingType = typeMap[finalOfferingType] || 'core';
 
-        // Validate faculty if provided
-        if (faculty_id) {
-          const { data: facultyCheck } = await supabase
-            .from('users')
-            .select('id')
-            .eq('id', faculty_id)
-            .eq('role', 'college_educator')
-            .maybeSingle();
-
-          if (!facultyCheck) {
-            const { data: lecturerCheck } = await supabase
-              .from('college_lecturers')
-              .select('id')
-              .eq('user_id', faculty_id)
-              .eq('accountStatus', 'active')
-              .maybeSingle();
-
-            if (!lecturerCheck) {
-              return apiError(400, 'VALIDATION_ERROR', 'Invalid faculty ID provided', context.request, { startTime });
-            }
-          }
-        }
-
         const { data, error } = await supabase
           .from('college_course_mappings')
           .insert([{
@@ -325,19 +486,43 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'Missing mapping_id', context.request, { startTime });
         }
 
-        // Check if locked
-        const { data: existing, error: fetchError } = await supabase
-          .from('college_course_mappings')
-          .select('is_locked, offering_type')
-          .eq('id', mapping_id)
-          .single();
-
-        if (fetchError) return apiDbError(fetchError, context.request, { startTime });
+        const scope = await authorizeMapping(supabase, context, user.id, mapping_id);
+        if (scope instanceof Response) return scope;
+        const existing = scope.mapping;
+        if (updates.faculty_id !== undefined) {
+          const denied = await validateMappingFaculty(supabase, context, updates.faculty_id, scope.collegeId);
+          if (denied) return denied;
+        }
+        // Ownership references cannot be reassigned through a mapping update.
+        for (const key of ['course_id', 'program_id']) {
+          if (updates[key] !== undefined && updates[key] !== existing[key]) {
+            return apiError(400, 'VALIDATION_ERROR', 'Mapping course and program cannot be changed', context.request);
+          }
+        }
         if (existing?.is_locked) {
           return apiError(400, 'INVALID_STATE', 'Course mapping is locked and cannot be modified', context.request, { startTime });
         }
 
-        const finalUpdates: Record<string, any> = { ...updates };
+        if (Object.hasOwn(updates, 'semester')) {
+          if (!Number.isSafeInteger(updates.semester) || updates.semester < 1) {
+            return apiError(400, 'VALIDATION_ERROR', 'Semester must be a positive integer', context.request, { startTime });
+          }
+          const { data: lockedDestination, error: lockError } = await supabase
+            .from('college_course_mappings')
+            .select('id')
+            .eq('program_id', existing.program_id)
+            .eq('semester', updates.semester)
+            .eq('is_locked', true)
+            .limit(1)
+            .maybeSingle();
+          if (lockError) return apiDbError(lockError, context.request, { startTime });
+          if (lockedDestination) {
+            return apiError(400, 'INVALID_STATE', 'Destination semester is locked and cannot be modified', context.request, { startTime });
+          }
+        }
+
+        const finalUpdates: Record<string, any> = Object.fromEntries(
+          ['semester', 'offering_type', 'faculty_id', 'capacity', 'metadata'].filter(key => Object.hasOwn(updates, key)).map(key => [key, updates[key]]));
 
         // Handle capacity constraints based on offering_type
         if (finalUpdates.offering_type) {
@@ -370,13 +555,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'Missing mapping_id', context.request, { startTime });
         }
 
-        const { data: existing, error: fetchError } = await supabase
-          .from('college_course_mappings')
-          .select('is_locked')
-          .eq('id', mapping_id)
-          .single();
-
-        if (fetchError) return apiDbError(fetchError, context.request, { startTime });
+        const scope = await authorizeMapping(supabase, context, user.id, mapping_id);
+        if (scope instanceof Response) return scope;
+        const existing = scope.mapping;
         if (existing?.is_locked) {
           return apiError(400, 'INVALID_STATE', 'Course mapping is locked and cannot be modified', context.request, { startTime });
         }
@@ -391,9 +572,21 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'get-faculty': {
-        const collegeId = params.college_id || await getUserCollegeId(user.id, supabase);
+        if (!user.roles?.includes('college_admin')) {
+          return apiError(403, 'FORBIDDEN', 'Only a college administrator can view faculty.', context.request, { startTime });
+        }
+        const { data: actor, error: scopeError } = await supabase
+          .from('users').select('organizationId, isActive').eq('id', user.id).maybeSingle();
+        if (scopeError) return apiDbError(scopeError, context.request, { startTime });
+        if (!actor?.isActive) {
+          return apiError(403, 'FORBIDDEN', 'An active college administrator account is required.', context.request, { startTime });
+        }
+        const collegeId = actor.organizationId;
         if (!collegeId) {
           return apiError(400, 'AFFILIATION_ERROR', 'Unable to determine user college', context.request, { startTime });
+        }
+        if (params.college_id != null && params.college_id !== collegeId) {
+          return apiError(403, 'FORBIDDEN', 'You cannot view faculty from another college.', context.request, { startTime });
         }
 
         const { department_id } = params;
@@ -414,7 +607,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .eq('college_lecturers.collegeId', collegeId)
             .eq('college_lecturers.accountStatus', 'active');
 
-          if (!assignError && assignments && assignments.length > 0) {
+          if (assignError) return apiDbError(assignError, context.request, { startTime });
+          if (assignments && assignments.length > 0) {
             const lecturerUserIds = assignments
               .map((a: any) => a.college_lecturers?.user_id)
               .filter(Boolean);
@@ -450,12 +644,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         if (lecError) return apiDbError(lecError, context.request, { startTime });
 
-        const { data: educatorUsers } = await supabase
+        const { data: educatorUsers, error: educatorError } = await supabase
           .from('users')
-          .select('id, firstName, lastName, email')
-          .eq('role', 'college_educator')
+          .select('id, firstName, lastName, email, user_roles_shadow!inner(role_name)')
+          .eq('user_roles_shadow.role_name', 'college_educator')
+          .eq('user_roles_shadow.organization_id', collegeId)
           .eq('organizationId', collegeId);
 
+        if (educatorError) return apiDbError(educatorError, context.request, { startTime });
         const facultyMap = new Map<string, any>();
 
         if (collegeLecturers) {
@@ -494,12 +690,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         // Filter by department if specified (department name matching)
         if (department_id && collegeLecturers) {
-          const { data: dept } = await supabase
+          const { data: dept, error: deptError } = await supabase
             .from('departments')
             .select('name, code')
             .eq('id', department_id)
+            .eq('college_id', collegeId)
             .single();
 
+          if (deptError) return apiDbError(deptError, context.request, { startTime });
           if (dept) {
             const deptLecturerIds = new Set(
               collegeLecturers
@@ -539,9 +737,15 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'mapping_id and faculty_id are required', context.request, { startTime });
         }
 
+        const scope = await authorizeMapping(supabase, context, user.id, mapping_id);
+        if (scope instanceof Response) return scope;
+        if (scope.mapping.is_locked) return apiError(400, 'INVALID_STATE', 'Course mapping is locked and cannot be modified', context.request);
+        const denied = await validateMappingFaculty(supabase, context, faculty_id, scope.collegeId);
+        if (denied) return denied;
+
         const { error } = await supabase
           .from('college_course_mappings')
-          .update({ faculty_id, updated_at: new Date().toISOString() })
+          .update({ faculty_id, updated_by: user.id, updated_at: new Date().toISOString() })
           .eq('id', mapping_id);
 
         if (error) return apiDbError(error, context.request, { startTime });
@@ -549,6 +753,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'calculate-workload': {
+        const denied = await validateMappingFaculty(supabase, context, params.faculty_id, callerCollegeId);
+        if (denied) return denied;
+
         const { faculty_id } = params;
         if (!faculty_id) {
           return apiError(400, 'VALIDATION_ERROR', 'Missing faculty_id', context.request, { startTime });
@@ -557,8 +764,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const [coursesResult, facultyResult] = await Promise.all([
           supabase
             .from('college_course_mappings')
-            .select(`course:college_courses(course_name, credits), programs:program_id(name)`)
-            .eq('faculty_id', faculty_id),
+            .select(`course:college_courses!inner(course_name, credits, college_id), programs:program_id(name)`)
+            .eq('course.college_id', callerCollegeId).eq('faculty_id', faculty_id),
           supabase
             .from('users')
             .select('firstName, lastName, email')
@@ -614,8 +821,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data: sourceMappings, error: fetchError } = await supabase
           .from('college_course_mappings')
-          .select('*')
-          .eq('program_id', from_program_id)
+          .select('*, college_courses!inner(college_id)')
+          .eq('college_courses.college_id', callerCollegeId).eq('program_id', from_program_id)
           .eq('semester', from_semester);
 
         if (fetchError) return apiDbError(fetchError, context.request, { startTime });
@@ -691,7 +898,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         let query = supabase
           .from('programs')
           .select('id, name, code, department_id, degree_level, specializations')
-          .eq('status', 'active')
+          .eq('college_id', callerCollegeId).eq('status', 'active')
           .order('name');
 
         if (params.department_id) {
@@ -900,21 +1107,35 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'Missing department_id', context.request, { startTime });
         }
 
+        const denied = await owned('departments', 'id', department_id);
+        if (denied) return denied;
+        const editable = Object.fromEntries(
+          ['name', 'code', 'description', 'status', 'metadata']
+            .filter(key => Object.hasOwn(updates, key)).map(key => [key, updates[key]]));
+        // HOD assignment is a related write and must stay within the same college.
+        if (editable.metadata?.hod_id) {
+          const lecturer = await supabase.from('college_lecturers').select('id')
+            .eq('id', editable.metadata.hod_id).eq('collegeId', callerCollegeId)
+            .eq('accountStatus', 'active').maybeSingle();
+          if (lecturer.error) return apiDbError(lecturer.error, context.request);
+          if (!lecturer.data) return apiError(403, 'FORBIDDEN', 'Head of department must belong to your college.', context.request);
+        }
+
         const { data, error } = await supabase
           .from('departments')
           .update({
-            ...updates,
+            ...editable,
             updated_by: user.id,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', department_id)
+          .eq('id', department_id).eq('college_id', callerCollegeId)
           .select()
           .single();
 
         if (error) return apiDbError(error, context.request, { startTime });
 
         // Handle HOD change if hod_id in metadata
-        if (data && updates.metadata?.hod_id) {
+        if (data && editable.metadata?.hod_id) {
           const { data: currentHOD } = await supabase
             .from('department_faculty_assignments')
             .select('lecturer_id')
@@ -923,8 +1144,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .eq('is_active', true)
             .maybeSingle();
 
-          if (!currentHOD || currentHOD.lecturer_id !== updates.metadata.hod_id) {
-            await assignHodInternal(supabase, department_id, updates.metadata.hod_id, user.id);
+          if (!currentHOD || currentHOD.lecturer_id !== editable.metadata.hod_id) {
+            await assignHodInternal(supabase, department_id, editable.metadata.hod_id, user.id);
           }
         }
 
@@ -940,7 +1161,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('departments')
           .delete()
-          .eq('id', department_id);
+          .eq('id', department_id).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -1131,7 +1352,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             program:programs!learners_program_id_fkey(id, name, code, department_id)
           `)
           .eq('program.department_id', department_id)
-          .eq('is_deleted', false)
+          .eq('college_id', callerCollegeId).eq('is_deleted', false)
           .neq('approval_status', 'rejected')
           .order('roll_number');
 
@@ -1181,7 +1402,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('departments')
           .update({ status, updated_by: user.id, updated_at: new Date().toISOString() })
-          .in('id', ids);
+          .in('id', ids).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -1260,7 +1481,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data: dept, error: deptError } = await supabase
           .from('departments')
           .select('college_id')
-          .eq('id', department_id)
+          .eq('id', department_id).eq('college_id', callerCollegeId)
           .single();
 
         if (deptError) return apiDbError(deptError, context.request, { startTime });
@@ -1315,12 +1536,12 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .from('program_sections')
           .select(`
             *,
-            program:programs(
-              name, code, degree_level,
+            program:programs!inner(
+              name, code, degree_level, college_id,
               department:departments(name, college_id)
             )
           `)
-          .eq('faculty_id', targetUserId)
+          .eq('program.college_id', callerCollegeId).eq('faculty_id', targetUserId)
           .eq('status', 'active')
           .order('academic_year', { ascending: false });
 
@@ -1351,7 +1572,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data: facultyData } = await supabase
           .from('college_lecturers')
           .select('first_name, last_name, email')
-          .eq('user_id', targetUserId)
+          .eq('collegeId', callerCollegeId).eq('user_id', targetUserId)
           .maybeSingle();
 
         const withFaculty = enriched.map((section: any) => ({
@@ -1374,13 +1595,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
 
         // Find or create program
-        let { data: existingProgram } = await supabase
+        const { data: existingProgram, error: lookupError } = await supabase
           .from('programs')
           .select('id')
-          .eq('department_id', department_id)
+          .eq('department_id', department_id).eq('college_id', callerCollegeId)
           .eq('code', program_code)
           .maybeSingle();
 
+        if (lookupError) return apiDbError(lookupError, context.request);
         let programId = existingProgram?.id;
 
         if (!programId) {
@@ -1388,6 +1610,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .from('programs')
             .insert([{
               department_id,
+              college_id: callerCollegeId,
               name: program_name || program_code,
               code: program_code,
               degree_level: degree_level || 'undergraduate',
@@ -1462,19 +1685,43 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // Get assigned sections
         const { data: sections, error: sectionsError } = await supabase
           .from('program_sections')
-          .select('program_id, semester, section')
-          .eq('faculty_id', targetUserId)
+          .select('program_id, semester, section, programs!inner(college_id)')
+          .eq('programs.college_id', callerCollegeId).eq('faculty_id', targetUserId)
           .eq('status', 'active');
 
         if (sectionsError) return apiDbError(sectionsError, context.request, { startTime });
-        if (!sections || sections.length === 0) {
+
+        // Also include learners allocated to this lecturer as a mentor
+        let mentoredLearnerIds: string[] = [];
+        const { data: lecturer } = await supabase
+          .from('college_lecturers')
+          .select('id')
+          .eq('collegeId', callerCollegeId).eq('user_id', targetUserId)
+          .maybeSingle();
+
+        if (lecturer?.id) {
+          const { data: mentoredAllocations } = await supabase
+            .from('college_mentor_learner_allocations')
+            .select('learner_id')
+            .eq('mentor_id', lecturer.id)
+            .in('status', ['active', 'pending']);
+          mentoredLearnerIds = Array.from(
+            new Set((mentoredAllocations || []).map((a: any) => a.learner_id).filter(Boolean))
+          );
+        }
+
+        const orParts = (sections || []).map(
+          (s: any) => `and(program_id.eq.${s.program_id},semester.eq.${s.semester},section.eq.${s.section})`
+        );
+        if (mentoredLearnerIds.length > 0) {
+          orParts.push(`id.in.(${mentoredLearnerIds.join(',')})`);
+        }
+        if (orParts.length === 0) {
           return apiSuccess([], context.request, { startTime });
         }
 
-        // Build OR conditions: (program_id=X AND semester=Y AND section=Z) OR ...
-        const orConditions = sections
-          .map((s: any) => `and(program_id.eq.${s.program_id},semester.eq.${s.semester},section.eq.${s.section})`)
-          .join(',');
+        // Build OR conditions: (program_id=X AND semester=Y AND section=Z) OR id.in.(...)
+        const orConditions = orParts.join(',');
 
         const { data, error } = await supabase
           .from('learners')
@@ -1519,7 +1766,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
               description, approval_status, created_at, updated_at
             )
           `)
-          .eq('is_deleted', false)
+          .eq('college_id', callerCollegeId).eq('is_deleted', false)
           .or(orConditions)
           .order('name');
 
@@ -1552,7 +1799,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('program_id', section.program_id)
           .eq('semester', section.semester)
           .eq('section', section.section)
-          .eq('is_deleted', false)
+          .eq('college_id', callerCollegeId).eq('is_deleted', false)
           .order('name');
 
         if (error) return apiDbError(error, context.request, { startTime });
@@ -1622,7 +1869,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             section: section || null,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', learner_id);
+          .eq('id', learner_id).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -1644,19 +1891,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data: learner, error: fetchError } = await supabase
           .from('learners')
           .select('program_id, semester, section')
-          .eq('id', learner_id)
+          .eq('id', learner_id).eq('college_id', callerCollegeId)
           .single();
 
         if (fetchError || !learner) {
           return apiError(404, 'NOT_FOUND', 'Learner not found', context.request, { startTime });
         }
 
+        if (learner.program_id) {
+          const denied = await owned('programs', 'id', learner.program_id);
+          if (denied) return denied;
+        }
         const { program_id: oldProgramId, semester: oldSemester, section: oldSection } = learner;
 
         const { error } = await supabase
           .from('learners')
           .update({ program_id: null, semester: null, section: null, updated_at: new Date().toISOString() })
-          .eq('id', learner_id);
+          .eq('id', learner_id).eq('college_id', callerCollegeId);
 
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -1722,7 +1973,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('learners')
           .update(updates)
-          .in('id', learner_ids);
+          .in('id', learner_ids).eq('college_id', callerCollegeId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
       }
@@ -1733,7 +1984,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('learners')
           .update({ department_id: null, updated_at: new Date().toISOString() })
-          .eq('id', learner_id);
+          .eq('id', learner_id).eq('college_id', callerCollegeId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
       }
@@ -1797,11 +2048,12 @@ async function calculateWorkloadMap(supabase: any, facultyIds: string[]): Promis
   const workloadMap = new Map<string, number>();
   if (facultyIds.length === 0) return workloadMap;
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('college_course_mappings')
     .select(`faculty_id, course:college_courses(credits)`)
     .in('faculty_id', facultyIds);
 
+  if (error) throw error;
   (data || []).forEach((mapping: any) => {
     const current = workloadMap.get(mapping.faculty_id) || 0;
     workloadMap.set(mapping.faculty_id, current + Number(mapping.course?.credits || 0));

@@ -20,6 +20,10 @@ export async function ssoSyncSubscription(env: SsoEnv, userId: string): Promise<
   return env.SSO_SERVICE.syncSubscription(userId);
 }
 
+export async function ssoListFeatureKeys(env: SsoEnv): Promise<any> {
+  return env.SSO_SERVICE.listFeatureKeys();
+}
+
 export async function ssoListAddonCatalog(env: SsoEnv, params?: any): Promise<any> {
   return env.SSO_SERVICE.listAddonCatalog(params);
 }
@@ -56,10 +60,6 @@ export async function ssoListRoles(env: SsoEnv): Promise<any> {
   return env.SSO_SERVICE.listRoles();
 }
 
-export async function ssoListFeatureKeys(env: SsoEnv): Promise<any> {
-  return env.SSO_SERVICE.listFeatureKeys();
-}
-
 export async function ssoCreateMembership(env: SsoEnv, data: any): Promise<any> {
   return env.SSO_SERVICE.createMembership(data);
 }
@@ -68,8 +68,32 @@ export async function ssoCreateMember(env: SsoEnv, data: any): Promise<any> {
   return env.SSO_SERVICE.createMember(data);
 }
 
+export async function ssoListPermissionCatalog(env: SsoEnv, accessToken: string, targetMembershipId?: string): Promise<any> {
+  return env.SSO_SERVICE.listPermissionCatalog(accessToken, targetMembershipId);
+}
+
+export async function ssoGetMemberPermissions(env: SsoEnv, accessToken: string, membershipId: string): Promise<any> {
+  return env.SSO_SERVICE.getMemberPermissions(accessToken, membershipId);
+}
+
+export async function ssoGrantMemberPermission(env: SsoEnv, accessToken: string, membershipId: string, permissionKey: string): Promise<any> {
+  return env.SSO_SERVICE.grantMemberPermission(accessToken, membershipId, permissionKey);
+}
+
+export async function ssoRevokeMemberPermission(env: SsoEnv, accessToken: string, membershipId: string, permissionKey: string): Promise<any> {
+  return env.SSO_SERVICE.revokeMemberPermission(accessToken, membershipId, permissionKey);
+}
+
+export async function ssoListOrgMembersWithPermissions(env: SsoEnv, accessToken: string, orgId: string, cursor?: string): Promise<any> {
+  return env.SSO_SERVICE.listOrgMembersWithPermissions(accessToken, orgId, cursor);
+}
+
 export async function ssoAssignMembershipRole(env: SsoEnv, data: any): Promise<any> {
   return env.SSO_SERVICE.assignMembershipRole(data);
+}
+
+export async function ssoRemoveMembershipRole(env: SsoEnv, data: any): Promise<any> {
+  return (env.SSO_SERVICE as any).removeMembershipRole(data);
 }
 
 export async function ssoUpdateMembershipStatus(env: SsoEnv, data: any): Promise<any> {
@@ -78,6 +102,26 @@ export async function ssoUpdateMembershipStatus(env: SsoEnv, data: any): Promise
 
 export async function ssoGetUserByEmail(env: SsoEnv, email: string): Promise<any> {
   return env.SSO_SERVICE.getUserByEmail(email);
+}
+
+/**
+ * ZOHO-WEBHOOK-01: create a SkillPassport account for a career-site
+ * applicant arriving via the Zoho Recruit webhook. No organization_id/seat
+ * check (unlike learner admission) - sso-worker auto-creates a personal
+ * placeholder organization for the candidate.
+ */
+export async function ssoCreateCandidateUser(
+  env: SsoEnv,
+  data: { email: string; name: string },
+): Promise<{
+  success: boolean;
+  user_id?: string;
+  temp_password?: string;
+  error?: string;
+  errorCode?: string;
+  sync_warning?: string;
+}> {
+  return env.SSO_SERVICE.createCandidateUser(data);
 }
 
 export async function ssoGetUserById(env: SsoEnv, userId: string): Promise<any> {
@@ -110,10 +154,6 @@ export async function ssoCreateSubscription(env: SsoEnv, data: any): Promise<any
 
 export async function ssoGetSubscriptionByPayment(env: SsoEnv, paymentId: string): Promise<any> {
   return env.SSO_SERVICE.getSubscriptionByPayment(paymentId);
-}
-
-export async function ssoCreateFreemiumSubscription(env: SsoEnv, data: any): Promise<any> {
-  return env.SSO_SERVICE.createFreemiumSubscription(data);
 }
 
 export async function ssoRecordTransaction(env: SsoEnv, data: any): Promise<any> {

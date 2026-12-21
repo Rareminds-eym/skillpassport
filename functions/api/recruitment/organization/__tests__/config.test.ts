@@ -14,7 +14,7 @@ vi.mock("../../../../lib/supabase", () => ({
 }));
 vi.mock("../../../../lib/permissions", () => ({
   verifyOrgAccess: mocks.access,
-  PERMISSIONS: { MANAGE_TEAM: "manage_team" },
+  verifyOrgPermission: mocks.access,
 }));
 let chain: any;
 beforeEach(() => {
@@ -44,9 +44,9 @@ it("uses the authenticated user id and a defined administrator permission for wr
   expect(response.status).toBe(200);
   expect(mocks.access).toHaveBeenCalledWith(
     expect.anything(),
-    "admin-a",
+    expect.objectContaining({ id: "admin-a" }),
     "org-a",
-    "manage_team",
+    "recruitment.team_manage",
   );
   expect(chain.upsert).toHaveBeenCalledWith(
     expect.objectContaining({

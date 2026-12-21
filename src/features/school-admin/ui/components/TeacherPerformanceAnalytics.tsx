@@ -1,8 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  TrendingUp, Users, BookOpen, FileText, Award, 
-  Calendar, Clock, Target, BarChart3 
-} from 'lucide-react';
+import { Users, BookOpen, FileText, Award } from 'lucide-react';
 import { getTeachers, getTeacherPerformance } from '@/entities/teacher';
 
 interface TeacherMetrics {

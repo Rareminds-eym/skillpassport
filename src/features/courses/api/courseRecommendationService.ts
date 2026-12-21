@@ -4,6 +4,8 @@
  * Backward compatibility layer redirecting to modular course recommendation components.
  */
 
+import { buildProfileText } from './profileBuilder';
+import { getRecommendedCourses } from './recommendationService';
 export { buildProfileText } from './profileBuilder';
 
 export {
@@ -35,14 +37,8 @@ export {
 } from './recommendationStorage';
 
 const recommendationService = {
-  buildProfileText: async (ar: any) => {
-    const { buildProfileText: bp } = await import('./profileBuilder');
-    return bp(ar);
-  },
-  getRecommendedCourses: async (ar: any) => {
-    const { getRecommendedCourses: rc } = await import('./recommendationService');
-    return rc(ar);
-  }
+  buildProfileText: async (ar: any) => buildProfileText(ar),
+  getRecommendedCourses: async (ar: any) => getRecommendedCourses(ar)
 };
 
 export default recommendationService;

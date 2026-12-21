@@ -1,4 +1,4 @@
-﻿import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+﻿import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser } from '../../../lib/auth';
 import { createLogger } from '../../../lib/logger';
 import { apiDbError, apiError, apiSuccess } from '../../../lib/response';
@@ -155,7 +155,7 @@ export async function handleGetSchoolAttendanceData(params: any, context: Authen
   const allLearnerIds = alllearners?.map(s => s.id) || [];
   const { data: attendanceRecords } = allLearnerIds.length > 0 ? await supabase
     .from('attendance_records')
-    .select('learner_id, slot_id')
+    .select('learner_id, slot_id').is('assessment_id',null)
     .eq('school_id', schoolId)
     .eq('date', selectedDate)
     .in('learner_id', allLearnerIds)
@@ -202,7 +202,7 @@ export async function handleGetExistingAttendanceRecords(params: any, context: A
 
   const { data: existingRecords } = await supabase
     .from('attendance_records')
-    .select('*')
+    .select('*').is('assessment_id',null)
     .eq('school_id', schoolId)
     .eq('date', selectedDate)
     .eq('slot_id', slotId)
@@ -291,7 +291,7 @@ export async function handleSubmitSchoolAttendance(params: any, context: Authent
 
   await supabase
     .from('attendance_records')
-    .delete()
+    .delete().is('assessment_id',null)
     .eq('school_id', schoolId)
     .eq('date', selectedDate)
     .eq('slot_id', slotId);
@@ -582,7 +582,7 @@ export async function handleProcessSchoolSlots(params: any, context: Authenticat
     const allLearnerIds = allLearners?.map(s => s.id) || [];
     const { data: attendanceRecords } = allLearnerIds.length > 0 ? await supabase
       .from('attendance_records')
-      .select('learner_id, slot_id')
+      .select('learner_id, slot_id').is('assessment_id',null)
       .eq('school_id', schoolId)
       .eq('date', selectedDate)
       .in('learner_id', allLearnerIds)
@@ -613,7 +613,7 @@ export async function handleStartSchoolAttendanceSession(params: any, context: A
 
     const { data: existingRecords } = await supabase
       .from('attendance_records')
-      .select('*')
+      .select('*').is('assessment_id',null)
       .eq('school_id', schoolId)
       .eq('date', selectedDate)
       .eq('slot_id', slotId)

@@ -18,7 +18,11 @@
 import type { EnrollmentDatum } from '@/entities/course-analytics';
 import type { ApexOptions } from 'apexcharts';
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import ApexChartImport from 'react-apexcharts';
+
+// Support both a direct component and Vite's CommonJS default wrapper.
+const ReactApexChart =
+  (ApexChartImport as unknown as { default?: typeof ApexChartImport }).default ?? ApexChartImport;
 
 interface EnrollmentChartProps {
   data: EnrollmentDatum[];

@@ -1,19 +1,5 @@
 import { City, Country, State } from 'country-state-city';
-import {
-  AlertCircle,
-  ArrowRight,
-  Award,
-  CheckCircle,
-  ChevronDown,
-  Clock,
-  Eye, EyeOff,
-  Globe,
-  Loader2,
-  Mail,
-  Share2,
-  Shield,
-  TrendingUp
-} from 'lucide-react';
+import { AlertCircle, ArrowRight, Award, CheckCircle, ChevronDown, Clock, Eye, EyeOff, Globe, Loader2, Share2, TrendingUp } from 'lucide-react';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 // @ts-ignore - JS module without types
@@ -28,7 +14,9 @@ import { sendOtp, verifyOtp as verifyOtpApi } from '@/features/auth/api/otpServi
 import { INVALID_SIGNUP_PROMO, validateSignupPromo } from '@/features/auth/api/validateSignupPromo';
 // @ts-ignore - JS module without types
 import { DatePicker } from '@/features/subscription';
-import { ssoClient } from '@/shared/api/ssoClient';
+import { subscriptionExecutionService } from '@/features/subscription/api/subscriptionExecutionService';
+import { getRouteForRole } from '@/features/auth/lib/roleBasedRouter';
+import { ssoClient, SsoWorkflowError } from '@/shared/api/ssoClient';
 import { apiPost } from '@/shared/api/apiClient';
 import { PASSWORD_MIN } from '@/shared/constants';
 import { isDevelopment, isLocalhost } from '@/shared/lib';
@@ -481,7 +469,9 @@ const UnifiedSignup = () => {
   const getRoleDisplayName = (role: OfferedSignupRole): string => {
     const names: Record<OfferedSignupRole, string> = {
       learner: 'Learner',
-      recruiter_admin: 'Recruiter Admin',
+      // Same label as the login role picker. recruiter_admin is the only recruiter
+      // option offered at signup, so no qualifier is needed.
+      recruiter_admin: 'Recruiter',
       school_admin: 'School Administrator', college_admin: 'College Administrator', university_admin: 'University Administrator'
     };
     return names[role];
@@ -630,6 +620,7 @@ const UnifiedSignup = () => {
     if (!state.firstName.trim()) { setState(prev => ({ ...prev, error: 'Please enter your first name' })); return false; }
     if (!state.lastName.trim()) { setState(prev => ({ ...prev, error: 'Please enter your last name' })); return false; }
     if (!state.dateOfBirth) { setState(prev => ({ ...prev, error: 'Please enter your date of birth' })); return false; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(state.dateOfBirth) || state.dateOfBirth >= new Date().toISOString().split('T')[0] || state.dateOfBirth < '1900-01-01') { setState(prev => ({ ...prev, error: 'Please enter a valid date of birth' })); return false; }
     if (!state.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(state.email)) { setState(prev => ({ ...prev, error: 'Please enter a valid email' })); return false; }
 
     // Phone number validation based on environment
@@ -1025,10 +1016,15 @@ const UnifiedSignup = () => {
         // A plan chosen before signup is preselected in the published catalog by its revision only;
         // the owner quote, not a client-carried plan object, sets the price.
         // Redirect to subscription plans page to choose a plan
-        const { getActiveSubscription } = await import('@/features/subscription/api/subscriptionService');
-        const coverage = await getActiveSubscription();
+        let hasCoverage = true;
+        try {
+          const discovery = await subscriptionExecutionService.discover();
+          hasCoverage = discovery.items.length > 0;
+        } catch {
+          hasCoverage = true;
+        }
         // On verification failure the protected route shows Retry; never delete a completed account.
-        if (!coverage.success || coverage.data) {
+        if (hasCoverage) {
           // This branch bypasses the referralCode-bearing navigate() below, so when a
           // referral code is present, stash it for SubscriptionProtectedRoute's own
           // subscription-required fallback redirect (the next hop after this one) to
@@ -1036,7 +1032,6 @@ const UnifiedSignup = () => {
           if (normalizedReferralCode) {
             sessionStorage.setItem('pending_referral_code', normalizedReferralCode);
           }
-          const { getRouteForRole } = await import('@/features/auth/lib/roleBasedRouter');
           navigate(getRouteForRole(state.selectedRole === 'recruiter_admin' ? 'recruiter' : state.selectedRole!), { replace: true });
           return;
         }
@@ -1058,8 +1053,10 @@ const UnifiedSignup = () => {
       }
     } catch (error: unknown) {
       let errorMessage = 'An error occurred during signup';
-      if (error instanceof AuthClientError) {
-        if (error.httpStatus === 409) errorMessage = 'An account with this email already exists';
+      // ssoClient wraps SSO rejections in SsoWorkflowError (not an AuthClientError),
+      // so both types must be mapped to user-facing messages via httpStatus.
+      if (error instanceof AuthClientError || error instanceof SsoWorkflowError) {
+        if (error.httpStatus === 409) errorMessage = 'An account with this email already exists. Please sign in instead.';
         else if (error.httpStatus === 429) errorMessage = 'Too many attempts. Please try again later.';
         else errorMessage = error.message || errorMessage;
       } else if (error instanceof Error) {
@@ -1340,7 +1337,7 @@ const UnifiedSignup = () => {
                     value={state.dateOfBirth}
                     onChange={handleInputChange}
                     placeholder="Select date"
-                    maxDate={new Date().toISOString().split('T')[0]}
+                    maxDate={new Date(Date.now() - 86400000).toISOString().split('T')[0]}
                   />
                 </div>
 

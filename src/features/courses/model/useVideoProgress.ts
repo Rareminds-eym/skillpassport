@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { courseProgressService } from '@/features/courses';
-import { getLogger } from '@/shared/config/logging';
+import { courseProgressService } from '../api/courseProgressService';
+import { getLogger } from '@/shared/config';
 
 const logger = getLogger('use-video-progress');
 
@@ -8,7 +8,19 @@ const logger = getLogger('use-video-progress');
  * Custom hook for video progress tracking
  * Handles auto-save, resume, and completion detection
  */
-export const useVideoProgress = (learnerId, courseId, lessonId, options = {}) => {
+interface VideoProgressOptions {
+  saveInterval?: number;
+  completionThreshold?: number;
+  resumeBuffer?: number;
+  enabled?: boolean;
+}
+
+export const useVideoProgress = (
+  learnerId: string | null | undefined,
+  courseId: string | null | undefined,
+  lessonId: string | null | undefined,
+  options: VideoProgressOptions = {},
+) => {
   const {
     saveInterval = 5000,      // Save every 5 seconds during playback
     completionThreshold = 0.9, // 90% watched = completed
@@ -16,8 +28,8 @@ export const useVideoProgress = (learnerId, courseId, lessonId, options = {}) =>
     enabled = true             // Allow disabling for non-learners
   } = options;
 
-  const videoRef = useRef(null);
-  const saveTimeoutRef = useRef(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedPositionRef = useRef(0);
   
   const [currentPosition, setCurrentPosition] = useState(0);
@@ -44,7 +56,7 @@ export const useVideoProgress = (learnerId, courseId, lessonId, options = {}) =>
           setIsCompleted(saved.video_completed || false);
           
           // Store position to restore when video loads
-          if (saved.video_position_seconds > 0 && !saved.video_completed) {
+          if (typeof saved.video_position_seconds === 'number' && saved.video_position_seconds > 0 && !saved.video_completed) {
             lastSavedPositionRef.current = Math.max(0, saved.video_position_seconds - resumeBuffer);
           }
         }
@@ -66,7 +78,7 @@ export const useVideoProgress = (learnerId, courseId, lessonId, options = {}) =>
   }, [learnerId, courseId, lessonId, enabled, resumeBuffer]);
 
   // Save position to database (debounced)
-  const savePosition = useCallback(async (position, videoDuration) => {
+  const savePosition = useCallback(async (position: number, videoDuration: number) => {
     if (!enabled || !learnerId || !courseId || !lessonId) return;
     
     await courseProgressService.saveVideoPosition(
@@ -96,7 +108,7 @@ export const useVideoProgress = (learnerId, courseId, lessonId, options = {}) =>
   // Handle video events
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !enabled) return;
+    if (!video || !enabled || !learnerId || !courseId || !lessonId) return;
 
     // Restore position when video metadata loads
     const handleLoadedMetadata = () => {
@@ -176,16 +188,7 @@ export const useVideoProgress = (learnerId, courseId, lessonId, options = {}) =>
 
     const handleBeforeUnload = () => {
       if (videoRef.current && videoRef.current.currentTime > 0) {
-        // Use sendBeacon for reliable save on page close
-        const data = JSON.stringify({
-          learnerId,
-          courseId,
-          lessonId,
-          position: Math.floor(videoRef.current.currentTime),
-          duration: Math.floor(videoRef.current.duration)
-        });
-        
-        // Fallback: save synchronously if sendBeacon not available
+        // Use the existing save path; unload delivery is not guaranteed.
         saveImmediately();
       }
     };
@@ -206,7 +209,7 @@ export const useVideoProgress = (learnerId, courseId, lessonId, options = {}) =>
   }, [enabled, learnerId, courseId, lessonId, saveImmediately]);
 
   // Seek to specific position
-  const seekTo = useCallback((seconds) => {
+  const seekTo = useCallback((seconds: number) => {
     if (videoRef.current) {
       videoRef.current.currentTime = seconds;
     }

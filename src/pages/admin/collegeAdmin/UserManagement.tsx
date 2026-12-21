@@ -4,7 +4,7 @@ import {
   PlusCircleIcon,
   MagnifyingGlassIcon,
   PencilSquareIcon,
-  TrashIcon,
+  UserMinusIcon,
   KeyIcon,
   ArrowUpTrayIcon,
 } from "@heroicons/react/24/outline";
@@ -26,6 +26,7 @@ const UserManagement: React.FC = () => {
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [cooldownTrigger, setCooldownTrigger] = useState(0); // For triggering cooldown re-renders
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -45,10 +46,26 @@ const UserManagement: React.FC = () => {
     onConfirm: () => { },
   });
 
-  const { users, loading, error, createUser, updateUser, deactivateUser, resetPassword } = useUsers({
+  const currentUser = useAuthStore((state) => state.user);
+
+  const { users, loading, error, createUser, updateUser, deactivateUser, resendCredentials } = useUsers({
     search: searchTerm,
     role: roleFilter,
     status: statusFilter || undefined,
+  });
+
+  // Filter out the logged-in admin from the list so only managed subordinates are shown
+  const displayUsers = users.filter((u) => {
+    if (!currentUser) return true;
+    const isSelfById = Boolean(
+      (currentUser.id && u.id === currentUser.id) ||
+      (currentUser.id && (u as any).user_id === currentUser.id) ||
+      (currentUser.id && (u as any).auth_user_id === currentUser.id)
+    );
+    const isSelfByEmail = Boolean(
+      currentUser.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase()
+    );
+    return !isSelfById && !isSelfByEmail;
   });
 
   // Reset to page 1 when filters change
@@ -57,11 +74,11 @@ const UserManagement: React.FC = () => {
   }, [searchTerm, roleFilter, statusFilter]);
 
   // Calculate pagination
-  const totalUsers = users.length;
+  const totalUsers = displayUsers.length;
   const totalPages = Math.ceil(totalUsers / pageSize);
   const startIndex = (currentPage - 1) * pageSize;
   const endIndex = startIndex + pageSize;
-  const paginatedUsers = users.slice(startIndex, endIndex);
+  const paginatedUsers = displayUsers.slice(startIndex, endIndex);
 
   // Generate page numbers for pagination UI
   const getPageNumbers = () => {
@@ -200,6 +217,12 @@ const UserManagement: React.FC = () => {
   };
 
   const handleDeactivateUser = async (userId: string) => {
+    if (currentUser?.id && userId === currentUser.id) {
+      setSuccessMessage('You cannot deactivate your own account.');
+      setTimeout(() => setSuccessMessage(null), 5000);
+      return;
+    }
+
     setConfirmModal({
       isOpen: true,
       title: "Deactivate User",
@@ -218,24 +241,68 @@ const UserManagement: React.FC = () => {
     });
   };
 
-  const handleResetPassword = async (userId: string) => {
+  const handleResendCredentials = async (user: User) => {
+    // Calculate cooldown if credentials were recently sent
+    const cooldownSeconds = getCooldownSeconds(user);
+    
+    if (cooldownSeconds > 0) {
+      setSuccessMessage(`Please wait ${cooldownSeconds} seconds before resending credentials.`);
+      setTimeout(() => setSuccessMessage(null), 3000);
+      return;
+    }
+
     setConfirmModal({
       isOpen: true,
-      title: "Reset Password",
-      message: "Generate a new temporary password for this user? The new password will be displayed after confirmation.",
+      title: "Reset Password & Email Credentials",
+      message: "This replaces the user's password and signs them out of all sessions. New credentials will be sent to their account email. Continue?",
       variant: "warning",
       onConfirm: async () => {
-        const result = await resetPassword(userId);
+        const result = await resendCredentials(user.id);
         if (result.success) {
-          setSuccessMessage('Password reset successfully! Check the console for the new temporary password.');
-          setTimeout(() => setSuccessMessage(null), 5000);
+          if (result.data?.emailStatus === 'sent') {
+            setSuccessMessage(
+              `New credentials emailed to ${result.data.email}. The previous password no longer works.`
+            );
+          } else {
+            setSuccessMessage(
+              `The password was changed, but email delivery could not be confirmed. Wait one minute, then resend credentials.`
+            );
+          }
+          setTimeout(() => setSuccessMessage(null), 8000);
         } else {
-          setSuccessMessage(`Error: ${result.error}`);
+          if (result.error?.code === 'CREDENTIAL_COOLDOWN') {
+            setSuccessMessage('Please wait one minute before sending credentials again.');
+          } else {
+            setSuccessMessage(`Error: ${result.error?.message || 'Failed to resend credentials'}`);
+          }
           setTimeout(() => setSuccessMessage(null), 5000);
         }
       },
     });
   };
+
+  // Calculate cooldown in seconds
+  const getCooldownSeconds = (user: User): number => {
+    if (!user.metadata?.credentials_email_attempted_at) return 0;
+    const attemptedAt = new Date(user.metadata.credentials_email_attempted_at).getTime();
+    const now = Date.now();
+    const elapsed = now - attemptedAt;
+    const cooldownMs = 60_000; // 60 seconds
+    const remaining = cooldownMs - elapsed;
+    return remaining > 0 ? Math.ceil(remaining / 1000) : 0;
+  };
+
+  // Update cooldown display every second
+  useEffect(() => {
+    const hasAnyCooldown = displayUsers.some(user => getCooldownSeconds(user) > 0);
+    if (!hasAnyCooldown) return;
+
+    const interval = setInterval(() => {
+      setCooldownTrigger(prev => prev + 1);
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [displayUsers, cooldownTrigger]);
 
   return (
     <div className="space-y-6 p-4 sm:p-6 lg:p-8">
@@ -337,7 +404,6 @@ const UserManagement: React.FC = () => {
             className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
           >
             <option value="">All Roles</option>
-            <option value="College Admin">College Admin</option>
             <option value="HoD">HoD</option>
             <option value="Faculty">Faculty</option>
             <option value="Lecturer">Lecturer</option>
@@ -375,7 +441,7 @@ const UserManagement: React.FC = () => {
           <div className="flex items-center justify-center py-12">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
           </div>
-        ) : users.length === 0 ? (
+        ) : displayUsers.length === 0 ? (
           <div className="text-center py-12">
             <p className="text-gray-500">No users found</p>
             <button
@@ -458,9 +524,12 @@ const UserManagement: React.FC = () => {
                             <PencilSquareIcon className="h-5 w-5" />
                           </button>
                           <button
-                            onClick={() => handleResetPassword(user.id)}
-                            className="p-1 text-purple-600 hover:bg-purple-50 rounded transition"
-                            title="Reset password"
+                            onClick={() => handleResendCredentials(user)}
+                            disabled={getCooldownSeconds(user) > 0}
+                            className="p-1 text-purple-600 hover:bg-purple-50 rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
+                            title={getCooldownSeconds(user) > 0 
+                              ? `Resend in ${getCooldownSeconds(user)}s` 
+                              : "Resend credentials"}
                           >
                             <KeyIcon className="h-5 w-5" />
                           </button>
@@ -469,7 +538,7 @@ const UserManagement: React.FC = () => {
                             className="p-1 text-red-600 hover:bg-red-50 rounded transition"
                             title="Deactivate user"
                           >
-                            <TrashIcon className="h-5 w-5" />
+                            <UserMinusIcon className="h-5 w-5" />
                           </button>
                         </div>
                       </td>

@@ -1,8 +1,9 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { getContextUser, withAuth, withAuthAllowUnverified } from '../../../lib/auth';
 import { apiDbError, apiError, apiSuccess } from '../../../lib/response';
 import { resolveSchoolRole } from '../../../lib/schoolRole';
 import { getServiceClient } from '../../../lib/supabase';
+import { getShadowRoles, pickPrimaryRole } from '../../../lib/user-roles';
 
 export const onRequestPostUnverified = withAuthAllowUnverified(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
@@ -27,7 +28,8 @@ export const onRequestPostUnverified = withAuthAllowUnverified(async (context: A
         if (!id || !email) return apiError(400, 'VALIDATION_ERROR', 'Missing id or email', context.request, { startTime });
 
         const { data, error } = await supabase.from('users').upsert({
-          id, email, firstName, lastName, phone: phone || null, role: role || 'recruiter',
+          id, email, firstName, lastName, phone: phone || null,
+          // users.role was dropped (L8); the SSO role travels in the JWT/shadow.
         }).select().single();
 
         if (error) {
@@ -184,9 +186,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // `users.role` by arbitrary userId — NOT an in-handler authz decision; deferred.
         const { userId } = params;
         if (!userId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId', context.request, { startTime });
-        const { data, error } = await supabase.from('users').select('role').eq('id', userId).single();
-        if (error && error.code !== 'PGRST116') return apiDbError(error, context.request, { startTime });
-        return apiSuccess({ role: data?.role || null }, context.request, { startTime });
+        const shadowRoles = await getShadowRoles(supabase, userId).catch(() => []);
+        return apiSuccess({ role: pickPrimaryRole(shadowRoles) }, context.request, { startTime });
       }
 
       case 'get-permissions': {

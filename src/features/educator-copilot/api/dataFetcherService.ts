@@ -1,5 +1,5 @@
 import { apiPost } from '@/shared/api/apiClient';
-import { LearnerProfile, Opportunity, Assignment } from './educatorDataService';
+import { LearnerProfile, Opportunity } from './educatorDataService';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('data-fetcher-service');

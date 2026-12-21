@@ -8,9 +8,10 @@
  * @deprecated Use useMessages directly for new code
  */
 
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getLogger } from '@/shared/config/logging';
 import { useMessages } from './useMessages';
+import { MessageService } from '@/shared/api/messageService';
 import type { Conversation } from '../api/types';
 
 const logger = getLogger('UseConversation');
@@ -39,32 +40,34 @@ export function useConversation(
     applicationId?: string | number,
     opportunityId?: string | number,
     subject?: string,
-    enabled: boolean = true
+    enabled: boolean = true,
+    currentUserId?: string,
+    currentUserType?: 'learner' | 'recruiter',
 ): UseConversationReturn {
-    // We need to determine the current user's role
-    // For backward compatibility, we'll assume the first user is the current user
-    // and try to infer the role from the context
-
-    // This is a simplified implementation - in reality, you'd get the current user's role
-    // from auth context or props
+    // Identity of the person actually viewing, supplied by the caller. This wrapper
+    // used to always assume the current user was the first user (a learner), which
+    // broke the recruiter flow: conversations were fetched for the candidate, not the
+    // recruiter, so the recruiter's conversation was never found and auto-create looped
+    // forever (BUG-160). Fall back to the old assumption only when a caller does not
+    // pass the current user, so existing callers keep working.
+    const viewerId = currentUserId ?? userId1;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const userRole: any = 'learner'; // Default assumption
+    const viewerRole: any = currentUserType ?? 'learner';
 
     const {
         conversations,
         isLoadingConversations,
         conversationsError,
-        createConversation,
-        isCreatingConversation,
         markAsRead: markConversationAsRead,
     } = useMessages({
-        userId: userId1,
-        userRole: userRole,
+        userId: viewerId,
+        userRole: viewerRole,
         enabled,
     });
 
-    // Find existing conversation between the two users
-    const conversation = conversations.find(
+    // Find the existing conversation for this pair. userId1 is the learner and userId2
+    // the recruiter by caller convention; the match is order-agnostic.
+    const existingConversation = conversations.find(
         (conv) =>
             (conv.learner_id === userId1 && conv.recruiter_id === userId2) ||
             (conv.learner_id === userId2 && conv.recruiter_id === userId1) ||
@@ -72,28 +75,47 @@ export function useConversation(
             (conv.educator_id === userId1 && conv.learner_id === userId2)
     ) || null;
 
-    // Auto-create conversation if it doesn't exist and modal is open
+    // Holds a conversation created during this open, used until the list refetch
+    // includes it so the panel opens immediately.
+    const [createdConversation, setCreatedConversation] = useState<Conversation | null>(null);
+    const [isCreating, setIsCreating] = useState(false);
+    const [createError, setCreateError] = useState<Error | null>(null);
+    // Guard so auto-create runs at most once per open and can never loop the modal
+    // into a permanent loading state (BUG-160).
+    const hasAttemptedCreateRef = useRef(false);
+
+    const conversation = existingConversation ?? createdConversation;
+
+    // Reset the one-shot guard and any created/error state whenever the modal
+    // (re)opens or the pair changes.
     useEffect(() => {
-        if (enabled && !conversation && !isLoadingConversations && !isCreatingConversation) {
-            createConversation({
-                userId2,
-                conversationType: 'learner_recruiter', // Default - should be determined by user roles
-                metadata: {
-                    applicationId,
-                    opportunityId,
-                    subject,
-                },
-            }).catch((error) => {
-                const errorMessage = error?.message || error?.error_description || String(error) || 'Unknown error';
-                logger.error('Failed to create conversation', new Error(errorMessage));
-            });
+        hasAttemptedCreateRef.current = false;
+        setCreatedConversation(null);
+        setCreateError(null);
+    }, [enabled, userId1, userId2]);
+
+    // Create the conversation once if none exists. Always pass (learner, recruiter)
+    // = (userId1, userId2) so the backend stores the correct columns, whoever is viewing.
+    useEffect(() => {
+        if (enabled && !conversation && !isLoadingConversations && !isCreating && !hasAttemptedCreateRef.current) {
+            hasAttemptedCreateRef.current = true;
+            setIsCreating(true);
+            MessageService.getOrCreateConversation(userId1, userId2, applicationId, opportunityId, subject)
+                .then((conv) => { if (conv) setCreatedConversation(conv); })
+                .catch((error) => {
+                    const errorMessage = error?.message || error?.error_description || String(error) || 'Unknown error';
+                    const err = new Error(errorMessage);
+                    logger.error('Failed to create conversation', err);
+                    setCreateError(err);
+                })
+                .finally(() => setIsCreating(false));
         }
     }, [
         enabled,
         conversation,
         isLoadingConversations,
-        isCreatingConversation,
-        createConversation,
+        isCreating,
+        userId1,
         userId2,
         applicationId,
         opportunityId,
@@ -108,8 +130,8 @@ export function useConversation(
 
     return {
         conversation,
-        isLoading: isLoadingConversations || isCreatingConversation,
-        error: conversationsError,
+        isLoading: isLoadingConversations || isCreating,
+        error: conversationsError ?? createError,
         markAsRead,
     };
 }

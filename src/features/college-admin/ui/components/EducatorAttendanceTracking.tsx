@@ -9,7 +9,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { CheckCircleIcon, ClockIcon as ClockSolidIcon } from '@heroicons/react/24/solid';
 import { useEffect, useMemo, useState } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import ReactApexChart from '@/shared/ui/ApexChart';
 
 import { apiPost } from '@/shared/api/apiClient';
 

@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import {
   PlusCircleIcon,
   TrashIcon,
@@ -9,12 +9,14 @@ import {
 import { UIExam, UISubject } from '@/features/exams';
 
 interface CreateExamFormProps {
-  onSave: (examData: Partial<UIExam>) => void;
+  onSave: (examData: Partial<UIExam>) => Promise<void>;
   onCancel: () => void;
   editExam?: UIExam | null;
-  assessmentTypes: unknown[];
-  subjects: unknown[];
+  assessmentTypes: { value: string; label: string }[];
+  onCreateAssessmentType: (name: string) => Promise<{ value: string; label: string }>;
+  subjects: { id: string; name: string }[];
   grades: string[];
+  academicYears: string[];
   getSections: (grade: string, academicYear?: string) => string[];
 }
 
@@ -23,8 +25,10 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
   onCancel, 
   editExam, 
   assessmentTypes, 
+  onCreateAssessmentType,
   subjects: availableSubjects, 
   grades, 
+  academicYears,
   getSections 
 }) => {
   const [formData, setFormData] = useState({
@@ -32,15 +36,48 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
     type: editExam?.type || (assessmentTypes[0]?.value || "periodic_test"),
     grade: editExam?.grade || "",
     section: editExam?.section || "",
-    academicYear: editExam?.academicYear || "2024-2025",
+    academicYear: editExam?.academicYear || academicYears[0] || "",
     startDate: editExam?.startDate || "",
     endDate: editExam?.endDate || "",
     instructions: editExam?.instructions || "",
   });
 
+  useEffect(()=>{
+    if(academicYears[0])setFormData(current=>current.academicYear?current:{...current,academicYear:academicYears[0]});
+  },[academicYears]);
+
   const [subjects, setSubjects] = useState<UISubject[]>(editExam?.subjects || []);
   const [newSubject, setNewSubject] = useState({ name: "", totalMarks: 100, passingMarks: 35, duration: 180 });
+  const [saving, setSaving] = useState(false);
+  const [addingType, setAddingType] = useState(false);
+  const [newTypeName, setNewTypeName] = useState('');
+  const [creatingType, setCreatingType] = useState(false);
+  const [typeError, setTypeError] = useState('');
+  const typeSelect = useRef<HTMLSelectElement>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const errorMessages = Object.values(errors).filter(message => message.trim());
+
+  const handleCreateType = async () => {
+    if (creatingType) return;
+    const name = newTypeName.trim();
+    if (name.length < 2 || name.length > 100) {
+      setTypeError('Enter a name between 2 and 100 characters.');
+      return;
+    }
+    setCreatingType(true);
+    setTypeError('');
+    try {
+      const type = await onCreateAssessmentType(name);
+      setFormData(current => ({ ...current, type: type.value }));
+      setAddingType(false);
+      setNewTypeName('');
+      typeSelect.current?.focus();
+    } catch (error) {
+      setTypeError(error instanceof Error ? error.message : 'Could not save the assessment type. Please retry.');
+    } finally {
+      setCreatingType(false);
+    }
+  };
   
   // Memoized sections calculation
   const sectionsForGrade = useMemo(() => 
@@ -58,14 +95,23 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
       return;
     }
 
-    setSubjects(prev => [...prev, { id: Date.now().toString(), ...newSubject }]);
+    const selected = availableSubjects.find(s => s.name === newSubject.name);
+    if (!selected) return;
+    setSubjects(prev => [...prev, { id: selected.id, ...newSubject }]);
     setNewSubject({ name: "", totalMarks: 100, passingMarks: 35, duration: 180 });
-    setErrors(prev => ({ ...prev, subject: "" }));
-  }, [newSubject, subjects]);
+    setErrors(prev => {
+      const next = { ...prev };
+      delete next.subject;
+      if (next.subjects === 'At least one subject is required') delete next.subjects;
+      return next;
+    });
+  }, [newSubject, subjects, availableSubjects]);
 
-  const handleSubmit = useCallback(() => {
+  const handleSubmit = useCallback(async () => {
+    if (saving || creatingType) return;
     const newErrors: Record<string, string> = {};
     if (!formData.name.trim()) newErrors.name = "Exam name is required";
+    if (!formData.academicYear) newErrors.academicYear = "Academic year is required";
     if (!formData.grade) newErrors.grade = "Grade is required";
     if (!formData.startDate) newErrors.startDate = "Start date is required";
     if (!formData.endDate) newErrors.endDate = "End date is required";
@@ -82,7 +128,7 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
     
     // Subject validation
     subjects.forEach(subject => {
-      if (subject.passingMarks > subject.totalMarks) {
+      if (subject.totalMarks <= 0 || subject.passingMarks < 0 || subject.passingMarks > subject.totalMarks) {
         newErrors.subjects = "Passing marks cannot exceed total marks";
       }
       if (subject.duration < 30 || subject.duration > 300) {
@@ -95,7 +141,10 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
       return;
     }
 
-    onSave({
+    try {
+      setErrors({});
+      setSaving(true);
+      await onSave({
       ...formData,
       subjects,
       id: editExam?.id || Date.now().toString(),
@@ -105,8 +154,13 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
       timetable: editExam?.timetable || [],
       invigilation: editExam?.invigilation || [],
       marks: editExam?.marks || [],
-    });
-  }, [formData, subjects, editExam, onSave]);
+      });
+    } catch (error) {
+      setErrors({ save: error instanceof Error && error.message.trim() ? error.message : "Failed to save exam. Please retry." });
+    } finally {
+      setSaving(false);
+    }
+  }, [formData, subjects, editExam, onSave, saving, creatingType]);
 
   // Memoized available subjects for dropdown
   const availableSubjectsForDropdown = useMemo(() => 
@@ -119,14 +173,14 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
   return (
     <div className="space-y-6">
       {/* Alert if errors */}
-      {Object.keys(errors).length > 0 && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+      {errorMessages.length > 0 && (
+        <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-4">
           <div className="flex items-start gap-3">
             <ExclamationTriangleIcon className="h-5 w-5 text-red-600 flex-shrink-0 mt-0.5" />
             <div>
               <h4 className="text-sm font-medium text-red-800">Please fix the following errors:</h4>
               <ul className="mt-2 text-sm text-red-700 list-disc list-inside">
-                {Object.values(errors).map((error, i) => <li key={i}>{error}</li>)}
+                {errorMessages.map((error, i) => <li key={i}>{error}</li>)}
               </ul>
             </div>
           </div>
@@ -148,8 +202,16 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">Assessment Type *</label>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="exam-assessment-type" className="text-sm font-medium text-gray-700">Assessment Type *</label>
+            {!addingType && <button type="button" onClick={() => { setAddingType(true); setTypeError(''); }} disabled={saving}
+              className="inline-flex min-h-9 items-center gap-1 text-sm font-medium text-indigo-700 hover:text-indigo-900 disabled:opacity-50">
+              <PlusCircleIcon className="h-4 w-4" />Add new type
+            </button>}
+          </div>
           <select
+            id="exam-assessment-type"
+            ref={typeSelect}
             value={formData.type}
             onChange={(e) => setFormData({ ...formData, type: e.target.value })}
             className="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
@@ -158,17 +220,32 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
               <option key={type.value} value={type.value}>{type.label}</option>
             ))}
           </select>
+          {addingType && <div className="mt-3 space-y-2">
+            <label htmlFor="exam-new-assessment-type" className="block text-sm font-medium text-gray-700">New assessment type</label>
+            <input id="exam-new-assessment-type" autoFocus maxLength={100} value={newTypeName} disabled={creatingType}
+              onChange={event => { setNewTypeName(event.target.value); setTypeError(''); }}
+              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void handleCreateType(); } }}
+              aria-invalid={!!typeError} aria-describedby={typeError ? 'exam-assessment-type-error' : undefined}
+              placeholder="e.g. Unit Test" className="min-h-11 w-full rounded-lg border border-gray-300 px-3 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
+            {typeError && <p id="exam-assessment-type-error" role="alert" className="text-sm text-red-700">{typeError}</p>}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={creatingType} onClick={() => void handleCreateType()}
+                className="min-h-11 rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">{creatingType ? 'Saving...' : 'Save type'}</button>
+              <button type="button" disabled={creatingType} onClick={() => { setAddingType(false); setNewTypeName(''); setTypeError(''); typeSelect.current?.focus(); }}
+                className="min-h-11 rounded-lg border border-gray-300 px-3 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">Cancel type</button>
+            </div>
+          </div>}
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">Academic Year</label>
+          <label className="mb-2 flex min-h-9 items-center text-sm font-medium text-gray-700">Academic Year</label>
           <select
             value={formData.academicYear}
             onChange={(e) => setFormData({ ...formData, academicYear: e.target.value, section: "" })}
             className="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
           >
-            <option value="2024-2025">2024-2025</option>
-            <option value="2025-2026">2025-2026</option>
+            {!academicYears.length && <option value="">No academic years configured</option>}
+            {academicYears.map(year => <option key={year} value={year}>{year}</option>)}
           </select>
         </div>
 
@@ -338,10 +415,11 @@ const CreateExamForm: React.FC<CreateExamFormProps> = ({
         </button>
         <button
           onClick={handleSubmit}
+          disabled={saving || creatingType || !academicYears.length || !grades.length}
           className="px-5 py-2.5 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 inline-flex items-center gap-2"
         >
           <CheckIcon className="h-4 w-4" />
-          {editExam ? "Update Exam" : "Create Exam"}
+          {saving ? "Saving..." : editExam ? "Update Exam" : "Create Exam"}
         </button>
       </div>
     </div>

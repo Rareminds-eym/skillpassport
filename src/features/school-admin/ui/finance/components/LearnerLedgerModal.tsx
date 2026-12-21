@@ -1,6 +1,6 @@
 import React from "react";
 import { X, FileText, Calendar, IndianRupee, CheckCircle, Clock, AlertTriangle } from "lucide-react";
-import { LearnerFeeSummary, PaymentStatus } from '@/features/learner-profile/model';
+import type { LearnerFeeSummary, PaymentStatus } from '../types';
 
 interface Props {
   isOpen: boolean;

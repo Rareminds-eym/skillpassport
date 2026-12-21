@@ -13,11 +13,7 @@ import {
     CheckCircleIcon,
     GlobeAltIcon,
 } from '@heroicons/react/24/outline';
-import {
-    useRecruitmentConfiguration,
-    useUpdateRecruitmentConfiguration,
-    type RecruitmentConfiguration,
-} from '@/entities/recruitment';
+import { useRecruitmentConfiguration, useUpdateRecruitmentConfiguration } from '@/entities/recruitment';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('RecruitmentConfigurationTab');

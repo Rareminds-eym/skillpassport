@@ -144,3 +144,34 @@ export const FacultyCreatedSchema = z.object({
   temp_password: z.string().optional(),
 });
 export type FacultyCreatedData = z.infer<typeof FacultyCreatedSchema>;
+
+/** teacher.created: a school teacher created by the bulk CSV import (sso-worker teacher adapter). */
+export const TeacherCreatedSchema = z.object({
+  user_id: z.string().uuid(),
+  email: z.string().email(),
+  school_id: z.string().uuid(),
+  admin_id: z.string().nullable().optional(),
+  first_name: z.string().max(100),
+  last_name: z.string().max(100),
+  phone: z.string().max(20).nullable().optional(),
+  designation: z.string().max(100).nullable().optional(),
+  department: z.string().max(100).nullable().optional(),
+  qualification: z.string().max(255).nullable().optional(),
+  specialization: z.string().max(100).nullable().optional(),
+  experience_years: z.number().int().min(0).max(50).nullable().optional(),
+  employee_id: z.string().max(50).nullable().optional(),
+  gender: z.string().max(20).nullable().optional(),
+  address: z.string().nullable().optional(),
+  city: z.string().max(100).nullable().optional(),
+  state: z.string().max(100).nullable().optional(),
+  country: z.string().max(100).nullable().optional(),
+  pincode: z.string().max(10).nullable().optional(),
+  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  role: z.enum(['subject_teacher', 'class_teacher', 'it_admin', 'principal', 'school_admin']).default('subject_teacher'),
+  subject_expertise: z.array(z.object({
+    name: z.string().min(1).max(100),
+    proficiency: z.enum(['beginner', 'intermediate', 'advanced', 'expert']),
+    years_experience: z.number().int().min(0).max(50),
+  })).default([]),
+});
+export type TeacherCreatedData = z.infer<typeof TeacherCreatedSchema>;

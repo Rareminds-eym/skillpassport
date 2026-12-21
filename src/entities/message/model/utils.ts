@@ -9,7 +9,7 @@ import type {
   ConversationType,
   ConversationStatus,
   MessageStats
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // User Type Utilities

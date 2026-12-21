@@ -140,25 +140,12 @@ const MyClass: FC = () => {
     return <CollegeMyClass />;
   }
 
-  // Route to School interface
+  // Route to School interface. A learner without a class assignment still
+  // lands here — SchoolMyClass shows the Co-Curriculars tab (clubs,
+  // competitions, achievements, certificates) on its own, independent of
+  // class assignment, and only disables the class-dependent tabs.
   if (learnerTypeInfo.isSchool) {
-    if (!learnerTypeInfo.hasClass) {
-      return (
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-          <div className="text-center max-w-md">
-            <div className="bg-green-100 rounded-full p-4 w-16 h-16 mx-auto mb-4 flex items-center justify-center">
-              <AlertCircle className="w-8 h-8 text-green-600" />
-            </div>
-            <h2 className="text-xl font-semibold text-gray-900 mb-2">Class Assignment Pending</h2>
-            <p className="text-gray-600">
-              You haven't been assigned to a class yet. Please contact your school administrator to complete your enrollment.
-            </p>
-          </div>
-        </div>
-      );
-    }
-    
-    return <SchoolMyClass />;
+    return <SchoolMyClass hasClassAssigned={learnerTypeInfo.hasClass} />;
   }
 
   // Fallback for unknown learner types

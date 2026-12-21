@@ -190,7 +190,7 @@ const MentorAllocation: React.FC = () => {
         capacity: period?.default_mentor_capacity || 15,
         officeLocation: period?.default_office_location || '',
         availableHours: period?.default_available_hours || '',
-        status: 'active' as const,
+        status: (allocation.status || (allocation.learners?.length ? 'active' : 'available')) as any,
         createdAt: allocation.created_at || '',
         createdBy: allocation.assigned_by || '',
         academicYear: period?.academic_year || '',
@@ -996,7 +996,11 @@ const MentorAllocation: React.FC = () => {
 
       if (!deleteRes.success) {
         logger.error('Error deleting period:', deleteRes.error);
-        toast.error('Failed to delete period. Please try again.');
+        const errorMessage =
+          deleteRes.error?.message ||
+          deleteRes.message ||
+          'Failed to delete period. Please try again.';
+        toast.error(errorMessage);
         return;
       }
 
@@ -1010,7 +1014,11 @@ const MentorAllocation: React.FC = () => {
       await refetch();
     } catch (error) {
       logger.error('Error deleting period:', error as Error);
-      toast.error('Failed to delete period. Please try again.');
+      const errorMessage =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to delete period. Please try again.';
+      toast.error(errorMessage);
     }
   };
 

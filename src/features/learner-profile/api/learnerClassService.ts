@@ -64,7 +64,7 @@ export const learnerClassService = {
         action: 'fetch-learner-class-data',
         learnerId,
       });
-      return result?.data?.learner || null;
+      return result?.data?.classInfo || null;
     } catch (error) {
       logger.error('Error fetching school class info', error as Error);
       return null;

@@ -3,6 +3,7 @@ import { getServiceClient } from '../../lib/supabase';
 import { apiError, apiDbError } from '../../lib/response';
 import { academicYearVariants, getCollegeLearnerAcademicYear } from '../../lib/college-learner-academic-year';
 import { R2Client } from '../storage/utils/r2-client';
+import { getShadowRoles } from '../../lib/user-roles';
 
 export const onRequestGet = withAuth(async context => {
   const actor = getContextUser(context);
@@ -13,7 +14,7 @@ export const onRequestGet = withAuth(async context => {
   if (!planId || !/^[0-9a-f-]{36}$/i.test(planId) || !resourceId || resourceId.length > 100)
     return apiError(400, 'VALIDATION_ERROR', 'Select a lesson resource.', context.request);
   try {
-    const account = await db.from('users').select('organizationId,isActive,role').eq('id', actor.id).maybeSingle();
+    const account = await db.from('users').select('organizationId,isActive').eq('id', actor.id).maybeSingle();
     if (account.error) return apiDbError(account.error, context.request);
     if (!account.data?.isActive) return apiError(403, 'FORBIDDEN', 'Active account required.', context.request);
     const result = await db.from('college_lesson_plans').select('id,college_id,program_id,course_id,semester,academic_year,curriculum_id,unit_id,status,resource_files').eq('id', planId).maybeSingle();
@@ -23,7 +24,7 @@ export const onRequestGet = withAuth(async context => {
     const roles = actor.roles || [];
     const adminRoles = ['college_admin', 'university_admin', 'university_admin_dean'];
     let allowed = account.data.organizationId === plan.college_id &&
-      (adminRoles.includes(account.data.role) || roles.some(role => adminRoles.includes(role)));
+      (roles.some(role => adminRoles.includes(role)));
     if (!allowed && roles.includes('college_educator') && account.data.organizationId === plan.college_id) {
       const lecturer = await db.from('college_lecturers').select('id').eq('user_id', actor.id).eq('collegeId', plan.college_id).eq('accountStatus', 'active').maybeSingle();
       if (lecturer.error) return apiDbError(lecturer.error, context.request);
@@ -68,9 +69,10 @@ export const onRequestGet = withAuth(async context => {
     // arbitrary bucket keys supplied through an attachment URL.
     const uploaderId = key.match(/^uploads\/([0-9a-f-]{36})\//i)?.[1];
     if (!uploaderId) return apiError(404, 'NOT_FOUND', 'Resource upload is unavailable.', context.request);
-    const uploader = await db.from('users').select('organizationId,role').eq('id', uploaderId).maybeSingle();
+    const uploader = await db.from('users').select('organizationId').eq('id', uploaderId).maybeSingle();
     if (uploader.error) return apiDbError(uploader.error, context.request);
-    if (uploader.data?.organizationId !== plan.college_id || !['college_admin', 'college_educator', 'owner', 'university_admin', 'university_admin_dean'].includes(uploader.data.role))
+    const uploaderRoles = await getShadowRoles(db, uploaderId, plan.college_id).catch(() => [] as string[]);
+    if (uploader.data?.organizationId !== plan.college_id || !uploaderRoles.some((r) => ['college_admin', 'college_educator', 'owner', 'university_admin', 'university_admin_dean'].includes(r)))
       return apiError(403, 'FORBIDDEN', 'Resource does not belong to this college teaching staff.', context.request);
     const storage = new R2Client(context.env);
     const response = await storage.getObject(key);

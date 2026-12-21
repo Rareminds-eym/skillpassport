@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const io = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), owns: true, messages: [] as unknown[], lookups: [] as {table: string; filters: [string, unknown][]; operation: string; payload?: unknown}[], failJobs: false }));
+const io = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), owns: true, messages: [] as unknown[], lookups: [] as {table: string; filters: [string, unknown][]; operation: string; payload?: unknown}[], failJobs: false, worker: vi.fn() }));
 vi.mock('../lib/supabase', () => ({ createSupabaseAdminClient: () => ({ from: io.from, rpc: io.rpc }) }));
 vi.mock('../api/career/utils/rate-limit', () => ({ checkRateLimit: () => true }));
 vi.mock('../api/shared/ai-config', () => ({ getAPIKeys: () => ({ openRouter: 'synthetic-key' }), API_CONFIG: { OPENROUTER: { endpoint: 'https://synthetic.invalid/ai', headers: {} } }, MODEL_PROFILES: { chat: { primary: 'synthetic-model', fallbacks: [] } } }));
@@ -14,14 +14,27 @@ vi.mock('../api/career/context/assessment', () => ({ buildAssessmentContext: asy
 vi.mock('../api/career/context/progress', () => ({ buildCareerProgressContext: async () => ({}) }));
 vi.mock('../api/career/context/courses', () => ({ buildCourseContext: async () => ({}) }));
 vi.mock('../lib/job-recommendations', () => ({ eligibleJobs: (query: unknown) => query, stringSkills: (skills: unknown) => Array.isArray(skills) ? skills : [] }));
-import { handleCareerChat } from '../api/career/handlers/chat';
+import { handleCareerChat as workerCareerChat, type ChatFlipPorts } from '../api/career/handlers/chat';
 import { handleUpsertFeedback } from '../api/career/handlers/feedback';
 import { fetchSmartOpportunities } from '../api/career/context/smart-opportunities';
 const conversationId = '11111111-1111-4111-8111-111111111111';
+// Exercise the migrated Worker boundary while retaining the real ownership,
+// stream-consumption and persistence code. No provider or wallet calls are made.
+const handleCareerChat = (request: Request, env: Parameters<typeof workerCareerChat>[1], userId: string) =>
+  workerCareerChat(request, env, userId, {
+    claimTurnIntent: async () => ({ created: true, sessionId: null, state: 'preparing' }),
+    resolveTurnSession: async () => ({ sessionId: conversationId }),
+    freezeTurnIntent: async () => ({ ok: true }),
+    completeTurnIntent: async () => undefined,
+    assembleContext: async () => ({ systemPromptWithMemory: 'Verified test context', historyTail: [],
+      conversationPhase: 'opening', intent: 'general', confidence: 'high', hasAssessment: false }),
+    callWorker: io.worker,
+  } as ChatFlipPorts);
+
 const payload = { conversationId, messageId: 'turn', thumbsUp: true, userMessage: 'forged', aiResponse: 'forged' };
 const request = (body: unknown, method = 'POST') => new Request('https://synthetic.invalid/api/career/feedback', { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 beforeEach(() => {
-  vi.clearAllMocks(); io.lookups = []; io.owns = true; io.failJobs = false;
+  vi.clearAllMocks(); io.worker.mockImplementation(() => fetch('https://synthetic.invalid/worker')); io.lookups = []; io.owns = true; io.failJobs = false;
   io.messages = [{ id: 'turn', role: 'user', content: 'saved question' }, { id: 'turn', role: 'assistant', content: 'saved answer' }];
   io.rpc.mockResolvedValue({ data: 0, error: { message: 'unavailable' } });
   io.from.mockImplementation((table: string) => {
@@ -48,9 +61,12 @@ describe('Career ownership and failures', () => {
     expect(response.status).toBe(403); expect(io.rpc).not.toHaveBeenCalled();
     expect(io.lookups[0].filters).toContainEqual(['learner_id', 'synthetic-owner']);
   });
-  it('surfaces quota read failures instead of sending an unchecked provider request', async () => {
+  it('surfaces pending credit admission without an unchecked provider request', async () => {
+    io.worker.mockRejectedValueOnce(new Error('AI_CREDITS_PENDING: Settlement pending'));
+    vi.stubGlobal('fetch', vi.fn());
     const response = await handleCareerChat(request({ message: 'question' }), {}, 'synthetic-owner');
-    expect(response.status).toBe(503); expect(await response.text()).toContain('QUOTA_UNAVAILABLE');
+    expect(response.status).toBe(429); expect(await response.text()).toContain('AI_CREDITS_PENDING');
+    expect(fetch).not.toHaveBeenCalled();
   });
   it('rejects feedback for a foreign conversation without touching evaluations', async () => {
     io.owns = false;
@@ -84,20 +100,20 @@ describe('Provider completion and persisted feedback', () => {
     ? { data: 0, error: null } : { data: { success: true, conversation_id: conversationId }, error: null });
   it('does not save provider output that ends without a completion event', async () => {
     allowCountAndSave();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('data: {"type":"delta","text":"partial"}\n\n')));
     const response = await handleCareerChat(request({ message: 'question' }), {}, 'synthetic-owner');
     const output = await response.text();
     expect(output).toContain('Stream processing error');
-    expect(io.rpc.mock.calls.map(([name]) => name)).toEqual(['count_career_ai_user_messages']);
+    expect(io.rpc.mock.calls.map(([name]) => name)).toEqual([]);
   });
   it('saves a complete provider stream once and acknowledges the saved turn', async () => {
     allowCountAndSave();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('data: {"choices":[{"delta":{"content":"complete"}}]}\n\ndata: [DONE]')));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('data: {"type":"delta","text":"complete"}\n\ndata: {"type":"completed"}')));
     const response = await handleCareerChat(request({ message: 'question' }), {}, 'synthetic-owner');
     const output = await response.text();
     expect(output).toContain('"conversationId":"' + conversationId + '"');
     expect(io.rpc.mock.calls.filter(([name]) => name === 'save_career_ai_message')).toHaveLength(1);
-    expect(io.rpc.mock.calls[1][1]).toMatchObject({ p_learner_id: 'synthetic-owner', p_messages: [expect.objectContaining({ role: 'user', content: 'question' }), expect.objectContaining({ role: 'assistant', content: 'complete' })] });
+    expect(io.rpc.mock.calls[0][1]).toMatchObject({ p_learner_id: 'synthetic-owner', p_messages: [expect.objectContaining({ role: 'user', content: 'question' }), expect.objectContaining({ role: 'assistant', content: 'complete' })] });
   });
   it('derives new evaluation content from owned saved messages, never the client payload', async () => {
     const from = io.from.getMockImplementation()!;
@@ -131,7 +147,7 @@ describe('Recheck provider transport termination', () => {
     let provider!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start(controller) {
       provider = controller;
-      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"complete"}}]}\n\ndata: [DONE]\n\n'));
+      controller.enqueue(new TextEncoder().encode('data: {"type":"delta","text":"complete"}\n\ndata: {"type":"completed"}\n\n'));
     } });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream)));
     const response = await handleCareerChat(request({ message: 'question' }), {}, 'synthetic-owner');
@@ -147,7 +163,7 @@ describe('Recheck provider transport termination', () => {
     io.rpc.mockResolvedValue({ data: 0, error: null });
     const cancelled = vi.fn();
     const stream = new ReadableStream<Uint8Array>({ start(controller) {
-      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'));
+      controller.enqueue(new TextEncoder().encode('data: {"type":"delta","text":"partial"}\n\n'));
     }, cancel: cancelled });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream)));
     const response = await handleCareerChat(request({ message: 'question' }), {}, 'synthetic-owner');
@@ -155,7 +171,7 @@ describe('Recheck provider transport termination', () => {
     expect((await reader.read()).done).toBe(false);
     await reader.cancel('synthetic client cancellation');
     await vi.waitFor(() => expect(cancelled).toHaveBeenCalledTimes(1));
-    expect(io.rpc.mock.calls.map(([name]) => name)).toEqual(['count_career_ai_user_messages']);
+    expect(io.rpc.mock.calls.map(([name]) => name)).toEqual([]);
   });
 
 });

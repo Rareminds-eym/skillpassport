@@ -50,6 +50,12 @@ describe('lifecycle HTTP owner consumer', () => {
   it('retains owner denial', async () => {
     io.execute.mockResolvedValue({ kind: 'forbidden' }); expect((await run(command())).status).toBe(403);
   });
+  it('maps a deterministic owner rejection to 409 with its reason', async () => {
+    io.execute.mockResolvedValue({ kind: 'rejected', reason: 'state_changed' });
+    const response = await run(command());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: 'state_changed' });
+  });
   it('surfaces an uncertain commit without retry or fabricated receipt', async () => {
     io.execute.mockRejectedValue(new Error('uncertain')); expect((await run(command())).status).toBe(503);
     expect(io.execute).toHaveBeenCalledTimes(1);

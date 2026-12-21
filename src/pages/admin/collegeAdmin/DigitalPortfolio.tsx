@@ -14,6 +14,7 @@ import { SearchBar } from '@/shared/ui';
 
 import { getLogger } from '@/shared/config/logging';
 import { apiPost } from '@/shared/api/apiClient';
+import { calculateEmployabilityScore } from '@/shared/lib/employabilityCalculator';
 
 import { useUser } from '@/shared/model/authStore';
 const logger = getLogger('college-admin-digital-portfolio');
@@ -248,18 +249,36 @@ const CollegeAdminDigitalPortfolio = () => {
           const metadata = learner.metadata || {};
           
           // Find internship from experience data
-          const internshipExperience = learner.experience?.find(exp => 
-            exp.role?.toLowerCase().includes('intern') || 
+          const internshipExperience = learner.experience?.find(exp =>
+            exp.role?.toLowerCase().includes('intern') ||
             exp.organization?.toLowerCase().includes('intern')
           );
-          
+
+          const skillsList = learner.skills || learner.languages || metadata.skills || [];
+
+          // Same Employability Score shown on the learner's own dashboard
+          // (calculateEmployabilityScore in ProfileHeroEdit.jsx), reused here so
+          // College Admin sees the identical number instead of the unused
+          // metadata.ai_score_overall key (never populated anywhere in the backend).
+          const ai_score_overall = calculateEmployabilityScore({
+            education: learner.education || [],
+            technicalSkills: skillsList.filter((s: any) => s?.type === 'technical'),
+            softSkills: skillsList.filter((s: any) => s?.type === 'soft'),
+            training: learner.trainings || [],
+            projects: learner.projects || metadata.projects || [],
+            experience: learner.experience || [],
+            certificates: learner.certificates || [],
+            name: learner.name,
+            email: learner.email,
+          }).employabilityScore;
+
           return {
             id: learner.id,
             name: learner.name || 'N/A',
             email: learner.email,
             dept: learner.branch_field || 'N/A',
             college: collegeData?.name || 'N/A',
-            skills: learner.skills || learner.languages || metadata.skills || [],
+            skills: skillsList,
             projects: learner.projects || metadata.projects || [],
             hackathon: metadata.hackathon,
             internship: internshipExperience ? {
@@ -267,7 +286,7 @@ const CollegeAdminDigitalPortfolio = () => {
               role: internshipExperience.role,
               duration: internshipExperience.duration
             } : metadata.internship,
-            ai_score_overall: metadata.ai_score_overall || 0,
+            ai_score_overall,
             badges: metadata.badges || [],
             location: metadata.location || 'N/A',
             last_updated: learner.updated_at || learner.created_at,

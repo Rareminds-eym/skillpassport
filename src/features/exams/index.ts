@@ -1,4 +1,8 @@
 export { useExams } from './model/useExams';
+export type {
+  UIExam, UISubject, UITimetableEntry, UIInvigilationDuty, UIlearnerMark,
+  UISubjectMarks, UITeacher, UIRoom,
+} from './model/useExams';
 
 // UI Components
 export { default as StatsCard } from './ui/StatsCard';

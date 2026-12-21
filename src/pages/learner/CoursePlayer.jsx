@@ -22,14 +22,16 @@ import CertificateNameModal from '@/shared/ui/CertificateNameModal';
 import { useUser } from '@/features/auth';
 import { useSessionRestore } from '@/features/courses/model/useSessionRestore';
 import { apiPost } from '@/shared/api/apiClient';
+import { getApiUrl } from '@/shared/api/apiUtils';
+import { ssoClient } from '@/shared/api/ssoClient';
 import { useAssignedTeaching } from '@/features/external-teaching/model/teachingContext';
 import { loadPlayerCourse } from '@/features/courses/api/loadPlayerCourse';
-import { downloadCertificate } from '@/shared/lib/certificateUtils';
+import { downloadCertificate, viewCertificate } from '@/shared/lib/certificateUtils';
 import { enrollmentService as courseEnrollmentService } from '@/features/courses/api';
 import { courseProgressService } from '@/features/courses';
 import { getAuthenticatedMediaUrl, needsAuthentication } from '@/shared/api';
 import { getLogger } from '@/shared/config/logging';
-import { useCertificateModal } from '@/features/certificate-generation';
+import { useCertificateAvailability, useCertificateModal } from '@/features/certificate-generation';
 
 const logger = getLogger('course-player');
 
@@ -44,6 +46,8 @@ const CoursePlayer = () => {
     if (assignedTeaching) return '/educator/browse-courses';
     switch (user?.role) {
       case 'educator':
+      case 'school_educator':
+      case 'college_educator':
         return '/educator/browse-courses';
       case 'learner':
         return '/learner/courses';
@@ -189,6 +193,7 @@ const CoursePlayer = () => {
 
   // Check if user is a learner (for progress tracking)
   const isLearner = user?.role === 'learner';
+  const canGetCertificate = useCertificateAvailability(isLearner ? user?.id : undefined);
 
   // Session restore hook - only for learners
   const {
@@ -687,10 +692,15 @@ const CoursePlayer = () => {
 
       // Update learner streak after completing lesson
       try {
-        const { getApiUrl } = await import('@/shared/api/apiUtils');
-        const { ssoClient } = await import('@/shared/api/ssoClient');
+        // The streak API is keyed by learners.id, not the SSO user id.
+        const learnerRes = await apiPost('/learner-pages/actions', {
+          action: 'fetch-learner-record',
+          userId: user.id,
+        });
+        const learnerId = learnerRes?.data?.id;
+        if (!learnerId) throw new Error('Learner record not found');
         const STREAK_API_URL = getApiUrl('streak');
-        const response = await ssoClient.fetch(`${STREAK_API_URL}/${user.id}/complete`, {
+        const response = await ssoClient.fetch(`${STREAK_API_URL}/${learnerId}/complete`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1428,6 +1438,13 @@ const CoursePlayer = () => {
         const educatorName = course?.educator_name || enrollment?.educator_name || 'Skill Ecosystem Platform';
         const courseType = course?.course_type || 'course';
         const issuedOnDate = course?.issued_on || null;
+
+        // No certificate design is set up for this course and learner: finish without the certificate popup
+        if (!canGetCertificate(courseId)) {
+          toast.success(`🎉 Congratulations! You have completed "${courseName}".`);
+          navigationTimerRef.current = setTimeout(() => navigate('/learner/my-learning'), 1500);
+          return;
+        }
         
         /**
          * Guard check: Ensure certificate modal is properly initialized

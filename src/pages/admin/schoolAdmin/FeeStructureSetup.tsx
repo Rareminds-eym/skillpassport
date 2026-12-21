@@ -674,7 +674,7 @@
 //   );
 // }
 import { useState, useRef, useEffect } from "react";
-import { Pencil, Trash2, Plus, AlertCircle, Calendar, Percent, Save, X, GraduationCap, Search, ChevronDown } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 
 interface FeeStructure {
   id: number;

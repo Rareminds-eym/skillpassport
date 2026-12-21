@@ -1,0 +1,32 @@
+{
+  "revision": "e93d37444c7f2f7139cee22007708cea53387b7e",
+  "sourceSha256": "ed7a0a416d7cc14e73e68955727847c588deb0707d86cdbc8b8fd2a4baf46daa",
+  "emittedSha256": "bdee5a9d2d877dac20587e82bc1202f02e8ba02eb3ccc1f57a01ccf82ddd7c22",
+  "orgScopeFixture": {
+    "basis": "working tree before fixture context type correction",
+    "sourceSha256": "15d5ef1911a1236755c13c8c815639ac9a8b36760eb94079e81989c35fea5a10",
+    "emittedSha256": "f7d085d81c23566a302ea1bfd17d8d656bd3f2a556e790bdc219b6bf56c0fd89"
+  },
+  "adminPagesOwners": {
+    "functions/api/learners/actions.ts": {
+      "basis": "working tree before remaining Pages admin context correction",
+      "sourceSha256": "a62f2aec68d330a5ca5ec156d60439f3fb71e6ed6a53e2ec4c7514b7ccab8766",
+      "emittedSha256": "4d8088be7da08cd55852e447204c1cec2be71fcdac32129fd50345221fe38935"
+    },
+    "functions/api/settings/[[path]].ts": {
+      "basis": "working tree before remaining Pages admin context correction",
+      "sourceSha256": "abe7801d20b2fecd1d64055b07e9c84c1bdba980a109aad77d4fe792e8ff4613",
+      "emittedSha256": "cbd68f2bfd46af443331451286ca943e0a8cc7da4925cc3be9caf60d15d8079b"
+    },
+    "functions/__tests__/enforcement/per-endpoint-deny.test.ts": {
+      "basis": "working tree before remaining Pages admin context correction",
+      "sourceSha256": "8a3bb149728c1e93bea7adc929acaa9c1afd291f99b6c347f7f890800e98f9c1",
+      "emittedSha256": "91adb48c64658d965063315d3af5bb3dd882ed3210ccc7d8e6d13979b4f54391"
+    }
+  },
+  "environmentTypes": {
+    "basis": "working tree before PagesEnv object type correction",
+    "sourceSha256": "a750ef84e81085bbff96ad6bbe498e13f58018a8d96df1372ee838f9d10beeec",
+    "emittedSha256": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881"
+  }
+}

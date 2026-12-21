@@ -9,7 +9,7 @@ import { apiPost } from '@/shared/api/apiClient';
 class AddOnAnalyticsService {
   async trackEvent(userId: string, eventType: string, featureKey: string, metadata = {}) {
     try {
-      const result = await apiPost('/payments/addon-analytics', { action: 'trackEvent', userId, eventType, featureKey, metadata });
+      const result = await apiPost('/subscriptions/addons', { kind: 'analytics', action: 'trackEvent', userId, eventType, featureKey, metadata });
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {
       return { success: false, error: error.message };
@@ -18,7 +18,7 @@ class AddOnAnalyticsService {
 
   async getAddOnRevenue(options = {}) {
     try {
-      const result = await apiPost('/payments/addon-analytics', { action: 'getAddOnRevenue', options });
+      const result = await apiPost('/subscriptions/addons', { kind: 'analytics', action: 'getAddOnRevenue', options });
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {
       return { success: false, error: error.message };
@@ -27,7 +27,7 @@ class AddOnAnalyticsService {
 
   async getChurnRate(featureKey: string, options = {}) {
     try {
-      const result = await apiPost('/payments/addon-analytics', { action: 'getChurnRate', featureKey, options });
+      const result = await apiPost('/subscriptions/addons', { kind: 'analytics', action: 'getChurnRate', featureKey, options });
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {
       return { success: false, error: error.message };
@@ -36,7 +36,7 @@ class AddOnAnalyticsService {
 
   async getCohortAnalysis(cohortDate: any, options = {}) {
     try {
-      const result = await apiPost('/payments/addon-analytics', { action: 'getCohortAnalysis', cohortDate, options });
+      const result = await apiPost('/subscriptions/addons', { kind: 'analytics', action: 'getCohortAnalysis', cohortDate, options });
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {
       return { success: false, error: error.message };
@@ -45,7 +45,7 @@ class AddOnAnalyticsService {
 
   async getFeatureUsage(featureKey: string, options = {}) {
     try {
-      const result = await apiPost('/payments/addon-analytics', { action: 'getFeatureUsage', featureKey, options });
+      const result = await apiPost('/subscriptions/addons', { kind: 'analytics', action: 'getFeatureUsage', featureKey, options });
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {
       return { success: false, error: error.message };
@@ -54,7 +54,7 @@ class AddOnAnalyticsService {
 
   async getAdoptionMetrics() {
     try {
-      const result = await apiPost('/payments/addon-analytics', { action: 'getAdoptionMetrics' });
+      const result = await apiPost('/subscriptions/addons', { kind: 'analytics', action: 'getAdoptionMetrics' });
       return { success: result.success ?? true, data: result.data, error: result.error };
     } catch (error: any) {
       return { success: false, error: error.message };

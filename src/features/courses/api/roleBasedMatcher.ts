@@ -9,8 +9,8 @@
 
 import { cosineSimilarity } from "@/shared/lib/vectorUtils";
 import { generateEmbedding } from './embeddingService';
-import { calculateRelevanceScore } from './utils';
-import { parseEmbedding } from './utils';
+import { calculateRelevanceScore, parseEmbedding } from './utils';
+import type { RoleMatchCourse } from './matchingTypes';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('role-based-matcher');
@@ -24,7 +24,7 @@ const logger = getLogger('role-based-matcher');
  * @param {number} limit - Number of courses to return (default 4)
  * @returns {Promise<Array>} - Top matched courses with relevance scores
  */
-export const matchCoursesForRole = async (roleName, clusterTitle = '', courses = [], limit = 4) => {
+export const matchCoursesForRole = async (roleName: string, clusterTitle = '', courses: RoleMatchCourse[] = [], limit = 4) => {
   // Validate inputs
   if (!roleName || roleName.trim() === '') {
     return [];
@@ -61,9 +61,9 @@ export const matchCoursesForRole = async (roleName, clusterTitle = '', courses =
         ...course,
         embedding: parseEmbedding(course.embedding)
       }))
-      .filter(course => {
+      .filter((course): course is typeof course & { embedding: NonNullable<typeof course.embedding> } => {
         const hasEmbedding = course.embedding && Array.isArray(course.embedding);
-        return hasEmbedding;
+        return !!hasEmbedding;
       });
 
     if (coursesWithEmbeddings.length === 0) {
@@ -96,7 +96,7 @@ export const matchCoursesForRole = async (roleName, clusterTitle = '', courses =
     const topMatches = scoredCourses
       .sort((a, b) => b._similarity - a._similarity)
       .slice(0, limit)
-      .map(({ _similarity, ...course }) => course);
+      .map(({ _similarity, ...course }) => { void _similarity; return course; });
 
     return topMatches;
   } catch (error) {
@@ -116,7 +116,7 @@ export const matchCoursesForRole = async (roleName, clusterTitle = '', courses =
  * @param {string[]} domainKeywords - Domain-specific keywords
  * @returns {Array} - Filtered courses that match the domain
  */
-function preFilterCoursesByDomain(courses, roleName, clusterTitle, domainKeywords) {
+function preFilterCoursesByDomain(courses: RoleMatchCourse[], roleName: string, clusterTitle: string, domainKeywords: string[]) {
   if (domainKeywords.length === 0) {
     // No domain keywords, return all courses
     return courses;
@@ -157,7 +157,7 @@ function preFilterCoursesByDomain(courses, roleName, clusterTitle, domainKeyword
  * @param {string} clusterTitle - Career cluster
  * @returns {string} - Rich context text
  */
-function buildRoleContext(roleName, clusterTitle) {
+function buildRoleContext(roleName: string, clusterTitle: string) {
   const parts = [];
 
   // Core role information - repeat for emphasis
@@ -195,7 +195,7 @@ function buildRoleContext(roleName, clusterTitle) {
  * @param {string} clusterTitle - Career cluster
  * @returns {string[]} - Array of domain keywords
  */
-function extractDomainKeywords(roleName, clusterTitle) {
+function extractDomainKeywords(roleName: string, clusterTitle: string) {
   const keywords = [];
   const text = `${roleName} ${clusterTitle}`.toLowerCase();
 
@@ -242,7 +242,7 @@ function extractDomainKeywords(roleName, clusterTitle) {
  * @param {number} limit - Number of courses to return
  * @returns {Array} - Matched courses
  */
-function fallbackKeywordMatching(roleName, clusterTitle, courses, limit) {
+function fallbackKeywordMatching(roleName: string, clusterTitle: string, courses: RoleMatchCourse[], limit: number) {
   // Extract keywords from role and cluster
   const basicKeywords = [
     ...roleName.toLowerCase().split(/\s+/),
@@ -305,7 +305,7 @@ function fallbackKeywordMatching(roleName, clusterTitle, courses, limit) {
       return b._matchCount - a._matchCount;
     })
     .slice(0, limit)
-    .map(({ _matchCount, _domainMatchCount, ...course }) => course);
+    .map(({ _matchCount, _domainMatchCount, ...course }) => { void _matchCount; void _domainMatchCount; return course; });
 
   // If still no matches, return top N courses by popularity/category
   if (topMatches.length === 0) {

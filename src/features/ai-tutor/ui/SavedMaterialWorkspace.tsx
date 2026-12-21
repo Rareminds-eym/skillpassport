@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { Download, MoreVertical, Loader2, FileText, FileDown } from 'lucide-react';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, toast } from '@/shared/ui';
 import { useExport } from '../model/useExport';
+import { exportToDOCX } from '../model/exportToDOCX';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useUser } from '@/shared/model';
 import { materialAction, submitMaterialDocument, downloadMaterialDocument } from '../api/materialService';
@@ -44,7 +45,6 @@ export function SubmissionCard({ row, courseId, educator, openResult = false }: 
     if (kind==='submit') { if(!file)throw new Error('Select one document'); await submitMaterialDocument(row.id,file); setFile(null); }
     if (kind==='download') await downloadMaterialDocument(submission.id,submission.file_name);
     if (kind==='worksheet') {
-      const {exportToDOCX}=await import('../model/exportToDOCX');
       const content=row.assignment.content.questions.map((q:any)=>`${q.position}. ${formatAssessmentText(q.prompt)}\n${(q.options||[]).map((option:string,index:number)=>`${String.fromCharCode(65+index)}) ${formatAssessmentText(option)}`).join('\n')}\n\nAnswer: ______________________________\n`).join('\n');
       await exportToDOCX({content,courseTitle:row.assignment.title,lessonTitle:'Worksheet',filename:row.assignment.title.replace(/[^a-z0-9_-]/gi,'_').slice(0,120)});
     }

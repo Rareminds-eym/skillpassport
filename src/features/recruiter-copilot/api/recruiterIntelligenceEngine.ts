@@ -1,6 +1,6 @@
 import { buildGeneralResponsePrompt } from '../lib/prompts/intelligentPrompt';
 import { buildRecruiterContext } from '@/features/recruiter-copilot';
-import { RecruiterAIResponse, RecruiterIntent } from '@/features/learner-profile/model';
+import type { RecruiterAIResponse, RecruiterIntent } from '../model';
 import { recruiterInsights } from './recruiterInsights';
 import { talentAnalytics } from './talentAnalytics';
 import { queryParser } from './queryParser';

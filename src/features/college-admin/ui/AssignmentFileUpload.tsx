@@ -1,3 +1,4 @@
+import { ssoClient } from '@/shared/api/ssoClient';
 
 import { useAuthStore } from '@/shared/model/authStore';
 import React, { useState, useCallback, useEffect } from 'react';
@@ -16,7 +17,11 @@ import { validateFileSize, getValidationErrorMessage } from '@/shared/lib/file-v
 import { getFileSizeLimit } from '@/shared/config/fileSizeLimits';
 
 import { useUser } from '@/shared/model/authStore';
+const defaultFileService = { uploadInstructionFile, deleteInstructionFile };
+const emptyExistingFiles: never[] = [];
+
 interface FileUploadProps {
+  fileService?: typeof defaultFileService;
   assignmentId?: string;
   existingFiles?: any[];
   onFilesSelected?: (files: File[]) => void;
@@ -41,8 +46,9 @@ const AssignmentFileUpload = React.forwardRef<
   { uploadStagedFiles: (assignmentId: string) => Promise<any[]> },
   FileUploadProps
 >(({
+  fileService = defaultFileService,
   assignmentId,
-  existingFiles = [],
+  existingFiles = emptyExistingFiles,
   onFilesSelected,
   onFilesUploaded,
   onFileDeleted,
@@ -151,7 +157,7 @@ const AssignmentFileUpload = React.forwardRef<
     setIsDeleting(true);
 
     try {
-      await deleteInstructionFile(fileToDelete.attachment_id, token);
+      await fileService.deleteInstructionFile(fileToDelete.attachment_id, token);
 
       setExistingFilesList(prev => {
         const newList = prev.filter(f => f.attachment_id !== fileToDelete.attachment_id);
@@ -185,12 +191,8 @@ const AssignmentFileUpload = React.forwardRef<
   const uploadStagedFiles = async (newAssignmentId: string) => {
     if (stagedFiles.length === 0) return [];
 
-    const user = useAuthStore.getState().user;
-    const token = ssoClient.getAccessToken() || user?.access_token;
-
-    if (!token) {
-      throw new Error('Authentication required. Please log in again.');
-    }
+    // token is not required — uploadFile uses ssoClient.fetch internally which handles auth
+    const token = ssoClient.getAccessToken() || useAuthStore.getState().user?.access_token || '';
 
     const uploadResults: any[] = [];
     const filesToUpload: UploadedFile[] = stagedFiles.map(file => ({
@@ -211,7 +213,7 @@ const AssignmentFileUpload = React.forwardRef<
             : f
         ));
 
-        const result = await uploadInstructionFile(
+        const result = await fileService.uploadInstructionFile(
           newAssignmentId,
           uploadedFile.file,
           token
@@ -247,7 +249,7 @@ const AssignmentFileUpload = React.forwardRef<
 
   React.useImperativeHandle(ref, () => ({
     uploadStagedFiles
-  }), [stagedFiles, user?.access_token]);
+  }), [stagedFiles, user?.access_token, fileService]);
 
   const formatFileSize = (bytes: number): string => {
     if (bytes === 0) return '0 Bytes';

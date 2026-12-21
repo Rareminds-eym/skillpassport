@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { apiPost } from '@/shared/api/apiClient';
-import { Program, Department } from '@/features/learner-profile/model';
+import type { Program, Department } from '../types';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('programs');

@@ -1,8 +1,8 @@
 import {beforeEach,expect,it,vi} from 'vitest';
-const f=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn(),entitled:vi.fn(),policy:vi.fn(),snapshot:vi.fn(),refresh:vi.fn(),evaluate:vi.fn()}));
+const f=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn(),access:vi.fn(),policy:vi.fn(),snapshot:vi.fn(),refresh:vi.fn(),evaluate:vi.fn()}));
 vi.mock('../../lib/auth',()=>({withAuth:(handler:any)=>handler,getContextUser:()=>({id:'owner'})}));
 vi.mock('../../lib/supabase',()=>({getServiceClient:()=>({rpc:f.rpc,from:f.from})}));
-vi.mock('../../lib/entitlements',()=>({hasFeatureEntitlement:f.entitled}));
+vi.mock('../../shared/lib/subscription-access',()=>({requireSubscriptionAccess:f.access}));
 vi.mock('../../lib/learning-eligibility',async()=>({...await vi.importActual<any>('../../lib/learning-eligibility'),learningEvaluationPolicy:f.policy,readLearningSnapshot:f.snapshot,refreshLearningCatalog:f.refresh}));
 vi.mock('../../lib/learning-ai-equivalency',()=>({evaluateIndependentEvidence:f.evaluate}));
 import {onRequestGet as sources} from '../../api/learning/evidence-sources';
@@ -11,7 +11,7 @@ import {presentLearningEvidence} from '../../lib/learning-evidence';
 const id='11111111-1111-4111-8111-111111111111',level='22222222-2222-4222-8222-222222222222';
 const item={id,evidence_format:2,assessed_evidence:{schemaVersion:1,title:'Assessed source',content:'Actual evidence',url:null},version:1};
 function context(path:string,body?:any){return {request:new Request('https://fixture.invalid/api/learning/'+path,{method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})}),env:{}} as any;}
-beforeEach(()=>{vi.clearAllMocks();f.entitled.mockResolvedValue(true);f.policy.mockResolvedValue('ai');f.snapshot.mockResolvedValue({levels:[{levelId:level,fingerprint:'a'.repeat(32)}]});f.refresh.mockResolvedValue(undefined);f.evaluate.mockResolvedValue({...item,status:'approved'});f.rpc.mockResolvedValue({data:{item,duplicate:false},error:null});f.from.mockReturnValue({select:()=>({eq:()=>({maybeSingle:async()=>({data:{id:'learner'},error:null})})})});});
+beforeEach(()=>{vi.clearAllMocks();f.access.mockResolvedValue({current:{},bundle:{}});f.policy.mockResolvedValue('ai');f.snapshot.mockResolvedValue({levels:[{levelId:level,fingerprint:'a'.repeat(32)}]});f.refresh.mockResolvedValue(undefined);f.evaluate.mockResolvedValue({...item,status:'approved'});f.rpc.mockResolvedValue({data:{item,duplicate:false},error:null});f.from.mockReturnValue({select:()=>({eq:()=>({maybeSingle:async()=>({data:{id:'learner'},error:null})})})});});
 it('validates source category and page before reading the database',async()=>{
  expect((await sources(context('evidence-sources?kind=users'))).status).toBe(400);expect(f.rpc).not.toHaveBeenCalled();
 });
@@ -33,7 +33,7 @@ it('routes institution-linked submissions to human review',async()=>{
  f.policy.mockResolvedValue('human');expect((await submit(context('equivalencies',{levelId:level,sourceKind:'project',sourceId:id}))).status).toBe(200);expect(f.evaluate).not.toHaveBeenCalled();
 });
 it('denies missing entitlement before evaluating or submitting evidence',async()=>{
- f.entitled.mockResolvedValue(false);expect((await submit(context('equivalencies',{levelId:level,sourceKind:'project',sourceId:id}))).status).toBe(403);expect(f.rpc).not.toHaveBeenCalled();expect(f.evaluate).not.toHaveBeenCalled();
+ f.access.mockResolvedValue(new Response(null,{status:403}));expect((await submit(context('equivalencies',{levelId:level,sourceKind:'project',sourceId:id}))).status).toBe(403);expect(f.rpc).not.toHaveBeenCalled();expect(f.evaluate).not.toHaveBeenCalled();
 });
 it('does not present expired normalized certificates as currently approved',()=>{
  expect(presentLearningEvidence({...item,status:'approved',assessed_evidence:{...item.assessed_evidence,expiresOn:'2000-01-01'}})).toMatchObject({status:'expired',title:'Assessed source',evidence_content:'Actual evidence'});

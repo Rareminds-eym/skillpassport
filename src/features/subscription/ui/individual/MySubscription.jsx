@@ -21,25 +21,23 @@ import {
   TrendingUp,
   X as XIcon,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
+import { ssoClient } from '@/shared/api/ssoClient';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteForRole } from '@/features/auth/lib/roleBasedRouter';
-import { Dialog, DialogContent, DialogTitle } from '@/shared/ui/DialogNew';
-import { formatManagementPrice, managementBillingLabel, managementPaymentLabel, handleTabKeyDown } from '../../lib/subscriptionPresentation';
+import { featureName as humanFeatureName, formatManagementPrice, managementBillingLabel, managementPaymentLabel, handleTabKeyDown } from '../../lib/subscriptionPresentation';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLearnerDataByEmail } from '@/entities/learner';
-import { useUsageStatistics } from '@/features/analytics/model/useUsageStatistics';
 import { calculateDaysRemaining, calculateProgressPercentage, formatDate, getSubscriptionStatusChecks } from '../../lib/subscriptionHelpers';
-import { deactivateSubscription, pauseSubscription, resumeSubscription } from '../../api/paymentsApiService';
-import { getUserPayments } from '../../api/subscriptionService';
 import MemberSubscriptionView from '../organization/MemberSubscriptionView';
 import SubscriptionDashboard from './SubscriptionDashboard';
 
 import { useSubscriptionManagement } from '../../model/useSubscriptionManagement';
 import SubscriptionOwnerActions, { SubscriptionOwnerUsage } from './SubscriptionOwnerActions';
 import { getPaymentReceiptPresignedUrl } from '@/shared/api';
-import { RECEIPT_CONFIG, ROUTES } from '@/shared/config/constants';
+import { apiGet } from '@/shared/api/apiClient';
+import { ROUTES } from '@/shared/config/constants';
 import { getLogger } from '@/shared/config/logging';
 import { useAuthLoading, useUser, useUserRole } from '@/shared/model/authStore';
 import { downloadFileFromUrl, generateReceiptFilename } from '@/shared/utils/downloadHelpers';
@@ -135,32 +133,21 @@ function MySubscription() {
 
   // Tab state - 'subscription' or 'addons'
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'subscription');
+  const [verificationResendState, setVerificationResendState] = useState('idle');
 
   const [showingAllFeatures, setShowingAllFeatures] = useState(false);
-  const [showCancelModal, setShowCancelModal] = useState(false);
-  const [showPauseModal, setShowPauseModal] = useState(false);
   const [showBillingHistory, setShowBillingHistory] = useState(false);
   const [isDownloadingInvoice, setIsDownloadingInvoice] = useState(false);
-  const [cancelReason, setCancelReason] = useState('');
-  const [additionalFeedback, setAdditionalFeedback] = useState('');
-  const [isCancelling, setIsCancelling] = useState(false);
-  const [isPausing, setIsPausing] = useState(false);
-  const [pauseMonths, setPauseMonths] = useState(1);
-  const [showRetentionOffer, setShowRetentionOffer] = useState(false);
   const autoRenewEnabled = subscriptionData?.autoRenew === true;
   const renewalKnown = typeof subscriptionData?.autoRenew === 'boolean';
   const isCancelled = subscriptionData?.status === 'cancelled';
   const ownerAccess = modern && owner.status === 'ready' ? owner.current?.access : null;
+  const reactivatable = modern && owner.status === 'ready' && owner.current?.state?.status === 'cancelled'
+    && (owner.discovery?.items ?? []).find(item => item.id === owner.current?.state?.id)?.lifecycleOperations?.includes('reactivate') === true;
   const dashboardAvailable = modern ? ['full', 'restricted', 'read_only'].includes(ownerAccess) : management.hasAccess;
   const renewalNotApplicable = subscriptionData?.billingCycle === 'free' || (modern && owner.status === 'ready' && owner.current?.state.validity === 'perpetual');
-  const legacyActionsReady = !modern && owner.status === 'ready';
 
   const selectSubscription = id => {
-    setShowCancelModal(false);
-    setShowPauseModal(false);
-    setCancelReason('');
-    setAdditionalFeedback('');
-    setShowRetentionOffer(false);
     setShowingAllFeatures(false);
     management.selectSubscription(id);
   };
@@ -186,114 +173,6 @@ function MySubscription() {
     else navigate(ROUTES.CONTACT);
   };
 
-  const handleCancelSubscription = () => {
-    setShowCancelModal(true);
-  };
-
-  const confirmCancelSubscription = async () => {
-    if (!legacyActionsReady) return;
-    if (!subscriptionData || !cancelReason) {
-      alert('Please select a cancellation reason');
-      return;
-    }
-
-    setIsCancelling(true);
-
-    try {
-      // Auth is handled automatically by paymentsApiService via ssoClient.fetch()
-      const result = await deactivateSubscription(
-        subscriptionData.id,
-        cancelReason
-      );
-
-      if (result.success) {
-        // Success - show confirmation
-        alert(`Subscription cancelled successfully. You'll have access until ${subscriptionData.endDate ? formatDate(subscriptionData.endDate) : 'No expiry'}`);
-
-        // Refresh subscription data
-        await refreshSubscription();
-
-        setShowCancelModal(false);
-        setCancelReason('');
-        setAdditionalFeedback('');
-        setShowRetentionOffer(false);
-      } else {
-        alert(`Failed to cancel subscription: ${result.error}`);
-      }
-    } catch (error) {
-      logger.error('Error cancelling subscription', error);
-      alert('An unexpected error occurred. Please try again.');
-    } finally {
-      setIsCancelling(false);
-    }
-  };
-
-  const handlePauseSubscription = async () => {
-    if (!legacyActionsReady) return;
-    if (!subscriptionData) return;
-
-    setIsPausing(true);
-
-    try {
-      // Auth is handled automatically by paymentsApiService via ssoClient.fetch()
-      const result = await pauseSubscription(
-        subscriptionData.id,
-        pauseMonths
-      );
-
-      if (result.success) {
-        alert('Subscription paused. You can resume it from this page.');
-        await refreshSubscription();
-        setShowPauseModal(false);
-        setShowCancelModal(false);
-      } else {
-        alert(`Failed to pause subscription: ${result.error}`);
-      }
-    } catch (error) {
-      logger.error('Error pausing subscription', error);
-      alert('An unexpected error occurred. Please try again.');
-    } finally {
-      setIsPausing(false);
-    }
-  };
-
-  const handleResumeSubscription = async () => {
-    if (!legacyActionsReady) return;
-    if (!subscriptionData) return;
-
-    const confirmed = window.confirm('Resume your subscription now?');
-    if (!confirmed) return;
-
-    setIsPausing(true); // Reuse isPausing state for loading
-
-    try {
-      // Auth is handled automatically by paymentsApiService via ssoClient.fetch()
-      const result = await resumeSubscription(subscriptionData.id);
-
-      if (result.success) {
-        alert('Subscription resumed successfully!');
-        await refreshSubscription();
-      } else {
-        alert(`Failed to resume subscription: ${result.error}`);
-      }
-    } catch (error) {
-      logger.error('Error resuming subscription', error);
-      alert('An unexpected error occurred. Please try again.');
-    } finally {
-      setIsPausing(false);
-    }
-  };
-
-  const handleCancelReasonChange = (reason) => {
-    setCancelReason(reason);
-    // Show retention offer based on reason
-    if (reason === 'Too expensive' || reason === 'Not using enough') {
-      setShowRetentionOffer(true);
-    } else {
-      setShowRetentionOffer(false);
-    }
-  };
-
   const handleDownloadInvoice = async (invoiceData = null) => {
     if (!subscriptionData && !invoiceData) {
       toast.error('Subscription details are not available. Please try again.');
@@ -306,17 +185,6 @@ function MySubscription() {
       (typeof invoiceData !== 'object' || Array.isArray(invoiceData))
     ) {
       toast.error('Invalid invoice details. Please try again.');
-      return;
-    }
-
-    if (
-      !RECEIPT_CONFIG ||
-      typeof RECEIPT_CONFIG.USER_ID_PREFIX_LENGTH !== 'number' ||
-      RECEIPT_CONFIG.USER_ID_PREFIX_LENGTH <= 0 ||
-      !(RECEIPT_CONFIG.PAYMENT_ID_SANITIZE_REGEX instanceof RegExp)
-    ) {
-      logger.error('Invalid RECEIPT_CONFIG for receipt download');
-      toast.error('System configuration error. Please contact support.');
       return;
     }
 
@@ -339,29 +207,22 @@ function MySubscription() {
     let errorMessage = '';
 
     try {
-      // PRIORITY 1: Check if subscription has receipt_url stored in database (R2 key)
-      // Only use this when no specific invoiceData is passed (i.e. main "Download Invoice" button)
-      // If invoiceData is passed (billing history row), skip this and use that transaction's payment ID
-      if (invoiceData && subscriptionData?.receiptUrl) {
-        logger.debug('Bypassing receiptUrl: invoiceData provided, using transaction payment ID instead', {
-          invoicePaymentId: invoiceData.razorpay_payment_id,
-          receiptUrl: subscriptionData.receiptUrl,
-        });
-      }
-      const receiptUrl =
-        !invoiceData && typeof subscriptionData?.receiptUrl === 'string'
-          ? subscriptionData.receiptUrl.trim()
-          : '';
-
-      if (receiptUrl) {
+      // Receipts exist only when a receipt_url was stored (legacy R2 uploads).
+      // Gen2 purchases generate no receipt files and invoicing is disabled until
+      // finance provides the SAC code, so anything else is honestly unavailable.
+      const receiptUrl = (typeof invoiceData?.receiptUrl === 'string' && invoiceData.receiptUrl.trim())
+        || (!invoiceData && typeof subscriptionData?.receiptUrl === 'string' && subscriptionData.receiptUrl.trim())
+        || '';
+      if (!receiptUrl) {
+        errorOccurred = true;
+        errorMessage = 'Receipt not available. Payment information not found.';
+      } else {
         // receipt_url is the R2 key, so request an authenticated download URL.
         const receiptDownloadUrl = await getPaymentReceiptPresignedUrl(receiptUrl, 3600);
-
         if (!isValidReceiptDownloadUrl(receiptDownloadUrl)) {
           errorOccurred = true;
           errorMessage = 'Failed to generate download link. Please try again.';
         } else {
-          // Use shared download helper with fallback mechanism
           try {
             await downloadFileFromUrl(receiptDownloadUrl, generateReceiptFilename());
             successfulDownload = true;
@@ -369,66 +230,6 @@ function MySubscription() {
             logger.error('Download failed', downloadError);
             errorOccurred = true;
             errorMessage = 'Failed to download receipt. Please try again.';
-          }
-        }
-      } else {
-        // PRIORITY 2: Determine which payment ID to use for constructing receipt path
-        let paymentId = null;
-
-        // Safely normalize invoice payment ID if provided
-        const invoicePaymentId =
-          typeof invoiceData?.razorpay_payment_id === 'string'
-            ? invoiceData.razorpay_payment_id.trim()
-            : '';
-
-        if (invoiceData && !invoicePaymentId) throw new Error('This transaction has no receipt reference.');
-
-        // If invoice data is passed (from billing history), use that
-        if (invoicePaymentId) {
-          paymentId = invoicePaymentId;
-        } else if (subscriptionData?.razorpayPaymentId) {
-          // Use current subscription's payment ID
-          paymentId = subscriptionData.razorpayPaymentId;
-        } else if (subscriptionData?.razorpayOrderId) {
-          // Fallback to order ID if payment ID not available
-          paymentId = subscriptionData.razorpayOrderId;
-        } else if (subscriptionData?.razorpaySubscriptionId) {
-          // Last resort: use subscription ID
-          paymentId = subscriptionData.razorpaySubscriptionId;
-        }
-
-        if (!paymentId) {
-          errorOccurred = true;
-          errorMessage = 'Receipt not available. Payment information not found.';
-        } else {
-          // Construct the receipt key pattern - matches what the backend generates
-          // Pattern: payment_pdf/user_{shortUserId}/{sanitizedPaymentId}_{timestamp}.pdf
-          const userPrefix = user?.id
-            ? user.id.substring(0, Math.min(user.id.length, RECEIPT_CONFIG.USER_ID_PREFIX_LENGTH))
-            : '';
-          const sanitizedPaymentId = paymentId.replace(RECEIPT_CONFIG.PAYMENT_ID_SANITIZE_REGEX, '');
-
-          // The exact key format may vary by timestamp, so we use the payment ID as identifier
-          // The backend will handle key extraction from payment ID
-          const fileIdentifier = `payment_pdf/user_${userPrefix}/${sanitizedPaymentId}`;
-
-          // Get authenticated download URL for the receipt.
-          const receiptDownloadUrl = await getPaymentReceiptPresignedUrl(fileIdentifier, 3600);
-
-          if (!isValidReceiptDownloadUrl(receiptDownloadUrl)) {
-            logger.error('Invalid receipt download URL received', new Error('Invalid URL'));
-            errorOccurred = true;
-            errorMessage = 'Failed to generate download link. Receipt may not exist.';
-          } else {
-            // Use shared download helper with fallback mechanism
-            try {
-              await downloadFileFromUrl(receiptDownloadUrl, generateReceiptFilename());
-              successfulDownload = true;
-            } catch (downloadError) {
-              logger.error('Download failed', downloadError);
-              errorOccurred = true;
-              errorMessage = 'Failed to download receipt. Please try again.';
-            }
           }
         }
       }
@@ -533,11 +334,11 @@ function MySubscription() {
   // Fetch billing history from database (with caching)
   const { data: billingHistory = [], isFetching: loadingBillingHistory, isSuccess: billingHistoryFetched,
     error: billingHistoryError, refetch: fetchBillingHistory } = useQuery({
-    queryKey: ['subscription-billing-history', user?.id],
-    enabled: Boolean(user?.id && showBillingHistory),
+    queryKey: ['subscription-billing-history', user?.id || user?.sub],
+    enabled: Boolean(user?.id || user?.sub),
     retry: false,
     queryFn: async () => {
-      const result = await getUserPayments();
+      const result = await apiGet('/subscriptions/payments');
       if (!result.success || !Array.isArray(result.data)) throw new Error(result.error || 'Unable to load billing history.');
       const history = result.data
         .map(tx => {
@@ -579,12 +380,22 @@ function MySubscription() {
             planName,
             billingCycle,
             razorpay_payment_id: tx.razorpay_payment_id,
+            receiptUrl: tx.receipt_url || null,
           };
         });
 
       return history;
     },
   });
+
+  // Modern executions carry no payment_status field; derive it from the latest billing row.
+  const latestPaymentStatus = subscriptionData?.paymentStatus || billingHistory[0]?.status || null;
+  const historyErrorShown = useRef(null);
+  useEffect(() => {
+    const message = management.historyError?.message || billingHistoryError?.message || null;
+    if (message && historyErrorShown.current !== message) { historyErrorShown.current = message; toast.error(message); }
+    if (!message) historyErrorShown.current = null;
+  }, [management.historyError?.message, billingHistoryError?.message]);
 
   // Display the purchased terms, including plans retired from the current catalog.
   const currentPlan = useMemo(() => subscriptionData ? ({
@@ -611,9 +422,6 @@ function MySubscription() {
   const { isExpiringSoon, isExpired, isActive, isPaused } = statusChecks;
 
   // Fetch dynamic usage statistics
-  const usagePlan = useMemo(() => currentPlan ? ({ ...currentPlan, features: currentPlan.features.map(feature =>
-    typeof feature === 'string' ? feature : feature?.name || feature?.feature_key || '') }) : null, [currentPlan]);
-  const { usageStats, loading: usageLoading, error: usageError } = useUsageStatistics(usagePlan, { enabled: legacyActionsReady && Boolean(usagePlan) });
 
   // Skeleton loader component - Editorial luxury style
   const SkeletonLoader = () => (
@@ -685,6 +493,25 @@ function MySubscription() {
             >
               {subscriptionError ? 'Try again' : 'View Plans'}
             </button>
+            {!subscriptionError && (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  disabled={verificationResendState === 'sending'}
+                  onClick={async () => {
+                    setVerificationResendState('sending');
+                    try { await ssoClient.requestVerification({}); setVerificationResendState('sent'); }
+                    catch { setVerificationResendState('error'); }
+                  }}
+                  className="text-sm font-medium text-blue-700 hover:underline disabled:opacity-50"
+                >
+                  {verificationResendState === 'sending' ? 'Sending…' : 'Resend verification email'}
+                </button>
+                <p className="mt-1 text-xs text-slate-500">Free-plan access activates automatically after email verification.</p>
+                {verificationResendState === 'sent' && <p className="mt-1 text-sm text-green-600">Verification email sent.</p>}
+                {verificationResendState === 'error' && <p className="mt-1 text-sm text-red-600">Could not send the verification email. Please try again or contact support.</p>}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -715,7 +542,7 @@ function MySubscription() {
             </button>
           </div>
 
-          <SubscriptionSelector management={management} onSelect={selectSubscription} disabled={isCancelling || isPausing} />
+          <SubscriptionSelector management={management} onSelect={selectSubscription} />
           <MemberSubscriptionView
             hasOrganizationSubscription={true}
             learnerName={user?.full_name}
@@ -815,8 +642,8 @@ function MySubscription() {
       </div>
 
       <div id="management-panel" role="tabpanel" aria-labelledby={`management-${activeTab}-tab`} className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <SubscriptionSelector management={management} onSelect={selectSubscription} disabled={isCancelling || isPausing} />
-        {management.historyError && <p role="alert" className="mb-4 text-sm text-red-700">Additional purchases could not be loaded. <button onClick={refreshSubscription} className="underline">Try again</button></p>}
+        <SubscriptionSelector management={management} onSelect={selectSubscription} />
+        {management.historyError && <p role="alert" className="mb-4 text-sm text-red-700">Some purchases couldn't be loaded. <button onClick={refreshSubscription} className="underline">Try again</button></p>}
         {/* Add-Ons Tab Content */}
         {activeTab === 'addons' ? (
           <SubscriptionDashboard subscriptionData={subscriptionData} />
@@ -826,7 +653,9 @@ function MySubscription() {
               <h3 className="text-xl font-semibold mb-2">Subscription cancelled</h3>
               <p>{ownerAccess === 'read_only' ? 'You can view your existing information with read-only subscription access.'
                 : ownerAccess === 'suspended' ? 'Dashboard access is unavailable for this cancelled subscription.'
-                  : 'Review your subscription access before continuing.'} Contact support to review restoration options.</p>
+                  : 'Review your subscription access before continuing.'} {reactivatable
+                    ? 'You can reactivate before your paid period ends — use “Manage your plan” on this page.'
+                    : 'Contact support to review restoration options.'}</p>
             </div>}
             {/* Alert Banner - Editorial Luxury Style */}
             {!isCancelled && (isExpiringSoon || isExpired || isPaused) && (
@@ -856,7 +685,7 @@ function MySubscription() {
                   </p>
                   <button
                     type="button"
-                    onClick={isPaused && legacyActionsReady ? handleResumeSubscription : handleRenewSubscription}
+                    onClick={handleRenewSubscription}
                     className={`mt-4 px-6 py-3 rounded-2xl text-sm font-semibold transition-all inline-flex items-center gap-2 shadow-lg hover:shadow-xl hover:scale-105 ${isPaused
                       ? 'bg-gradient-to-r from-amber-600 to-amber-700 text-white hover:from-amber-700 hover:to-amber-800'
                       : isExpired
@@ -864,7 +693,7 @@ function MySubscription() {
                         : 'bg-gradient-to-r from-slate-800 to-slate-900 text-white hover:from-slate-900 hover:to-black'
                       }`}
                   >
-                    {isPaused ? (legacyActionsReady ? 'Resume Subscription' : 'View renewal options') : 'Renew Now'}
+                    {isPaused ? 'View renewal options' : 'Renew Now'}
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -883,39 +712,10 @@ function MySubscription() {
                       </div>
                       Usage Statistics
                     </h3>
+                    <p className="text-sm text-slate-500 mt-1">See how many of your plan credits you have left.</p>
                   </div>
                   <div className="p-6">
-                    {modern ? <SubscriptionOwnerUsage owner={owner} /> : usageError ? <p role="alert">Usage statistics are temporarily unavailable.</p> : usageLoading ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-                        {[1, 2, 3].map((idx) => (
-                          <div key={idx} className="animate-pulse">
-                            <div className="h-4 bg-slate-200 rounded-2xl mb-2"></div>
-                            <div className="h-2.5 bg-slate-100 rounded-full mb-2"></div>
-                            <div className="h-3 bg-slate-100 rounded-2xl"></div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : usageStats ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-                        {Object.values(usageStats).map((stat, idx) => (
-                          <div key={idx}>
-                            <div className="flex items-baseline justify-between mb-2">
-                              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{stat.label}</span>
-                              <span className="text-xs text-slate-600 font-medium">{stat.used}/{stat.total}</span>
-                            </div>
-                            <div className="w-full bg-slate-100 rounded-full h-2.5 shadow-inner">
-                              <div
-                                className="bg-gradient-to-r from-slate-800 to-slate-900 h-2.5 rounded-full transition-all duration-300 shadow-sm"
-                                style={{ width: `${(stat.used / stat.total) * 100}%` }}
-                              ></div>
-                            </div>
-                            <p className="text-xs text-slate-600 mt-2 font-medium">
-                              {stat.total - stat.used} remaining
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
+                    {modern ? <SubscriptionOwnerUsage owner={owner} /> : (
                       <div className="text-center py-8 text-slate-500">
                         <p className="text-sm font-medium">Unable to load usage statistics</p>
                       </div>
@@ -1010,10 +810,14 @@ function MySubscription() {
                     {/* Features List with smooth CSS transitions */}
                     <ul className="space-y-3">
                       {displayFeatures.map((feature, index) => {
-                        // Features may be strings or objects with {name, feature_key}
-                        const featureName = typeof feature === 'string'
+                        // Features may be strings or objects with {name, feature_key}.
+                        // String features arrive as "raw_key: value" — show the key in plain words.
+                        const rawFeature = typeof feature === 'string'
                           ? feature
                           : (feature?.name || feature?.feature_key || '');
+                        const featureName = typeof feature === 'string' && rawFeature.includes(':')
+                          ? `${humanFeatureName(rawFeature.slice(0, rawFeature.indexOf(':')).trim())}:${rawFeature.slice(rawFeature.indexOf(':') + 1)}`
+                          : rawFeature;
                         const featureKeyStr = typeof feature === 'string'
                           ? feature.slice(0, 20)
                           : (feature?.feature_key || feature?.name || String(index));
@@ -1151,7 +955,7 @@ function MySubscription() {
                           <div className="w-6 h-6 border-2 border-slate-300 border-t-slate-900 rounded-full animate-spin"></div>
                         </div>
                       ) : billingHistoryError ? (
-                        <div role="alert"><p>Unable to load billing history.</p><button type="button" onClick={() => void fetchBillingHistory()} className="mt-2 underline">Retry billing history</button></div>
+                        <div role="alert"><button type="button" onClick={() => void fetchBillingHistory()} className="mt-2 underline">Retry billing history</button></div>
                       ) : billingHistory.length === 0 ? (
                         <div className="text-center py-8">
                           <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto mb-3">
@@ -1177,9 +981,9 @@ function MySubscription() {
                                   type="button"
                                   onClick={() => handleDownloadInvoice(invoice)}
                                   className="p-2 hover:bg-slate-100 rounded-2xl transition-colors"
-                                  title={invoice.razorpay_payment_id ? 'Download Invoice' : 'Receipt unavailable for this transaction'}
+                                  title={invoice.receiptUrl ? 'Download Invoice' : 'Receipt unavailable for this transaction'}
                                   aria-label={`Download invoice for ${invoice.description}`}
-                                  disabled={isDownloadingInvoice || !invoice.razorpay_payment_id}
+                                  disabled={isDownloadingInvoice || !invoice.receiptUrl}
                                 >
                                   <Download className="w-4 h-4 text-slate-600" />
                                 </button>
@@ -1239,51 +1043,9 @@ function MySubscription() {
                       <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                     </button>}
 
-                    {legacyActionsReady && isPaused && (
-                      <button
-                        type="button"
-                        onClick={handleResumeSubscription}
-                        disabled={isPausing}
-                        className="w-full flex items-center justify-center px-4 py-3 text-emerald-700 bg-gradient-to-br from-emerald-50 to-emerald-100 rounded-2xl text-sm font-semibold hover:from-emerald-100 hover:to-emerald-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed border border-emerald-200 shadow-sm"
-                      >
-                        <span className="flex items-center gap-2">
-                          {isPausing ? (
-                            <div className="w-4 h-4 border-2 border-emerald-600/30 border-t-emerald-600 rounded-full animate-spin" />
-                          ) : (
-                            <RefreshCw className="w-4 h-4" />
-                          )}
-                          {isPausing ? 'Resuming...' : 'Resume Subscription'}
-                        </span>
-                      </button>
-                    )}
 
-                    {legacyActionsReady && isActive && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setShowPauseModal(true)}
-                          className="w-full flex items-center justify-center px-4 py-3 text-amber-700 bg-gradient-to-br from-amber-50 to-amber-100 rounded-2xl text-sm font-semibold hover:from-amber-100 hover:to-amber-200 transition-all border border-amber-200 shadow-sm"
-                        >
-                          <span className="flex items-center gap-2">
-                            <Clock className="w-4 h-4" />
-                            Pause Subscription
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleCancelSubscription}
-                          className="w-full flex items-center justify-center px-4 py-3 text-slate-600 rounded-2xl text-sm font-semibold hover:bg-slate-50 transition-all border border-slate-200"
-                        >
-                          <span className="flex items-center gap-2">
-                            <XIcon className="w-4 h-4" />
-                            Cancel Subscription
-                          </span>
-                        </button>
-                      </>
-                    )}
                   </div>
                 </div>
-
                 {modern && <div className="bg-white rounded-3xl border-2 border-slate-200 p-5 shadow-lg"><h3 className="text-lg text-slate-900 mb-4">Manage your plan</h3><span id="owner-subscription-actions" /><SubscriptionOwnerActions key={subscriptionData.id} owner={owner} onRefresh={refreshSubscription} /></div>}
                 {/* Payment Information - Editorial Luxury */}
                 <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-lg hover:shadow-xl transition-shadow">
@@ -1300,13 +1062,13 @@ function MySubscription() {
                       <div>
                         <dt className="text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wider">Payment Status</dt>
                         <dd>
-                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider shadow-sm ${subscriptionData.paymentStatus === 'success'
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider shadow-sm ${(latestPaymentStatus === 'success' || latestPaymentStatus === 'paid')
                             ? 'bg-gradient-to-r from-emerald-500 to-emerald-600 text-white'
                             : 'bg-slate-200 text-slate-700'
                             }`}>
-                            <Circle className={`w-1.5 h-1.5 ${subscriptionData.paymentStatus === 'success' ? 'fill-white animate-pulse' : 'fill-slate-600'
+                            <Circle className={`w-1.5 h-1.5 ${(latestPaymentStatus === 'success' || latestPaymentStatus === 'paid') ? 'fill-white animate-pulse' : 'fill-slate-600'
                               }`} />
-                            {managementPaymentLabel(subscriptionData.paymentStatus, subscriptionData.billingCycle, subscriptionData.planPrice)}
+                            {managementPaymentLabel(latestPaymentStatus, subscriptionData.billingCycle, subscriptionData.planPrice)}
                           </span>
                         </dd>
                       </div>
@@ -1340,6 +1102,9 @@ function MySubscription() {
                             </>
                           )}
                         </button>
+                        {!(subscriptionData.receiptUrl || subscriptionData.razorpayPaymentId || subscriptionData.razorpayOrderId || subscriptionData.razorpaySubscriptionId) && (
+                          <p className="text-xs text-slate-500 mt-2">A downloadable receipt will appear here once your invoice is ready.</p>
+                        )}
                       </div>
                     </dl>
                   </div>
@@ -1375,172 +1140,6 @@ function MySubscription() {
         )}
       </div>
 
-      {/* Cancel Confirmation Modal - Editorial Luxury */}
-      {showCancelModal && (
-        <Dialog open={showCancelModal} onOpenChange={setShowCancelModal}>
-          <DialogContent aria-describedby={undefined} className="!block !max-w-lg !overflow-y-auto !rounded-3xl border-2 border-slate-200 p-8 shadow-2xl">
-            <div className="flex items-start gap-4 mb-6">
-              <div className="w-12 h-12 bg-gradient-to-br from-red-500 to-red-600 rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
-                <AlertCircle className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <DialogTitle asChild><h3 className="text-2xl font-light text-slate-900 mb-2" style={{ fontFamily: 'Georgia, Cambria, "Times New Roman", serif' }}>Cancel Subscription?</h3></DialogTitle>
-                <p className="text-sm text-slate-600 font-light leading-relaxed">
-                  You'll keep access until {subscriptionData?.endDate ? formatDate(subscriptionData.endDate) : 'the end of your billing period'}.
-                </p>
-              </div>
-            </div>
-
-            {/* Cancellation Feedback */}
-            <fieldset className="mb-6">
-              <legend className="block text-sm font-semibold text-slate-900 mb-3 uppercase tracking-wider">
-                Why are you canceling? *
-              </legend>
-              <div className="space-y-2">
-                {[
-                  'Too expensive',
-                  'Not using enough',
-                  'Missing features',
-                  'Found alternative',
-                  'Other'
-                ].map((reason) => (
-                  <label key={reason} className="flex items-center gap-3 p-4 border-2 border-slate-200 rounded-2xl hover:bg-slate-50 cursor-pointer transition-all hover:border-slate-300">
-                    <input
-                      type="radio"
-                      name="cancelReason"
-                      value={reason}
-                      checked={cancelReason === reason}
-                      onChange={(e) => handleCancelReasonChange(e.target.value)}
-                      className="w-4 h-4 text-slate-900 focus:ring-slate-900"
-                    />
-                    <span className="text-sm text-slate-700 font-medium">{reason}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            {/* Additional Feedback */}
-            {cancelReason && (
-              <div className="mb-6">
-                <label htmlFor="cancel-feedback" className="block text-sm font-semibold text-slate-900 mb-3 uppercase tracking-wider">
-                  Tell us more (optional)
-                </label>
-                <textarea
-                  id="cancel-feedback"
-                  value={additionalFeedback}
-                  onChange={(e) => setAdditionalFeedback(e.target.value)}
-                  placeholder="Your feedback helps us improve..."
-                  rows={3}
-                  className="w-full px-4 py-3 border-2 border-slate-300 rounded-2xl text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 font-light"
-                />
-              </div>
-            )}
-
-            {showRetentionOffer && cancelReason === 'Not using enough' && (
-              <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-5">
-                <p className="mb-3 text-sm text-slate-700">You can pause instead of cancelling.</p>
-                <button type="button" onClick={() => { setShowCancelModal(false); setShowPauseModal(true); }} className="rounded-xl bg-amber-700 px-4 py-3 text-sm font-semibold text-white">Pause Subscription</button>
-              </div>
-            )}
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCancelModal(false);
-                  setCancelReason('');
-                  setAdditionalFeedback('');
-                  setShowRetentionOffer(false);
-                }}
-                disabled={isCancelling}
-                className="flex-1 px-4 py-3 border-2 border-slate-300 text-slate-900 rounded-2xl text-sm font-semibold hover:bg-slate-50 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Keep Subscription
-              </button>
-              <button
-                type="button"
-                onClick={confirmCancelSubscription}
-                disabled={isCancelling || !cancelReason}
-                className="flex-1 px-4 py-3 bg-gradient-to-r from-slate-800 to-slate-900 text-white rounded-2xl text-sm font-semibold hover:from-slate-900 hover:to-black transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:scale-105"
-              >
-                {isCancelling ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Cancelling...
-                  </span>
-                ) : (
-                  'Confirm Cancel'
-                )}
-              </button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {/* Pause Subscription Modal - Editorial Luxury */}
-      {showPauseModal && (
-        <Dialog open={showPauseModal} onOpenChange={setShowPauseModal}>
-          <DialogContent aria-describedby={undefined} className="!block !max-w-md !overflow-y-auto !rounded-3xl border-2 border-slate-200 p-8 shadow-2xl">
-            <div className="flex items-start gap-4 mb-6">
-              <div className="w-12 h-12 bg-gradient-to-br from-amber-500 to-amber-600 rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
-                <Clock className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <DialogTitle asChild><h3 className="text-2xl font-light text-slate-900 mb-2" style={{ fontFamily: 'Georgia, Cambria, "Times New Roman", serif' }}>Pause Subscription</h3></DialogTitle>
-                <p className="text-sm text-slate-600 font-light leading-relaxed">
-                  Take a break without losing your data. Your subscription will automatically resume.
-                </p>
-              </div>
-            </div>
-
-            <fieldset className="mb-6">
-              <legend className="block text-sm font-semibold text-slate-900 mb-3 uppercase tracking-wider">
-                How long would you like to pause?
-              </legend>
-              <div className="space-y-2">
-                {[1, 2, 3].map((months) => (
-                  <label key={months} className="flex items-center gap-3 p-4 border-2 border-slate-200 rounded-2xl hover:bg-slate-50 cursor-pointer transition-all hover:border-slate-300">
-                    <input
-                      type="radio"
-                      name="pauseMonths"
-                      value={months}
-                      checked={pauseMonths === months}
-                      onChange={(e) => setPauseMonths(Number(e.target.value))}
-                      className="w-4 h-4 text-amber-600 focus:ring-amber-600"
-                    />
-                    <span className="text-sm text-slate-700 flex-1 font-medium">{months} Month{months > 1 ? 's' : ''}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setShowPauseModal(false)}
-                disabled={isPausing}
-                className="flex-1 px-4 py-3 border-2 border-slate-300 text-slate-900 rounded-2xl text-sm font-semibold hover:bg-slate-50 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handlePauseSubscription}
-                disabled={isPausing}
-                className="flex-1 px-4 py-3 bg-gradient-to-r from-amber-600 to-amber-700 text-white rounded-2xl text-sm font-semibold hover:from-amber-700 hover:to-amber-800 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:scale-105"
-              >
-                {isPausing ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Pausing...
-                  </span>
-                ) : (
-                  'Pause Subscription'
-                )}
-              </button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
     </div>
   );
 }

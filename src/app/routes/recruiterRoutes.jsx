@@ -4,7 +4,7 @@ import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/Subscr
 import OrganizationProtectedRoute from "@/features/recruitment/ui/OrganizationProtectedRoute";
 import AdminProtectedRoute from "@/features/recruitment/ui/AdminProtectedRoute";
 import { ErrorBoundary } from "@/features/subscription/ui/organization/ErrorBoundary";
-import RecruiterLayout from "../layouts/RecruiterLayout";
+const RecruiterLayout = lazy(() => import("../layouts/RecruiterLayout"));
 
 const RECRUITER_ROLES = ["recruiter", "company_admin", "owner"];
 

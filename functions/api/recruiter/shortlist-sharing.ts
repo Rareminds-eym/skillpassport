@@ -5,7 +5,6 @@ import {
   recruitmentScope,
   RecruitmentAccessError,
 } from "../../lib/recruitment-scope";
-import { PERMISSIONS } from "../../lib/permissions";
 import {
   apiSuccess,
   apiError,
@@ -103,7 +102,7 @@ const authenticated = withAuth(async (context) => {
   try {
     const db = getServiceClient(context.env as any),
       user = getContextUser(context),
-      scope = await recruitmentScope(db, user, PERMISSIONS.MANAGE_CANDIDATES);
+      scope = await recruitmentScope(db, user, 'recruitment.candidates_manage');
     const access=await requireSubscriptionAccess({env:context.env,request:context.request,actorId:user.id,
       subject:{kind:'organization',id:scope.orgId},mode:'write'});
     if(access instanceof Response)return access;

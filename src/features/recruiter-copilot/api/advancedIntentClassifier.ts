@@ -1,4 +1,4 @@
-import { RecruiterIntent } from '@/features/learner-profile/model';
+import type { RecruiterIntent } from '../model';
 import { ssoClient } from '@/shared/api/ssoClient';
 
 /**

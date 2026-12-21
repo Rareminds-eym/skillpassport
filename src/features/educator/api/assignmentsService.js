@@ -251,7 +251,7 @@ export const createAssignmentsForClassesWithStagedFiles = async (baseAssignmentD
 
 export const getInstructionFiles = async (assignmentId) => {
   try {
-    const res = await apiPost('/educator/actions', { action: 'get-assignment-attachments', assignmentId });
+    const res = await apiPost('/educator/actions', { action: 'get-assignment-attachments', assignmentId, fileNamePattern: 'INSTRUCTION' });
     return res?.data || [];
   } catch (error) {
     console.error('Error fetching instruction files:', error);
@@ -386,3 +386,5 @@ export const deleteInstructionFile = async (attachmentId, token) => {
     throw error;
   }
 };
+
+export const schoolAssignmentFiles = { uploadInstructionFile, deleteInstructionFile };

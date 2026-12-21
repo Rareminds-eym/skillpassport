@@ -1,25 +1,8 @@
-import { useAuthStore } from '@/shared/model/authStore';
+
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import {
-  MagnifyingGlassIcon,
-  PaperAirplaneIcon,
-  EllipsisVerticalIcon,
-  PhoneIcon,
-  VideoCameraIcon,
-  PaperClipIcon,
-  FaceSmileIcon,
-  ArchiveBoxIcon,
-  ChevronRightIcon,
-  ArrowUturnLeftIcon,
-  ChevronLeftIcon,
-  TrashIcon,
-  AcademicCapIcon,
-  ChatBubbleLeftRightIcon,
-  XMarkIcon,
-  UserGroupIcon
-} from '@heroicons/react/24/outline';
+import { MagnifyingGlassIcon, PaperAirplaneIcon, EllipsisVerticalIcon, PhoneIcon, VideoCameraIcon, PaperClipIcon, FaceSmileIcon, ArchiveBoxIcon, ChevronRightIcon, ChevronLeftIcon, AcademicCapIcon, ChatBubbleLeftRightIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { CheckIcon } from '@heroicons/react/24/solid';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import MessageService from '@/shared/api/messageService';

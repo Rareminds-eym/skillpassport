@@ -4,13 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import {
-    ClockIcon,
-    CheckCircleIcon,
-    XCircleIcon,
-    EnvelopeIcon,
-    ArrowPathIcon,
-} from '@heroicons/react/24/outline';
+import { ClockIcon, CheckCircleIcon, XCircleIcon, EnvelopeIcon } from '@heroicons/react/24/outline';
 import { useRecruitmentInvitations, useCancelInvitation } from '@/entities/recruitment/model/useRecruitmentInvitations';
 import { RoleIndicator } from './RoleIndicator';
 import type { RecruitmentRole } from '@/entities/recruitment/model/types';

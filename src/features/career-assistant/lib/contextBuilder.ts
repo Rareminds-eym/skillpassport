@@ -1,4 +1,4 @@
-import { LearnerProfile, LearnerContext, Opportunity, OpportunityContext } from '@/features/learner-profile/model';
+import type { LearnerProfile, LearnerContext, Opportunity, OpportunityContext } from '../model';
 
 /**
  * Context Builder Utilities

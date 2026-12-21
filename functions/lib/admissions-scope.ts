@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { resolveAdminOrganizationId } from './hybrid-features';
+import { resolveAdminOrganizationId } from './admin-gate';
 
 export interface AdmissionsActor { id: string; roles?: readonly string[]; org_id?: string }
 const ENROLLMENT_ROLES = {

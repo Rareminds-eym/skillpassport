@@ -28,12 +28,6 @@ const PuterDemo = lazy(() => import("@/pages/puter/PuterDemo"));
 const SubscriptionPlans = lazy(() =>
   import("@/pages/subscription/SubscriptionPlans")
 );
-const PaymentSuccess = lazy(() =>
-  import("@/features/subscription/ui/shared/PaymentSuccess")
-);
-const PaymentFailure = lazy(() =>
-  import("@/features/subscription/ui/shared/PaymentFailure")
-);
 const SubscriptionManage = lazy(() =>
   import("@/pages/subscription/SubscriptionManage")
 );
@@ -49,9 +43,6 @@ const BulkPurchasePage = lazy(() =>
 );
 const MemberSubscriptionPage = lazy(() =>
   import("@/pages/subscription/MemberSubscriptionPage")
-);
-const OrganizationPaymentPage = lazy(() =>
-  import("@/pages/subscription/OrganizationPaymentPage")
 );
 const AcceptInvitationPage = lazy(() =>
   import("@/pages/subscription/AcceptInvitationPage")
@@ -84,35 +75,15 @@ const SkillPassportPreRegistration = lazy(() =>
 const NetworkError = lazy(() => import("@/pages/NetworkError"));
 const Unauthorized = lazy(() => import("@/pages/Unauthorized"));
 
-const InternalTestingRegistration = lazy(() =>
-  import("@/pages/register/InternalTestingRegistration")
-);
 
-const Register = lazy(() => import("@/pages/auth/components/SignIn/Register"));
 const UnifiedLogin = lazy(() => import("@/pages/auth/UnifiedLogin"));
 const UnifiedSignup = lazy(() => import("@/pages/auth/UnifiedSignup"));
 const UnifiedForgotPassword = lazy(() => import("@/features/auth/ui/UnifiedForgotPassword"));
 const TokenPasswordReset = lazy(() => import("@/pages/auth/TokenPasswordReset"));
 const VerifyEmail = lazy(() => import("@/pages/auth/VerifyEmail"));
 const AcceptInvite = lazy(() => import("@/pages/auth/AcceptInvite"));
-const CompanySignup = lazy(() => import("@/pages/auth/CompanySignup"));
 const InvitationError = lazy(() => import("@/pages/auth/InvitationError"));
 const OAuthCallback = lazy(() => import("@/pages/auth/OAuthCallback"));
-const SignupRecruiter = lazy(() =>
-  import("@/pages/auth/components/SignIn/recruitment/SignupRecruiter")
-);
-const SignupAdmin = lazy(() =>
-  import("@/pages/auth/components/SignIn/recruitment/SignupAdmin")
-);
-const SignInSchool = lazy(() =>
-  import("@/pages/auth/components/SignIn/schools/SignInSchool")
-);
-const SignInUniversity = lazy(() =>
-  import("@/pages/auth/components/SignIn/university/SignInUniversity")
-);
-const UniversityAdmin = lazy(() =>
-  import("@/pages/auth/components/SignIn/university/UniversityAdmin")
-);
 
 const LearnerPublicViewer = lazy(() =>
   import("@/features/learner-profile/ui/LearnerPublicViewer")
@@ -135,7 +106,7 @@ export const publicRoutes = [
   <Route key="register-corporate" path="/register/corporate" element={<GuestOnlyRoute><SkillPassportPreRegistration /></GuestOnlyRoute>} />,
 
   // Internal Testing Registration
-  <Route key="internal-testing" path="/internal-testing" element={<GuestOnlyRoute><InternalTestingRegistration /></GuestOnlyRoute>} />,
+  <Route key="internal-testing" path="/internal-testing" element={<Navigate to="/signup" replace />} />,
 
   // Receipt Page
   <Route key="receipt" path="/receipt/:orderId" element={<Receipt />} />,
@@ -164,7 +135,8 @@ export const publicRoutes = [
     {/* Unified Login */}
     <Route path="/login" element={<GuestOnlyRoute><UnifiedLogin /></GuestOnlyRoute>} />
     <Route path="/signup" element={<GuestOnlyRoute><UnifiedSignup /></GuestOnlyRoute>} />
-    <Route path="/signup/company" element={<GuestOnlyRoute><CompanySignup /></GuestOnlyRoute>} />
+    <Route path="/signup/company" element={<Navigate to="/signup" replace />} />
+    <Route path="/signup/:type" element={<Navigate to="/signup" replace />} />
     <Route path="/forgot-password" element={<GuestOnlyRoute><UnifiedForgotPassword /></GuestOnlyRoute>} />
     <Route path="/reset-password" element={<TokenPasswordReset />} />
     <Route path="/verify/:credentialId" element={<CertificateVerify />} />
@@ -175,13 +147,12 @@ export const publicRoutes = [
         so this must render for authenticated users too (no GuestOnlyRoute). */}
     <Route path="/auth/callback" element={<OAuthCallback />} />
 
-    {/* Registration routes */}
-    <Route path="/signup/recruitment" element={<GuestOnlyRoute><Register /></GuestOnlyRoute>} />
-    <Route path="/signup/:type" element={<GuestOnlyRoute><Register /></GuestOnlyRoute>} />
-    <Route path="/signup/recruitment-admin" element={<GuestOnlyRoute><SignupAdmin /></GuestOnlyRoute>} />
-    <Route path="/signin/school" element={<GuestOnlyRoute><SignInSchool /></GuestOnlyRoute>} />
-    <Route path="/signin/university" element={<GuestOnlyRoute><SignInUniversity /></GuestOnlyRoute>} />
-    <Route path="/signup/university-admin" element={<GuestOnlyRoute><UniversityAdmin /></GuestOnlyRoute>} />
+    {/* Legacy signup/signin pages removed — unified flow only (redirects preserve old links) */}
+    <Route path="/signup/recruitment" element={<Navigate to="/signup" replace />} />
+    <Route path="/signup/recruitment-admin" element={<Navigate to="/signup" replace />} />
+    <Route path="/signup/university-admin" element={<Navigate to="/signup" replace />} />
+    <Route path="/signin/school" element={<Navigate to="/login" replace />} />
+    <Route path="/signin/university" element={<Navigate to="/login" replace />} />
 
     <Route path="/subscription/manage" element={<ProtectedRoute><SubscriptionManage /></ProtectedRoute>} />
     <Route path="/subscription/plans" element={<ProtectedRoute><SubscriptionPlans /></ProtectedRoute>} />
@@ -190,8 +161,8 @@ export const publicRoutes = [
 
     {/* Legacy /subscription/payment route redirects to canonical plans page */}
     <Route path="/subscription/payment" element={<Navigate to="/subscription/plans" replace />} />
-    <Route path="/subscription/payment/success" element={<PaymentSuccess />} />
-    <Route path="/subscription/payment/failure" element={<PaymentFailure />} />
+    <Route path="/subscription/payment/success" element={<Navigate to="/subscription/manage" replace />} />
+    <Route path="/subscription/payment/failure" element={<Navigate to="/subscription/manage" replace />} />
     <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
     <Route path="/invitation/accept" element={<AcceptInvitationPage />} />
     <Route path="/invitation/signup" element={<InvitationSignup />} />

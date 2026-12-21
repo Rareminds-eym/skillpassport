@@ -16,7 +16,7 @@ import {
   TrophyIcon,
 } from '@heroicons/react/24/outline';
 import { QRCodeSVG } from 'qrcode.react';
-import jsPDF from 'jspdf';
+
 import { apiPost } from '@/shared/api/apiClient';
 import { ExternalLinkIcon, File } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';

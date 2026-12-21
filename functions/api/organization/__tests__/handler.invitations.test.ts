@@ -8,19 +8,21 @@ import { FakeSupabase } from '../../../lib/__tests__/helpers/fake-supabase';
 let fake: FakeSupabase;
 vi.mock('../../../lib/supabase', () => ({ getServiceClient: () => fake }));
 vi.mock('../../../lib/auth', () => ({
-  getContextUser: (context: { data?: { user?: { sub: string; email?: string } } }) => {
+  getContextUser: (context: { data?: { user?: { sub: string; email?: string; permissions?: string[] } } }) => {
     const user = context.data?.user;
     if (!user) throw new Error('no user');
     return { ...user, id: user.sub };
   },
+  hasPermission: (user: { permissions?: string[] } | null, permission: string) =>
+    !!user && Array.isArray(user.permissions) && user.permissions.includes(permission),
 }));
 
 import { handleOrganizationPost } from '../handler';
 
 const ORG = 'org-1';
-const SESSION_USER: { sub: string; email?: string } = { sub: 'user-1', email: 'learner@example.com' };
+const SESSION_USER: { sub: string; email?: string; permissions?: string[] } = { sub: 'user-1', email: 'learner@example.com', permissions: ['member.invite'] };
 
-function call(body: Record<string, unknown>, user: { sub: string; email?: string } = SESSION_USER) {
+function call(body: Record<string, unknown>, user: { sub: string; email?: string; permissions?: string[] } = SESSION_USER) {
   return handleOrganizationPost({
     request: new Request('http://localhost:8788/api/organization', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -179,6 +181,11 @@ describe('double accept (AC25)', () => {
 });
 
 describe('resendInvitation', () => {
+  beforeEach(() => {
+    // Resend now requires organization admin (the session user administers ORG).
+    fake.seed('organization_members', [{ user_id: SESSION_USER.sub, organization_id: ORG, role: 'admin', status: 'active' }]);
+  });
+
   it('refuses legacy educator invitations with 410 and mints no token', async () => {
     fake.seed(INVITATIONS, [pending({ invitee_role: 'school_educator' })]);
     const res = await call({ action: 'resendInvitation', invitationId: 'inv-1' });

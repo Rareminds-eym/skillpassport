@@ -7,7 +7,7 @@ import type {
   CertificateStatus,
   CertificateType,
   CertificateStats
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Certificate Status Utilities

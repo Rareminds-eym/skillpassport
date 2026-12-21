@@ -27,8 +27,9 @@ import {
   UserGroupIcon,
   XMarkIcon
 } from "@heroicons/react/24/outline";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import toast from 'react-hot-toast';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 const logger = getLogger('school-admin-settings');
 
@@ -84,6 +85,9 @@ interface NotificationSetting {
 
 interface ClassConfig {
   id: string;
+  grade: string;
+  academicYear: string;
+  baseName: string;
   name: string;
   sections: string[];
   capacity: number;
@@ -91,10 +95,22 @@ interface ClassConfig {
 
 interface SubjectConfig {
   id: string;
+  isShared?: boolean;
   name: string;
   code: string;
   type: "core" | "elective" | "skill";
   classes: string[];
+}
+
+function classFromRecord(cls: any): ClassConfig {
+  return { id: cls.id, name: cls.name || cls.grade,
+    baseName: cls.metadata?.base_name || (cls.section && cls.name?.endsWith(` - ${cls.section}`) ? cls.name.slice(0, -(` - ${cls.section}`).length) : cls.name || `Grade ${cls.grade}`),
+    grade: cls.grade, academicYear: cls.academic_year, sections: cls.section ? [cls.section] : [], capacity: cls.max_learners,
+  };
+}
+function subjectFromRecord(subject: any): SubjectConfig {
+  return { id: subject.id, name: subject.name, code: subject.subject_code || '', type: subject.subject_type || 'core',
+    classes: subject.class_ids || [], isShared: subject.school_id === null };
 }
 
 /* ==============================
@@ -830,7 +846,7 @@ const AcademicYearModal = ({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSaved: (year: AcademicYear) => void;
+  onSaved: (year: AcademicYear) => Promise<void>;
   editYear?: AcademicYear | null;
 }) => {
   const [formData, setFormData] = useState({
@@ -863,6 +879,10 @@ const AcademicYearModal = ({
 
     if (!formData.year.trim()) {
       newErrors.year = "Academic year is required";
+    } else if (!/^[1-9][0-9]{3}-[1-9][0-9]{3}$/.test(formData.year.trim())) {
+      newErrors.year = "Use two four-digit years in YYYY-YYYY format, for example 2026-2027.";
+    } else if (Number(formData.year.trim().slice(5)) !== Number(formData.year.trim().slice(0, 4)) + 1) {
+      newErrors.year = "Academic years must be consecutive, for example 2026-2027.";
     }
     if (!formData.startDate) {
       newErrors.startDate = "Start date is required";
@@ -878,18 +898,18 @@ const AcademicYearModal = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = () => {
-    if (!validate()) return;
+  const handleSubmit = async () => {
+    if (submitting || !validate()) return;
 
     setSubmitting(true);
-    setTimeout(() => {
+    try {
       const start = new Date(formData.startDate);
       const end = new Date(formData.endDate);
       const totalDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
       const today = new Date();
       const daysElapsed = today > start ? Math.ceil((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) : 0;
 
-      onSaved({
+      await onSaved({
         id: editYear?.id || Date.now().toString(),
         year: formData.year.trim(),
         startDate: formData.startDate,
@@ -898,15 +918,16 @@ const AcademicYearModal = ({
         totalDays,
         daysElapsed: Math.min(daysElapsed, totalDays),
       });
-      setSubmitting(false);
-      onClose();
-    }, 400);
+      // Successful saves are closed by the parent after navigation is decided.
+    } catch (error) {
+      setErrors({ submit: error instanceof Error ? error.message : 'Could not save academic year.' });
+    } finally { setSubmitting(false); }
   };
 
   return (
     <ModalWrapper
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!submitting) onClose(); }}
       title={editYear ? "Edit Academic Year" : "Add Academic Year"}
       subtitle={editYear ? "Update academic year details" : "Create a new academic year"}
     >
@@ -928,16 +949,24 @@ const AcademicYearModal = ({
 
       <div className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
+          <label htmlFor="academic-year-label" className="block text-sm font-medium text-gray-700 mb-2">
             Academic Year <span className="text-red-500">*</span>
           </label>
           <input
+            id="academic-year-label"
             value={formData.year}
             onChange={(e) => setFormData({ ...formData, year: e.target.value })}
+            maxLength={9}
+            pattern="[1-9][0-9]{3}-[1-9][0-9]{3}"
+            aria-invalid={Boolean(errors.year)}
+            aria-describedby="academic-year-format"
             className={`w-full rounded-lg border ${errors.year ? "border-red-300" : "border-gray-300"
               } px-4 py-2.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20`}
-            placeholder="e.g., 2025-2026"
+            placeholder="e.g., 2026-2027"
           />
+          <p id="academic-year-format" className={`mt-1.5 text-xs ${errors.year ? 'text-red-600' : 'text-gray-500'}`}>
+            {errors.year || 'Use consecutive four-digit years: YYYY-YYYY.'}
+          </p>
         </div>
 
         <div>
@@ -969,7 +998,7 @@ const AcademicYearModal = ({
 
       <div className="mt-8 flex justify-end gap-3">
         <button
-          onClick={onClose}
+          onClick={() => { if (!submitting) onClose(); }}
           disabled={submitting}
           className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
@@ -1166,14 +1195,18 @@ const ClassConfigModal = ({
   onClose,
   onSaved,
   editClass,
+  academicYears,
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSaved: (classConfig: ClassConfig) => void;
+  onSaved: (classConfig: ClassConfig) => Promise<void>;
+  academicYears: string[];
   editClass?: ClassConfig | null;
 }) => {
   const [formData, setFormData] = useState({
     name: "",
+    grade: "",
+    academicYear: "",
     sections: [] as string[],
     capacity: 40,
   });
@@ -1184,13 +1217,17 @@ const ClassConfigModal = ({
   useEffect(() => {
     if (editClass && isOpen) {
       setFormData({
-        name: editClass.name,
+        name: editClass.baseName,
+        grade: editClass.grade,
+        academicYear: editClass.academicYear,
         sections: editClass.sections,
         capacity: editClass.capacity,
       });
     } else if (!editClass && isOpen) {
       setFormData({
         name: "",
+        grade: "",
+        academicYear: academicYears[0] || "",
         sections: [],
         capacity: 40,
       });
@@ -1198,40 +1235,52 @@ const ClassConfigModal = ({
     }
   }, [editClass, isOpen]);
 
+  useEffect(() => {
+    if (isOpen && !formData.academicYear && academicYears[0]) setFormData(previous => ({ ...previous, academicYear: academicYears[0] }));
+  }, [academicYears, isOpen, formData.academicYear]);
+
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.name.trim()) {
-      newErrors.name = "Class name is required";
+    if (formData.name.trim().length < 2) {
+      newErrors.name = "Class name must have at least 2 characters";
     }
     if (formData.sections.length === 0) {
       newErrors.sections = "At least one section is required";
     }
-    if (formData.capacity < 1) {
-      newErrors.capacity = "Capacity must be at least 1";
+    if (!formData.grade.trim().replace(/^(grade|class)\s+/i, "")) newErrors.grade = 'Grade is required, for example 10.';
+    if (!formData.academicYear) newErrors.academicYear = 'Select an academic year.';
+    if (editClass && formData.sections.length !== 1) newErrors.sections = 'Edit one section at a time.';
+    if (!Number.isInteger(formData.capacity) || formData.capacity < 1 || formData.capacity > 100) {
+      newErrors.capacity = "Capacity must be a whole number between 1 and 100";
     }
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!validate()) return;
 
     setSubmitting(true);
-    setTimeout(() => {
-      onSaved({
+    try {
+      await onSaved({
         id: editClass?.id || Date.now().toString(),
         name: formData.name.trim(),
+        baseName: formData.name.trim(),
+        grade: formData.grade.trim(),
+        academicYear: formData.academicYear,
         sections: formData.sections,
         capacity: formData.capacity,
       });
-      setSubmitting(false);
       onClose();
-    }, 400);
+    } catch (error) {
+      setErrors({ submit: error instanceof Error ? error.message : 'Could not save class.' });
+    } finally { setSubmitting(false); }
   };
 
   const addSection = () => {
+    if (editClass && formData.sections.length >= 1) { setErrors({ sections: 'Remove the current section before entering its replacement.' }); return; }
     if (sectionInput.trim() && !formData.sections.includes(sectionInput.trim().toUpperCase())) {
       setFormData({
         ...formData,
@@ -1251,7 +1300,7 @@ const ClassConfigModal = ({
   return (
     <ModalWrapper
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!submitting) onClose(); }}
       title={editClass ? "Edit Class" : "Add Class"}
       subtitle={editClass ? "Update class configuration" : "Create a new class"}
     >
@@ -1272,9 +1321,19 @@ const ClassConfigModal = ({
       )}
 
       <div className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm font-medium text-gray-700">Grade <span className="text-red-500">*</span>
+            <input value={formData.grade} maxLength={20} onChange={e => setFormData({ ...formData, grade: e.target.value.replace(/^(grade|class)\s+/i, "") })} placeholder="e.g. 10" className="mt-2 w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm" />
+          </label>
+          <label className="block text-sm font-medium text-gray-700">Academic year <span className="text-red-500">*</span>
+            <select value={formData.academicYear} onChange={e => setFormData({ ...formData, academicYear: e.target.value })} className="mt-2 w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm"><option value="">Select academic year</option>{academicYears.map(year => <option key={year} value={year}>{year}</option>)}</select>
+          </label>
+        </div>
+        {!academicYears.length && <p className="text-sm text-amber-700">Add an active academic year in Settings before creating a class.</p>}
+
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
-            Class Name <span className="text-red-500">*</span>
+            Class name (without section) <span className="text-red-500">*</span>
           </label>
           <input
             value={formData.name}
@@ -1296,7 +1355,7 @@ const ClassConfigModal = ({
               onKeyPress={(e) => e.key === "Enter" && addSection()}
               className="flex-1 rounded-lg border border-gray-300 px-4 py-2.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
               placeholder="Enter section (e.g., A, B, C)"
-              maxLength={2}
+              maxLength={5}
             />
             <button
               type="button"
@@ -1390,7 +1449,7 @@ const SubjectConfigModal = ({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSaved: (subject: SubjectConfig) => void;
+  onSaved: (subject: SubjectConfig) => void | Promise<void>;
   editSubject?: SubjectConfig | null;
   availableClasses: ClassConfig[];
 }) => {
@@ -1439,21 +1498,24 @@ const SubjectConfigModal = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!validate()) return;
 
     setSubmitting(true);
-    setTimeout(() => {
-      onSaved({
+    try {
+      await onSaved({
         id: editSubject?.id || Date.now().toString(),
         name: formData.name.trim(),
         code: formData.code.trim().toUpperCase(),
         type: formData.type,
         classes: formData.classes,
       });
+      // The parent closes or returns to Curriculum Builder only after a successful save.
+    } catch (error) {
+      setErrors({ submit: error instanceof Error ? error.message : 'Could not save subject.' });
+    } finally {
       setSubmitting(false);
-      onClose();
-    }, 400);
+    }
   };
 
   const toggleClass = (classId: string) => {
@@ -1468,7 +1530,7 @@ const SubjectConfigModal = ({
   return (
     <ModalWrapper
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!submitting) onClose(); }}
       title={editSubject ? "Edit Subject" : "Add Subject"}
       subtitle={editSubject ? "Update subject configuration" : "Create a new subject"}
     >
@@ -1555,7 +1617,7 @@ const SubjectConfigModal = ({
                       onChange={() => toggleClass(cls.id)}
                       className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                     />
-                    <span className="text-sm text-gray-700">{cls.name}</span>
+                    <span className="text-sm text-gray-700">{cls.name} <span className="text-xs text-gray-500">({cls.academicYear})</span></span>
                   </label>
                 ))}
               </div>
@@ -1601,6 +1663,12 @@ const SubjectConfigModal = ({
    MAIN SETTINGS COMPONENT (FULLY FUNCTIONAL)
    ============================== */
 const Settings = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const curriculumReturn = location.state?.curriculumReturn;
+  const createAcademicYearRequested = searchParams.get('action') === 'create-academic-year';
+  const createSubjectRequested = searchParams.get('action') === 'create-subject';
   const [activeTab, setActiveTab] = useState<
     "users" | "roles" | "classes" | "academic" | "system" | "audit" | "subscription"
   >("users");
@@ -1664,6 +1732,29 @@ const Settings = () => {
     "Career Counselor": [],
   });
 
+  useEffect(() => {
+    if (createSubjectRequested) { setActiveTab('classes'); setEditSubject(null); setShowSubjectModal(true); }
+  }, [createSubjectRequested]);
+  useEffect(() => {
+    if (createAcademicYearRequested) { setActiveTab('academic'); setEditAcademicYear(null); setShowAcademicModal(true); }
+  }, [createAcademicYearRequested]);
+  const closeAcademicYearModal = () => {
+    setShowAcademicModal(false); setEditAcademicYear(null);
+    if (createAcademicYearRequested && curriculumReturn) {
+      navigate('/school-admin/academics/curriculum', { replace: true, state: { curriculumSelection: curriculumReturn } });
+    } else if (createAcademicYearRequested) {
+      const next = new URLSearchParams(searchParams); next.delete('action'); setSearchParams(next, { replace: true });
+    }
+  };
+  const closeSubjectModal = () => {
+    setShowSubjectModal(false); setEditSubject(null);
+    if (createSubjectRequested && curriculumReturn) {
+      navigate('/school-admin/academics/curriculum', { replace: true, state: { curriculumSelection: curriculumReturn } });
+    } else if (createSubjectRequested) {
+      const next = new URLSearchParams(searchParams); next.delete('action'); setSearchParams(next, { replace: true });
+    }
+  };
+
   // Fetch current school ID and data
   useEffect(() => {
     fetchCurrentSchool();
@@ -1672,7 +1763,7 @@ const Settings = () => {
   useEffect(() => {
     if (currentSchoolId) {
       fetchSchoolEducators();
-      fetchSchoolClasses();
+      void fetchSchoolClasses().catch(() => toast.error("Could not load classes."));
       fetchAcademicYears();
       fetchSubjects();
       fetchRolePermissions();
@@ -1743,16 +1834,12 @@ const Settings = () => {
       });
       const data = clsResp.data || [];
 
-      const mappedClasses: ClassConfig[] = data.map((cls: any) => ({
-        id: cls.id,
-        name: `${cls.name || cls.grade}${cls.section ? ` - ${cls.section}` : ""}`,
-        sections: cls.section ? [cls.section] : [],
-        capacity: cls.max_learners || 40,
-      }));
+      const mappedClasses = data.map(classFromRecord);
 
       setClasses(mappedClasses);
     } catch (error) {
       logger.error('Error in fetchSchoolClasses', error);
+      throw error;
     }
   };
 
@@ -1800,13 +1887,7 @@ const Settings = () => {
       });
       const data = subjResp.data || [];
 
-      const subjectsWithClasses = data.map((subject: any) => ({
-        id: subject.id,
-        name: subject.name,
-        code: subject.name.substring(0, 3).toUpperCase() + "101",
-        type: "core" as "core" | "elective" | "skill",
-        classes: subject.classIds || [],
-      }));
+      const subjectsWithClasses = data.map(subjectFromRecord);
 
       setSubjects(subjectsWithClasses);
     } catch (error) {
@@ -2054,7 +2135,7 @@ const Settings = () => {
   };
 
   const handleSaveAcademicYear = async (year: AcademicYear) => {
-    if (!currentSchoolId) return;
+    if (!currentSchoolId) throw new Error('Wait for your school to load.');
 
     try {
       if (editAcademicYear) {
@@ -2080,9 +2161,16 @@ const Settings = () => {
         setAcademicYears([...academicYears, { ...year, id: createResp.data.id }]);
         toast.success("Academic year created successfully");
       }
+      setShowAcademicModal(false); setEditAcademicYear(null);
+      if (createAcademicYearRequested && curriculumReturn) {
+        navigate('/school-admin/academics/curriculum', { replace: true,
+          state: { curriculumSelection: { ...curriculumReturn, academicYear: year.year } } });
+      } else if (createAcademicYearRequested) {
+        const next = new URLSearchParams(searchParams); next.delete('action'); setSearchParams(next, { replace: true });
+      }
     } catch (error) {
       logger.error('Error saving academic year', error);
-      toast.error("Failed to save academic year");
+      throw error;
     }
   };
 
@@ -2182,41 +2270,14 @@ const Settings = () => {
   };
 
   const handleSaveClass = async (cls: ClassConfig) => {
-    if (!currentSchoolId) return;
-
-    try {
-      if (editClass) {
-        await apiPost('/school-admin/settings', {
-          action: 'updateClass',
-          id: cls.id,
-          name: cls.name,
-          maxLearners: cls.capacity,
-        });
-
-        setClasses(classes.map((c) => (c.id === cls.id ? cls : c)));
-        toast.success("Class updated successfully");
-      } else {
-        const classInserts = cls.sections.map((section) => ({
-          school_id: currentSchoolId,
-          name: cls.name,
-          grade: cls.name,
-          section: section,
-          max_learners: cls.capacity,
-          account_status: "active",
-        }));
-
-        await apiPost('/school-admin/settings', {
-          action: 'createClass',
-          classInserts,
-        });
-
-        fetchSchoolClasses();
-        toast.success("Class created successfully");
-      }
-    } catch (error) {
-      logger.error('Error saving class', error);
-      toast.error("Failed to save class");
-    }
+    if (!currentSchoolId) throw new Error('Wait for the school to load.');
+    const result = await apiPost<{ data: any[] }>('/school-admin/settings', {
+      action: editClass ? 'updateClass' : 'createClass', id: editClass?.id, schoolId: currentSchoolId,
+      classConfig: { name: cls.baseName, grade: cls.grade, academicYear: cls.academicYear, sections: cls.sections, capacity: cls.capacity },
+    });
+    const saved = result.data.map(classFromRecord);
+    setClasses(previous => [...previous.filter(c => !saved.some((item: ClassConfig) => item.id === c.id)), ...saved]);
+    toast.success(editClass ? 'Class updated successfully' : 'Class created successfully');
   };
 
   const handleDeleteClass = async (classId: string) => {
@@ -2228,17 +2289,16 @@ const Settings = () => {
         id: classId,
       });
 
-      setClasses(classes.filter((c) => c.id !== classId));
-      setSubjects(subjects.map((s) => ({
-        ...s,
-        classes: s.classes.filter((c) => c !== classId),
-      })));
+      setClasses(previous => previous.filter(c => c.id !== classId));
+      setSubjects(previous => previous.map(subject => ({ ...subject, classes: subject.classes.filter(id => id !== classId) })));
       toast.success("Class deleted successfully");
     } catch (error) {
       logger.error('Error in handleDeleteClass', error);
-      toast.error("Failed to delete class");
+      toast.error(error instanceof Error ? error.message : "Failed to delete class");
     }
   };
+
+  const classAcademicYears = useMemo(() => [...new Set([...academicYears.map(y => y.year), ...classes.map(c => c.academicYear)].filter(Boolean))].sort().reverse(), [academicYears, classes]);
 
   // Subject Handlers
   const handleAddSubject = () => {
@@ -2252,34 +2312,49 @@ const Settings = () => {
   };
 
   const handleSaveSubject = async (subject: SubjectConfig) => {
-    if (!currentSchoolId) return;
+    if (!currentSchoolId) throw new Error('Wait for the school to load before saving.');
 
     try {
       if (editSubject) {
-        await apiPost('/school-admin/settings', {
+        const updateResp: any = await apiPost('/school-admin/settings', {
           action: 'updateSubject',
           id: subject.id,
           name: subject.name,
+          code: subject.code,
+          type: subject.type,
+          classes: subject.classes,
           description: `${subject.type} subject`,
         });
 
-        setSubjects(subjects.map((s) => (s.id === subject.id ? subject : s)));
+        setSubjects(previous => previous.map(item => item.id === subject.id ? subjectFromRecord(updateResp.data) : item));
         toast.success("Subject updated successfully");
       } else {
         const createResp: any = await apiPost('/school-admin/settings', {
           action: 'createSubject',
           schoolId: currentSchoolId,
           name: subject.name,
+          code: subject.code,
+          type: subject.type,
+          classes: subject.classes,
           description: `${subject.type} subject`,
           displayOrder: subjects.length,
         });
 
-        setSubjects([...subjects, { ...subject, id: createResp.data.id }]);
+        setSubjects(previous => [...previous, subjectFromRecord(createResp.data)]);
         toast.success("Subject created successfully");
+        if (createSubjectRequested && curriculumReturn) {
+          navigate('/school-admin/academics/curriculum', { replace: true,
+            state: { curriculumSelection: { ...curriculumReturn, subject: createResp.data.name } },
+          });
+        }
+      }
+      setShowSubjectModal(false); setEditSubject(null);
+      if (createSubjectRequested && !curriculumReturn) {
+        const next = new URLSearchParams(searchParams); next.delete('action'); setSearchParams(next, { replace: true });
       }
     } catch (error) {
       logger.error('Error saving subject', error);
-      toast.error("Failed to save subject");
+      throw error;
     }
   };
 
@@ -2296,7 +2371,7 @@ const Settings = () => {
       toast.success("Subject deleted successfully");
     } catch (error) {
       logger.error('Error deleting subject', error);
-      toast.error("Failed to delete subject");
+      toast.error(error instanceof Error ? error.message : "Failed to delete subject");
     }
   };
 
@@ -2770,6 +2845,7 @@ const Settings = () => {
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
+                      <span className="mr-2 py-1 text-xs text-gray-500">{cls.academicYear}</span>
                       {cls.sections.map((section) => (
                         <span
                           key={section}
@@ -2847,21 +2923,23 @@ const Settings = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-600">
-                          {subject.classes.length} class{subject.classes.length !== 1 ? "es" : ""}
+                          {subject.isShared ? "Shared subject" : subject.classes.map(id => classes.find(c => c.id === id)).filter(Boolean).map(c => `${c!.name} (${c!.academicYear})`).join(", ") || "No classes assigned"}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-2">
                             <button
+                              disabled={subject.isShared}
                               onClick={() => handleEditSubject(subject)}
                               className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
-                              title="Edit Subject"
+                              title={subject.isShared ? "Shared subject: read only" : "Edit Subject"}
                             >
                               <PencilSquareIcon className="h-4 w-4" />
                             </button>
                             <button
+                              disabled={subject.isShared}
                               onClick={() => handleDeleteSubject(subject.id)}
                               className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                              title="Delete Subject"
+                              title={subject.isShared ? "Shared subject: read only" : "Delete Subject"}
                             >
                               <TrashIcon className="h-4 w-4" />
                             </button>
@@ -3161,10 +3239,7 @@ const Settings = () => {
 
       <AcademicYearModal
         isOpen={showAcademicModal}
-        onClose={() => {
-          setShowAcademicModal(false);
-          setEditAcademicYear(null);
-        }}
+        onClose={closeAcademicYearModal}
         onSaved={handleSaveAcademicYear}
         editYear={editAcademicYear}
       />
@@ -3188,14 +3263,12 @@ const Settings = () => {
         }}
         onSaved={handleSaveClass}
         editClass={editClass}
+        academicYears={classAcademicYears}
       />
 
       <SubjectConfigModal
         isOpen={showSubjectModal}
-        onClose={() => {
-          setShowSubjectModal(false);
-          setEditSubject(null);
-        }}
+        onClose={closeSubjectModal}
         onSaved={handleSaveSubject}
         editSubject={editSubject}
         availableClasses={classes}

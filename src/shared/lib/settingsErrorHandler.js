@@ -359,6 +359,7 @@ export const safeSave = async (saveFunction, options = {}) => {
     validationFields = [],
     data = {},
     toast,
+    showSuccessToast = true,
     onSuccess,
     onError,
     enableRetry = true,
@@ -406,7 +407,7 @@ export const safeSave = async (saveFunction, options = {}) => {
     const response = buildSuccessResponse(section, result);
 
     // Show success toast
-    if (toast) {
+    if (toast && showSuccessToast) {
       toast.success(response.message);
     }
 

@@ -24,7 +24,40 @@ const logger = createLogger('payment-receipt');
 const RECEIPT_CONFIG = {
   PAYMENT_ID_SANITIZE_REGEX: /[^a-zA-Z0-9]/g,
   USER_ID_PREFIX_LENGTH: 8,
+  MAX_PDF_BYTES: 10 * 1024 * 1024,
 } as const;
+
+/**
+ * Whether a payment belongs to the user, verified against their own SSO
+ * transaction/subscription records. Returns null when the lookup itself
+ * is unavailable (callers may then fall back to the folder-prefix check).
+ */
+async function paymentBelongsToUser(
+  env: Parameters<typeof ssoGetUserTransactions>[0],
+  userId: string,
+  paymentId: string,
+): Promise<boolean | null> {
+  let lookupFailed = false;
+  try {
+    const transactions = await ssoGetUserTransactions(env, userId);
+    if (transactions.some(
+      (tx: { razorpay_payment_id?: string; razorpay_order_id?: string; subscription_id?: string; id?: string }) =>
+        tx.razorpay_payment_id === paymentId || tx.razorpay_order_id === paymentId
+        || tx.subscription_id === paymentId || tx.id === paymentId,
+    )) return true;
+  } catch {
+    lookupFailed = true;
+  }
+  try {
+    const subData = await ssoGetUserSubscription(env, userId);
+    const sub = subData?.subscription;
+    if (sub && (sub.razorpay_payment_id === paymentId || sub.razorpay_order_id === paymentId
+      || sub.razorpay_subscription_id === paymentId || sub.id === paymentId)) return true;
+  } catch {
+    lookupFailed = true;
+  }
+  return lookupFailed ? null : false;
+}
 
 // Date utility
 const DateUtils = {
@@ -53,7 +86,10 @@ interface UploadReceiptRequestBody {
 /**
  * Upload payment receipt PDF (base64 encoded)
  */
-export const handleUploadPaymentReceipt: PagesFunction = async ({ request, env }) => {
+export const handleUploadPaymentReceipt: PagesFunction = async (context) => {
+  const { request, env } = context;
+  const sessionUserId = (context as { user?: { id?: string }; data?: { user?: { sub?: string } } }).user?.id
+    ?? (context as { data?: { user?: { sub?: string } } }).data?.user?.sub;
   if (request.method !== 'POST') {
     return apiError(405, 'ERROR', 'Method not allowed', request);
   }
@@ -85,6 +121,15 @@ export const handleUploadPaymentReceipt: PagesFunction = async ({ request, env }
       return apiError(400, 'VALIDATION_ERROR', 'pdfBase64, paymentId, and userId are required', request);
     }
 
+    // Receipts are filed under the SESSION user's namespace only — a body
+    // userId naming somebody else is rejected, never trusted.
+    if (!sessionUserId) {
+      return apiError(401, 'UNAUTHORIZED', 'Authentication required', request);
+    }
+    if (userId !== sessionUserId) {
+      return createAuthorizationError(sessionUserId, paymentId, 'ownership_mismatch', 'You can only upload receipts for your own payments');
+    }
+
     // Decode base64 to binary
     let bytes: Uint8Array;
     try {
@@ -97,6 +142,15 @@ export const handleUploadPaymentReceipt: PagesFunction = async ({ request, env }
     } catch (decodeError) {
       logger.error('Failed to decode base64', decodeError instanceof Error ? decodeError : new Error(String(decodeError)));
       return apiError(400, 'VALIDATION_ERROR', 'Invalid base64 data', request);
+    }
+
+    const isPdf = bytes.length >= 4
+      && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46; // "%PDF"
+    if (!isPdf) {
+      return apiError(400, 'VALIDATION_ERROR', 'Uploaded file is not a PDF', request);
+    }
+    if (bytes.length > RECEIPT_CONFIG.MAX_PDF_BYTES) {
+      return apiError(400, 'VALIDATION_ERROR', 'Uploaded PDF exceeds the size limit', request);
     }
 
     // Generate unique filename with hybrid folder structure: {name}_{short_id}/
@@ -221,19 +275,32 @@ export const handleGetPaymentReceipt: PagesFunction = async (context) => {
 
     logger.info('Extracted payment ID', { paymentId });
 
-    // Validate ownership from the file key itself.
-    // Key pattern: payment_pdf/user_{userId_prefix}/{paymentId}_{timestamp}.pdf
-    const keyParts = fileKey.split('/');
-    if (keyParts.length >= 2) {
-      const folderName = keyParts[1];
-      const userIdPrefix = user.id.substring(0, RECEIPT_CONFIG.USER_ID_PREFIX_LENGTH);
-      if (!folderName.includes(userIdPrefix)) {
-        return createAuthorizationError(
-          user.id,
-          fileKey,
-          'ownership_mismatch',
-          'You do not have permission to access this payment receipt'
-        );
+    // Validate ownership against the user's own SSO payment records. The
+    // folder-prefix check is only a fallback when that lookup is
+    // unavailable — a matching prefix alone never suffices when the
+    // record lookup succeeds and finds no such payment.
+    const owned = await paymentBelongsToUser(env, user.id, paymentId);
+    if (owned === false) {
+      return createAuthorizationError(
+        user.id,
+        fileKey,
+        'ownership_mismatch',
+        'You do not have permission to access this payment receipt'
+      );
+    }
+    if (owned === null) {
+      const keyParts = fileKey.split('/');
+      if (keyParts.length >= 2) {
+        const folderName = keyParts[1];
+        const userIdPrefix = user.id.substring(0, RECEIPT_CONFIG.USER_ID_PREFIX_LENGTH);
+        if (!folderName.includes(userIdPrefix)) {
+          return createAuthorizationError(
+            user.id,
+            fileKey,
+            'ownership_mismatch',
+            'You do not have permission to access this payment receipt'
+          );
+        }
       }
     }
 
@@ -423,19 +490,34 @@ export const handleGetPaymentReceiptPresigned: PagesFunction = async (context) =
 
     logger.info('Extracted payment ID', { paymentId });
 
-    // Validate ownership from the complete file key
-    // Key pattern: payment_pdf/user_{userId_prefix}/{paymentId}_{timestamp}.pdf
-    const keyParts = fileKey.split('/');
-    if (keyParts.length >= 2) {
-      const folderName = keyParts[1]; // e.g. "user_9a754938"
-      const userIdPrefix = user.id.substring(0, RECEIPT_CONFIG.USER_ID_PREFIX_LENGTH);
-      if (!folderName.includes(userIdPrefix)) {
-        return createAuthorizationError(
-          user.id,
-          fileKey,
-          'ownership_mismatch',
-          'You do not have permission to access this payment receipt'
-        );
+    // Validate ownership against the user's own SSO payment records,
+    // falling back to the folder prefix only if the lookup is unavailable.
+    const resolvedFileKey = fileKey;
+    if (!resolvedFileKey) {
+      return apiError(400, 'VALIDATION_ERROR', 'Invalid payment receipt file key', request);
+    }
+    const owned = await paymentBelongsToUser(env, user.id, paymentId);
+    if (owned === false) {
+      return createAuthorizationError(
+        user.id,
+        resolvedFileKey,
+        'ownership_mismatch',
+        'You do not have permission to access this payment receipt'
+      );
+    }
+    if (owned === null) {
+      const keyParts = resolvedFileKey.split('/');
+      if (keyParts.length >= 2) {
+        const folderName = keyParts[1]; // e.g. "user_9a754938"
+        const userIdPrefix = user.id.substring(0, RECEIPT_CONFIG.USER_ID_PREFIX_LENGTH);
+        if (!folderName.includes(userIdPrefix)) {
+          return createAuthorizationError(
+            user.id,
+            resolvedFileKey,
+            'ownership_mismatch',
+            'You do not have permission to access this payment receipt'
+          );
+        }
       }
     }
 

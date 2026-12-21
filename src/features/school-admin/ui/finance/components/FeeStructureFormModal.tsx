@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from "react";
-import { X, IndianRupee, Calendar, FileText, AlertCircle } from "lucide-react";
-import { FeeStructure } from '@/features/learner-profile/model';
+import { X, IndianRupee, Calendar, AlertCircle } from "lucide-react";
+import type { FeeStructure } from '../types';
+
+type FeeStructureFormData = Pick<FeeStructure,
+  'class_name' | 'academic_year' | 'fee_head' | 'frequency' | 'is_active'> & {
+  custom_fee_head: NonNullable<FeeStructure['custom_fee_head']>;
+  amount: string;
+  late_fee_percentage: string;
+};
 
 interface Props {
   isOpen: boolean;
@@ -37,13 +44,13 @@ export const FeeStructureFormModal: React.FC<Props> = ({
   structure,
   schoolId,
 }) => {
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<FeeStructureFormData>({
     class_name: "",
     academic_year: new Date().getFullYear().toString(),
     fee_head: "tuition",
     custom_fee_head: "",
     amount: "",
-    frequency: "monthly" as const,
+    frequency: "monthly",
     late_fee_percentage: "",
     is_active: true,
   });

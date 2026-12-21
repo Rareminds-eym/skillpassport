@@ -6,19 +6,24 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import toast from 'react-hot-toast';
 import { z } from 'zod';
 import { lifecycleOperation, lifecycleReferenceFields, type Catalog, type Current, type Discovery, type FeatureGrant, type LifecycleRequest } from '../api/subscriptionExecutionService';
-import { useAcceptPromoOffer, useCatalogPurchaseContext, useCreditHistory, useCreditUsage, useCurrentSubscription, useHistoricalCreditPools, usePublishedCatalog, useSubscriptionAudit, useSubscriptionCheckout, useSubscriptionDiscovery, useSubscriptionExecution, type LoadState } from '../model/useSubscriptionExecution';
+import { useAcceptPromoOffer, useCreditHistory, useCreditUsage, useCurrentSubscription, useHistoricalCreditPools, usePublishedCatalog, usePurchaseCatalog, useSubscriptionAudit, useSubscriptionCheckout, useSubscriptionDiscovery, useSubscriptionExecution, type LoadState, type PurchaseContext } from '../model/useSubscriptionExecution';
 import SubscriptionCatalog, { SubscriptionCatalogFrame, SubscriptionAddOns } from './SubscriptionCatalog';
-import { enumLabel, featureName, featureValue, formatPrice, handleTabKeyDown } from '../lib/subscriptionPresentation';
+import { catalogFeatureValue, enumLabel, featureName, featureValue, formatPrice, handleTabKeyDown } from '../lib/subscriptionPresentation';
 import styles from './SubscriptionWorkspace.module.css';
 
 function ReadPanel<T>({ state, retry, children }: { state: LoadState<T>; retry: () => void; children: (value: T) => ReactNode }) {
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.status === 'error' && shown.current !== state.message) { shown.current = state.message; toast.error(state.message); }
+    if (state.status !== 'error') shown.current = null;
+  }, [state.status === 'error' ? state.message : null]);
   if (state.status === 'loading') return <p role="status" className={styles.notice}>Loading subscription details…</p>;
-  if (state.status === 'error') return <div role="alert" className={styles.notice}><p>{state.message}</p><button onClick={retry}>Try reading again</button></div>;
+  if (state.status === 'error') return <div role="alert" className={styles.notice}><p>Couldn't load this section.</p><button onClick={retry}>Try reading again</button></div>;
   return <>{children(state.data)}</>;
 }
-function FeatureList({ features }: { features: FeatureGrant[] }) {
+function FeatureList({ features, value = featureValue }: { features: FeatureGrant[]; value?: (feature: FeatureGrant) => string }) {
   return <ul className={styles.features}>{features.map(feature => <li key={feature.key}>
-    <span>{featureName(feature.key)}</span><strong>{featureValue(feature)}</strong>
+    <span>{featureName(feature.key)}</span><strong>{value(feature)}</strong>
   </li>)}</ul>;
 }
 /** Display only the tax treatment supplied by the published owner policy. */
@@ -39,6 +44,15 @@ function CheckoutStatus({ checkout, onPaymentConfirmed }: { checkout: ReturnType
   const { state } = checkout;
   const committed = state.status === 'committed';
   useEffect(() => { if (committed) onPaymentConfirmed?.(); }, [committed, onPaymentConfirmed]);
+
+  const errorShown = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.status === 'error' && errorShown.current !== state.message) {
+      errorShown.current = state.message;
+      toast.error(state.message);
+    }
+    if (state.status !== 'error') errorShown.current = null;
+  }, [state.status === 'error' ? state.message : null]);
 
   const toastId = useRef<string | null>(null);
   useEffect(() => {
@@ -88,7 +102,9 @@ function CheckoutStatus({ checkout, onPaymentConfirmed }: { checkout: ReturnType
     {state.journal?.settlementRequest && state.journal.order && <><p>Your confirmation request is saved. Retry it without opening checkout or charging again.</p>
       <button onClick={() => void checkout.reconcileSettlement()}>Retry payment confirmation</button></>}
     {state.journal?.quote && state.journal.phase !== 'quote' && <><p>Check your existing payment before continuing. This check does not create an order or charge.</p>
-      <button onClick={() => void checkout.checkPayment()}>Check payment status</button></>}</div>;
+      <button onClick={() => void checkout.checkPayment()}>Check payment status</button>
+      <button onClick={() => void checkout.discardCheckout()}>Discard this checkout</button></>}
+    {!state.journal && <button onClick={checkout.resetCheckout}>Start over</button>}</div>;
   if (state.status === 'committed') return <div className={styles.notice} role="status">
     <p>Payment confirmed. Your plan is active.</p>
     {onPaymentConfirmed ? <p>Taking you to your dashboard…</p> : <a href="/subscription/manage">View my subscription</a>}
@@ -120,11 +136,19 @@ function PlanPurchase({ plan, catalog, checkout, current, operations, allowRenew
   const [acceptState, acceptOffer] = useAcceptPromoOffer();
   const startingPayment = useRef(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const shownPaymentError = useRef<string | null>(null);
+  useEffect(() => {
+    const message = paymentError || (acceptState.status === 'error' ? acceptState.message : null);
+    if (message && shownPaymentError.current !== message) { shownPaymentError.current = message; toast.error(message); }
+    if (!message) shownPaymentError.current = null;
+  }, [paymentError, acceptState.status === 'error' ? acceptState.message : null]);
   // The owner fixes the buyer subject per audience: individuals buy for themselves, institutions for their organization.
   const subject = current ? current.state.subject : catalog.subjectKind === 'user' ? { kind: 'user' as const, id: catalog.actorId }
     : catalog.subjectKind === 'organization' && user?.id === catalog.actorId && user.orgId ? { kind: 'organization' as const, id: user.orgId } : null;
+  const currentCatalogPlan = current ? catalog.plans.find(value => value.plan.id === current.state.planId) : undefined;
+  const currentPrice = currentCatalogPlan?.prices.find(value => value.quantityBasis === 'subscription');
   return <div className={styles.purchase}>
-    {(paymentError || acceptState.status === 'error') && <p role="alert">{paymentError || acceptState.message}</p>}
+    {null}
     {promoBlocksFreeAccess ? <p>Complete payment for your promotional plan to continue.</p>
       : isCancelled && isCurrentPlan ? <section aria-label="Cancelled plan access">
       <p className="font-semibold">Cancelled plan</p>
@@ -153,7 +177,9 @@ function PlanPurchase({ plan, catalog, checkout, current, operations, allowRenew
             : plan.prices.length === 0 ? <p>Purchasing is unavailable until the purchase owner provides executable terms.</p>
               : plan.prices.map(price => <div key={price.id}>
                 {price.quantityBasis === 'seat' ? <p>Seat quantity requires an owner agreement. Purchasing is unavailable until the purchase owner provides executable terms.</p>
-                  : price.amountMinor === 0 ? <p>Free activation requires configured duration and entry terms from the subscription owner.</p>
+                  : currentPrice && price.currency === currentPrice.currency && price.intervalUnit === currentPrice.intervalUnit && price.intervalCount === currentPrice.intervalCount && price.amountMinor < currentPrice.amountMinor
+                    ? <p>Contact support to move to a lower plan.</p>
+                    : price.amountMinor === 0 ? <p>Free activation requires configured duration and entry terms from the subscription owner.</p>
                     : <button disabled={checkout.state.status !== 'idle' || acceptState.status === 'pending'} onClick={async () => {
                       if (startingPayment.current) return;
                       startingPayment.current = true;
@@ -182,6 +208,12 @@ function PlanPurchase({ plan, catalog, checkout, current, operations, allowRenew
   </div>;
 }
 function CatalogPrices({ plan, catalog }: { plan: Catalog['plans'][number]; catalog: Catalog }) {
+  const salesPrice = plan.presentation.salesStartingPrice;
+  if (plan.purchaseMode === 'contact_sales' && salesPrice) return <div className={styles.prices}>
+    <strong>From {formatPrice(salesPrice.amountMinor, salesPrice.minorUnit, salesPrice.currency)}</strong>
+    <span className={styles.billingPeriod}>/ {salesPrice.intervalUnit}</span>
+    <span className={styles.tax}>{taxLabel(catalog.tax, plan.presentation.taxInclusive)}</span>
+  </div>;
   if (plan.purchaseMode !== 'self_service') return <div className={styles.prices}>
     <strong>{plan.purchaseMode === 'free' ? 'Free' : 'Contact Sales'}</strong>
     <span className={styles.billingPeriod}>{plan.purchaseMode === 'free' ? 'No payment required' : 'Contact our team for pricing'}</span>
@@ -192,14 +224,10 @@ function CatalogPrices({ plan, catalog }: { plan: Catalog['plans'][number]; cata
     {taxLabel(catalog.tax, plan.presentation.taxInclusive) && <span className={styles.tax}> {taxLabel(catalog.tax, plan.presentation.taxInclusive)}</span>}
     <small>For {price.audiences.map(audience => audience === 'individual' ? 'individuals' : enumLabel(audience)).join(', ')}</small></li>)}</ul>;
 }
-function PurchaseCatalog({ catalog, selectedRevisionId, qaPresentation = false, onPaymentConfirmed, managedSubscriptionId, catalogMode, retryCatalog }: { catalog: Catalog; selectedRevisionId?: string; qaPresentation?: boolean; onPaymentConfirmed?: PaymentConfirmed; retryCatalog?: () => void } & CatalogSelection) {
+function PurchaseCatalog({ catalog, context, retry, retryContext, selectedRevisionId, qaPresentation = false, onPaymentConfirmed, catalogMode }: { catalog: Catalog; context: LoadState<PurchaseContext>; retry: () => void; retryContext: () => void; selectedRevisionId?: string; qaPresentation?: boolean; onPaymentConfirmed?: PaymentConfirmed; catalogMode?: CatalogSelection['catalogMode'] }) {
   const checkout = useSubscriptionCheckout(catalog);
-  const user = useUser();
-  const subject = catalog.subjectKind === 'user' ? { kind: 'user' as const, id: catalog.actorId }
-    : catalog.subjectKind === 'organization' && user?.id === catalog.actorId && user.orgId ? { kind: 'organization' as const, id: user.orgId } : null;
-  const [context, retryContext] = useCatalogPurchaseContext(catalog, subject, managedSubscriptionId);
   const purchase = (plan: Catalog['plans'][number]) => <ReadPanel state={context} retry={retryContext}>{value =>
-    <PlanPurchase plan={plan} catalog={catalog} current={value.current ?? undefined} operations={value.operations} checkout={checkout} allowRenewal={catalogMode === 'renew'} retryCatalog={retryCatalog} />
+    <PlanPurchase plan={plan} catalog={catalog} current={value.current ?? undefined} operations={value.operations} checkout={checkout} allowRenewal={catalogMode === 'renew'} retryCatalog={retry} />
   }</ReadPanel>;
   if (qaPresentation) return <><CheckoutStatus checkout={checkout} onPaymentConfirmed={onPaymentConfirmed} /><SubscriptionCatalog catalog={catalog} selectedRevisionId={selectedRevisionId}
     currentPlanId={context.status === 'ready' && context.data.current?.state.status !== 'cancelled' ? context.data.current?.state.planId : undefined}
@@ -213,14 +241,15 @@ function PurchaseCatalog({ catalog, selectedRevisionId, qaPresentation = false, 
     <p className={styles.eyebrow}>{plan.plan.code} · Revision {plan.revisionNumber}</p><h3>{plan.name}</h3><p>For {plan.audiences.join(', ')}</p>
     <CatalogPrices plan={plan} catalog={catalog} />
     {plan.purchaseMode === 'contact_sales' && <a className={styles.sales} href={ROUTES.CONTACT}>Talk to Sales</a>}
-    <FeatureList features={plan.features} />{purchase(plan)}
+    <FeatureList features={plan.features} value={feature => catalogFeatureValue(feature, plan)} />{purchase(plan)}
   </article>)}</div></>;
 }
 function PublishedPlans({ selectedRevisionId, qaPresentation = false, onPaymentConfirmed, managedSubscriptionId, catalogMode }: { selectedRevisionId?: string; qaPresentation?: boolean; onPaymentConfirmed?: PaymentConfirmed } & CatalogSelection) {
-  const [state, retry] = usePublishedCatalog();
+  const user = useUser();
+  const { catalog: state, context, retry, retryContext } = usePurchaseCatalog(user, managedSubscriptionId);
   return <section aria-label={qaPresentation ? "Published plans" : undefined} aria-labelledby={qaPresentation ? undefined : "published-plans"}>{!qaPresentation && <div className={styles.sectionHeading}><span>02 / Explore</span><h2 id="published-plans">Published plans</h2></div>}
     <ReadPanel state={state} retry={retry}>{catalog => <>
-      {catalog.plans.length === 0 ? <p className={styles.notice}>{catalog.audience === null ? 'No plans are offered for your account type. Contact the subscription owner if this looks wrong.' : 'No published plans are available.'}</p> : <PurchaseCatalog key={`${catalog.actorId}:${catalog.productId}`} catalog={catalog} selectedRevisionId={selectedRevisionId} qaPresentation={qaPresentation} onPaymentConfirmed={onPaymentConfirmed} managedSubscriptionId={managedSubscriptionId} catalogMode={catalogMode} retryCatalog={retry} />}
+      {catalog.plans.length === 0 ? <p className={styles.notice}>{catalog.audience === null ? 'No plans are offered for your account type. Contact the subscription owner if this looks wrong.' : 'No published plans are available.'}</p> : <PurchaseCatalog key={`${catalog.actorId}:${catalog.productId}`} catalog={catalog} context={context} retry={retry} retryContext={retryContext} selectedRevisionId={selectedRevisionId} qaPresentation={qaPresentation} onPaymentConfirmed={onPaymentConfirmed} catalogMode={catalogMode} />}
     </>}</ReadPanel>
   </section>;
 }
@@ -240,29 +269,31 @@ function PoolHistory({ current, pool, recipientId, revisionId }: { current: Curr
   const [after, setAfter] = useState<string | null>(null);
   const [state, retry] = useCreditHistory(current, pool, recipientId, after, revisionId);
   return <ReadPanel state={state} retry={retry}>{history => <section aria-label="Credit allocation history">
-    <h5>Allocation history</h5>
-    <dl><dt>Lifetime allocated</dt><dd>{history.allocated.toLocaleString()}</dd>
-      <dt>Lifetime consumed</dt><dd>{history.consumed.toLocaleString()}</dd>
-      <dt>Expired unused</dt><dd>{history.expiredRemaining.toLocaleString()}</dd></dl>
-    {history.allocations.length === 0 ? <p>No allocations on this page.</p> : <ul>{history.allocations.map(item => <li key={item.referenceId}>
-      <span>{new Date(item.allocatedAt).toLocaleString()} · {item.quantity.toLocaleString()} allocated · {item.consumed.toLocaleString()} consumed</span>
-      <small> · {item.remaining.toLocaleString()} available · {item.expiredRemaining.toLocaleString()} expired unused · Expires {new Date(item.expiresAt).toLocaleString()}</small>
+    <h5>Credit history</h5>
+    <p>You’ve been given {history.allocated.toLocaleString()} credits in total and used {history.consumed.toLocaleString()}.{history.expiredRemaining > 0 && <> {history.expiredRemaining.toLocaleString()} expired before use.</>}</p>
+    {history.allocations.length === 0 ? <p>No credit history yet.</p> : <ul>{history.allocations.map(item => <li key={item.referenceId}>
+      {new Date(item.allocatedAt).toLocaleDateString()} · {item.quantity.toLocaleString()} given · {item.consumed.toLocaleString()} used · {item.remaining.toLocaleString()} left{item.expiredRemaining > 0 && <> · {item.expiredRemaining.toLocaleString()} expired</>}
     </li>)}</ul>}
-    <small>As of {new Date(history.asOf).toLocaleString()}</small>
-    <div className={styles.pagination}>{after && <button onClick={() => setAfter(null)}>First allocations</button>}
-      {history.nextCursor && <button onClick={() => setAfter(history.nextCursor)}>Next allocations</button>}</div>
+    <div className={styles.pagination}>{after && <button onClick={() => setAfter(null)}>Back to recent</button>}
+      {history.nextCursor && <button onClick={() => setAfter(history.nextCursor)}>Load older</button>}</div>
   </section>}</ReadPanel>;
 }
+const activityLabels: Record<string, string> = {
+  initialize: 'Subscription started', upgrade: 'Plan upgraded', renew: 'Plan renewed', downgrade: 'Plan changed',
+  cancel: 'Subscription cancelled', expire: 'Subscription expired', payment_failed: 'Payment issue recorded',
+  suspend: 'Subscription paused', reactivate: 'Subscription reactivated',
+};
 export function SubscriptionActivity({ current }: { current: Current }) {
   const [after, setAfter] = useState<string | null>(null);
   const [revisionId, setRevisionId] = useState<string | null>(null);
   const [state, retry] = useSubscriptionAudit(current, after);
   return <ReadPanel state={state} retry={retry}>{activity => <section aria-label="Subscription activity">
     <h3>Subscription activity</h3>
-    {activity.items.length === 0 ? <p>No activity on this page.</p> : <ol>{activity.items.map(item => <li key={item.operationId}>
-      <strong>{item.operation.replace(/_/g, ' ')}</strong><p>{item.reason}</p>
-      <small>{new Date(item.at).toLocaleString()} · Revision {item.revisionId} · Actor {item.actorId} · Version {item.toVersion}</small>
-      <button onClick={() => setRevisionId(item.revisionId)}>View credit pools for revision {item.revisionId}</button>
+    {activity.items.length === 0 ? <p>Nothing here yet — no subscription changes have been recorded.</p> : <ol>{activity.items.map(item => <li key={item.operationId}>
+      <strong>{activityLabels[item.operation] ?? 'Subscription change'}</strong>
+      <small>{new Date(item.at).toLocaleString()}</small>
+      {item.reason && <p>{item.reason}</p>}
+      <button onClick={() => setRevisionId(item.revisionId)}>View credits from that time</button>
     </li>)}</ol>}
     <div className={styles.pagination}>{after && <button onClick={() => setAfter(null)}>First activity</button>}
       {activity.nextCursor && <button onClick={() => setAfter(activity.nextCursor)}>Next activity</button>}</div>
@@ -280,27 +311,40 @@ function HistoricalPools({ current, revisionId }: { current: Current; revisionId
 function PoolUsage({ current, pool, recipientId }: { current: Current; pool: Current['pools'][number]; recipientId: string }) {
   const [state, retry] = useCreditUsage(current, pool, recipientId);
   const [showHistory, setShowHistory] = useState(false);
-  return <><ReadPanel state={state} retry={retry}>{usage => <div className={styles.usage}>
-    <div><strong>{usage.remaining.toLocaleString()}</strong><span>remaining</span></div>
-    <dl><dt>Active allocated</dt><dd>{usage.allocated.toLocaleString()}</dd><dt>Consumed from active allocation</dt><dd>{usage.consumed.toLocaleString()}</dd></dl>
-    <small>As of {new Date(usage.asOf).toLocaleString()}</small>
-    <details><summary>Support reference</summary><code>{pool.key} · {usage.recipient.id}</code></details>
-  </div>}</ReadPanel><button aria-expanded={showHistory} onClick={() => setShowHistory(value => !value)}>{showHistory ? 'Hide allocation history' : 'View allocation history'}</button>
-    {showHistory && <PoolHistory current={current} pool={pool} recipientId={recipientId} />}</>;
+  const hasCredits = state.status === 'ready' && state.data.allocated > 0;
+  return <><ReadPanel state={state} retry={retry}>{usage => {
+    const usedPercent = usage.allocated > 0 ? Math.min(100, Math.round(usage.consumed / usage.allocated * 100)) : 0;
+    const remainingPercent = 100 - usedPercent;
+    return <div className={styles.usage}>
+    {usage.allocated === 0 ? <>
+      <p className={styles.usageEmptyTitle}>No credits used yet</p>
+      <p>Your credits will appear here once you start using AI features.</p>
+    </> : <>
+      <div><strong>{usage.remaining.toLocaleString()}</strong><span>of {usage.allocated.toLocaleString()} credits left</span></div>
+      <div className={styles.usageBar} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remainingPercent} aria-valuetext={`${remainingPercent}% of credits left`} aria-label={`${remainingPercent}% of credits left`}><span style={{ width: `${remainingPercent}%` }} /></div>
+      <p>{usage.consumed === 0 ? `You haven’t used any of your ${usage.allocated.toLocaleString()} credits yet.`
+        : usage.remaining === 0 ? 'You’ve used all your credits for this period.'
+        : `You’ve used ${usage.consumed.toLocaleString()} of ${usage.allocated.toLocaleString()} credits.${usedPercent >= 80 ? ' Running low.' : ''}`}</p>
+    </>}
+  </div>;}}</ReadPanel>
+    {hasCredits && <button aria-expanded={showHistory} onClick={() => setShowHistory(value => !value)}>{showHistory ? 'Hide credit history' : 'Show credit history'}</button>}
+    {showHistory && hasCredits && <PoolHistory current={current} pool={pool} recipientId={recipientId} />}</>;
 }
 export function CreditPool({ current, pool, revisionId }: { current: Current; pool: Current['pools'][number]; revisionId?: string }) {
   const [recipient, setRecipient] = useState('');
   const [selected, setSelected] = useState('');
   const [invalid, setInvalid] = useState(false);
   const managed = pool.recipient === 'managed_learner';
-  return <article className={styles.pool}><h4>{featureName(pool.featureKey)}</h4><p>{enumLabel(pool.recipient)} credits</p>
+  return <article className={styles.pool}><h4>{featureName(pool.featureKey)}</h4>{pool.recipient !== 'subscriber' && <p>{enumLabel(pool.recipient)} credits</p>}
     {managed && <form onSubmit={event => {
       event.preventDefault(); const result = z.string().uuid().safeParse(recipient.trim());
-      setInvalid(!result.success); if (result.success) setSelected(result.data);
+      setInvalid(!result.success);
+      if (!result.success) toast.error('Enter a valid learner identifier.');
+      if (result.success) setSelected(result.data);
     }}>
       <label>Managed learner ID<input value={recipient} onChange={event => { setRecipient(event.target.value); setSelected(''); }} required /></label>
       <p>The subscription owner verifies the selected recipient. No learner is selected automatically.</p>
-      {invalid && <p role="alert">Enter a valid learner identifier.</p>}<button>{revisionId ? 'Read learner history' : 'Read learner usage'}</button>
+      <button>{revisionId ? 'Read learner history' : 'Read learner usage'}</button>
     </form>}
     {managed && !selected ? <p>Select a managed learner to read usage.</p>
       : revisionId ? <PoolHistory key={selected} current={current} pool={pool} recipientId={managed ? selected : current.state.subject.id} revisionId={revisionId} />
@@ -313,50 +357,49 @@ function LifecycleForm({ current, operations, execution }: { current: Current; o
   const [operation, setOperation] = useState<LifecycleRequest['request']['operation'] | ''>('');
   const [reason, setReason] = useState('');
   const [references, setReferences] = useState<Record<typeof referenceFields[number], string>>({ targetRevisionId: '', quoteId: '', settlementId: '', approvalId: '' });
-  const [timing, setTiming] = useState<'next_renewal' | 'immediate' | ''>('');
-  const [error, setError] = useState('');
+  const [timing, setTiming] = useState<'immediate' | ''>('');
   const paid = operation === 'upgrade' || operation === 'renew';
   const applicableFields = operation ? lifecycleReferenceFields(operation) : [];
   const submit = (event: FormEvent) => {
-    event.preventDefault(); setError('');
+    event.preventDefault();
     const parsedOperation = lifecycleOperation.safeParse(operation);
-    if (!parsedOperation.success || !operations.includes(parsedOperation.data)) { setError('Choose an authorized operation.'); return; }
-    if (!reason.trim()) { setError('A reason is required.'); return; }
+    if (!parsedOperation.success || !operations.includes(parsedOperation.data)) { toast.error('Choose an authorized operation.'); return; }
+    if (!reason.trim()) { toast.error('A reason is required.'); return; }
     const provided: Partial<Record<typeof referenceFields[number], string>> = {};
     for (const key of applicableFields) {
       if (references[key].trim()) {
         const value = z.string().uuid().safeParse(references[key].trim());
-        if (!value.success) { setError(`${labels[key]} must be a valid identifier.`); return; }
+        if (!value.success) { toast.error(`${labels[key]} must be a valid identifier.`); return; }
         provided[key] = value.data;
       }
     }
-    if (paid && (!provided.quoteId || !provided.settlementId)) { setError('Provide genuine quote and settlement references from the payment owner.'); return; }
-    if (operation === 'downgrade' && (!provided.targetRevisionId || !timing)) { setError('Choose a genuine target revision and explicit timing.'); return; }
+    if (paid && (!provided.quoteId || !provided.settlementId)) { toast.error('Provide genuine quote and settlement references from the payment owner.'); return; }
+    if (operation === 'downgrade' && (!provided.targetRevisionId || !timing)) { toast.error('Choose a genuine target revision and explicit timing.'); return; }
     void execution.submit({
       operation: parsedOperation.data, subscriptionId: current.state.id, subject: current.state.subject,
       expectedVersion: current.state.version, expectedRevisionId: current.state.revisionId, reason: reason.trim(), ...provided,
       ...(operation === 'downgrade' && timing ? { timing } : {})
     }, current);
   };
-  if (current.state.status === 'cancelled') return <section className={styles.actions}>
-    <h3>Cancelled subscription</h3><p>This subscription cannot be renewed or reactivated through these actions. Contact support to review your available options.</p>
+  if (current.state.status === 'cancelled' && !operations.includes('reactivate')) return <section className={styles.actions}>
+    <h3>Cancelled subscription</h3><p>This subscription cannot be renewed through these actions. Reactivation within the paid period may be available — contact support to review your available options.</p>
     <a href={ROUTES.CONTACT}>Contact Support</a>
   </section>;
   return <section className={styles.actions}><h3>Request a subscription change</h3>
     <p>Available operations reflect your configured role permissions. State, payment and approval prerequisites are checked by the subscription owner when submitted.</p>
     {operations.length === 0 ? <p>No lifecycle operations are authorized for your role.</p> : <form onSubmit={submit}>
-      <fieldset disabled={execution.state.status !== 'idle'}><legend>Change request</legend>
-        <label>Operation<select value={operation} onChange={event => { const next = lifecycleOperation.safeParse(event.target.value); setOperation(next.success ? next.data : ''); setReferences({ targetRevisionId: '', quoteId: '', settlementId: '', approvalId: '' }); setTiming(''); setError(''); }} required>
+      <fieldset disabled={!execution.canSubmit}><legend>Change request</legend>
+        <label>Operation<select value={operation} onChange={event => { const next = lifecycleOperation.safeParse(event.target.value); setOperation(next.success ? next.data : ''); setReferences({ targetRevisionId: '', quoteId: '', settlementId: '', approvalId: '' }); setTiming(''); }} required>
           <option value="">Choose an operation</option>{operations.map(value => <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>)}
         </select></label>
         <label>Reason<textarea value={reason} maxLength={2000} onChange={event => setReason(event.target.value)} required /></label>
         <div className={styles.referenceGrid}>{applicableFields.map(key => <label key={key}>{labels[key]}<input value={references[key]} onChange={event => setReferences(value => ({ ...value, [key]: event.target.value }))}
           required={key !== 'approvalId'} /></label>)}</div>
-        {operation === 'downgrade' && <label>Timing<select required value={timing} onChange={event => { const value = event.target.value; if (value === '' || value === 'immediate' || value === 'next_renewal') setTiming(value); }}>
-          <option value="">Unspecified — owner validates</option><option value="next_renewal">Next renewal</option><option value="immediate">Immediate</option>
+        {operation === 'downgrade' && <label>Timing<select required value={timing} onChange={event => { const value = event.target.value; if (value === '' || value === 'immediate') setTiming(value); }}>
+          <option value="">Unspecified — owner validates</option><option value="immediate">Immediate</option>
         </select></label>}
         <p>References must come from the relevant owner. This form does not create quotes, take payments, grant approval, or apply retention offers.</p>
-        {error && <p role="alert">{error}</p>}<button type="submit">Submit change request</button>
+        <button type="submit">Submit change request</button>
       </fieldset>
     </form>}
   </section>;
@@ -364,27 +407,69 @@ function LifecycleForm({ current, operations, execution }: { current: Current; o
 function CurrentSubscription({ row, context, execution }: { row: Discovery['items'][number]; context: Discovery; execution: ReturnType<typeof useSubscriptionExecution> }) {
   const [state, retry] = useCurrentSubscription(row, context);
   const [showActivity, setShowActivity] = useState(false);
-  return <ReadPanel state={state} retry={retry}>{current => <>
-    <div className={styles.managementGrid}><div className={styles.managementPrimary}><article className={styles.current}><p className={styles.eyebrow}>Current Plan · Revision {current.plan.revisionNumber}</p><h2>{current.plan.name}</h2>
-      <div className={styles.statuses}><span data-state={current.state.status}>{current.state.status}</span><span>{current.access.replace(/_/g, ' ')} access</span></div>
-      <p>For {current.audience} · {current.state.subject.kind} subscription</p>
-      <h3><Calendar size={18} aria-hidden="true" /> Subscription Details</h3>
-      <dl className={styles.dates}><dt>Start Date</dt><dd>{new Date(current.state.periodStartsAt).toLocaleString()}</dd><dt>Current period ends</dt><dd>{current.state.periodEndsAt === null ? 'No expiry' : new Date(current.state.periodEndsAt).toLocaleString()}</dd>
-        <dt>Subscription ends</dt><dd>{current.subscriptionEndsAt === null ? 'No expiry' : new Date(current.subscriptionEndsAt).toLocaleString()}</dd><dt>Renewal</dt><dd>{current.state.renewalEnabled ? 'Enabled' : 'Disabled'}</dd></dl>
-      {current.state.scheduledChange && <p>Scheduled revision {current.state.scheduledChange.revisionId} takes effect {new Date(current.state.scheduledChange.effectiveAt).toLocaleString()}.</p>}
-      <FeatureList features={current.features} />
-    </article>
-    <section className={styles.managementCard}><h3>Active credit usage</h3><p>These balances cover unexpired allocations and their consumption, rather than lifetime usage.</p>
-      {current.pools.length === 0 ? <p>No credit pools are configured.</p> : <div className={styles.pools}>{current.pools.map(pool => <CreditPool key={pool.key} current={current} pool={pool} />)}</div>}
-    </section>
+  const [showAllFeatures, setShowAllFeatures] = useState(false);
+  const [catalog] = usePublishedCatalog();
+  const { role } = useUserRole();
+  const dashboardRoute = role ? ROLE_DASHBOARD_MAP[role] : undefined;
+  return <ReadPanel state={state} retry={retry}>{current => {
+    const now = Date.now();
+    const endsAt = current.state.periodEndsAt;
+    const remainingDays = endsAt === null ? null : Math.max(0, Math.ceil((endsAt - now) / 86400000));
+    const progress = endsAt === null || endsAt <= current.state.periodStartsAt ? 0
+      : Math.min(100, Math.max(0, Math.round(((now - current.state.periodStartsAt) / (endsAt - current.state.periodStartsAt)) * 100)));
+    const catalogPlan = catalog.status === 'ready' ? catalog.data.plans.find(plan => plan.revisionId === current.state.revisionId) : undefined;
+    const price = catalogPlan?.prices[0];
+    const visibleFeatures = showAllFeatures ? current.features : current.features.slice(0, 4);
+    return <>
+    <div className={styles.managementGrid}><div className={styles.managementPrimary}>
+      <section className={styles.managementCard} aria-label="Usage Statistics"><h3>Usage Statistics</h3>
+        {current.pools.length === 0 ? <p>No credit pools are configured.</p> : <div className={styles.pools}>{current.pools.map(pool => <CreditPool key={pool.key} current={current} pool={pool} />)}</div>}
+      </section>
+      <article className={styles.current}>
+        <div className={styles.planCardTop}>
+          <span className={styles.statusChip} data-state={current.state.status}>{current.state.status}</span>
+          {remainingDays !== null && <span className={styles.remainingPill}>{remainingDays} days remaining</span>}
+        </div>
+        <p className={styles.eyebrow}>Current Plan · Revision {current.plan.revisionNumber}</p><h2>{current.plan.name}</h2>
+        {price && <p className={styles.planPrice}>{formatPrice(price.amountMinor, price.minorUnit, price.currency)}<span>/{price.intervalUnit}</span></p>}
+        <div className={styles.statuses}><span data-state={current.state.status}>{current.state.status}</span><span>{current.access.replace(/_/g, ' ')} access</span></div>
+        <p>For {current.audience} · {current.state.subject.kind} subscription</p>
+        {endsAt !== null && <><div className={styles.progressHead}><span>Subscription period</span><span>{progress}%</span></div>
+          <div className={styles.progressTrack}><div className={styles.progressFill} style={{ width: `${progress}%` }} /></div></>}
+        <div className={styles.featuresHead}><h3>Plan Features</h3><span>{current.features.length} included</span></div>
+        <FeatureList features={visibleFeatures} />
+        {current.features.length > 4 && <button type="button" className={styles.showMore} aria-expanded={showAllFeatures} onClick={() => setShowAllFeatures(value => !value)}>{showAllFeatures ? 'Show fewer features' : `Show ${current.features.length - 4} more features`}</button>}
+      </article>
+      <section className={styles.managementCard}><h3>Subscription Details</h3>
+        <dl className={styles.dates}><dt>Start Date</dt><dd>{new Date(current.state.periodStartsAt).toLocaleDateString()}</dd><dt>End Date</dt><dd>{endsAt === null ? 'No expiry' : new Date(endsAt).toLocaleDateString()}</dd></dl>
+        <div className={styles.autoRenewRow}>
+          <span className={styles.payChip}>{current.state.renewalEnabled ? 'Enabled' : 'Not available'}</span>
+          <span>{current.state.renewalEnabled ? 'Renews automatically at the end of the current period.' : 'Contact support for renewal details'}</span>
+          <span className={styles.autoRenewNote}>{current.state.renewalEnabled ? '' : 'Unavailable'}</span>
+        </div>
+        {current.state.scheduledChange && <p>Scheduled revision {current.state.scheduledChange.revisionId} takes effect {new Date(current.state.scheduledChange.effectiveAt).toLocaleString()}.</p>}
+      </section>
+      <section className={styles.managementCard}><details><summary>Billing History</summary><p>No billing history is available yet.</p></details></section>
     </div><aside className={styles.managementSidebar} aria-label="Subscription management">
+    <section className={styles.managementCard}><h3>Quick Actions</h3>
+      <p>Your existing purchase keeps its original terms. For renewal or a plan change, use the actions below.</p>
+      {dashboardRoute && <a className={`${styles.quickBtn} ${styles.quickBtnPrimary}`} href={dashboardRoute}>Go to Dashboard</a>}
+      <a className={`${styles.quickBtn} ${styles.quickBtnAccent}`} href="/subscription/plans">Upgrade Plan</a>
+      <a className={`${styles.quickBtn} ${styles.quickBtnLight}`} href="/subscription/plans">Renew Now</a>
+    </section>
+    <section className={styles.managementCard}><h3>Payment Information</h3>
+      <p className={styles.payLabel}>Payment Status</p><span className={styles.payChip}>Not available</span>
+      <p className={styles.payLabel}>Plan Price</p>
+      {price ? <p className={styles.planPrice}>{formatPrice(price.amountMinor, price.minorUnit, price.currency)}<span>/{price.intervalUnit}</span></p> : <p>Unavailable</p>}
+      <button type="button" className={styles.invoiceBtn} disabled title="Invoices are not available yet">Download Invoice</button>
+    </section>
     <LifecycleForm key={current.state.id} current={current} operations={row.lifecycleOperations} execution={execution} />
     {current.state.status !== 'cancelled' && (row.lifecycleOperations.includes('renew') || row.lifecycleOperations.includes('upgrade')) && <PaidSubscriptionChange current={current} operations={row.lifecycleOperations} />}
-    <section className={styles.managementCard}><h3><HelpCircle size={18} aria-hidden="true" /> Need Help?</h3><p>Have questions about your subscription or billing?</p><a className={styles.managementLink} href={ROUTES.CONTACT}>Contact Support</a></section>
+    <section className={styles.managementCard}><h3>Need Help?</h3><p>Have questions about your subscription or billing?</p><a href={ROUTES.CONTACT}>Contact Support</a></section>
     </aside></div>
     <div className={styles.managementCard}><button aria-expanded={showActivity} onClick={() => setShowActivity(value => !value)}>{showActivity ? 'Hide subscription activity' : 'View subscription activity'}</button>
     {showActivity && <SubscriptionActivity current={current} />}</div>
-  </>}</ReadPanel>;
+  </>;}}</ReadPanel>;
 }
 function DiscoveredSubscriptions({ discovery, refresh, execution, selectedId, setSelectedId }: { discovery: Discovery; refresh: () => void; execution: ReturnType<typeof useSubscriptionExecution>; selectedId: string; setSelectedId: (id: string) => void }) {
   const selected = discovery.items.find(row => row.id === selectedId);
@@ -402,17 +487,36 @@ function SubscriptionAccess() {
   const [cursor, setCursor] = useState<string>();
   const [selectedId, setSelectedId] = useState('');
   const [discovery, retry] = useSubscriptionDiscovery(cursor);
+  // Land on the buyer's current subscription instead of an empty selector:
+  // prefer the first initialized row, fall back to the first discovered row.
+  useEffect(() => {
+    if (discovery.status !== 'ready' || selectedId) return;
+    const preferred = discovery.data.items.find(row => row.kind === 'initialized') ?? discovery.data.items[0];
+    if (preferred) setSelectedId(preferred.id);
+  }, [discovery, selectedId]);
   const execution = useSubscriptionExecution(discovery.status === 'ready' ? discovery.data : null);
+  const executionShown = useRef<string | null>(null);
+  useEffect(() => {
+    const s = execution.state;
+    const key = s.status === 'error' || s.status === 'blocked' ? `${s.status}:${'message' in s ? s.message : ''}:${'operationId' in s ? s.operationId : ''}` : s.status;
+    if (executionShown.current === key) return;
+    executionShown.current = key;
+    if ((s.status === 'error' || s.status === 'blocked') && 'message' in s) toast.error(s.message);
+    if (s.status === 'committed') toast.success('Change committed. Refresh subscriptions to read the authoritative state.');
+  }, [execution.state]);
   return <><section><ReadPanel state={discovery} retry={retry}>{data => <>
     <DiscoveredSubscriptions key={cursor ?? 'first'} discovery={data} refresh={retry} execution={execution} selectedId={selectedId} setSelectedId={setSelectedId} />
     <div className={styles.pagination}>{cursor && <button onClick={() => { setSelectedId(''); setCursor(undefined); }}>First subscriptions</button>}
       {data.nextCursor && <button onClick={() => { setSelectedId(''); setCursor(data.nextCursor!); }}>Next subscriptions</button>}</div>
   </>}</ReadPanel></section>
-    {execution.state.status !== 'idle' && execution.state.status !== 'checking' && <div className={styles.notice} role={execution.state.status === 'error' || execution.state.status === 'blocked' ? 'alert' : 'status'}>
-      <p>{execution.state.status === 'blocked' ? execution.state.message : execution.state.status === 'pending' ? 'Submitting change request…' : execution.state.status === 'committed' ? 'Change committed. Refresh subscriptions to read the authoritative state.'
+    {(execution.state.status === 'error' || execution.state.status === 'blocked') && <div className={styles.notice} role="alert">
+      <p>{execution.state.status === 'blocked' ? execution.state.message
+        : execution.state.uncertain === false ? `${execution.state.message} Nothing was changed — you can submit the request again.`
         : `${execution.state.message} The outcome may be uncertain. Do not submit another request; ask the subscription owner to reconcile this operation.`}</p>
       {'operationId' in execution.state && <p>Operation ID: {execution.state.operationId}</p>}
+      {execution.state.status === 'blocked' && execution.state.corrupt && <button onClick={execution.resetTracking}>Clear invalid tracking and start over</button>}
     </div>}
+    {execution.state.status === 'pending' && <div className={styles.notice} role="status"><p>Submitting change request…</p></div>}
   </>;
 }
 /** `selectedRevisionId` only highlights a published revision; it never sets price or grants purchase. */

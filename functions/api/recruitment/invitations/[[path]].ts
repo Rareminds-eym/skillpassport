@@ -2,9 +2,10 @@
  * Recruitment Invitations API Router
  * Handles all /api/recruitment/invitations/* routes
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { withAuth } from '../../../lib/auth';
-import { PERMISSIONS, verifyOrgAccess } from '../../../lib/permissions';
+import { verifyOrgAccess } from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
 import {
     ssoAssignMembershipRole,
     ssoCreateMember,
@@ -15,6 +16,32 @@ import {
     ssoUpdateMembershipStatus,
 } from '../../../lib/sso-client';
 import { getServiceClient } from '../../../lib/supabase';
+
+/** Map an organization_invitations DB row to the frontend RecruitmentInvitation shape. */
+function toRecruitmentInvitation(
+    r: any,
+    orgName: string,
+    inviter?: { email: string; name: string },
+) {
+    return {
+        id: r.id,
+        organizationId: r.organization_id,
+        organizationName: orgName,
+        invitedBy: r.invited_by,
+        invitedByEmail: inviter?.email || '',
+        invitedByName: inviter?.name || undefined,
+        inviteeEmail: r.invitee_email,
+        inviteeName: r.invitee_name || undefined,
+        inviteeRole: r.invitee_role,
+        token: r.invitation_token,
+        status: r.status,
+        expiresAt: r.expires_at,
+        acceptedAt: r.accepted_at || undefined,
+        acceptedByUserId: r.accepted_by_user_id || undefined,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+    };
+}
 
 
 /**
@@ -29,12 +56,47 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     const url = new URL(context.request.url);
     const orgId = url.searchParams.get('org_id') || user.org_id;
 
+    // Single invitation: GET /api/recruitment/invitations/{id}
+    const pathParts = url.pathname.split('/').filter(Boolean);
+    const invitationsIdx = pathParts.indexOf('invitations');
+    const singleId = invitationsIdx >= 0 && pathParts.length > invitationsIdx + 1
+        ? pathParts[invitationsIdx + 1]
+        : null;
+    if (singleId) {
+        const { data: row, error: rowError } = await supabase
+            .from('organization_invitations')
+            .select('*')
+            .eq('id', singleId)
+            .maybeSingle();
+        if (rowError || !row) {
+            return Response.json({ error: 'Invitation not found' }, { status: 404 });
+        }
+        const access = await verifyOrgPermission(supabase, user, row.organization_id, 'recruitment.team_manage');
+        if (!access.allowed) {
+            return access.error!;
+        }
+        const { data: inviter } = row.invited_by
+            ? await supabase.from('users').select('email, firstName, lastName').eq('id', row.invited_by).maybeSingle()
+            : { data: null };
+        const { data: org } = await supabase
+            .from('organizations')
+            .select('name')
+            .eq('id', row.organization_id)
+            .maybeSingle();
+        return Response.json({
+            data: toRecruitmentInvitation(row, org?.name || '', inviter ? {
+                email: inviter.email || '',
+                name: [inviter.firstName, inviter.lastName].filter(Boolean).join(' ') || inviter.email || '',
+            } : undefined),
+        });
+    }
+
     if (!orgId) {
         return Response.json({ error: 'Organization ID is required' }, { status: 400 });
     }
 
     // Verify user has access and permission to view invitations
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }
@@ -50,9 +112,36 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
             return Response.json({ error: error.message }, { status: 500 });
         }
 
+        // The frontend RecruitmentInvitation type is camelCase; raw DB rows are
+        // snake_case (invitee_email, created_at, ...) which rendered as empty
+        // fields / "Invalid Date" in the UI. Map at this boundary.
+        const rows = data || [];
+        const inviterIds = [...new Set(rows.map((r: any) => r.invited_by).filter(Boolean))];
+        const inviterById = new Map<string, { email: string; name: string }>();
+        if (inviterIds.length) {
+            const { data: inviters } = await supabase
+                .from('users')
+                .select('id, email, firstName, lastName')
+                .in('id', inviterIds);
+            for (const u of inviters || []) {
+                inviterById.set(u.id, {
+                    email: u.email || '',
+                    name: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email || '',
+                });
+            }
+        }
+        const { data: org } = await supabase
+            .from('organizations')
+            .select('name')
+            .eq('id', orgId)
+            .maybeSingle();
+
+        const mapped = rows.map((r: any) =>
+            toRecruitmentInvitation(r, org?.name || '', inviterById.get(r.invited_by)));
+
         return Response.json({
-            data: data || [],
-            total: data?.length || 0
+            data: mapped,
+            total: mapped.length
         });
     } catch (error: any) {
         console.error('Error fetching invitations:', error);
@@ -127,11 +216,11 @@ export const onRequestPut = withAuth(async (context: AuthenticatedContext) => {
         }
 
         // Verify user has access to this organization
-        const access = await verifyOrgAccess(
+        const access = await verifyOrgPermission(
             supabase,
-            user.sub,
+            user,
             invitation.organization_id,
-            PERMISSIONS.MANAGE_TEAM
+            'recruitment.team_manage'
         );
         if (!access.allowed) {
             return access.error!;
@@ -441,16 +530,23 @@ async function handleAcceptInvitation(context: any): Promise<Response> {
                 }
             }
 
-            // Update names if provided from invitation
-            if (first_name && last_name) {
-                await supabase
-                    .from('users')
-                    .update({
-                        firstName: first_name.trim(),
-                        lastName: last_name.trim(),
-                        updatedAt: new Date().toISOString(),
-                    })
-                    .eq('id', userId);
+            // Ensure the app users mirror exists (SSO-only users may not have
+            // one yet; invitation status/membership FKs reference users(id)),
+            // then refresh names from the invitation.
+            const { error: userUpsertError } = await supabase
+                .from('users')
+                .upsert({
+                    id: userId,
+                    email: invitation.invitee_email.toLowerCase(),
+                    firstName: first_name.trim(),
+                    lastName: last_name.trim(),
+                    organizationId: invitation.organization_id,
+                    isActive: true,
+                    updatedAt: new Date().toISOString(),
+                }, { onConflict: 'id' });
+            if (userUpsertError) {
+                console.error('[accept-invitation] User mirror upsert error:', userUpsertError);
+            } else {
                 console.log('[accept-invitation] ✓ User profile updated with names from invitation');
             }
 
@@ -494,7 +590,6 @@ async function handleAcceptInvitation(context: any): Promise<Response> {
                             email: invitation.invitee_email.toLowerCase(),
                             firstName: first_name!.trim(),
                             lastName: last_name!.trim(),
-                            role: 'recruiter', // Default role for recruitment users
                             organizationId: invitation.organization_id,
                             isActive: true,
                             createdAt: new Date().toISOString(),
@@ -735,7 +830,7 @@ async function handleCreateInvitation(context: AuthenticatedContext): Promise<Re
     }
 
     // Verify user has permission to invite members
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }

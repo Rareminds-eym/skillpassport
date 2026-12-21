@@ -1,16 +1,7 @@
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 import { getWSClient } from '@/shared/api/wsRealtimeClient';
-import type { 
-  PendingItem,
-  PendingTraining,
-  PendingExperience,
-  PendingProject,
-  PendingCertificate,
-  PendingEducation,
-  PendingSkill,
-  PendingAchievement
-} from '../model/types';
+import type { PendingTraining, PendingExperience, PendingProject, PendingCertificate, PendingEducation, PendingSkill, PendingAchievement } from '../model/types';
 
 const logger = getLogger('school-admin-notification');
 

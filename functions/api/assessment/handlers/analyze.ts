@@ -14,7 +14,7 @@
  */
 
 import { getServiceClient } from '../../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import type { AnalyzeRequest } from '../types';
 import { analyzeMiddleSchool } from '../services/analyzers/analysis-middle-school';
 import { analyzeHighSchool } from '../services/analyzers/analysis-highschool';

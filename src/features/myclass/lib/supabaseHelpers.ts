@@ -6,14 +6,12 @@ import { useAuthStore } from '@/shared/model/authStore';
 
 export const getAuthSession = async () => {
   const user = useAuthStore.getState().user;
-    const error = null;
-  
-  if (error) {
-    throw new Error(`Session error: ${error.message}`);
+
+  if (!user) {
+    throw new Error('Session error: not authenticated');
   }
-  
-    
-  return session;
+
+  return { access_token: (user as any).access_token ?? '' };
 };
 
 /**

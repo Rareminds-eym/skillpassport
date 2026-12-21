@@ -466,4 +466,25 @@ describe('tutor conversation persistence', () => {
     expect(mocks.increment).not.toHaveBeenCalled();
   });
 
+
+  it('forces English for voice replies even when the current transcript and history use another language',async()=>{
+    mocks.roles=['learner'];
+    const original=mocks.client.from.getMockImplementation()!;
+    mocks.client.from.mockImplementation((table:string)=>{
+      const query=original(table);
+      if(table==='tutor_conversations')query.maybeSingle.mockResolvedValue({data:{messages:[{id:'old',role:'assistant',content:'Þetta er fyrra svar.',timestamp:new Date().toISOString()}]},error:null});
+      return query;
+    });
+    const response=await handleAiTutorChat({request:new Request('https://example.test/chat',{method:'POST',body:JSON.stringify({courseId:'course-id',conversationId:'existing',message:'En hún er hvað hljóðið.',inputMode:'voice'})}),env:{SUPABASE_URL:'https://example.test',SUPABASE_SERVICE_ROLE_KEY:'test', AI_SERVICE:{}, AI_ASSERT_SECRET:'test-only-server-signing-secret-long-enough'}} as Parameters<typeof handleAiTutorChat>[0]);
+    expect(await response.text()).toContain('event: done');
+    const payload=JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(payload.messages[0].content).toContain('Write every answer and clarification in English');
+    expect(payload.messages[0].content).toContain('ask the learner in English to repeat');
+    expect(payload.messages).toEqual(expect.arrayContaining([expect.objectContaining({content:'Þetta er fyrra svar.'})]));
+  });
+  it('does not apply the voice English constraint to normal text chat',async()=>{
+    mocks.roles=['learner'];await generate(undefined,[],5,true,false);
+    const payload=JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(payload.messages[0].content).not.toContain('VOICE LANGUAGE:');
+  });
 });

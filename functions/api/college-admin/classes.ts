@@ -1,7 +1,7 @@
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import { getCollegeLearnerAcademicYear } from '../../lib/college-learner-academic-year';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 import { createLogger } from '../../lib/logger';
 import { aiSubmissionFiles } from './utils/ai-submission-files';
@@ -254,10 +254,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const table = educator_type === 'school' ? 'school_educator_class_assignments' : 'college_faculty_class_assignments';
         const idField = educator_type === 'school' ? 'educator_id' : 'faculty_id';
 
-        const { data, error } = await supabase
-          .from(table)
-          .select('class_id')
-          .eq(idField, educator_id);
+        let assignmentQuery = supabase.from(table).select('class_id').eq(idField, educator_id);
+        const { data, error } = await assignmentQuery;
 
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess((data || []).map((r: any) => r.class_id), context.request, { startTime });
@@ -917,11 +915,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             admission_number,
             program_section_id,
             users!inner (
-              role
+              user_roles_shadow!inner (
+                role_name
+              )
             )`,
           )
           .eq('program_id', program_id)
-          .eq('users.role', 'learner');
+          .eq('users.user_roles_shadow.role_name', 'learner');
 
         if (current_learner_id) {
           query = query.neq('id', current_learner_id);

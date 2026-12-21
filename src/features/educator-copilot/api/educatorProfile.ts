@@ -1,18 +1,7 @@
 import { ssoClient } from '@/shared/api/ssoClient';
 import { useAuthStore } from '@/shared/model/authStore';
 import { apiPost } from '@/shared/api/apiClient';
-import {
-  AUTH_ERROR_CODES,
-  validateCredentials,
-  validateEmail,
-  mapSupabaseError,
-  handleAuthError,
-  logAuthEvent,
-  withRetry,
-  withTimeout,
-  buildErrorResponse,
-  generateCorrelationId,
-} from "@/features/auth/lib/authErrorHandler";
+import { AUTH_ERROR_CODES, validateCredentials, validateEmail, mapSupabaseError, handleAuthError, logAuthEvent, buildErrorResponse, generateCorrelationId } from "@/features/auth/lib/authErrorHandler";
 
 const AUTH_TIMEOUT_MS = 30000;
 

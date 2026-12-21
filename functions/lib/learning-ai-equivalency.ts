@@ -2,7 +2,8 @@ import {z} from 'zod';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {LearningError,learningServiceRequest} from './learning-eligibility';
 import {learningEvidenceContent} from './learning-evidence';
-import {hasFeatureEntitlement} from './entitlements';
+import {hasServiceFeatureEntitlement} from '../shared/lib/subscription-access';
+import type {PagesEnv} from './types';
 const resultSchema=z.object({decision:z.enum(['approved','rejected','pending']),feedback:z.string().min(1).max(4000),model:z.string().min(1),score:z.number().int().min(0).max(100),fingerprint:z.string()});
 export async function evaluateIndependentEvidence(db:SupabaseClient,env:Record<string,any>,userId:string,item:any){
  const {data:claimed,error}=await db.rpc('claim_learning_ai_equivalency',{p_id:item.id,p_user:userId,p_version:item.version});
@@ -31,7 +32,7 @@ export async function dispatchIndependentEvaluations(db:SupabaseClient,env:Recor
  await Promise.all((items||[]).map(async(item:any)=>{
   const {data:learner,error}=await db.from('learners').select('user_id').eq('id',item.learner_id).maybeSingle();
   if(error)throw new Error('AI recovery owner unavailable');
-  if(!learner?.user_id||!await hasFeatureEntitlement(db,learner.user_id,'ai_job_matching')){
+  if(!learner?.user_id||!await hasServiceFeatureEntitlement(env as PagesEnv,learner.user_id,'ai_job_matching')){
    await db.rpc('defer_learning_ai_equivalency',{p_id:item.id,p_version:item.version,p_delay:3600,p_error:'Subscription access unavailable; evaluation postponed.'});return;
   }
   try{await evaluateIndependentEvidence(db,env,learner.user_id,item);}catch(e){if(!(e instanceof LearningError)||e.status!==409)throw e;}

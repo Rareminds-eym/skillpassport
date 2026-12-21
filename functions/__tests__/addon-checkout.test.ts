@@ -5,11 +5,11 @@ import {
   type AddonEnvironment,
   type AddonOffer,
 } from '../api/payments/lib/addon-checkout';
-import { handleCreateAddonOrder } from '../api/payments/handlers/create-addon-order';
+import { handleCreateAddonOrder } from '../lib/subscriptions/addon-handlers/create-addon-order';
 import {
   handleReconcileAddonPayment,
   handleVerifyAddonPayment,
-} from '../api/payments/handlers/verify-addon-payment';
+} from '../lib/subscriptions/addon-handlers/verify-addon-payment';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), user: vi.fn() }));
 vi.mock('../lib/supabase', () => ({
   getServiceClient: () => ({ rpc: mocks.rpc }),
@@ -156,6 +156,13 @@ describe('database-owned add-on checkout', () => {
         }),
       }),
     );
+  });
+  it('rejects a missing catalog entry before reserving or creating an order', async () => {
+    sso.getAddonByFeatureKey.mockResolvedValue(null);
+    const response=await handleCreateAddonOrder(context({feature_key:'missing',billing_period:'monthly'}));
+    expect(response.status).toBe(400);
+    expect(sso.prepareAddonCheckout).not.toHaveBeenCalled();
+    expect(worker.createOrder).not.toHaveBeenCalled();
   });
   it('rejects an unavailable billing option before creating an order', async () => {
     expect(
@@ -361,6 +368,15 @@ describe('database-owned add-on checkout', () => {
     expect(worker.getOrdersByReceipt).toHaveBeenCalledWith('checkout-1');
     expect(sso.bindAddonOrder).toHaveBeenCalledWith('checkout-1', 'order_test');
     expect(worker.createOrder).not.toHaveBeenCalled();
+  });
+  it('retains the receipt after an uncertain provider response for reconciliation', async () => {
+    worker.createOrder.mockRejectedValue(new Error('INTERNAL_ERROR: Request timeout after 10000ms'));
+    const response=await handleCreateAddonOrder(context({feature_key:'future_feature',billing_period:'monthly'}));
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe('CHECKOUT_RECONCILIATION_REQUIRED');
+    expect(sso.discardUnopenedAddonCheckout).not.toHaveBeenCalled();
+    expect(sso.bindAddonOrder).not.toHaveBeenCalled();
+    expect(worker.createOrder).toHaveBeenCalledOnce();
   });
   it('does not create a second order when another checkout reservation wins', async () => {
     sso.prepareAddonCheckout.mockResolvedValue({

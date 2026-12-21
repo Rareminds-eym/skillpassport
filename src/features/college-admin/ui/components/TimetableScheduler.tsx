@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { XMarkIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
-import { Calendar, Clock, MapPin, Users, AlertCircle } from 'lucide-react';
+import { Calendar, Clock, MapPin, Users } from 'lucide-react';
 import type { ExamSlot, Conflict } from '@/shared/types/college';
 
 interface TimetableSchedulerProps {

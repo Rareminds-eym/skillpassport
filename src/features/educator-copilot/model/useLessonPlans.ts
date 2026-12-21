@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { getLogger } from "@/shared/config/logging";
 import {
   getLessonPlans,
@@ -176,7 +176,8 @@ export function useCurriculum(subject: string, className: string, academicYear?:
     }
   };
 
-  const loadLearningOutcomes = async (chapterId: string) => {
+  // Consumers use this callback as an effect dependency; keep its identity stable.
+  const loadLearningOutcomes = useCallback(async (chapterId: string) => {
     setLoading(true);
     try {
       const { data, error } = await getLearningOutcomes(chapterId);
@@ -188,7 +189,7 @@ export function useCurriculum(subject: string, className: string, academicYear?:
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   return {
     curriculums,
@@ -206,6 +207,7 @@ export function useSubjectsAndClasses(schoolId?: string) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!schoolId) { setLoading(false); return; }
     loadData();
   }, [schoolId]);
 

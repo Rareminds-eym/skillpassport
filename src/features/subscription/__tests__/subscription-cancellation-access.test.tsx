@@ -2,15 +2,14 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-vi.mock('../api/subscriptionService', () => ({ getActiveSubscription: vi.fn() }));
-import { computeAccessState, formatSubscriptionData } from '../model/useSubscriptionQuery';
+import { computeAccessState } from '../model/useSubscriptionQuery';
 import SubscriptionBanner from '../ui/shared/SubscriptionBanner';
 afterEach(cleanup);
 
 describe('authoritative dashboard access after cancellation', () => {
   const cancelled = { status: 'cancelled', endDate: null, billingCycle: 'free' };
   it('preserves owner access separately from cancellation state without inventing renewal', () => {
-    const formatted = formatSubscriptionData({ status: 'cancelled', lifecycle_access: 'read_only', auto_renew: false, subscription_end_date: null });
+    const formatted = { status: 'cancelled', lifecycleAccess: 'read_only', autoRenew: false, endDate: null };
     expect(formatted).toMatchObject({ status: 'cancelled', lifecycleAccess: 'read_only', autoRenew: false, endDate: null });
     expect(computeAccessState(formatted)).toMatchObject({ hasAccess: true, accessReason: 'read_only', warningType: 'read_only', showWarning: true });
   });

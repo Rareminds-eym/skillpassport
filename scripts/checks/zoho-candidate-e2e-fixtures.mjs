@@ -148,7 +148,18 @@ function setupApplication(db) {
     read('supabase/migrations/20270218020000_zoho_operator_history.sql'),
     read('supabase/seed/dev/20270218020000_seed_zoho_operator_history.sql'),
     read('supabase/migrations/20270218030000_zoho_administration_order.sql'),
-    'REVOKE ALL ON public.users,public.learners,public.users_shadow,public.learner_applications_with_pipeline FROM PUBLIC,anon,authenticated;',
+    `CREATE TABLE public.subscription_capacity_snapshots(subscription_id uuid PRIMARY KEY,organization_id uuid,user_id uuid,status text,is_organization_subscription boolean,seat_count integer,assigned_seats integer,plan_id uuid,plan_revision_id uuid,product_id uuid,subscription_start_date timestamptz,subscription_end_date timestamptz,billing_cycle text,lifecycle_version integer,synced_at timestamptz);`,
+    `DO $$ BEGIN IF to_regprocedure('public.validate_cached_seat_capacity()') IS NULL THEN CREATE FUNCTION public.validate_cached_seat_capacity() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$; END IF; END $$;`,
+    read('supabase/migrations/20261208182607_zoho_shadow_projection_retirement.sql'),
+    `CREATE OR REPLACE FUNCTION public.zoho_check_candidate_projection(p_operation uuid, p_source_hash text, p_projection_hash text, p_receipt uuid)
+ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public'
+AS $function$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.zoho_candidate_erased_operations WHERE operation_id=p_operation) THEN RETURN false; END IF;
+ RETURN public.zoho_check_candidate_projection_before_erasure(p_operation,p_source_hash,p_projection_hash,p_receipt);
+END; $function$;`,
+  `REVOKE ALL ON FUNCTION public.zoho_check_candidate_projection(uuid,text,text,uuid) FROM PUBLIC,anon,authenticated; GRANT EXECUTE ON FUNCTION public.zoho_check_candidate_projection(uuid,text,text,uuid) TO service_role;`,
+  (read('supabase/migrations/20270312000000_zoho_projection_server_boundary.sql').match(/CREATE FUNCTION public\.zoho_private_boundary_safe_routine\([\s\S]*?\$safe\$;/)?.[0].replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION')||''),
+    'REVOKE ALL ON public.users,public.learners,public.zoho_projection_versions,public.learner_applications_with_pipeline FROM PUBLIC,anon,authenticated;',
     "DO $$ DECLARE f record; BEGIN FOR f IN SELECT p.oid::regprocedure signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prosecdef LOOP EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC,anon,authenticated',f.signature); END LOOP; END $$;",
     'SELECT public.zoho_assert_private_projection_boundary();',
   ].join('\n'));

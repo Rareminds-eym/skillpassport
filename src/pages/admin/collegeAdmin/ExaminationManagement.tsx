@@ -1,31 +1,14 @@
 import { useAuthStore } from '@/shared/model/authStore';
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  FileText,
-  Calendar,
-  Users,
-  CheckCircle,
-  Clock,
-  Plus,
-  Search,
-  Filter,
-  Download,
-  Edit,
-  Send,
-  Eye,
-  ClipboardList,
-  UserCheck,
-  ExternalLink,
-  BookOpen,
-} from "lucide-react";
+import { Calendar, CheckCircle, Plus, Search, Download, Edit, Send, ClipboardList, UserCheck } from "lucide-react";
 import toast from 'react-hot-toast';
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { examinationService } from '@/features/college-admin';
-import { assessmentService } from '@/features/assessment';
-import { markEntryService } from '@/features/college-admin';
-import { transcriptService } from '@/features/college-admin';
-import { departmentService } from '@/entities/department';
+
+
+
+
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('college-admin-examination-management');
@@ -39,7 +22,7 @@ import type { Assessment, ExamSlot, MarkEntry, Transcript } from '@/shared/types
 
 
 import { queryKeys } from '@/shared/lib/queryKeys';
-import { apiGet, apiPost } from '@/shared/api/apiClient';
+import { apiPost } from '@/shared/api/apiClient';
 const ExaminationManagement: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();

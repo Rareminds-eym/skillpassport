@@ -18,7 +18,7 @@ import type {
 /**
  * Standard environment variables available to all Pages Functions
  */
-export interface PagesEnv {
+export type PagesEnv = {
   AI_SERVICE?: import('../api/ai/lib/aiBinding').AiServiceBinding;
   AI_EMBEDDING_SERVICE?: import('../api/ai/lib/embeddingBinding').AiEmbeddingEnv['AI_EMBEDDING_SERVICE'];
   AI_ASSERT_SECRET?: string;
@@ -72,6 +72,30 @@ export interface PagesEnv {
   /** Cloudflare Service Binding to the Payment worker */
   PAYMENT_WORKER?: PaymentWorkerRpc;
 
+  // ZOHO-WEBHOOK-01: Zoho Recruit candidate-application webhook
+  /** Shared secret sent as a body parameter (`secret`) by the Zoho Recruit Workflow Rule webhook action. */
+  ZOHO_WEBHOOK_SECRET?: string;
+  /** sp-dashboard's private Recruit read; its Zoho token never leaves that Worker. */
+  ZOHO_CANDIDATE_LOOKUP?: {
+    lookupCandidate(candidateId: string): Promise<
+      | {
+          ok: true;
+          candidate: {
+            id: string;
+            name: string;
+            email: string;
+            status: string;
+            expectedSalary: string;
+            experienceYears: string;
+            currentJobTitle: string;
+          };
+          /** `status` is this job's pipeline status; empty when Recruit has none. */
+          jobs: { id: string; status: string }[];
+        }
+      | { ok: false; reason: string; retryAfterSeconds: number }
+    >;
+  };
+
   // Realtime Worker configuration
   /** Cloudflare Durable Object binding to RealtimeHub (hosted in realtime-worker) */
   REALTIME_HUB?: DurableObjectNamespace;
@@ -113,7 +137,7 @@ export interface PagesEnv {
   R2_BUCKET?: R2Bucket;
 
   // KV Cache namespace removed - dependency eliminated
-}
+};
 
 /**
  * Backward compatibility alias

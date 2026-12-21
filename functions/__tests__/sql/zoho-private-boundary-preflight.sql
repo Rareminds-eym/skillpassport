@@ -15,7 +15,7 @@ DO $$ BEGIN
  ASSERT NOT EXISTS(SELECT 1 FROM public.learners);
  ASSERT NOT EXISTS(SELECT 1 FROM public.zoho_candidate_projections);
 END $$;
-REVOKE ALL ON public.users,public.learners,public.users_shadow FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON public.users,public.learners,public.zoho_projection_versions FROM PUBLIC,anon,authenticated;
 -- The owner-run inherited view is an independent bypass even without base grants.
 DO $$ BEGIN
  BEGIN

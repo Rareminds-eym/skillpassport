@@ -7,7 +7,7 @@
 
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
-import type { VideoEntry, CreateVideoRequest } from '../types/videoPortfolio';
+import type { VideoEntry } from '../types/videoPortfolio';
 import * as videoPortfolioService from '../api/videoPortfolioService';
 import * as storageApiService from '@/shared/api/storageApiService';
 

@@ -1,17 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import {
-  FunnelIcon,
-  TableCellsIcon,
-  Squares2X2Icon,
-  EyeIcon,
-  ChevronDownIcon,
-  StarIcon,
-  XMarkIcon,
-  PencilSquareIcon,
-  EnvelopeIcon,
-  PhoneIcon,
-  SparklesIcon,
-} from '@heroicons/react/24/outline';
+import { useState, useEffect, useMemo } from 'react';
+import { FunnelIcon, TableCellsIcon, Squares2X2Icon, EyeIcon, ChevronDownIcon, StarIcon, PencilSquareIcon, SparklesIcon } from '@heroicons/react/24/outline';
 import { SearchBar } from '@/shared/ui';
 import { Pagination } from '@/shared/ui';
 import { LearnerProfileDrawer } from '@/features/learner-profile';

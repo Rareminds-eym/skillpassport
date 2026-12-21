@@ -5,8 +5,9 @@
 
 import { withAuth, getContextUser } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { verifyOrgAccess} from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 /**
  * GET /api/recruitment/organization/verification
@@ -27,7 +28,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has access
-    const access = await verifyOrgAccess(supabase, user.id, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.id, orgId);
     if (!access.allowed) {
         return access.error!;
     }
@@ -106,7 +107,7 @@ export const onRequestPut = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, org_id, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, org_id, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }
@@ -211,7 +212,7 @@ export const onRequest_submit = withAuth(async (context: AuthenticatedContext) =
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, org_id, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, org_id, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }
@@ -299,7 +300,7 @@ export const onRequest_verifyDomain = withAuth(async (context: AuthenticatedCont
     }
 
     // Verify user has admin access
-    const access = await verifyOrgAccess(supabase, user.id, org_id, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, org_id, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }

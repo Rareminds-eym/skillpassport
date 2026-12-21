@@ -25,7 +25,6 @@ export {
   isValidConversationStatus,
   validateMessage,
   validateSendMessageRequest,
-  validateConversation,
   isValidMessageText,
   sanitizeMessageText,
   validateAttachment,

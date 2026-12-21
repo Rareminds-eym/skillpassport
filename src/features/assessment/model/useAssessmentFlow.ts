@@ -13,7 +13,7 @@ import type {
   SectionTimings,
   AssessmentAttempt,
   AnswerValue,
-} from '@/features/learner-profile/model';
+} from './types';
 
 // ============================================
 // Initial State

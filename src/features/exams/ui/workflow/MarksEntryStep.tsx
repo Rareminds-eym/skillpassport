@@ -1,5 +1,8 @@
+import * as Papa from 'papaparse';
+import {examsService} from '@/features/assessment/api/examsService';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useState, useEffect } from 'react';
+import * as React from 'react';
+import { useState, useEffect } from 'react';
 import { getLogger } from '@/shared/config/logging';
 import {
   ArrowLeftIcon,
@@ -11,6 +14,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { UIExam, UIlearnerMark } from '@/features/exams';
 import { WorkflowStage } from '../types';
+import { examReadiness, subjectMarksComplete } from '../../model/workflow';
 
 const logger = getLogger('MarksEntryStep');
 
@@ -19,7 +23,7 @@ interface MarksEntryStepProps {
   setActiveStep: (step: WorkflowStage) => void;
   loadlearners: (targetClasses?: any, grade?: string, section?: string) => Promise<any[]>;
   saveMarks: (examId: string, subjectId: string, marks: UIlearnerMark[]) => Promise<void>;
-  updateExam: (updates: Partial<UIExam>) => void;
+  updateExam: (updates: Partial<UIExam>) => Promise<void>;
 }
 
 const MarksEntryStep: React.FC<MarksEntryStepProps> = ({ 
@@ -27,14 +31,18 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
   setActiveStep, 
   loadlearners, 
   saveMarks, 
-  updateExam 
+  updateExam,
 }) => {
+  const [attendance,setAttendance]=useState<Record<string,string|null>>({});
+  const [emails,setEmails]=useState<Record<string,string>>({});
+  const [saving, setSaving] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState(exam.subjects[0]?.id || "");
   const [learnerMarks, setlearnerMarks] = useState<UIlearnerMark[]>([]);
   const [loadinglearners, setLoadinglearners] = useState(false);
   const [validationErrors, setValidationErrors] = useState<{[learnerId: string]: string}>({});
   const [saveStatus, setSaveStatus] = useState<{type: 'success' | 'error' | null, message: string}>({type: null, message: ''});
 
+  const readOnly=exam.status==='published';
   // Initialize selectedSubject when exam changes
   useEffect(() => {
     if (exam.subjects.length > 0 && !selectedSubject) {
@@ -44,56 +52,45 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
 
   // Load learners when component mounts or when selected subject changes
   useEffect(() => {
+    let active=true;
     const loadExamlearners = async () => {
       if (exam.grade) {
-        setLoadinglearners(true);
+        setLoadinglearners(true);setAttendance({});setEmails({});
         try {
           // Use new targeting system
-          const learnersData = await loadlearners(exam.targetClasses, exam.grade, exam.section);
+          const [learnersData,recorded]=await Promise.all([loadlearners(exam.targetClasses, exam.grade, exam.section),examsService.getSubjectAttendance(exam.id,selectedSubject)]);
+          if(!active)return;
+          const statuses=Object.fromEntries(recorded.attendance.map(row=>[row.learner_id,row.status]));
+          setAttendance(statuses);setEmails(Object.fromEntries(recorded.learners.map(learner=>[learner.id,learner.email||''])));
           
           // Check if we have existing marks for the selected subject
           const existingMarks = exam.marks.find(m => m.subjectId === selectedSubject);
           
-          if (existingMarks) {
-            setlearnerMarks(existingMarks.learnerMarks);
-          } else {
-            const transformedlearners: UIlearnerMark[] = learnersData.map(learner => ({
-              learnerId: learner.id,
-              learnerName: learner.name,
-              rollNumber: learner.roll_number || learner.admission_number || 'N/A',
-              marks: null,
-              isAbsent: false,
-              isExempt: false
-            }));
-            setlearnerMarks(transformedlearners);
-          }
+          setlearnerMarks(learnersData.map(learner => {
+            const saved = existingMarks?.learnerMarks.find(mark => mark.learnerId === learner.id);
+            const isAbsent=statuses[learner.id]==='absent',isExempt=statuses[learner.id]==='exempt';
+            return {...(saved||{learnerId:learner.id,learnerName:learner.name,rollNumber:learner.roll_number||learner.admission_number||'N/A',marks:null}),isAbsent,isExempt,marks:isAbsent||isExempt||!statuses[learner.id]?null:saved?.marks??null};
+          }));
         } catch (error) {
+          if(!active)return;
           logger.error('Failed to load learners', error as Error);
           setlearnerMarks([]);
+          setSaveStatus({ type: 'error', message: error instanceof Error ? error.message : 'Failed to load learners. Retry this step.' });
         } finally {
-          setLoadinglearners(false);
+          if(active)setLoadinglearners(false);
         }
       }
     };
 
     loadExamlearners();
-  }, [exam.targetClasses, selectedSubject, exam.marks, loadlearners]);
-
-  // Update learnerMarks when selectedSubject changes
-  useEffect(() => {
-    if (selectedSubject) {
-      const existing = exam.marks.find(m => m.subjectId === selectedSubject);
-      if (existing?.learnerMarks) {
-        setlearnerMarks(existing.learnerMarks);
-      }
-    }
-  }, [selectedSubject, exam.marks]);
+    return ()=>{active=false;};
+  }, [exam.id,exam.grade,exam.section,exam.targetClasses,selectedSubject,exam.marks,loadlearners]);
 
   // Validation function for marks
   const validateMarks = (marks: number | null, totalMarks: number): string | null => {
     if (marks === null) return null; // Allow null marks (not entered)
     
-    if (marks < 0) {
+    if (!Number.isFinite(marks) || marks < 0) {
       return "Marks cannot be negative";
     }
     
@@ -106,7 +103,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
 
   // Handle marks change with validation
   const handleMarksChange = (learnerId: string, value: string) => {
-    const newValue = value ? parseInt(value) : null;
+    const newValue = value ? Number(value) : null;
     const currentSubject = exam.subjects.find(s => s.id === selectedSubject);
     const totalMarks = currentSubject?.totalMarks || 100;
     
@@ -128,6 +125,8 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
   };
 
   const saveSubjectMarks = async () => {
+    if (saving || loadinglearners || !learnerMarks.length) return;
+    if(learnerMarks.some(learner=>!attendance[learner.learnerId])){setSaveStatus({type:'error',message:'Ask the assigned invigilator to save attendance for every learner before entering marks.'});return;}
     // Check for validation errors before saving
     const hasErrors = Object.values(validationErrors).some(error => error !== '');
     if (hasErrors) {
@@ -139,30 +138,10 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
     }
 
     try {
+      setSaving(true);
       setSaveStatus({type: null, message: ''});
       await saveMarks(exam.id, selectedSubject, learnerMarks);
       
-      // Update local exam state immediately to show the saved marks
-      const subjectMarks = {
-        subjectId: selectedSubject,
-        subjectName: exam.subjects.find(s => s.id === selectedSubject)?.name || 'Unknown',
-        totalMarks: exam.subjects.find(s => s.id === selectedSubject)?.totalMarks || 100,
-        learnerMarks: learnerMarks,
-        submittedBy: 'Current User',
-        submittedAt: new Date().toISOString()
-      };
-
-      const existingMarkIndex = exam.marks.findIndex(m => m.subjectId === selectedSubject);
-      let updatedMarks;
-      
-      if (existingMarkIndex >= 0) {
-        updatedMarks = [...exam.marks];
-        updatedMarks[existingMarkIndex] = subjectMarks;
-      } else {
-        updatedMarks = [...exam.marks, subjectMarks];
-      }
-
-      updateExam({ marks: updatedMarks });
       setSaveStatus({
         type: 'success',
         message: 'Marks saved successfully!'
@@ -176,9 +155,10 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
       logger.error('Failed to save marks', error as Error);
       setSaveStatus({
         type: 'error',
-        message: 'Failed to save marks. Please try again.'
+        message: error instanceof Error ? error.message : 'Failed to save marks. Please try again.'
       });
     }
+    finally { setSaving(false); }
   };
 
   return (
@@ -186,7 +166,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-lg font-semibold text-gray-900">Enter Learner Marks</h3>
-          <p className="text-sm text-gray-500 mt-1">Enter marks for each subject</p>
+          <p className="text-sm text-gray-500 mt-1">Attendance comes from the invigilator. Enter marks only; in the CSV template, edit only the Marks column.</p>
         </div>
       </div>
 
@@ -216,11 +196,12 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
         <div></div>
         <div className="flex items-center gap-3">
           <button
+            disabled={readOnly||loadinglearners||!learnerMarks.length||learnerMarks.some(learner=>!attendance[learner.learnerId])}
             onClick={() => {
               // Bulk upload handler
               const input = document.createElement('input');
               input.type = 'file';
-              input.accept = '.csv,.xlsx,.xls';
+              input.accept = '.csv';
               input.onchange = (e: any) => {
                 const file = e.target?.files?.[0];
                 if (file) {
@@ -228,36 +209,21 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
                   reader.onload = (event) => {
                     try {
                       const text = event.target?.result as string;
-                      const lines = text.split('\n').filter(line => line.trim());
-                      
-                      // Skip header row
-                      const dataLines = lines.slice(1);
-                      
-                      const uploadedMarks: UIlearnerMark[] = [];
-                      let successCount = 0;
-                      let errorCount = 0;
-                      
-                      dataLines.forEach(line => {
-                        const [rollNumber, , marks, absent] = line.split(',').map(s => s.trim());
-                        
-                        // Find existing learner by roll number
-                        const existingLearner = learnerMarks.find(s => s.rollNumber === rollNumber);
-                        
-                        if (existingLearner) {
-                          const isAbsent = absent?.toLowerCase() === 'yes' || absent?.toLowerCase() === 'true';
-                          const parsedMarks = isAbsent ? null : (marks ? parseInt(marks) : null);
-                          
-                          uploadedMarks.push({
-                            ...existingLearner,
-                            marks: parsedMarks,
-                            isAbsent: isAbsent
-                          });
-                          successCount++;
-                        } else {
-                          errorCount++;
-                        }
+                      const parsed=Papa.parse<Record<string,string>>(text,{header:true,skipEmptyLines:'greedy',transformHeader:header=>header.replace(/^\uFEFF/,'').trim()});
+                      if(parsed.errors.length||!parsed.meta.fields?.includes('Email')||!parsed.meta.fields?.includes('Marks'))throw new Error('Use the downloaded CSV template with Email and Marks columns.');
+                      const uploadedMarks:UIlearnerMark[]=[];const seen=new Set<string>();let successCount=0;const errorCount=0;
+                      parsed.data.forEach((row,index)=>{
+                        const matches=learnerMarks.filter(learner=>emails[learner.learnerId]?.toLowerCase()===row.Email?.trim().toLowerCase());
+                        if(!row.Email?.trim()||matches.length!==1)throw new Error(`Row ${index+2}: email must match one learner in this exam.`);
+                        const learner=matches[0];if(seen.has(learner.learnerId))throw new Error(`Row ${index+2}: duplicate learner.`);seen.add(learner.learnerId);
+                        if(!attendance[learner.learnerId])throw new Error(`Row ${index+2}: attendance has not been recorded by the invigilator.`);
+                        const value=row.Marks?.trim()||'';
+                        if((learner.isAbsent||learner.isExempt)&&value)throw new Error(`Row ${index+2}: leave marks blank for absent learners.`);
+                        const marks=value?Number(value):null;const validation=validateMarks(marks,exam.subjects.find(subject=>subject.id===selectedSubject)?.totalMarks||100);
+                        if(validation)throw new Error(`Row ${index+2}: ${validation}`);
+                        uploadedMarks.push({...learner,marks});successCount++;
                       });
-                      
+
                       if (uploadedMarks.length > 0) {
                         // Merge uploaded marks with existing learner marks
                         const updatedMarks = learnerMarks.map(learner => {
@@ -279,7 +245,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
                     } catch (error) {
                       setSaveStatus({
                         type: 'error',
-                        message: 'Error processing file. Please ensure it\'s a valid CSV file with the correct format.'
+                        message: error instanceof Error?error.message:'Could not read the marks CSV.'
                       });
                       logger.error('Bulk upload error', error as Error);
                     }
@@ -290,22 +256,18 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
               input.click();
             }}
             className="px-3 py-2 bg-green-100 text-green-700 rounded-lg hover:bg-green-200 text-sm font-medium inline-flex items-center gap-2"
-            title="Upload marks via Excel/CSV"
+            title="Upload marks via CSV"
           >
             <ArrowUpTrayIcon className="h-4 w-4" />
             Bulk Upload
           </button>
           <button
+            disabled={loadinglearners||!learnerMarks.length}
             onClick={() => {
               // Generate CSV template with current learners
               const subject = exam.subjects.find(s => s.id === selectedSubject);
-              const csvContent = [
-                ['Roll Number', 'Learner Name', 'Marks', 'Absent (Yes/No)'].join(','),
-                ...learnerMarks.map(learner => 
-                  [learner.rollNumber, learner.learnerName, '', 'No'].join(',')
-                )
-              ].join('\n');
-              
+              const csvContent='\uFEFF'+Papa.unparse(learnerMarks.map(learner=>({'Roll Number':learner.rollNumber,'Learner Name':learner.learnerName,Email:emails[learner.learnerId]||'',Attendance:learner.isAbsent?'Absent':learner.isExempt?'Exempt':attendance[learner.learnerId]?'Present':'Not recorded',Marks:learner.marks??''})),{escapeFormulae:true});
+
               // Create blob and download
               const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
               const link = document.createElement('a');
@@ -334,6 +296,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
         </div>
       </div>
 
+      {!loadinglearners&&learnerMarks.some(learner=>!attendance[learner.learnerId])&&<p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Attendance has not been recorded for all learners. Ask the assigned invigilator to save it in Attendance Management before entering or uploading marks.</p>}
       {/* Subject Progress Overview */}
       <div className="bg-white rounded-lg border border-gray-200 p-4">
         <h4 className="text-sm font-semibold text-gray-700 mb-3">Subject Progress</h4>
@@ -347,7 +310,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
               ? learnerMarks 
               : subjectMarks?.learnerMarks || [];
             
-            const isCompleted = !!subjectMarks;
+            const isCompleted = subjectMarksComplete(subjectMarks);
             const enteredCount = currentMarks.filter(s => s.marks !== null || s.isAbsent).length;
             const totallearners = currentMarks.length > 0 ? currentMarks.length : learnerMarks.length;
             
@@ -482,7 +445,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Roll No</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Learner Name</th>
                 <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600 uppercase">Marks</th>
-                <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600 uppercase">Absent</th>
+                <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600 uppercase">Attendance</th>
                 <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600 uppercase">Status</th>
               </tr>
             </thead>
@@ -502,11 +465,11 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
                         type="number"
                         value={learner.marks ?? ""}
                         onChange={(e) => handleMarksChange(learner.learnerId, e.target.value)}
-                        disabled={learner.isAbsent || exam.status === "published"}
+                        disabled={learner.isAbsent || learner.isExempt || readOnly || !attendance[learner.learnerId]}
                         min="0"
                         max={maxMarks}
                         className={`w-20 mx-auto block rounded-lg border px-3 py-1.5 text-sm text-center ${
-                          learner.isAbsent || exam.status === "published" 
+                          learner.isAbsent || learner.isExempt || readOnly || !attendance[learner.learnerId]
                             ? "bg-gray-100 text-gray-400" 
                             : validationErrors[learner.learnerId] 
                               ? "border-red-300 bg-red-50" 
@@ -522,15 +485,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
                     </div>
                   </td>
                   <td className="px-4 py-3 text-center">
-                    <input
-                      type="checkbox"
-                      checked={learner.isAbsent}
-                      onChange={() => setlearnerMarks(prev => prev.map(s => s.learnerId === learner.learnerId ? { ...s, isAbsent: !s.isAbsent, marks: !s.isAbsent ? null : s.marks } : s))}
-                      disabled={exam.status === "published"}
-                      className={`h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-500 ${
-                        exam.status === "published" ? "opacity-50 cursor-not-allowed" : ""
-                      }`}
-                    />
+                    <span className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${learner.isAbsent?'bg-red-50 text-red-700':attendance[learner.learnerId]?'bg-green-50 text-green-700':'bg-amber-50 text-amber-800'}`}>{learner.isAbsent?'Absent':learner.isExempt?'Exempt':attendance[learner.learnerId]?'Present':'Not recorded'}</span>
                   </td>
                   <td className="px-4 py-3 text-center">
                     {learner.isAbsent ? (
@@ -557,13 +512,16 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
           Back
         </button>
         <div className="flex gap-3">
-          {exam.status !== "published" ? (
+          {!readOnly ? (
             <>
-              <button onClick={saveSubjectMarks} className="px-5 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 inline-flex items-center gap-2">
+              <button disabled={saving || loadinglearners || !learnerMarks.length || learnerMarks.some(learner=>!attendance[learner.learnerId])} onClick={saveSubjectMarks} className="px-5 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 inline-flex items-center gap-2">
                 <CheckIcon className="h-4 w-4" />
-                Save Marks
+                {saving ? "Saving..." : "Save Marks"}
               </button>
-              <button onClick={() => setActiveStep("moderation")} disabled={exam.marks.length < exam.subjects.length} className="px-5 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed inline-flex items-center gap-2">
+              <button onClick={async () => {
+                try { await updateExam({ status: 'moderation' }); setActiveStep('moderation'); }
+                catch (error) { setSaveStatus({ type: 'error', message: error instanceof Error ? error.message : 'Could not save exam status.' }); }
+              }} disabled={!examReadiness(exam).marksComplete} className="px-5 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed inline-flex items-center gap-2">
                 Next: Moderation
                 <ChevronRightIcon className="h-4 w-4" />
               </button>
@@ -574,7 +532,7 @@ const MarksEntryStep: React.FC<MarksEntryStepProps> = ({
                 <EyeIcon className="h-5 w-5" />
                 <span className="text-sm font-medium">Read-Only Mode - Exam is Published</span>
               </div>
-              <p className="text-xs text-gray-500 mt-1">Marks cannot be modified after publication</p>
+              <p className="text-xs text-gray-500 mt-1">Published results are locked against further edits.</p>
             </div>
           )}
         </div>

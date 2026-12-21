@@ -1,5 +1,5 @@
 import { apiGet } from '@/shared/api/apiClient';
-import type { Organization, OrganizationType, OrganizationFilters, OrganizationSubscription, OrganizationMember, FetchMembersOptions, FetchMembersResult } from '../model/types';
+import type { Organization, OrganizationType, OrganizationFilters, OrganizationSubscription, FetchMembersOptions, FetchMembersResult } from '../model/types';
 
 export const getOrganizationByAdminId = async (
   adminId: string, organizationType?: OrganizationType

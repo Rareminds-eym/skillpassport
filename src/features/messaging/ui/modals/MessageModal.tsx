@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { X, Send, Loader2, User, Briefcase } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useConversation, useMessages } from '@/features/messaging';
@@ -43,7 +43,9 @@ export const MessageModal: React.FC<MessageModalProps> = ({
     applicationId,
     opportunityId,
     jobTitle || 'General Inquiry',
-    isOpen // Pass isOpen to enable/disable the query
+    isOpen, // Pass isOpen to enable/disable the query
+    currentUserId, // the logged-in user, so conversations are fetched as them (BUG-160)
+    currentUserType // their role ('recruiter' here), not the hardcoded 'learner'
   );
   
   // Show error toast if conversation creation fails (only once)
@@ -65,12 +67,21 @@ export const MessageModal: React.FC<MessageModalProps> = ({
     }
   }, [conversationError, isOpen]);
   
-  const { 
-    messages, 
+  // Who is sending. For a recruiter, use the conversation's recruiter_id (the recruiters.id the
+  // backend resolved or created), so messages are always stored under one id and show on the
+  // right side in every session (BUG-160).
+  const viewerId = currentUserType === 'recruiter' && conversation?.recruiter_id
+    ? conversation.recruiter_id
+    : currentUserId;
+
+  const {
+    messages,
     isLoading: loadingMessages,
     sendMessage,
-    isSending 
+    isSending
   } = useMessages({
+    userId: viewerId, // sendMessage uses this as senderId; it was missing, so sending failed (BUG-160)
+    userRole: currentUserType,
     conversationId: conversation?.id || null,
     enabled: isOpen && !!conversation
   });
@@ -197,7 +208,7 @@ export const MessageModal: React.FC<MessageModalProps> = ({
               </div>
             ) : (
               messages.map((msg) => {
-                const isCurrentUser = msg.sender_id === currentUserId;
+                const isCurrentUser = msg.sender_id === viewerId;
                 
                 return (
                   <div

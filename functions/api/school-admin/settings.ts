@@ -1,8 +1,9 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { getServiceClient } from '../../lib/supabase';
+import { resolveCurriculumSchool, SchoolCurriculumError } from '../../lib/school-curriculum';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const supabase = getServiceClient(context.env);
@@ -15,6 +16,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
   const { action } = body;
   try {
+    const academicActions = ['createAcademicYear','fetchSchoolClasses','fetchSubjects','createClass','updateClass','deleteClass','createSubject','updateSubject','deleteSubject'];
+    if (academicActions.includes(action)) {
+      const scope = await resolveCurriculumSchool(supabase, getContextUser(context));
+      if (!scope.isAdmin) return apiError(403, 'FORBIDDEN', 'School administrator access is required.', context.request);
+      if (body.schoolId && body.schoolId !== scope.schoolId) return apiError(403, 'FORBIDDEN', 'School access denied.', context.request);
+      body.schoolId = scope.schoolId;
+    }
     switch (action) {
       case 'fetchCurrentSchool': return handleFetchCurrentSchool(supabase, context, body);
       case 'fetchSchoolEducators': return handleFetchSchoolEducators(supabase, context, body);
@@ -42,7 +50,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       default:
         return apiError(400, 'VALIDATION_ERROR', `Unknown action: ${action}`, context.request);
     }
-  } catch (error) {
+  } catch (error: any) {
+    if (error instanceof SchoolCurriculumError) return apiError(error.status, 'FORBIDDEN', error.message, context.request);
+    if (['22023','22P02','23505'].includes(error?.code)) return apiError(error.code === '23505' ? 409 : 400, 'VALIDATION_ERROR', error.message, context.request);
     console.error('[SchoolAdmin/Settings] Error:', error);
     return apiError(500, 'INTERNAL_ERROR', error instanceof Error ? error.message : 'Unknown error', context.request);
   }
@@ -116,14 +126,9 @@ async function handleFetchSubjects(supabase: any, context: AuthenticatedContext,
   const { data, error } = await supabase.from('curriculum_subjects').select('*').or(`school_id.eq.${schoolId},school_id.is.null`).eq('is_active', true).order('display_order', { ascending: true });
   if (error) throw error;
 
-  const subjectsWithClasses = await Promise.all(
-    (data || []).map(async (subject: any) => {
-      const { data: curriculums } = await supabase.from('curriculums').select('id, class').eq('school_id', schoolId).eq('subject', subject.name);
-      return { ...subject, classIds: curriculums?.map((c: any) => c.id) || [] };
-    })
-  );
-
-  return apiSuccess(subjectsWithClasses, context.request);
+  return apiSuccess((data || []).map((subject: any) => ({ ...subject,
+    classIds: subject.class_ids || [], type: subject.subject_type, is_shared: subject.school_id === null,
+  })), context.request);
 }
 
 async function handleFetchRolePermissions(supabase: any, context: AuthenticatedContext, body: any) {
@@ -228,13 +233,24 @@ async function handleToggleUserStatus(supabase: any, context: AuthenticatedConte
   return apiSuccess({ success: true }, context.request);
 }
 
+function academicYearError(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^[1-9][0-9]{3}-[1-9][0-9]{3}$/.test(value.trim())) {
+    return 'Use two four-digit years in YYYY-YYYY format, for example 2026-2027.';
+  }
+  const year = value.trim();
+  return Number(year.slice(5)) === Number(year.slice(0, 4)) + 1
+    ? null : 'Academic years must be consecutive, for example 2026-2027.';
+}
+
 async function handleCreateAcademicYear(supabase: any, context: AuthenticatedContext, body: any) {
   const { schoolId, year, startDate, endDate } = body;
   if (!schoolId || !year || !startDate || !endDate) {
     return apiError(400, 'VALIDATION_ERROR', 'schoolId, year, startDate, endDate are required', context.request);
   }
+  const validationError = academicYearError(year);
+  if (validationError) return apiError(400, 'VALIDATION_ERROR', validationError, context.request);
 
-  const { data, error } = await supabase.from('curriculum_academic_years').insert({ school_id: schoolId, year, start_date: startDate, end_date: endDate, is_active: true, is_current: false }).select().single();
+  const { data, error } = await supabase.from('curriculum_academic_years').insert({ school_id: schoolId, year: year.trim(), start_date: startDate, end_date: endDate, is_active: true, is_current: false }).select().single();
   if (error) throw error;
   return apiSuccess(data, context.request);
 }
@@ -242,8 +258,10 @@ async function handleCreateAcademicYear(supabase: any, context: AuthenticatedCon
 async function handleUpdateAcademicYear(supabase: any, context: AuthenticatedContext, body: any) {
   const { id, year, startDate, endDate } = body;
   if (!id) return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
+  const validationError = academicYearError(year);
+  if (validationError) return apiError(400, 'VALIDATION_ERROR', validationError, context.request);
 
-  const { error } = await supabase.from('curriculum_academic_years').update({ year, start_date: startDate, end_date: endDate, updated_at: new Date().toISOString() }).eq('id', id);
+  const { error } = await supabase.from('curriculum_academic_years').update({ year: year.trim(), start_date: startDate, end_date: endDate, updated_at: new Date().toISOString() }).eq('id', id);
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }
@@ -279,57 +297,52 @@ async function handleDeactivateAllAcademicYears(supabase: any, context: Authenti
 }
 
 async function handleCreateClass(supabase: any, context: AuthenticatedContext, body: any) {
-  const { classInserts } = body;
-  if (!classInserts || !Array.isArray(classInserts) || classInserts.length === 0) {
-    return apiError(400, 'VALIDATION_ERROR', 'classInserts array is required', context.request);
-  }
-
-  const { data, error } = await supabase.from('school_classes').insert(classInserts).select();
-  if (error) throw error;
-  return apiSuccess(data || [], context.request);
-}
-
-async function handleUpdateClass(supabase: any, context: AuthenticatedContext, body: any) {
-  const { id, name, maxLearners } = body;
-  if (!id) return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
-
-  const { error } = await supabase.from('school_classes').update({ name, max_learners: maxLearners, updated_at: new Date().toISOString() }).eq('id', id);
-  if (error) throw error;
-  return apiSuccess({ success: true }, context.request);
-}
-
-async function handleDeleteClass(supabase: any, context: AuthenticatedContext, body: any) {
-  const { id } = body;
-  if (!id) return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
-
-  const { error } = await supabase.from('school_classes').delete().eq('id', id);
-  if (error) throw error;
-  return apiSuccess({ success: true }, context.request);
-}
-
-async function handleCreateSubject(supabase: any, context: AuthenticatedContext, body: any) {
-  const { schoolId, name, description, displayOrder } = body;
-  if (!schoolId || !name) return apiError(400, 'VALIDATION_ERROR', 'schoolId and name are required', context.request);
-
-  const { data, error } = await supabase.from('curriculum_subjects').insert({ school_id: schoolId, name, description: description || '', is_active: true, display_order: displayOrder || 0 }).select().single();
+  const { data, error } = await supabase.rpc('save_school_class_configuration', {
+    p_school_id: body.schoolId, p_id: null, p_data: body.classConfig,
+  });
   if (error) throw error;
   return apiSuccess(data, context.request);
 }
 
-async function handleUpdateSubject(supabase: any, context: AuthenticatedContext, body: any) {
-  const { id, name, description } = body;
-  if (!id) return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
-
-  const { error } = await supabase.from('curriculum_subjects').update({ name, description, updated_at: new Date().toISOString() }).eq('id', id);
+async function handleUpdateClass(supabase: any, context: AuthenticatedContext, body: any) {
+  if (!body.id) return apiError(400, 'VALIDATION_ERROR', 'Class is required.', context.request);
+  const { data, error } = await supabase.rpc('save_school_class_configuration', {
+    p_school_id: body.schoolId, p_id: body.id, p_data: body.classConfig,
+  });
   if (error) throw error;
-  return apiSuccess({ success: true }, context.request);
+  return apiSuccess(data, context.request);
 }
+
+async function handleDeleteClass(supabase: any, context: AuthenticatedContext, body: any) {
+  if (!body.id) return apiError(400, 'VALIDATION_ERROR', 'Class is required.', context.request);
+  const { data, error } = await supabase.rpc('delete_school_class_configuration', { p_school_id: body.schoolId, p_id: body.id });
+  if (error) throw error;
+  return apiSuccess(data, context.request);
+}
+
+async function saveSubject(supabase: any, context: AuthenticatedContext, body: any, update: boolean) {
+  if (update && !body.id) return apiError(400, 'VALIDATION_ERROR', 'Subject is required.', context.request);
+  const { data, error } = await supabase.rpc('save_school_subject_configuration', {
+    p_school_id: body.schoolId, p_id: update ? body.id : null,
+    p_data: { name: body.name, code: body.code, type: body.type, classes: body.classes, description: body.description },
+  });
+  if (error) throw error;
+  return apiSuccess(data, context.request);
+}
+async function handleCreateSubject(supabase: any, context: AuthenticatedContext, body: any) { return saveSubject(supabase, context, body, false); }
+async function handleUpdateSubject(supabase: any, context: AuthenticatedContext, body: any) { return saveSubject(supabase, context, body, true); }
 
 async function handleDeleteSubject(supabase: any, context: AuthenticatedContext, body: any) {
   const { id } = body;
   if (!id) return apiError(400, 'VALIDATION_ERROR', 'id is required', context.request);
 
-  const { error } = await supabase.from('curriculum_subjects').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', id);
+  const subject = await supabase.from('curriculum_subjects').select('name').eq('id', id).eq('school_id', body.schoolId).maybeSingle();
+  if (subject.error) throw subject.error;
+  if (!subject.data) return apiError(404, 'NOT_FOUND', 'Subject not found in your school.', context.request);
+  const used = await supabase.from('curriculums').select('id').eq('school_id', body.schoolId).eq('subject', subject.data.name).limit(1);
+  if (used.error) throw used.error;
+  if (used.data?.length) return apiError(409, 'VALIDATION_ERROR', 'This subject has a curriculum. Remove its curriculum before deactivating it.', context.request);
+  const { error } = await supabase.from('curriculum_subjects').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', id).eq('school_id', body.schoolId).select('id').maybeSingle();
   if (error) throw error;
   return apiSuccess({ success: true }, context.request);
 }

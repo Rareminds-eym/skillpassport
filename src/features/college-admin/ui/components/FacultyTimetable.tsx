@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Sparkles, Save, Send, AlertTriangle, Building2, Filter } from "lucide-react";
+import { Save, Send, Building2 } from "lucide-react";
 import { apiPost } from '@/shared/api/apiClient';
 
 interface Department {

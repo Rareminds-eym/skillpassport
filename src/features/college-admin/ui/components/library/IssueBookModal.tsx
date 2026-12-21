@@ -1,6 +1,6 @@
 import { BookOpenIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { LibraryBook, LibraryBookIssue } from '@/features/library';
-import { LearnerSearch } from "./LearnerSearch";
+import { LearnerDetailsMeta, LearnerSearch } from "./LearnerSearch";
 
 interface IssueBookModalProps {
   isOpen: boolean;
@@ -16,7 +16,6 @@ interface IssueBookModalProps {
     courseName: string;
     semester: string;
     bookId: string;
-    dueDate: string;
   };
   setIssueForm: (form: any) => void;
   books: LibraryBook[];
@@ -140,20 +139,7 @@ export function IssueBookModal({
                         <span className="text-green-600">✓</span>
                         {selectedLearner.name}
                       </div>
-                      <div className="text-sm text-gray-600 mt-1">
-                        {selectedLearner.roll_number && `Roll: ${selectedLearner.roll_number}`}
-                        {selectedLearner.enrollmentNumber && ` | Enrollment: ${selectedLearner.enrollmentNumber}`}
-                        {selectedLearner.admission_number && ` | Admission: ${selectedLearner.admission_number}`}
-                      </div>
-                      <div className="text-sm text-gray-600">
-                        {selectedLearner.grade && `Grade: ${selectedLearner.grade}`}
-                        {selectedLearner.section && ` Section: ${selectedLearner.section}`}
-                        {selectedLearner.course_name && ` | Course: ${selectedLearner.course_name}`}
-                        {selectedLearner.semester && ` | Semester: ${selectedLearner.semester}`}
-                      </div>
-                      {selectedLearner.email && (
-                        <div className="text-xs text-gray-500 mt-1">{selectedLearner.email}</div>
-                      )}
+                      <LearnerDetailsMeta learner={selectedLearner} />
                     </div>
                     <button
                       onClick={clearlearnerSelection}

@@ -3,7 +3,7 @@
  * GET: get-notifications, get-unread-count — recipient-scoped reads for the notification bell.
  * POST: mark-read, check-missing-attendance (SK-92 lazy check on dashboard load).
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';

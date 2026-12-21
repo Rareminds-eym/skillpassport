@@ -3,13 +3,13 @@ import { onRequestPost } from '../actions';
 const mocks = vi.hoisted(() => ({ rpc:vi.fn(),from:vi.fn(),entitled:vi.fn(),publish:vi.fn() }));
 vi.mock('../../../lib/auth',() => ({ withAuth:(handler:unknown) => handler,getContextUser:() => ({ id:'authenticated-user' }) }));
 vi.mock('../../../lib/supabase',() => ({ getServiceClient:() => ({ rpc:mocks.rpc,from:mocks.from }) }));
-vi.mock('../../../lib/entitlements',() => ({ hasFeatureEntitlement:mocks.entitled }));
+vi.mock('../../../shared/lib/subscription-access',() => ({ requireSubscriptionAccess:mocks.entitled }));
 vi.mock('../../../lib/college-course-notifications', () => ({ publishCollegeCourseNotifications: mocks.publish }));
 const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 async function send(body:unknown) {
  return await onRequestPost({ request:new Request('https://example.test/api/college-courses/actions',{ method:'POST',headers:{ 'content-type':'application/json' },body:JSON.stringify(body) }),env:{},waitUntil:vi.fn() } as never) as Response;
 }
-beforeEach(() => { vi.resetAllMocks();mocks.entitled.mockResolvedValue(true);mocks.rpc.mockResolvedValue({ data:{ courses:[] },error:null }); });
+beforeEach(() => { vi.resetAllMocks();mocks.entitled.mockResolvedValue({});mocks.rpc.mockResolvedValue({ data:{ courses:[] },error:null }); });
 describe('college course API boundary',() => {
  it('creates an assessment type with the authenticated actor and no client organization',async() => {
   mocks.rpc.mockResolvedValue({data:{id,name:'Quiz'},error:null});
@@ -54,7 +54,7 @@ describe('college course API boundary',() => {
   expect((await send({ action:'review',payload:{ requestId:id,decision:'approved' } })).status).toBe(409);
  });
  it('requires an entitlement for Excel import',async() => {
-  mocks.entitled.mockResolvedValue(false);
+  mocks.entitled.mockResolvedValue(new Response(JSON.stringify({}),{status:403}));
   const payload={ departmentId:id,programId:id,semester:1,academicYear:'2026-27',courses:[{ code:'CS101',title:'Computing',credits:3,description:'',units:[{ code:'U1',name:'Algorithms',description:'',credits:1,duration:6,order:0,outcomes:[] }] }] };
   expect((await send({ action:'import',payload })).status).toBe(403);
   expect(mocks.rpc).not.toHaveBeenCalled();

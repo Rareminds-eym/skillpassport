@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useUser } from '@/shared/model/authStore';
-import { Loader2, AlertCircle } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { Card, CardContent, Button } from '@/shared/ui';
 
 // Store
@@ -11,15 +11,7 @@ import { useAssessmentStore } from '../model/assessmentStore';
 import {resumeAssessmentSnapshot} from '../model/assessmentSession';
 
 // Services
-import {
-  startAssessment,
-  saveResponse,
-  checkInProgress,
-  abandonAttempt,
-  submitAssessment,
-  analyzeAssessment,
-  StartAssessmentResponse,
-} from '../api/assessmentApiService';
+import { startAssessment, checkInProgress, abandonAttempt, submitAssessment, analyzeAssessment, StartAssessmentResponse } from '../api/assessmentApiService';
 import { normalizeStreamId } from '../api/careerAssessmentAIService';
 
 // Hooks

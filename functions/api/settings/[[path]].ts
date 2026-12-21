@@ -1,4 +1,4 @@
-import type { AuthenticatedContext, ContextWithUser } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { requireAdmin, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
@@ -127,7 +127,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
   }
 });
 
-export const onRequestPost = withAuth(requireAdmin(async (context: ContextWithUser) => {
+export const onRequestPost = withAuth(requireAdmin(async (context: AuthenticatedContext) => {
   const env = context.env;
   const supabase = getServiceClient(env);
   const url = new URL(context.request.url);

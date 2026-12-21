@@ -1,5 +1,7 @@
+import { ssoClient } from '@/shared/api/ssoClient';
+import { openFile as openInstructionFile } from '@/shared/lib/openFile';
 import { useAuthStore } from '@/shared/model/authStore';
-import { GradingModal } from '@/features/educator';
+import { GradingModal, LearnerSelectionModal } from '@/features/educator';
 import {
     ArrowPathIcon,
     CalendarIcon,
@@ -18,10 +20,9 @@ import {
 } from '@heroicons/react/24/outline';
 import { StarIcon as StarSolid } from '@heroicons/react/24/solid';
 import React, { useEffect, useMemo, useState } from 'react';
-import { AssignmentFileUpload, LearnerSelectionModal } from '@/features/college-admin';
+import { AssignmentFileUpload } from '@/features/college-admin';
 import { ConfirmationModal } from '@/shared/ui';
 import { NotificationModal } from '@/shared/ui';
-import { useAuth } from '@/features/auth';
 import { useEducatorSchool } from '@/features/educator/model/useEducatorSchool';
 import { getApiUrl } from '@/shared/api/apiUtils';
 import { getLogger } from '@/shared/config/logging';
@@ -32,12 +33,16 @@ const logger = getLogger('EducatorAssessments');
 
 import { useUser, useIsAuthenticated } from '@/shared/model/authStore';
 import {
-    assignTaskTolearners,
-    createCollegeAssignment,
+    assignTolearners,
+    createAssignmentsForClassesWithStagedFiles,
     deleteAssignment,
-    fetchEducatorAssignments,
+    getAssignmentsByEducator,
+    getAssignmentById,
+    updateAssignment,
+    getInstructionFiles,
+    schoolAssignmentFiles,
     getAssignmentStatistics
-} from '@/features/college-admin';
+} from '@/features/educator';
 
 // Configuration
 const SKILL_AREAS = ['Creativity', 'Collaboration', 'Critical Thinking', 'Leadership', 'Communication', 'Problem Solving'];
@@ -239,7 +244,7 @@ const Assessments = () => {
         courseCode: '',
         totalPoints: 100,
         assignmentType: 'project',
-        status: 'Draft',
+        status: 'Active',
         skillTags: [] as string[],
         assignedTo: [] as string[],
         deadline: '',
@@ -273,73 +278,35 @@ const Assessments = () => {
 
     // Fetch current educator and their assignments
     useEffect(() => {
+        let active = true;
         const fetchEducatorAndTasks = async () => {
             try {
                 setLoading(true);
 
-                // First, try to get educator_id from localStorage
-                const storedUser = (useAuthStore.getState().user ? JSON.stringify(useAuthStore.getState().user) : localStorage.getItem("user"));
-                let educatorId = null;
-
-                if (storedUser) {
-                    try {
-                        const parsedUser = JSON.parse(storedUser);
-                        educatorId = parsedUser.educator_id;
-                    } catch (e) {
-                        logger.error('Error parsing stored user', e);
-                    }
-                }
-
-                // If not in localStorage, try to get from authenticated user and fetch educator record
-                if (!educatorId) {
-                    const { user, error: authError } = { data: { user: useAuthStore.getState().user } };
-
-                    if (user && !authError) {
-                        // Fetch the school_educators record to get the educator_id
-                        try {
-                            const response = await apiPost<{ id: string }>('/educator/actions', {
-                                action: 'get-educator-by-user-id'
-                            });
-                            if (response?.id) {
-                                educatorId = response.id;
-                            }
-                        } catch (err) {
-                            logger.error('Error fetching educator by user ID', err);
-                        }
-                    }
-                }
-
-                // Fallback to dev mode
-                if (!educatorId) {
-                    const devEducatorId = localStorage.getItem('dev_educator_id');
-                    if (devEducatorId) {
-                        educatorId = devEducatorId;
-                    }
-                }
-
-                if (!educatorId) {
-                    logger.warn('No educator_id found');
-                    setCurrentEducatorId(null);
-                    setTasks([]);
-                    setError(null);
-                    setLoading(false);
-                    return;
-                }
+                setCurrentEducatorId(null);
+                setTasks([]);
+                setAssignedClasses([]);
+                if (!user?.id) return;
+                const identity = await apiPost<{ data: { id?: string } }>('/educator/actions', { action: 'get-educator-by-user-id' });
+                if (!active) return;
+                const educatorId = identity.data.id;
+                if (!educatorId) throw new Error('Educator profile not found');
 
                 setCurrentEducatorId(educatorId);
 
                 // Fetch educator's school_id and classes
                 try {
-                    const response = await apiPost<{
+                    const response = await apiPost<{ data: {
                         school_id: string;
                         classes: Array<{ id: string; name: string; grade: string; section: string }>
-                    }>('/educator/actions', {
+                    } }>('/educator/actions', {
                         action: 'get-educator-school-and-classes',
                         educatorId
                     });
 
-                    if (response?.school_id) {
-                        const classesData = response.classes || [];
+                    if (!active) return;
+                    if (response.data.school_id) {
+                        const classesData = response.data.classes || [];
                         if (classesData.length > 0) {
                             setAssignedClasses(classesData.map(cls => ({
                                 id: cls.id,
@@ -352,11 +319,8 @@ const Assessments = () => {
                 }
 
                 // Fetch assignments for this educator
-                const { data: assignments, error: assignmentsError } = await fetchEducatorAssignments(educatorId);
-                
-                if (assignmentsError || !assignments) {
-                    throw new Error(assignmentsError || 'Failed to fetch assignments');
-                }
+                const assignments = await getAssignmentsByEducator(educatorId);
+                if (!active) return;
 
                 // Transform assignments to match the component's expected format
                 const transformedTasks = await Promise.all(assignments.map(async (assignment: any) => {
@@ -388,18 +352,20 @@ const Assessments = () => {
                     };
                 }));
 
+                if (!active) return;
                 setTasks(transformedTasks);
                 setError(null);
             } catch (err) {
                 logger.error('Error fetching assignments', err);
-                setError('Failed to load assignments');
+                if (active) setError('Failed to load assignments');
             } finally {
-                setLoading(false);
+                if (active) setLoading(false);
             }
         };
 
         fetchEducatorAndTasks();
-    }, []);
+        return () => { active = false; };
+    }, [user?.id, user?.org_id]);
 
     // Fetch curriculum subjects for the educator's school
     useEffect(() => {
@@ -407,13 +373,13 @@ const Assessments = () => {
             if (!educatorSchool?.id) return;
 
             try {
-                const data = await apiPost<Array<{ id: string; name: string; subject_code: string }>>('/educator/actions', {
+                const response = await apiPost<{ data: Array<{ id: string; name: string; subject_code: string }> }>('/educator/actions', {
                     action: 'get-curriculum-subjects',
                     schoolId: educatorSchool.id
                 });
 
-                if (data && Array.isArray(data)) {
-                    setCurriculumSubjects(data);
+                if (Array.isArray(response.data)) {
+                    setCurriculumSubjects(response.data);
                 }
             } catch (err) {
                 logger.error('Error fetching curriculum subjects', err);
@@ -457,7 +423,7 @@ const Assessments = () => {
                 return;
             }
 
-            const educatorId = currentEducatorId || user.educator_id;
+            const educatorId = currentEducatorId;
             const educatorName = user.full_name || user.email || 'Educator';
 
             if (!educatorId) {
@@ -548,14 +514,10 @@ const Assessments = () => {
                 }
             }
 
-            // Get token for file uploads
-            const user = useAuthStore.getState().user;
-            const token = ssoClient.getAccessToken() || user?.access_token;
-
-            if (!token) {
-                showNotificationModal('error', 'Authentication Error', 'Authentication required. Please log in again.');
-                return;
-            }
+            // token is passed to uploadInstructionFile but storageApiService.uploadFile
+            // ignores it (void token) and uses ssoClient.fetch internally for auth.
+            const authUser = useAuthStore.getState().user;
+            const token = ssoClient.getAccessToken() || authUser?.access_token || '';
 
             const baseAssignmentData = {
                 title: newTask.title,
@@ -582,15 +544,7 @@ const Assessments = () => {
                     school_class_id: newTask.assignedTo[0]
                 };
 
-                try {
-                    await apiPost('/educator/actions', {
-                        action: 'update-assignment',
-                        assignmentId: selectedTask.id,
-                        data: updateData
-                    });
-                } catch (err) {
-                    throw err;
-                }
+                await updateAssignment(selectedTask.id, updateData);
 
                 // Upload any staged files if they exist (using the new staged approach)
                 if (fileUploadRef.current) {
@@ -598,7 +552,7 @@ const Assessments = () => {
                         await fileUploadRef.current.uploadStagedFiles(selectedTask.id);
                     } catch (uploadError) {
                         logger.error('Failed to upload staged files', uploadError);
-                        // Continue with assignment update even if file upload fails
+                        throw uploadError;
                     }
                 }
 
@@ -627,27 +581,7 @@ const Assessments = () => {
                 resetTaskForm();
                 return;
             } else {
-                // Create new assignment
-                const { data: createdAssignment, error: createError } = await createCollegeAssignment(baseAssignmentData, (user as any)?.id || educatorId);
-                
-                if (createError || !createdAssignment) {
-                    throw new Error(createError || 'Failed to create assignment');
-                }
-                
-                const createdAssignments = [createdAssignment];
-
-                // Then assign to learners if needed
-                if (selectedFiles.length > 0 && fileUploadRef.current) {
-                    for (const assignment of createdAssignments) {
-                        try {
-                            const uploadResults = await fileUploadRef.current.uploadStagedFiles(assignment.assignment_id);
-                            assignment.instruction_files = uploadResults;
-                        } catch (uploadError) {
-                            logger.error('Failed to upload files for assignment', uploadError, { assignmentId: assignment.assignment_id });
-                            // Continue with other assignments even if one fails
-                        }
-                    }
-                }
+                const createdAssignments = await createAssignmentsForClassesWithStagedFiles(baseAssignmentData, newTask.assignedTo, selectedFiles, token);
 
                 // Transform to UI format - create one UI task per assignment
                 const newUiTasks: Task[] = createdAssignments.map((assignment: any) => ({
@@ -712,7 +646,7 @@ const Assessments = () => {
             courseCode: '',
             totalPoints: 100,
             assignmentType: 'project',
-            status: 'Draft',
+            status: 'Active',
             skillTags: [] as string[],
             assignedTo: [] as string[],
             deadline: '',
@@ -833,33 +767,29 @@ const Assessments = () => {
 
         // CRITICAL: Force refresh of existing files for the edit modal
         if (selectedTask && selectedTask.id) {
-            // TODO: Implement getInstructionFiles or fetch from assignment data
-            // try {
-            //     const freshFiles = await getInstructionFiles(selectedTask.id);
-            //     setExistingFiles(freshFiles);
-            // } catch (error) {
-            //     logger.error('Failed to fetch fresh files', error);
-            // }
-            setExistingFiles([]);
+            try {
+                setExistingFiles(await getInstructionFiles(selectedTask.id));
+            } catch (error) {
+                logger.error('Failed to refresh instruction files', error);
+                showNotificationModal('error', 'File Refresh Failed', 'Could not refresh assignment files.');
+            }
         }
     };
 
     const fetchInstructionFilesForDrawer = async (assignmentId: string) => {
-        // TODO: Implement getInstructionFiles or fetch from assignment data
-        // try {
-        //     const files = await getInstructionFiles(assignmentId);
-        //     setDrawerInstructionFiles(files);
-        // } catch (error) {
-        //     logger.error('Error fetching instruction files', error);
-        //     setDrawerInstructionFiles([]);
-        // }
         setDrawerInstructionFiles([]);
+        try {
+            setDrawerInstructionFiles(await getInstructionFiles(assignmentId));
+        } catch (error) {
+            logger.error('Failed to load instruction files', error);
+            showNotificationModal('error', 'File Load Failed', 'Could not load assignment files.');
+        }
     };
 
     const handlelearnersAssigned = async (learnerIds: string[]) => {
         try {
             if (newlyCreatedAssignmentId && learnerIds.length > 0) {
-                await assignTaskTolearners(newlyCreatedAssignmentId, learnerIds);
+                await assignTolearners(newlyCreatedAssignmentId, learnerIds);
 
                 // Refresh assignment statistics
                 const stats = await getAssignmentStatistics(newlyCreatedAssignmentId);
@@ -949,7 +879,6 @@ const Assessments = () => {
                     >
                         <option value="All">All Status</option>
                         <option value="Active">Active</option>
-                        <option value="Draft">Draft</option>
                         <option value="Closed">Closed</option>
                     </select>
 
@@ -959,7 +888,7 @@ const Assessments = () => {
                         className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                     >
                         <option value="All">All Skills</option>
-                        {SKILL_AREAS.map((skill: string) => (
+                        {Array.from(new Set(tasks.flatMap(t => t.skillTags))).sort().map((skill: string) => (
                             <option key={skill} value={skill}>{skill}</option>
                         ))}
                     </select>
@@ -1086,10 +1015,7 @@ const Assessments = () => {
                             onEdit={async (task) => {
                                 // Fetch full assignment details from database first
                                 try {
-                                    const assignment = await apiPost('/educator/actions', {
-                                        action: 'get-assignment-with-attachments',
-                                        assignmentId: task.id
-                                    });
+                                    const assignment = await getAssignmentById(task.id);
 
                                     if (assignment) {
                                         // Get instruction files (educator files - no LEARNER: prefix)
@@ -1361,6 +1287,7 @@ const Assessments = () => {
                                         type="text"
                                         value={customSkill}
                                         onChange={(e) => setCustomSkill(e.target.value)}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCustomSkill(); } }}
                                         placeholder="Add custom skill"
                                         className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm"
                                     />
@@ -1403,6 +1330,7 @@ const Assessments = () => {
                                 <h3 className="text-sm font-semibold text-gray-900 mb-3">Instruction Files</h3>
                                 <AssignmentFileUpload
                                     ref={fileUploadRef}
+                                    fileService={schoolAssignmentFiles}
                                     key={`file-upload-${selectedTask?.id}-${fileUpdateTrigger}`}
                                     assignmentId={selectedTask?.id || undefined}
                                     existingFiles={existingFiles}
@@ -1590,17 +1518,14 @@ const Assessments = () => {
                                                         </div>
                                                     </div>
                                                     {file.file_url && (
-                                                        <a
-                                                            href={file.file_url.includes('/document-access') 
-                                                              ? file.file_url 
-                                                              : `${getApiUrl('storage')}/document-access?url=${encodeURIComponent(file.file_url)}&mode=inline`}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openInstructionFile(file.file_url)}
                                                             className="p-1 hover:bg-blue-200 rounded transition-colors"
                                                             title="View/Download file"
                                                         >
                                                             <DocumentArrowUpIcon className="h-4 w-4 text-blue-600" />
-                                                        </a>
+                                                        </button>
                                                     )}
                                                 </div>
                                             ))}

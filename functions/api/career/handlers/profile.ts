@@ -1,6 +1,6 @@
 import { buildlearnerContext } from '../context/learner';
 import { apiSuccess, apiError } from '../../../lib/response';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 export async function handleGetProfile(env: any, userId: string, request: Request): Promise<Response> {
   try {

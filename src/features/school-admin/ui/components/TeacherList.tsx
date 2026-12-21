@@ -1,11 +1,17 @@
-import { CheckCircle, Clock, Eye, Filter, Grid3X3, List, Mail, Phone, Search, UserCheck, Users, XCircle } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import { CheckCircle, Clock, Eye, Filter, Grid3X3, List, Mail, Phone, Search, Upload, UserCheck, Users, XCircle } from "lucide-react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { KPICard } from '@/features/analytics';
 import { DocumentViewerModal } from '@/features/school-admin';
+import { useUserRole } from '@/entities/user';
 
 import { apiPost } from '@/shared/api/apiClient';
+import PageLoader from '@/shared/ui/PageLoader';
+import { needsDocumentUpload } from '../../lib/teacherDocuments';
 
 import { useUser } from '@/shared/model/authStore';
+
+// Opened only for bulk-imported teachers who still need documents.
+const UploadTeacherDocumentsModal = lazy(() => import('../modals/UploadTeacherDocumentsModal'));
 interface Teacher {
   id: string;
   teacher_id: string;
@@ -42,6 +48,7 @@ interface Teacher {
     temporary_password?: string;
     password_created_at?: string;
     created_by?: string;
+    source?: string;
   };
 }
 
@@ -61,6 +68,9 @@ const TeacherListPage: React.FC = () => {
   const [schoolId, setSchoolId] = useState<string | null>(null);
   const [showDocumentViewer, setShowDocumentViewer] = useState(false);
   const [documentViewerTeacher, setDocumentViewerTeacher] = useState<Teacher | null>(null);
+  const [uploadDocumentsTeacher, setUploadDocumentsTeacher] = useState<Teacher | null>(null);
+  const { canAddTeacher } = useUserRole(user, user?.role);
+  const canUploadDocuments = (teacher: Teacher) => canAddTeacher() && needsDocumentUpload(teacher);
 
   useEffect(() => {
     if (user?.email) {
@@ -405,6 +415,16 @@ const TeacherListPage: React.FC = () => {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                 </svg>
                 Docs
+              </button>
+            )}
+            {canUploadDocuments(teacher) && (
+              <button
+                type="button"
+                onClick={() => setUploadDocumentsTeacher(teacher)}
+                className="flex items-center justify-center gap-2 flex-1 text-sm px-3 py-2 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors"
+              >
+                <Upload size={14} aria-hidden="true" />
+                Upload documents
               </button>
             )}
           </div>
@@ -795,6 +815,16 @@ const TeacherListPage: React.FC = () => {
                                   Docs
                                 </button>
                               )}
+                              {canUploadDocuments(teacher) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setUploadDocumentsTeacher(teacher)}
+                                  className="text-indigo-600 hover:text-indigo-900 flex items-center gap-1 ml-2"
+                                >
+                                  <Upload className="h-4 w-4" aria-hidden="true" />
+                                  Upload documents
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1081,6 +1111,17 @@ const TeacherListPage: React.FC = () => {
             personName={`${documentViewerTeacher.first_name} ${documentViewerTeacher.last_name}`}
             personType="teacher"
           />
+        )}
+
+        {/* Upload documents for a bulk-imported teacher */}
+        {uploadDocumentsTeacher && (
+          <Suspense fallback={<PageLoader message="Loading document upload..." />}>
+            <UploadTeacherDocumentsModal
+              teacher={uploadDocumentsTeacher}
+              onClose={() => setUploadDocumentsTeacher(null)}
+              onUploaded={loadTeachers}
+            />
+          </Suspense>
         )}
       </div>
     </div>

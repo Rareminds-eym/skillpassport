@@ -21,7 +21,7 @@ import {
 import { useUser, useUserRole } from '@/shared/model/authStore';
 import { usePortfolio } from '@/features/digital-portfolio/model/portfolioStore';
 import { useLearnerDataByEmail } from '@/entities/learner/model/useLearnerDataByEmail';
-import { getVideoPortfolioUrl } from '@/shared/api/storageApiService';
+import { getVideoPortfolioPublicUrl, getVideoPortfolioUrl } from '@/shared/api/storageApiService';
 import { ssoClient } from '@/shared/api/ssoClient';
 
 const MAX_VIDEOS = 3;
@@ -109,7 +109,7 @@ const getRelativeTime = (date: string | Date): string => {
 function VideoPortfolioPage() {
   const { role } = useUserRole();
   const roleStr = String(role || '');
-  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr === 'educator';
+  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr.includes('educator');
 
   // The "video_portfolio" add-on is purchased by learners to unlock uploading;
   // college admins/educators are never an eligible purchaser role for it, but
@@ -148,7 +148,7 @@ const VideoPortfolioPageContent: React.FC = () => {
   // the portfolio context when navigating from Digital Portfolio), rather than
   // their own - they have no learner profile of their own.
   const roleStr = String(role || '');
-  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr === 'educator';
+  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr.includes('educator');
 
   const { learnerData, loading: learnerLoading } = useLearnerDataByEmail(
     isViewingAsNonLearner ? undefined : user?.email
@@ -418,7 +418,6 @@ const VideoPortfolioPageContent: React.FC = () => {
 
     try {
       // Get the public Cloudflare R2 URL for sharing
-      const { getVideoPortfolioPublicUrl } = await import('@/shared/api/storageApiService');
       const publicUrl = await getVideoPortfolioPublicUrl(currentPlayingVideo.videoUrl);
       const shareText = `Check out "${currentPlayingVideo.title}"`;
 

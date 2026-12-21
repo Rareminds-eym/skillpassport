@@ -2,7 +2,7 @@ import React from 'react';
 import { PlusIcon } from '@heroicons/react/24/outline';
 import { CandidateCard } from './CandidateCard';
 import { PipelineEmptyState } from '../EmptyState';
-import { PipelineCandidate } from '@/features/learner-profile/model';
+import type { PipelineCandidate } from './types';
 
 interface KanbanColumnProps {
   title: string;

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Code, GraduationCap, FolderOpen, Award, TrendingUp, X, Github, Linkedin, Mail, Zap, Bot, Cpu, Brain, Atom } from 'lucide-react';
+import { Sparkles, Code, GraduationCap, FolderOpen, Award, TrendingUp, X, Github, Linkedin, Mail, Bot } from 'lucide-react';
 import { Learner, AnimationType, DisplayPreferences } from '@/shared/types/learner';
 
 interface AIPersonaLayoutProps {

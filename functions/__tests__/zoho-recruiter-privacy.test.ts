@@ -9,7 +9,7 @@ vi.mock('../lib/auth',()=>({withAuth:(handler:unknown)=>handler,getContextUser:(
 vi.mock('../lib/supabase',()=>({getServiceClient:()=>({from:mocks.from,rpc:mocks.rpc}),getAuthToken:()=> 'synthetic-signed-token'}));
 vi.mock('../lib/subscriptions/publication',()=>({readApplicationPlanProjection:mocks.projection}));
 vi.mock('../lib/subscriptions/catalog-inventory',()=>({catalogInventoryDatabase:()=>({})}));
-vi.mock('../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),PERMISSIONS:{VIEW_CANDIDATES:'view_candidates',MANAGE_CANDIDATES:'manage_candidates'}}));
+vi.mock('../lib/permissions',()=>({verifyOrgAccess:async()=>({allowed:true}),verifyOrgPermission:async()=>({allowed:true})}));
 vi.mock('../lib/pipelineNotifications',()=>({notifyLearnerOfPipelineChange:mocks.notify}));
 vi.mock('../lib/org-ownership',()=>({getActiveOrgId:async()=>org,getOrgMemberUserIds:async()=>[actor],getOrgOwnedOpportunityIds:async()=>['job'],assertInterviewAccess:vi.fn(),getInterviewRow:vi.fn(),ALLOWED_REQUISITION_STATUSES:['draft','open','closed','on_hold']}));
 import {onRequest} from '../api/recruiter/actions';

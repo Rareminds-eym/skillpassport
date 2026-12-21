@@ -1,5 +1,5 @@
 import { apiPost } from '@/shared/api/apiClient';
-import { TalentPoolAnalytics } from '@/features/learner-profile/model';
+import type { TalentPoolAnalytics } from '../model';
 
 class TalentAnalyticsService {
   async getTalentPoolAnalytics(): Promise<TalentPoolAnalytics> {

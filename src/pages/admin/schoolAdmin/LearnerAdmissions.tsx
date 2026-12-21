@@ -1,20 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import {
-  FunnelIcon,
-  TableCellsIcon,
-  Squares2X2Icon,
-  EyeIcon,
-  ChevronDownIcon,
-  StarIcon,
-  XMarkIcon,
-  PencilSquareIcon,
-  EnvelopeIcon,
-  PhoneIcon,
-  SparklesIcon,
-} from '@heroicons/react/24/outline';
+import { useState, useEffect, useMemo } from 'react';
+import { FunnelIcon, TableCellsIcon, Squares2X2Icon, EyeIcon, ChevronDownIcon, StarIcon, PencilSquareIcon, SparklesIcon } from '@heroicons/react/24/outline';
 import { UserPlusIcon } from 'lucide-react';
 import { SearchBar } from '@/shared/ui';
-import { Pagination } from '@/shared/ui';
+// The @/shared/ui Pagination is only a <nav> wrapper and ignores these props; this one renders the page buttons.
+import Pagination from '@/features/admin/ui/Pagination';
 import { LearnerProfileDrawer, SchoolAdmissionNoteModal } from '@/features/learner-profile';
 import { AddLearnerModal } from '@/features/college-admin';
 import { useLearners } from '@/entities/learner/model/useAdminLearners';
@@ -22,6 +11,7 @@ import { AssessmentReportDrawer } from '@/features/assessment';
 // @ts-ignore - JS file without types
 import { getLatestResult } from '@/features/assessment';
 import { getLogger } from '@/shared/config/logging';
+import { waitForImportedLearners } from '@/shared/lib/waitForImportedLearners';
 
 const logger = getLogger('school-admin-learner-admissions');
 
@@ -99,7 +89,7 @@ const LearnerCard = ({ learner, onViewProfile, onAddNote, onViewCareerPath, load
         <div className="flex flex-col items-end">
           <div className="flex items-center mb-1">
             <StarIcon className="h-4 w-4 text-yellow-400 fill-current" />
-            <span className="text-sm font-medium text-gray-700 ml-1">{learner.profile?.education?.[0]?.cgpa || '0'}</span>
+            <span className="text-sm font-medium text-gray-700 ml-1">{learner.score || learner.ai_score_overall || 'N/A'}</span>
           </div>
           <StatusBadgeComponent status={learner.admission_status || 'pending'} />
         </div>
@@ -182,14 +172,14 @@ const LearnerAdmissions = () => {
     maxScore: 100
   });
 
-  const { learners, loading: pageLoading, error: pageError, totalCount } = useLearners({
+  const { learners, loading: pageLoading, error: pageError, totalCount, refetch: refetchPage } = useLearners({
     searchTerm: debouncedSearch,
     page: currentPage,
     pageSize: itemsPerPage
   });
 
   // Load complete filter data through the authorized paginated reader.
-  const { learners: alllearnersForFilters, loading: filterLoading, error: filterError } = useLearners({
+  const { learners: alllearnersForFilters, loading: filterLoading, error: filterError, refetch: refetchAll } = useLearners({
     searchTerm: '', // No search filter for getting all filter options
     page: 1,
     loadAll: true
@@ -817,14 +807,17 @@ const LearnerAdmissions = () => {
         isOpen={showAddlearnerModal}
         onClose={() => {
           setShowAddlearnerModal(false);
-          // Small delay to let user see the modal close, then refresh
-          setTimeout(() => {
-            window.location.reload();
-          }, 300);
         }}
-        onSuccess={() => {
-          // Success is handled in the modal
+        onSuccess={async (result) => {
           logger.info('Learner created successfully');
+          // CSV: imported learners reach this list through the sync queue a few at a time. Re-read the
+          // full list quietly until all of them are on it; the modal keeps its loading screen meanwhile.
+          const allVisible = result?.bulk
+            ? await waitForImportedLearners(() => refetchAll({ background: true }), result.emails ?? [], result.expected ?? 0)
+            : true;
+          // Refresh the table and filters in place, without reloading the page.
+          await Promise.all([refetchPage({ background: true }), result?.bulk ? undefined : refetchAll({ background: true })]);
+          return allVisible;
         }}
       />
 

@@ -27,7 +27,8 @@ type ItemType =
   | 'training' 
   | 'experience' 
   | 'certificate' 
-  | 'skill';
+  | 'skill'
+  | 'education';
 
 // ── Type Guards ──
 
@@ -176,6 +177,11 @@ export const approveCertificate = createApprovalFunction('certificate');
  */
 export const approveSkill = createApprovalFunction('skill');
 
+/**
+ * Approves an education submission
+ */
+export const approveEducation = createApprovalFunction('education');
+
 // ── Public API: Rejection Functions ──
 
 /**
@@ -197,3 +203,8 @@ export const rejectCertificate = createRejectionFunction('certificate');
  * Rejects a skill submission
  */
 export const rejectSkill = createRejectionFunction('skill');
+
+/**
+ * Rejects an education submission
+ */
+export const rejectEducation = createRejectionFunction('education');

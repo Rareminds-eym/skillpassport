@@ -13,16 +13,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import {
-  LockClosedIcon,
-  CheckIcon,
-  ArrowLeftIcon,
-  BuildingOfficeIcon,
-  EnvelopeIcon,
-  XMarkIcon,
-  InformationCircleIcon,
-  CheckCircleIcon,
-} from '@heroicons/react/24/outline';
+import { LockClosedIcon, CheckIcon, ArrowLeftIcon, EnvelopeIcon, XMarkIcon, InformationCircleIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
 import { useUser } from '@/shared/model/authStore';
 import { apiPost } from '@/shared/api/apiClient';
 

@@ -93,6 +93,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const OUTPUT_PATH = path.join(REPO_ROOT, 'src/shared/types/generated/roles.ts');
+const FUNCTIONS_OUTPUT_PATH = path.join(REPO_ROOT, 'functions/lib/roleCategories.ts');
 
 const KNOWN_CATEGORIES = ['admin', 'educator', 'recruiter', 'learner', 'system'] as const;
 
@@ -230,6 +231,40 @@ export type RoleCategory = keyof typeof ROLE_CATEGORIES;
 `;
 }
 
+function renderFunctionsModule(categories: Map<string, string[]>): string {
+    const categoryLines = [...categories.entries()]
+        .map(([category, names]) => {
+            const inner = names.map((n) => `'${n}'`).join(', ');
+            return `    ${category}: [${inner}],`;
+        })
+        .join('\n');
+
+    return `/**
+ * Functions-side role-category groupings.
+ *
+ * ⚠️ AUTO-GENERATED — DO NOT EDIT BY HAND.
+ * Regenerate with: \`npm run generate:roles\` (scripts/generate-role-types.ts).
+ * Mirrors ROLE_CATEGORIES from src/shared/types/generated/roles.ts so the
+ * Pages Functions bundle (compiled separately from src/) shares one source.
+ * Runtime authorization is enforced from the verified JWT; these constants
+ * are group definitions only.
+ */
+
+export const ROLE_CATEGORIES = {
+${categoryLines}
+} as const;
+
+/** The set of role-category names (admin | educator | recruiter | learner | system). */
+export type RoleCategory = keyof typeof ROLE_CATEGORIES;
+
+/**
+ * The canonical ADMIN role group — the SINGLE shared definition consumed by
+ * \`requireAdmin\` (and handlers replacing inline role literals).
+ */
+export const ADMIN_ROLES: readonly string[] = ROLE_CATEGORIES.admin;
+`;
+}
+
 // ─── Drift-check helpers (task 18.2) ─────────────────────────────────────────
 
 /**
@@ -253,8 +288,8 @@ function isDbUnavailable(message: string): boolean {
     );
 }
 
-/** Generate the module contents from the DB (READ-ONLY). */
-async function generateContents(): Promise<string> {
+/** Generate both module contents from the DB (READ-ONLY). */
+async function generateContents(): Promise<{ module: string; functionsModule: string }> {
     const supabase = createClient(SUPABASE_URL, SERVICE_KEY, {
         accessToken: async () => SERVICE_KEY,
     });
@@ -262,7 +297,7 @@ async function generateContents(): Promise<string> {
         readRoleNames(supabase),
         readRoleCategories(supabase),
     ]);
-    return renderModule(ssoRoles, categories);
+    return { module: renderModule(ssoRoles, categories), functionsModule: renderFunctionsModule(categories) };
 }
 
 /** Print a compact first-difference report between expected and actual. */
@@ -294,8 +329,9 @@ async function main(): Promise<void> {
     const allowDbUnavailable = args.includes('--allow-db-unavailable');
 
     let contents: string;
+    let functionsContents: string;
     try {
-        contents = await generateContents();
+        ({ module: contents, functionsModule: functionsContents } = await generateContents());
     } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         // Pre-commit (local) may run without a DB up: skip-with-warning, never false-green.
@@ -311,22 +347,28 @@ async function main(): Promise<void> {
     }
 
     if (verify) {
-        let existing: string | null = null;
-        try {
-            existing = fs.readFileSync(OUTPUT_PATH, 'utf8');
-        } catch {
-            existing = null;
+        let drift = false;
+        for (const [filePath, expected] of [[OUTPUT_PATH, contents], [FUNCTIONS_OUTPUT_PATH, functionsContents]] as const) {
+            let existing: string | null = null;
+            try {
+                existing = fs.readFileSync(filePath, 'utf8');
+            } catch {
+                existing = null;
+            }
+            const rel = path.relative(REPO_ROOT, filePath);
+            if (existing !== expected) {
+                console.error(`❌ ${rel} is STALE — it does not match the current app DB.`);
+                printDiff(expected, existing);
+                drift = true;
+            }
         }
-        const rel = path.relative(REPO_ROOT, OUTPUT_PATH);
-        if (existing === contents) {
-            console.log(`✅ ${rel} is up to date with the app DB (no drift).`);
-            return;
+        if (drift) {
+            console.error('');
+            console.error('   Fix: run `npm run generate:roles` and commit the updated files.');
+            process.exit(1);
         }
-        console.error(`❌ ${rel} is STALE — it does not match the current app DB.`);
-        printDiff(contents, existing);
-        console.error('');
-        console.error('   Fix: run `npm run generate:roles` and commit the updated file.');
-        process.exit(1);
+        console.log('✅ generated role modules are up to date with the app DB (no drift).');
+        return;
     }
 
     if (checkOnly) {
@@ -336,8 +378,9 @@ async function main(): Promise<void> {
 
     fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
     fs.writeFileSync(OUTPUT_PATH, contents, 'utf8');
+    fs.writeFileSync(FUNCTIONS_OUTPUT_PATH, functionsContents, 'utf8');
 
-    console.log(`✅ Generated ${path.relative(REPO_ROOT, OUTPUT_PATH)}`);
+    console.log(`✅ Generated ${path.relative(REPO_ROOT, OUTPUT_PATH)} and ${path.relative(REPO_ROOT, FUNCTIONS_OUTPUT_PATH)}`);
     console.log(`   (written from ${SUPABASE_URL})`);
 }
 

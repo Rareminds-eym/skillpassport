@@ -7,7 +7,7 @@ import storageService from '@/shared/api/storageService'
 import { useAuthStore } from '@/shared/model/authStore'
 import { ssoClient } from '@/shared/api/ssoClient'
 import userApiService from '@/entities/user/api/userApiService'
-import { validateFileSize, getValidationErrorMessage } from '@/shared/lib/file-validation'
+import { validateFileSize } from '@/shared/lib/file-validation';
 import { getFileSizeLimit } from '@/shared/config/fileSizeLimits'
 import { getLogger } from '@/shared/config/logging'
 

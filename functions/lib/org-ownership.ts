@@ -23,6 +23,8 @@ export interface AuthUserShape {
   org_id?: string | null;
   email?: string;
   roles?: unknown;
+  permissions?: unknown;
+  sub?: string | null;
 }
 
 /** Cached per-request org scopes to avoid re-querying within one request. */

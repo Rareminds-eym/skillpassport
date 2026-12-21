@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ gate: vi.fn(), writes: vi.fn(), filters: [] as unknown[][], row: { id: 'profile-id', user_id: 'sso-id', college_id: 'org', documents: [] as { url: string; name: string }[] }, missing: false, readError: false, disappeared: false }));
-vi.mock('../lib/admin-feature-request', () => ({ requireAdminRequestFeature: f.gate }));
+vi.mock('../lib/admin-gate', () => ({
+  requireAdminRequestFeature: f.gate,
+  resolveAdminOrganizationId: vi.fn(async () => 'org'),
+}));
 vi.mock('../lib/supabase', () => ({ createSupabaseAdminClient: () => ({ from(table: string) {
   const filters: [string, unknown][] = [];
   let updating = false;

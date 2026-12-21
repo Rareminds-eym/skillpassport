@@ -10,7 +10,7 @@ import type {
   AssessmentSection,
   AnswerValue,
   SJTAnswer
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Grade Level Validation

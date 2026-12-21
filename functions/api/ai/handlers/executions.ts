@@ -12,8 +12,8 @@
  */
 
 import { apiSuccess, apiError } from '../../../lib/response';
-import { getServiceClient } from '../../../lib/supabase';
-import { hasFeatureEntitlement } from '../../../lib/entitlements';
+import { requireSubscriptionAccess } from '../../../shared/lib/subscription-access';
+import type { PagesEnv } from '../../../lib/types';
 import type { ExecutionStatus } from '@rareminds-eym/ai-protocol';
 import {
   getAiWorker,
@@ -39,13 +39,15 @@ function invalidId(request: Request): Response {
 }
 
 async function entitled(
+  request: Request,
   env: ExecutionEnv,
   userId: string,
   ports: ExecutionPorts,
-): Promise<boolean> {
+): Promise<boolean | Response> {
   if (ports.checkEntitlement) return ports.checkEntitlement(userId);
-  const supabase = getServiceClient(env as never);
-  return hasFeatureEntitlement(supabase, userId, 'career_ai');
+  const access = await requireSubscriptionAccess({ env: env as unknown as PagesEnv, request,
+    actorId: userId, subject: { kind: 'user', id: userId }, mode: 'read', feature: { key: 'career_ai' } });
+  return access instanceof Response ? access : true;
 }
 
 function failure(request: Request, error: unknown): Response {
@@ -73,7 +75,9 @@ async function callWorker(
     return invalidId(request);
   }
   try {
-    if (!(await entitled(env, userId, ports))) {
+    const access = await entitled(request, env, userId, ports);
+    if (access instanceof Response) return access;
+    if (!access) {
       return apiError(403, 'FEATURE_ACCESS_DENIED', 'Career AI requires an active subscription or Career AI add-on.', request);
     }
     // Binding check first: an unwired environment reports 503 even when the

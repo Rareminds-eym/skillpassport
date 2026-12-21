@@ -21,15 +21,7 @@ import { getLogger } from '@/shared/config/logging';
 import { useUser } from '@/shared/model/authStore';
 const logger = getLogger('university-admin-college-registration');
 
-import {
-    getCollegesByUniversity,
-    addCollegeToUniversity,
-    getAvailableColleges,
-    updateUniversityCollege,
-    removeCollegeFromUniversity,
-    checkCollegeCodeUnique,
-    getUniversityCollegeStats
-} from '@/features/university-ai';
+import { getCollegesByUniversity, addCollegeToUniversity, getAvailableColleges, checkCollegeCodeUnique, getUniversityCollegeStats } from '@/features/university-ai';
 
 const AddCollegeModal = ({ isOpen, onClose, onSuccess, universityId }) => {
   const [availableColleges, setAvailableColleges] = useState([]);

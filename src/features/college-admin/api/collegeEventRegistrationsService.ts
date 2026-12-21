@@ -14,7 +14,7 @@ export const collegeEventRegistrationsService = {
   async deleteRegistration(registrationId: string) {
     const result = await apiPost<any>('/college-admin/events', {
       action: 'cancel-registration',
-      registration_id: registrationId
+      id: registrationId
     });
 
     if (!result.success) throw new Error(result.error || 'Failed to cancel registration');
@@ -23,7 +23,7 @@ export const collegeEventRegistrationsService = {
   async updateAttendance(registrationId: string, attended: boolean) {
     const result = await apiPost<any>('/college-admin/events', {
       action: 'mark-attendance',
-      registration_id: registrationId,
+      id: registrationId,
       attended
     });
 

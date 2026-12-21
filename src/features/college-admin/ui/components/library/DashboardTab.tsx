@@ -1,6 +1,7 @@
 import React from 'react';
 import { PlusIcon } from "@heroicons/react/24/outline";
 import { LibraryBook } from '@/features/library';
+import { LibraryPagination } from './LibraryTabs';
 
 interface DashboardTabProps {
   books: LibraryBook[];
@@ -89,50 +90,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </table>
       </div>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex justify-center items-center gap-2 mt-6">
-          <button
-            onClick={() => setDashboardPage(Math.max(1, dashboardPage - 1))}
-            disabled={dashboardPage === 1}
-            className={`px-4 py-2 rounded-lg font-medium ${
-              dashboardPage === 1
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : 'bg-blue-600 text-white hover:bg-blue-700'
-            }`}
-          >
-            ← Previous
-          </button>
-          
-          <div className="flex gap-1">
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-              <button
-                key={page}
-                onClick={() => setDashboardPage(page)}
-                className={`px-3 py-2 rounded-lg font-medium ${
-                  dashboardPage === page
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                }`}
-              >
-                {page}
-              </button>
-            ))}
-          </div>
-          
-          <button
-            onClick={() => setDashboardPage(Math.min(totalPages, dashboardPage + 1))}
-            disabled={dashboardPage === totalPages}
-            className={`px-4 py-2 rounded-lg font-medium ${
-              dashboardPage === totalPages
-                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                : 'bg-blue-600 text-white hover:bg-blue-700'
-            }`}
-          >
-            Next →
-          </button>
-        </div>
-      )}
+      <LibraryPagination
+        currentPage={dashboardPage}
+        totalPages={totalPages}
+        onPageChange={setDashboardPage}
+      />
     </div>
   );
 };

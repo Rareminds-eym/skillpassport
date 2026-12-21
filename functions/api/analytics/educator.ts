@@ -1,6 +1,6 @@
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiError, apiDbError } from '../../lib/response';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
@@ -307,9 +307,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           const entityId = params.educatorType === 'school' ? params.schoolId : params.collegeId;
 
           if (learnerRecordIds.length > 0 && entityId) {
-            const { data: records } = await supabase
-              .from(table).select('status, learner_id')
-              .eq(idField, entityId).in('learner_id', learnerRecordIds);
+            let attendanceQuery = supabase.from(table).select('status, learner_id').eq(idField, entityId).in('learner_id', learnerRecordIds);
+            if (params.educatorType === 'school') attendanceQuery = attendanceQuery.is('assessment_id',null);
+            const { data: records } = await attendanceQuery;
 
             if (records?.length) {
               const presentCount = records.filter((r: AttendanceRecordRow) => r.status === 'present' || r.status === 'late').length;
@@ -384,7 +384,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           if (params.educatorType === 'school' && params.schoolId) {
             const learnerRecordIds = await getFilteredLearnerRecordIds(supabase, params, user.id);
             const { data } = await supabase
-              .from('attendance_records').select('status, date, learner_id')
+              .from('attendance_records').select('status, date, learner_id').is('assessment_id',null)
               .eq('school_id', params.schoolId).in('learner_id', learnerRecordIds)
               .gte('date', month.startDate).lte('date', month.endDate);
             attendanceRecords = data || [];

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { experimental_readRawConfig } from 'wrangler';
+import { validateFrontendEnvironment } from './frontend-env.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const configurations = {
@@ -18,23 +19,20 @@ export function pagesBuildSettings(target, env = process.env) {
   if (target !== 'qa' && env.CF_PAGES_BRANCH && env.CF_PAGES_BRANCH !== selected.branch) {
     throw new Error(`The ${target} build requires branch ${selected.branch}.`);
   }
-  if (env.VITE_SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('Remove VITE_SUPABASE_SERVICE_ROLE_KEY: service credentials must never be frontend variables.');
-  }
   const { rawConfig } = experimental_readRawConfig({ config: join(root, selected.file) });
   const publicKey = env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
   if (!publicKey) throw new Error('Set VITE_SUPABASE_ANON_KEY or SUPABASE_ANON_KEY for this Pages project.');
+  const payload = validateFrontendEnvironment({
+    ...env,
+    VITE_SUPABASE_ANON_KEY: publicKey,
+    VITE_SUPABASE_URL: rawConfig.vars.SUPABASE_URL,
+  });
   if (env.VITE_SUPABASE_URL && env.VITE_SUPABASE_URL !== rawConfig.vars.SUPABASE_URL) {
     throw new Error('VITE_SUPABASE_URL does not match the selected deployment database.');
   }
-  // Legacy JWT anon keys must not be mistaken for service-role credentials or
-  // copied from a different Supabase project. Publishable keys are opaque.
-  if (publicKey.split('.').length === 3) {
-    let payload;
-    try { payload = JSON.parse(Buffer.from(publicKey.split('.')[1], 'base64url').toString()); }
-    catch { throw new Error('The Supabase public key is malformed.'); }
+  if (payload) {
     const project = new URL(rawConfig.vars.SUPABASE_URL).hostname.split('.')[0];
-    if (payload.role !== 'anon' || (payload.ref && payload.ref !== project)) {
+    if (payload.ref && payload.ref !== project) {
       throw new Error('Use the selected Supabase project’s public anon key.');
     }
   }

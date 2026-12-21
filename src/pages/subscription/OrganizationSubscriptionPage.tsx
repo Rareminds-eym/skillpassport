@@ -23,7 +23,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 import { useUser, useIsAuthenticated } from '@/shared/model/authStore';
-import { type PoolAssignmentApiResponse, normalizePoolMemberAssignment } from '@/entities/organization';
+import { type PoolAssignmentApiResponse, licenseManagementService, normalizePoolMemberAssignment, organizationMemberService } from '@/entities/organization';
 
 
 const logger = getLogger('organization-subscription');
@@ -540,8 +540,6 @@ function OrganizationSubscriptionPage() {
     setIsAssigningToPool(true);
 
     try {
-      // Import the service dynamically to avoid circular dependencies
-      const { licenseManagementService } = await import('@/entities/organization');
 
       // Map member IDs to user IDs (the license system uses auth user IDs)
       const membersToAssignData = organizationMembers.filter(m => memberIds.includes(m.id) && !m.hasLicense);
@@ -587,7 +585,6 @@ function OrganizationSubscriptionPage() {
     try {
       toast.loading(`Unassigning licenses from ${memberIds.length} member(s)...`);
 
-      const { licenseManagementService } = await import('@/entities/organization');
 
       // Find the license assignments for these members
       const membersToUnassign = organizationMembers.filter(
@@ -640,7 +637,6 @@ function OrganizationSubscriptionPage() {
     try {
       toast.loading('Transferring license...');
 
-      const { licenseManagementService } = await import('@/entities/organization');
 
       // Find the source member to get their user_id and subscription
       const fromMember = organizationMembers.find(m => m.id === fromMemberId);
@@ -695,7 +691,6 @@ function OrganizationSubscriptionPage() {
     }
 
     try {
-      const { organizationMemberService } = await import('@/entities/organization');
 
       const result = await organizationMemberService.removeMember(
         memberId,

@@ -518,8 +518,8 @@ const MentorDetailsDrawer: React.FC<MentorDetailsDrawerProps> = ({
                                           );
                                         })()}
                                         {(() => {
-                                          // Only show delete button for upcoming periods
-                                          return displayStatus === 'upcoming' && (
+                                          // Show delete button for upcoming periods or active periods with no allocated learners
+                                          return (displayStatus === 'upcoming' || (displayStatus === 'active' && allocation.learners.length === 0)) && (
                                             <button
                                               onClick={(e) => {
                                                 e.stopPropagation();

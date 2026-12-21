@@ -1,6 +1,6 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { withAuth } from '../../lib/auth';
+import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { notifyRealtime } from '../../lib/realtime';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
@@ -739,7 +739,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiSuccess(await handleFetchEducatorDetails(supabase, params), context.request, { startTime });
 
       case 'get-or-create-conversation': {
-        const convData = await handleGetOrCreateConversation(supabase, params);
+        // Pass the logged-in user so an owner without a recruiters row gets one (BUG-160).
+        const convData = await handleGetOrCreateConversation(supabase, params, getContextUser(context).id);
         context.waitUntil(notifyRealtime(env as any, 'conversations', 'INSERT', convData));
         return apiSuccess(convData, context.request, { startTime });
       }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {it,expect,vi} from 'vitest';
 import {readZohoProjectionConfig,ZOHO_PROFILES} from '../lib/zoho-config';
 import {createSupabaseAdminClient} from '../lib/supabase';

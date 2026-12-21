@@ -8,7 +8,6 @@ import { apiGet } from '@/shared/api/apiClient';
 import { cosineSimilarity } from "@/shared/lib/vectorUtils";
 import { buildProfileText } from './profileBuilder';
 import { generateEmbedding } from './embeddingService';
-import { generateProfileAndSkillEmbeddings } from './embeddingBatch';
 import { fetchCoursesWithEmbeddings, fetchCoursesBySkillType, fetchBasicCourses } from './courseRepository';
 import { getDomainKeywordsWithCache } from './fieldDomainService';
 import {
@@ -23,6 +22,10 @@ import {
 } from './config';
 import { getLogger } from '@/shared/config/logging';
 
+import type { CourseMatchProfile } from './matchingTypes';
+import { readCoursePayload } from './courseApiContracts';
+import { recommendationCoursesSchema } from './recommendationContracts';
+
 const logger = getLogger('recommendation-service');
 
 /**
@@ -34,11 +37,11 @@ const logger = getLogger('recommendation-service');
  * 
  * Requirements: 6.3
  */
-export const fallbackKeywordMatching = async (assessmentResults) => {
+export const fallbackKeywordMatching = async (assessmentResults: CourseMatchProfile) => {
   try {
     // Extract keywords from assessment results
-    const keywords = [];
-    const fieldKeywords = []; // High-priority field-specific keywords
+    const keywords: string[] = [];
+    const fieldKeywords: string[] = []; // High-priority field-specific keywords
 
     // Add AI-generated field-specific keywords (highest priority)
     const stream = assessmentResults.stream || assessmentResults.branch_field;
@@ -47,10 +50,10 @@ export const fallbackKeywordMatching = async (assessmentResults) => {
         const domainKeywords = await getDomainKeywordsWithCache(stream);
         if (domainKeywords) {
           // Split AI-generated keywords and add to fieldKeywords
-          const aiKeywords = domainKeywords.split(',').map(k => k.trim().toLowerCase());
+          const aiKeywords = domainKeywords.split(',').map((k: string) => k.trim().toLowerCase());
           fieldKeywords.push(...aiKeywords);
         }
-      } catch (error) {
+      } catch {
         // Continue with pattern matching if AI keywords fail
       }
     }
@@ -135,7 +138,7 @@ export const fallbackKeywordMatching = async (assessmentResults) => {
         return b._matchCount - a._matchCount;
       })
       .slice(0, MAX_RECOMMENDATIONS)
-      .map(({ _matchCount, _fieldMatchCount, ...course }) => course);
+      .map(({ _matchCount, _fieldMatchCount, ...course }) => { void _matchCount; void _fieldMatchCount; return course; });
   } catch (error) {
     logger.error('Fallback keyword matching failed', error instanceof Error ? error : new Error(String(error)));
     return [];
@@ -151,7 +154,7 @@ export const fallbackKeywordMatching = async (assessmentResults) => {
  * 
  * Requirements: 2.1, 2.2, 2.3, 3.1, 3.2, 3.3, 3.4
  */
-export const getRecommendedCourses = async (assessmentResults) => {
+export const getRecommendedCourses = async (assessmentResults: CourseMatchProfile | null | undefined) => {
   if (!assessmentResults) {
     return [];
   }
@@ -160,8 +163,8 @@ export const getRecommendedCourses = async (assessmentResults) => {
     // Step 1: Build profile text from assessment results (Requirement 2.1)
     let profileText;
     try {
-      profileText = buildProfileText(assessmentResults);
-    } catch (error) {
+      profileText = await buildProfileText(assessmentResults);
+    } catch {
       return [];
     }
 
@@ -184,7 +187,7 @@ export const getRecommendedCourses = async (assessmentResults) => {
 
     // Step 4: Calculate similarity scores for each course (Requirement 3.1)
     const scoredCourses = courses
-      .filter(course => course.embedding && Array.isArray(course.embedding))
+      .filter((course): course is typeof course & { embedding: number[] } => !!(course.embedding && Array.isArray(course.embedding)))
       .map(course => {
         const similarity = cosineSimilarity(profileEmbedding, course.embedding);
         const relevanceScore = calculateRelevanceScore(similarity);
@@ -211,7 +214,7 @@ export const getRecommendedCourses = async (assessmentResults) => {
     const recommendations = scoredCourses
       .sort((a, b) => b._similarity - a._similarity)
       .slice(0, MAX_RECOMMENDATIONS)
-      .map(({ _similarity, ...course }) => course); // Remove internal similarity field
+      .map(({ _similarity, ...course }) => { void _similarity; return course; }); // Remove internal similarity field
 
     return recommendations;
   } catch (error) {
@@ -228,18 +231,18 @@ export const getRecommendedCourses = async (assessmentResults) => {
  * @param {number} maxPerType - Maximum courses per type
  * @returns {Promise<{technical: Array, soft: Array}>}
  */
-const fallbackFetchByType = async (maxPerType) => {
+const fallbackFetchByType = async (maxPerType: number) => {
   try {
     const [technicalRes, softRes] = await Promise.all([
-      apiGet(`/courses/by-category?skillType=technical&limit=${maxPerType}`),
-      apiGet(`/courses/by-category?skillType=soft&limit=${maxPerType}`),
+      apiGet<unknown>(`/courses/by-category?skillType=technical&limit=${maxPerType}`),
+      apiGet<unknown>(`/courses/by-category?skillType=soft&limit=${maxPerType}`),
     ]);
     return {
-      technical: (technicalRes?.data || []).map((c) => ({
+      technical: readCoursePayload(technicalRes, recommendationCoursesSchema).map((c) => ({
         ...c, skills: [], relevance_score: DEFAULT_FALLBACK_SCORE,
         match_reasons: ['Recommended course'], skill_gaps_addressed: [],
       })),
-      soft: (softRes?.data || []).map((c) => ({
+      soft: readCoursePayload(softRes, recommendationCoursesSchema).map((c) => ({
         ...c, skills: [], relevance_score: DEFAULT_FALLBACK_SCORE,
         match_reasons: ['Recommended course'], skill_gaps_addressed: [],
       })),
@@ -260,7 +263,7 @@ const fallbackFetchByType = async (maxPerType) => {
  * 
  * Requirements: 3.1, 3.2, 3.3, 3.4
  */
-export const getRecommendedCoursesByType = async (assessmentResults, maxPerType = 5) => {
+export const getRecommendedCoursesByType = async (assessmentResults: CourseMatchProfile | null | undefined, maxPerType = 5) => {
   if (!assessmentResults) {
     return { technical: [], soft: [] };
   }
@@ -269,8 +272,8 @@ export const getRecommendedCoursesByType = async (assessmentResults, maxPerType 
     // Build profile text
     let profileText;
     try {
-      profileText = buildProfileText(assessmentResults);
-    } catch (error) {
+      profileText = await buildProfileText(assessmentResults);
+    } catch {
       return { technical: [], soft: [] };
     }
 
@@ -292,7 +295,7 @@ export const getRecommendedCoursesByType = async (assessmentResults, maxPerType 
 
     // Score and rank technical courses
     const rankedTechnical = technicalCourses
-      .filter(course => course.embedding && Array.isArray(course.embedding))
+      .filter((course): course is typeof course & { embedding: number[] } => !!(course.embedding && Array.isArray(course.embedding)))
       .map(course => {
         const similarity = cosineSimilarity(profileEmbedding, course.embedding);
         return {
@@ -313,11 +316,11 @@ export const getRecommendedCoursesByType = async (assessmentResults, maxPerType 
       })
       .sort((a, b) => b._similarity - a._similarity)
       .slice(0, maxPerType)
-      .map(({ _similarity, ...course }) => course);
+      .map(({ _similarity, ...course }) => { void _similarity; return course; });
 
     // Score and rank soft courses
     const rankedSoft = softCourses
-      .filter(course => course.embedding && Array.isArray(course.embedding))
+      .filter((course): course is typeof course & { embedding: number[] } => !!(course.embedding && Array.isArray(course.embedding)))
       .map(course => {
         const similarity = cosineSimilarity(profileEmbedding, course.embedding);
         return {
@@ -338,7 +341,7 @@ export const getRecommendedCoursesByType = async (assessmentResults, maxPerType 
       })
       .sort((a, b) => b._similarity - a._similarity)
       .slice(0, maxPerType)
-      .map(({ _similarity, ...course }) => course);
+      .map(({ _similarity, ...course }) => { void _similarity; return course; });
 
     return {
       technical: rankedTechnical,

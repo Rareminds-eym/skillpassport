@@ -1,24 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState, useMemo } from "react";
-import {
-  UserGroupIcon,
-  MagnifyingGlassIcon,
-  FunnelIcon,
-  DocumentArrowDownIcon,
-  ChartBarIcon,
-  AcademicCapIcon,
-  CalendarDaysIcon,
-  BanknotesIcon,
-  BellAlertIcon,
-  CheckCircleIcon,
-  XCircleIcon,
-  ClockIcon,
-  EnvelopeIcon,
-  PhoneIcon,
-  EyeIcon,
-  ChevronDownIcon,
-  ExclamationTriangleIcon,
-} from "@heroicons/react/24/outline";
+import { UserGroupIcon, DocumentArrowDownIcon, ChartBarIcon, AcademicCapIcon, CalendarDaysIcon, BanknotesIcon, BellAlertIcon, CheckCircleIcon, XCircleIcon, ClockIcon, EnvelopeIcon, EyeIcon } from "@heroicons/react/24/outline";
 import toast from 'react-hot-toast';
 import { SearchBar } from '@/shared/ui';
 

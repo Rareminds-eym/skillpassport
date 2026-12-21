@@ -1,4 +1,3 @@
-import { useAdminNavFeatures, type AdminNavFeature } from '@/features/admin/model/useAdminNavFeatures';
 import { useUser, useUserRole } from '@/shared/model/authStore';
 import {
   AcademicCapIcon,
@@ -20,7 +19,6 @@ import {
   FolderIcon,
   FolderOpenIcon,
   HomeIcon,
-  LockClosedIcon,
   ShieldCheckIcon,
   SparklesIcon,
   UserGroupIcon,
@@ -48,6 +46,7 @@ interface NavItem {
   path: string;
   icon: React.ComponentType<{ className?: string }> | React.FC<{ className?: string }>;
   disabled?: boolean;
+  locked?: boolean;
 }
 
 interface NavGroup {
@@ -70,17 +69,6 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
     if (location.pathname.startsWith('/university-admin')) return 'university_admin';
     return null;
   }, [role, location.pathname]);
-  const { navFeatures, isHybrid: isHybridOrg, features, ready } = useAdminNavFeatures(effectiveRole);
-  const grantedFeatureKeys = useMemo(() => new Set(features), [features]);
-  const lockedNavPaths = useMemo(() => {
-    if (!isHybridOrg || !ready) return new Set<string>();
-    return new Set(
-      navFeatures
-        .filter((f: AdminNavFeature) => !grantedFeatureKeys.has(f.key))
-        .map((f: AdminNavFeature) => f.nav_path)
-    );
-  }, [isHybridOrg, ready, navFeatures, grantedFeatureKeys]);
-  const isFeatureLocked = (path: string) => Boolean(isHybridOrg && ready && lockedNavPaths.has(path));
 
   // Initialize all groups as open by default
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
@@ -134,6 +122,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Attendance & Reports",
               path: "/school-admin/learners/attendance-reports",
               icon: ChartBarIcon,
+              disabled: true,
             },
             {
               name: "Assessment Results",
@@ -145,7 +134,12 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               path: "/school-admin/learners/verifications",
               icon: ChartBarIcon,
             },
-            { name: "Artifact Reviews", path: "/school-admin/artifact-reviews", icon: ClipboardDocumentListIcon },
+            {
+              name: "Artifact Reviews",
+              path: "/school-admin/artifact-reviews",
+              icon: ClipboardDocumentListIcon,
+              disabled: true,
+            },
           ],
         },
         {
@@ -166,6 +160,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Timetable",
               path: "/school-admin/teachers/timetable",
               icon: CalendarDaysIcon,
+              disabled: true,
             },
           ],
         },
@@ -203,16 +198,18 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Parent Portal",
               path: "/school-admin/communication/parents",
               icon: UserGroupIcon,
+              disabled: true,
             },
-            {
-              name: "Message Center",
-              path: "/school-admin/communication/messages",
-              icon: BellIcon,
-            },
+            // {
+            //   name: "Message Center",
+            //   path: "/school-admin/communication/messages",
+            //   icon: BellIcon,
+            // },
             {
               name: "Parent Communication",
               path: "/school-admin/communication/circulars",
               icon: ClipboardDocumentListIcon,
+              disabled: true,
             },
             {
               name: "Learner Communication",
@@ -229,6 +226,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Fee Setup & Payments",
               path: "/school-admin/finance/fees",
               icon: BanknotesIcon,
+              disabled: true,
             },
             {
               name: "Library & Assets",
@@ -239,6 +237,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Maintenance",
               path: "/school-admin/infrastructure/maintenance",
               icon: WrenchScrewdriverIcon,
+              disabled: true,
             },
           ],
         },
@@ -904,7 +903,7 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
                   const isActive = isExactMatch || (isParentMatch && !hasMoreSpecificMatch);
 
                   const isStaticallyDisabled = !!item.disabled;
-                  const isPlanLocked = !isStaticallyDisabled && isFeatureLocked(item.path);
+                  const isPlanLocked = !!item.locked;
 
                   return (
                     <button
@@ -912,21 +911,13 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
                       key={item.name}
                       onClick={() => !isStaticallyDisabled && handleNavigation(item.name, item.path)}
                       disabled={isStaticallyDisabled}
-                      title={
-                        isPlanLocked
-                          ? (ready ? "Not included in your plan • Click to view module details" : "Unable to verify feature access yet")
-                          : isStaticallyDisabled
-                            ? "Coming Soon"
-                            : undefined
-                      }
+                      title={isStaticallyDisabled ? "Coming Soon" : undefined}
                       className={classNames(
                         isStaticallyDisabled
                           ? "text-gray-400 bg-gray-50 cursor-not-allowed opacity-60"
                           : isActive
                             ? "bg-indigo-50 text-indigo-700 border-l-2 border-indigo-500 font-medium"
-                            : isPlanLocked
-                              ? "text-slate-600 hover:bg-slate-50 hover:text-indigo-600"
-                              : "text-gray-600 hover:bg-gray-50 hover:text-indigo-600",
+                            : "text-gray-600 hover:bg-gray-50 hover:text-indigo-600",
                         "group w-full flex items-center gap-3 px-3 py-2 text-sm rounded-md transition-all duration-200"
                       )}
                     >
@@ -941,15 +932,11 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
                         )}
                       />
                       <span className="flex-1 text-left">{item.name}</span>
-                      {isPlanLocked ? (
-                        <span className="inline-flex items-center text-slate-400 group-hover:text-amber-600 transition-colors" title="Plan upgrade required">
-                          <LockClosedIcon className="h-4 w-4 text-slate-400 group-hover:text-amber-500 transition-colors" />
-                        </span>
-                      ) : isStaticallyDisabled ? (
+                      {isStaticallyDisabled && (
                         <span className="text-[10px] uppercase font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">
                           Soon
                         </span>
-                      ) : null}
+                      )}
                     </button>
                   );
                 })}

@@ -12,8 +12,8 @@ import { stageApplicationPlanProjection } from './publication';
 import { administrationCatalogSchema, verifyPublishedTermsAgainstProjections } from './discovery';
 
 export type SubscriptionAdminOperation = 'catalog' | 'context' | 'creditContext' | 'drafts' | 'publications'
-  | 'installation' | 'availability' | 'retirement' | 'hybridAdoption' | 'published';
-const catalogCommands: readonly SubscriptionAdminOperation[] = ['installation', 'availability', 'retirement', 'hybridAdoption'];
+  | 'installation' | 'availability' | 'retirement' | 'published';
+const catalogCommands: readonly SubscriptionAdminOperation[] = ['installation', 'availability', 'retirement'];
 const platform = '00000000-0000-0000-0000-000000000001';
 const reference = z.string().uuid();
 const publicationRequest = z.object({ planId: reference, revisionId: reference,
@@ -112,10 +112,9 @@ export function subscriptionAdminEndpoint(operation: SubscriptionAdminOperation)
             });
             const raw = await withSubscriptionReadInvalidation(database, product, async () => operation === 'installation' ? await sso.installSubscriptionCatalog(token, product, request, features)
               : operation === 'availability' ? await sso.makeSubscriptionCatalogAvailable(token, product, request, features)
-                : operation === 'hybridAdoption' ? await sso.adoptHybridCatalogOffer(token, product, request, features)
-                  : await sso.retireLegacySubscriptionCatalog(token, product, request));
+                : await sso.retireLegacySubscriptionCatalog(token, product, request));
             const expected = operation === 'installation' ? 'installed' : operation === 'availability' ? 'available'
-              : operation === 'hybridAdoption' ? 'adopted' : 'retired';
+              : 'retired';
             const result = z.discriminatedUnion('kind', [
               z.object({ kind: z.literal('forbidden') }).strict(), z.object({ kind: z.literal('invalid') }).strict(),
               z.object({ kind: z.literal(expected), receipt: z.object({ operationId: reference }).passthrough() }).strict(),

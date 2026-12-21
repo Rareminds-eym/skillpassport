@@ -26,12 +26,21 @@ describe('credit refresh page delivery, isolated ledger owners', () => {
     const db = database();
     const result = await refreshSubscriptionCredits(db as unknown as Database, owner(), expected());
     expect(result.receipts).toEqual([receipt()]);
-    expect(db.rpc).toHaveBeenCalledExactlyOnceWith('allocate_subscription_credits', { p_occurrence: occurrence(), p_actor_id: id(8) });
+    expect(db.rpc).toHaveBeenCalledExactlyOnceWith('ensure_organization_subscription_credit', { p_occurrence: occurrence(), p_actor_id: id(8) });
+    expect(db.from).not.toHaveBeenCalled();
   });
   it('retains the original allocator audit for another authorized organization administrator', async () => {
-    const db = database(), original = receipt(occurrence(), id(30)); db.rows.set(occurrence().referenceId, original);
+    const db = database(), original = receipt(occurrence(), id(30));
+    db.abortSignal.mockResolvedValue({ data: original, error: null });
     const result = await refreshSubscriptionCredits(db as unknown as Database, owner(), expected());
-    expect(result.receipts).toEqual([original]); expect(db.rpc).not.toHaveBeenCalled();
+    expect(result.receipts).toEqual([original]); expect(db.rpc).toHaveBeenCalledTimes(1);
+    expect(db.from).not.toHaveBeenCalled();
+  });
+  it('rejects a shared receipt from a different occurrence', async () => {
+    const db = database();
+    db.abortSignal.mockResolvedValue({ data: receipt(occurrence('b')), error: null });
+    await expect(refreshSubscriptionCredits(db as unknown as Database, owner(), expected())).rejects.toThrow('acknowledgement differs');
+    expect(db.rpc).toHaveBeenCalledTimes(1);
   });
   it('accepts an empty due page and carries its explicit continuation', async () => {
     const db = database();
@@ -61,15 +70,18 @@ describe('credit refresh page delivery, isolated ledger owners', () => {
   });
   it('propagates uncertain delivery once and allows explicit receipt-based recovery', async () => {
     const db = database(), interrupted = new Error('transport interrupted');
-    db.abortSignal.mockImplementationOnce(async () => { db.rows.set(occurrence().referenceId, receipt()); throw interrupted; });
+    db.abortSignal.mockRejectedValueOnce(interrupted);
     await expect(refreshSubscriptionCredits(db as unknown as Database, owner(), expected())).rejects.toBe(interrupted);
     expect(db.rpc).toHaveBeenCalledTimes(1);
     expect((await refreshSubscriptionCredits(db as unknown as Database, owner(), expected())).receipts).toEqual([receipt()]);
-    expect(db.rpc).toHaveBeenCalledTimes(1);
+    expect(db.rpc).toHaveBeenCalledTimes(2);
   });
   it('does not treat a failed receipt lookup as permission to allocate', async () => {
     const db = database(); db.from.mockReturnValueOnce({ select: () => ({ eq: () => ({ limit: () => ({ abortSignal: async () => ({ data: null, error: {} }) }) }) }) });
-    await expect(refreshSubscriptionCredits(db as unknown as Database, owner(), expected())).rejects.toThrow('read is unavailable');
+    const recipient = { kind: 'subscriber', id: id(7) };
+    await expect(refreshSubscriptionCredits(db as unknown as Database, {
+      ...owner([{ ...occurrence(), recipient }]), recipient,
+    }, expected())).rejects.toThrow('read is unavailable');
     expect(db.rpc).not.toHaveBeenCalled();
   });
 });

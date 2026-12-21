@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { onRequestPost } from '../../../api/subscriptions/commerce';
 import type { PagesFunction } from '../../types';
 const io = vi.hoisted(() => ({ authenticated: true, execute: vi.fn(), completePlanSelection: vi.fn(), accepted: vi.fn(), projection: vi.fn() }));
-vi.mock('../../../api/payments/lib/promoCode', () => ({
+vi.mock('../../../api/payments/lib/promoCode', async original => ({
+  ...(await original<object>()),
   getStoredReferralCodeAndRole: async () => ({ referralCode: 'TEST', role: 'learner' }),
   getAcceptedOfferSnapshot: io.accepted,
 }));

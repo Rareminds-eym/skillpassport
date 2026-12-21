@@ -1,5 +1,6 @@
 
 import { useAuthStore } from '@/shared/model/authStore';
+import { apiPost } from '@/shared/api/apiClient';
 import { reportsService } from "@/features/college-admin";
 import { ApexOptions } from "apexcharts";
 import jsPDF from 'jspdf';
@@ -25,7 +26,7 @@ import {
     Users,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import ReactApexChart from "react-apexcharts";
+import ReactApexChart from "@/shared/ui/ApexChart";
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 
@@ -131,8 +132,7 @@ const ReportsAnalytics: React.FC = () => {
         }
 
         if (user?.id) {
-          const apiModule = await import('@/shared/api/apiClient');
-          const orgResp = await apiModule.apiPost('/college-admin/actions', {
+          const orgResp = await apiPost('/college-admin/actions', {
             action: 'get-org-by-filters',
             select: 'id',
             filters: {

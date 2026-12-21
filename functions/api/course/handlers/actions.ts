@@ -1,6 +1,9 @@
-import { withAuth } from '../../../lib/auth';
+import { z } from 'zod';
+import { getContextUser, withAuth } from '../../../lib/auth';
+import { certificateAvailability, certificateInput, isOwnCertificateLink, resolveCertificateTemplate } from '../../../lib/certificate-templates';
+import { courseProgressOwner } from '../../../lib/course-progress-access';
 import { getServiceClient } from '../../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../../lib/response';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
@@ -234,13 +237,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'complete-course': {
         const { userId, courseId } = params;
         if (!userId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId or courseId', context.request, { startTime });
+        // Only the logged-in learner's own enrollment: save-certificate trusts this status.
+        const ownerId = await courseProgressOwner(supabase, getContextUser(context).id, userId, context.request);
+        if (ownerId instanceof Response) return ownerId;
         const { error } = await supabase
           .from('course_enrollments')
           .update({
             status: 'completed',
             completed_at: new Date().toISOString(),
           })
-          .eq('learner_id', userId)
+          .eq('learner_id', ownerId)
           .eq('course_id', courseId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
@@ -249,6 +255,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'update-course-progress': {
         const { userId, courseId, completedLessons, totalLessons, progressPercentage } = params;
         if (!userId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId or courseId', context.request, { startTime });
+        // Only the logged-in learner's own enrollment: save-certificate trusts this progress.
+        const ownerId = await courseProgressOwner(supabase, getContextUser(context).id, userId, context.request);
+        if (ownerId instanceof Response) return ownerId;
         const { error } = await supabase
           .from('course_enrollments')
           .update({
@@ -257,37 +266,160 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             progress: progressPercentage,
             last_accessed: new Date().toISOString(),
           })
-          .eq('learner_id', userId)
+          .eq('learner_id', ownerId)
           .eq('course_id', courseId);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
+      }
+
+      case 'get-certificate-availability':
+      case 'get-certificate-template': {
+        const courseId = z.string().uuid().safeParse(params.courseId);
+        if (action === 'get-certificate-template' && !courseId.success) return apiError(400, 'VALIDATION_ERROR', 'A valid courseId is required', context.request, { startTime });
+
+        // The learner comes from the login, never from the request body.
+        const user = getContextUser(context);
+        const { data: learner, error: learnerError } = await supabase
+          .from('learners')
+          .select('learner_type')
+          .eq('user_id', user.id)
+          .not('is_deleted', 'is', true)
+          .maybeSingle();
+        if (learnerError) return apiDbError(learnerError, context.request, { startTime });
+        if (!learner) return apiError(403, 'FORBIDDEN', 'Learner account required', context.request, { startTime });
+
+        const certificateLearner = { learnerType: learner.learner_type };
+        if (!courseId.success || action === 'get-certificate-availability') {
+          return apiSuccess(await certificateAvailability(supabase, certificateLearner), context.request, { startTime });
+        }
+
+        const template = await resolveCertificateTemplate(supabase, { ...certificateLearner, courseId: courseId.data });
+        if (!template) return apiError(404, 'TEMPLATE_NOT_FOUND', 'No certificate template for this course', context.request, { startTime });
+        return apiSuccess(template, context.request, { startTime });
       }
 
       case 'save-certificate': {
         const { certificateData, learnerId, courseId } = params;
         if (!certificateData || !learnerId || !courseId) return apiError(400, 'VALIDATION_ERROR', 'Missing required fields', context.request, { startTime });
 
-        const { error: certificateError } = await supabase.from('certificates').insert(certificateData);
-        if (certificateError) return apiDbError(certificateError, context.request, { startTime });
+        const user = getContextUser(context);
+        const certificate = certificateInput.safeParse(certificateData);
+        if (!certificate.success || !z.string().uuid().safeParse(courseId).success
+          || !isOwnCertificateLink(certificate.data.link, user.id, context.request)) {
+          return apiError(400, 'VALIDATION_ERROR', 'Invalid certificate data', context.request, { startTime });
+        }
 
-        const { error: enrollmentError } = await supabase
+        // A learner can only save a certificate for their own learner record.
+        const ownerId = await courseProgressOwner(supabase, user.id, learnerId, context.request);
+        if (ownerId instanceof Response) return ownerId;
+
+        // Only for a finished course (set by /courses/course-complete), and only once per course (claimed below).
+        const { data: enrollment, error: enrollmentReadError } = await supabase
           .from('course_enrollments')
-          .update({ certificate_url: certificateData.link || certificateData.document_url })
-          .eq('learner_id', learnerId)
-          .eq('course_id', courseId);
+          .select('status, progress, certificate_url')
+          .eq('learner_id', ownerId)
+          .eq('course_id', courseId)
+          .maybeSingle();
+        if (enrollmentReadError) return apiDbError(enrollmentReadError, context.request, { startTime });
+        if (!enrollment || (enrollment.status !== 'completed' && (enrollment.progress ?? 0) < 100)) {
+          return apiError(403, 'COURSE_NOT_COMPLETED', 'Complete the course to get its certificate', context.request, { startTime });
+        }
+        // The design must be the one this learner gets for this course, not any design the browser names.
+        const designMismatch = async (): Promise<Response | null> => {
+          const { data: learnerRow, error: learnerTypeError } = await supabase
+            .from('learners').select('learner_type').eq('id', ownerId).maybeSingle();
+          if (learnerTypeError) return apiDbError(learnerTypeError, context.request, { startTime });
+          const design = await resolveCertificateTemplate(supabase, { learnerType: learnerRow?.learner_type ?? null, courseId });
+          return !design || design.id !== certificate.data.template_id
+            ? apiError(409, 'TEMPLATE_CHANGED', 'The certificate design was changed. Please try again.', context.request, { startTime })
+            : null;
+        };
+        // Saves the certificate row for this link. (learner_id, link) is unique, so a second save of the
+        // same link (a parallel request, or a repair) is not an error.
+        const saveCertificateRow = async (link: string) => {
+          const { error } = await supabase.from('certificates').insert({
+            ...certificate.data,
+            link,
+            document_url: link,
+            learner_id: ownerId,
+            status: 'active',
+            approval_status: 'approved',
+            enabled: true,
+          });
+          return error?.code === '23505' ? null : error;
+        };
 
-        if (enrollmentError) return apiDbError(enrollmentError, context.request, { startTime });
+        let certificateUrl: string | null = enrollment.certificate_url;
+        if (!certificateUrl) {
+          const mismatch = await designMismatch();
+          if (mismatch) return mismatch;
 
-        return apiSuccess({ success: true }, context.request, { startTime });
+          // Claim the course first: only one request can fill an empty certificate_url, so a double-click
+          // or a retry cannot save a second certificate.
+          const { data: claimed, error: claimError } = await supabase
+            .from('course_enrollments')
+            .update({ certificate_url: certificate.data.link })
+            .eq('learner_id', ownerId)
+            .eq('course_id', courseId)
+            .is('certificate_url', null)
+            .select('certificate_url');
+          if (claimError) return apiDbError(claimError, context.request, { startTime });
+
+          if (claimed?.length) {
+            const certificateError = await saveCertificateRow(certificate.data.link);
+            if (certificateError) {
+              // Free the course again so the learner can retry.
+              const { error: releaseError } = await supabase
+                .from('course_enrollments')
+                .update({ certificate_url: null })
+                .eq('learner_id', ownerId)
+                .eq('course_id', courseId)
+                .eq('certificate_url', certificate.data.link);
+              if (releaseError) console.error('[course/actions] save-certificate: could not free the course after a failed save', releaseError.code);
+              return apiDbError(certificateError, context.request, { startTime });
+            }
+            return apiSuccess({ success: true, certificate_url: certificate.data.link }, context.request, { startTime });
+          }
+
+          // Another request claimed it first: use that certificate.
+          const { data: saved, error: savedError } = await supabase
+            .from('course_enrollments')
+            .select('certificate_url')
+            .eq('learner_id', ownerId)
+            .eq('course_id', courseId)
+            .maybeSingle();
+          if (savedError) return apiDbError(savedError, context.request, { startTime });
+          if (!saved?.certificate_url) return apiError(409, 'CONFLICT', 'Please try again.', context.request, { startTime });
+          certificateUrl = saved.certificate_url as string;
+        }
+
+        // The course already has a certificate link (saved earlier, or by a parallel request). Make sure its
+        // certificate row exists too: if a save was cut off after the claim, this finishes it, so the learner
+        // is never stuck. Only for this learner's own certificate files.
+        if (isOwnCertificateLink(certificateUrl, user.id, context.request)) {
+          const { data: existing, error: existingError } = await supabase
+            .from('certificates').select('id').eq('learner_id', ownerId).eq('link', certificateUrl).maybeSingle();
+          if (existingError) return apiDbError(existingError, context.request, { startTime });
+          if (!existing) {
+            const mismatch = await designMismatch();
+            if (mismatch) return mismatch;
+            const repairError = await saveCertificateRow(certificateUrl);
+            if (repairError) return apiDbError(repairError, context.request, { startTime });
+          }
+        }
+        return apiSuccess({ success: true, certificate_url: certificateUrl }, context.request, { startTime });
       }
 
       case 'mark-lesson-complete': {
         const { userId, courseId, lessonId } = params;
         if (!userId || !courseId || !lessonId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId, courseId, or lessonId', context.request, { startTime });
+        // Only the logged-in learner's own lesson progress.
+        const ownerId = await courseProgressOwner(supabase, getContextUser(context).id, userId, context.request);
+        if (ownerId instanceof Response) return ownerId;
         const { error } = await supabase
           .from('learner_course_progress')
           .upsert({
-            learner_id: userId,
+            learner_id: ownerId,
             course_id: courseId,
             lesson_id: lessonId,
             status: 'completed',

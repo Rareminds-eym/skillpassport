@@ -1,37 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import {
-  AcademicCapIcon,
-  ArrowPathIcon,
-  ChartBarIcon,
-  CheckIcon,
-  CreditCardIcon,
-  PencilSquareIcon,
-  PlusCircleIcon,
-  ShieldCheckIcon,
-  TrashIcon,
-  UserGroupIcon,
-  XMarkIcon,
-  ExclamationTriangleIcon
-} from "@heroicons/react/24/outline";
+import { AcademicCapIcon, ArrowPathIcon, CheckIcon, CreditCardIcon, PencilSquareIcon, PlusCircleIcon, ShieldCheckIcon, TrashIcon, UserGroupIcon, XMarkIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
 import { useEffect, useState } from "react";
 import { SubscriptionSettingsSection } from '@/features/subscription';
 import { CourseAccessReview } from '@/features/college-course-workflow';
 import { ClipboardDocumentListIcon } from "@heroicons/react/24/solid";
 import { getLogger } from '@/shared/config/logging';
-import {
-  getRolesWithPermissions,
-  getAvailableModules,
-  getAvailablePermissions,
-  saveRolePermissions,
-  getModulesForRole,
-  getDepartments,
-  getPrograms,
-  type Role,
-  type Module,
-  type Permission,
-  type ModuleAccess,
-  type ScopeRule
-} from '@/shared/api';
+import { getRolesWithPermissions, getAvailableModules, getAvailablePermissions, saveRolePermissions, getDepartments, getPrograms, type Role, type Module, type Permission, type ModuleAccess, type ScopeRule } from '@/shared/api';
 
 import toast from 'react-hot-toast';
 

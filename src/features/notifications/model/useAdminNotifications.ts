@@ -4,14 +4,23 @@ import { getWSClient } from '@/shared/api/wsRealtimeClient';
 
 export type AdminNotificationType =
   | "training_submitted"
+  | "training_approval"
   | "training_approved"
   | "training_rejected"
   | "experience_submitted"
+  | "experience_approval"
   | "experience_approved"
   | "experience_rejected"
   | "project_submitted"
+  | "project_approval"
   | "project_approved"
   | "project_rejected"
+  | "submission_approval"
+  | "technical_skill_approval"
+  | "soft_skill_approval"
+  | "skill_approval"
+  | "education_approval"
+  | "certificate_approval"
   | "assessment_completed"
   | "assessment_submitted"
   | "learner_enrolled"
@@ -22,6 +31,8 @@ export type AdminNotificationType =
   | "system_alert"
   | "approval_required"
   | "verification_required"
+  | "intervention_response_submitted"
+  | "intervention_escalated"
   | string;
 
 export type AdminNotification = {
@@ -29,6 +40,7 @@ export type AdminNotification = {
   recipient_id: string;
   curriculum_change_id?: string | null;
   action_url?: string | null;
+  metadata?: { note_id?: string; allocation_id?: string; mentor_id?: string; learner_id?: string } | null;
   type: AdminNotificationType;
   title: string;
   message: string;

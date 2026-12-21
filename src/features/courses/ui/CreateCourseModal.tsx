@@ -1,10 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  XMarkIcon,
-  PlusIcon,
-  PhotoIcon,
-  CheckIcon
-} from '@heroicons/react/24/outline';
+import { XMarkIcon, PlusIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { Course, CourseModule } from '@/shared/types';
 import ImageUpload from '@/shared/ui/ImageUpload';
 

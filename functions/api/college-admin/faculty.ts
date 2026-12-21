@@ -2,12 +2,13 @@
  * College Admin - Faculty Management API
  * POST: Action-based dispatch for faculty, lecturers, leaves, substitutions, users, budget, organizations
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { resolveUserOrganization } from '../../lib/resolve-organization';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { getShadowRoles, getUserIdsWithRole, pickPrimaryRole } from '../../lib/user-roles';
 import type { PagesEnv } from '../../lib/types';
 
 const logger = createLogger('college-admin-faculty');
@@ -237,7 +238,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         let query = supabase.from('college_lecturers').select('*');
         if (college_id) query = query.eq('collegeId', college_id);
         if (department) query = query.eq('department', department);
-        if (status) query = query.eq('accountStatus', status);
+        if (status) {
+          if (status === 'inactive') {
+            query = query.in('accountStatus', ['inactive', 'deactivated', 'suspended']);
+          } else {
+            query = query.eq('accountStatus', status);
+          }
+        }
         const { data, error } = await query.order('createdAt', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         let result = data || [];
@@ -307,17 +314,17 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { id, account_status, reason } = params;
         if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
         if (!account_status) return apiError(400, 'VALIDATION_ERROR', 'Missing account_status', context.request, { startTime });
-        
+
         // Get lecturer's user_id and current status
         const { data: lecturer, error: fetchError } = await supabase
           .from('college_lecturers')
           .select('user_id, accountStatus, metadata')
           .eq('id', id)
           .maybeSingle();
-        
+
         if (fetchError) return apiDbError(fetchError, context.request, { startTime });
         if (!lecturer) return apiError(404, 'NOT_FOUND', 'Lecturer not found', context.request, { startTime });
-        
+
         const updatedMeta = { ...(lecturer.metadata || {}), ...(reason ? { status_reason: reason, status_reason_history: [...(Array.isArray(lecturer.metadata?.status_reason_history) ? lecturer.metadata.status_reason_history : []), { status: account_status, reason, updated_at: new Date().toISOString(), updated_by: user.id }] } : {}) };
         const { data, error } = await supabase
           .from('college_lecturers')
@@ -325,9 +332,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('id', id)
           .select()
           .single();
-        
+
         if (error) return apiDbError(error, context.request, { startTime });
-        
+
         // If deactivating and user_id exists, revoke all sessions via SSO RPC
         if ((account_status === 'deactivated' || account_status === 'suspended') && lecturer.user_id) {
           if (!env.SSO_SERVICE) {
@@ -355,7 +362,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             }
           }
         }
-        
+
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -548,7 +555,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { college_id, role, status, search, department } = params;
         let query = supabase.from('college_lecturers').select('*');
         if (college_id) query = query.eq('collegeId', college_id);
-        if (status) query = query.eq('accountStatus', status);
+        if (status) {
+          if (status === 'inactive') {
+            query = query.in('accountStatus', ['inactive', 'deactivated', 'suspended']);
+          } else {
+            query = query.eq('accountStatus', status);
+          }
+        }
         if (department) query = query.eq('department', department);
         const { data, error } = await query.order('createdAt', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
@@ -596,15 +609,30 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'update-user': {
-        const { id, ...updates } = params;
-        if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
-        const { data, error } = await supabase
+        const targetId = params.id || params.user_id;
+        if (!targetId) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
+        const { id, user_id, ...updates } = params;
+
+        let { data, error } = await supabase
           .from('college_lecturers')
           .update(updates)
-          .eq('id', id)
+          .eq('id', targetId)
           .select()
-          .single();
+          .maybeSingle();
+
+        if (!data && !error) {
+          const res = await supabase
+            .from('college_lecturers')
+            .update(updates)
+            .eq('user_id', targetId)
+            .select()
+            .maybeSingle();
+          data = res.data;
+          error = res.error;
+        }
+
         if (error) return apiDbError(error, context.request, { startTime });
+        if (!data) return apiError(404, 'NOT_FOUND', 'Faculty member not found.', context.request, { startTime });
         return apiSuccess(data, context.request, { startTime });
       }
 
@@ -622,7 +650,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!organization_id) return apiError(400, 'VALIDATION_ERROR', 'Missing organization_id', context.request, { startTime });
         const { data, error } = await supabase
           .from('organization_users')
-          .select('*, user:user_id(id, email, name)')
+          .select('*, user:user_id(id, email, firstName, lastName)')
           .eq('organization_id', organization_id);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess(data || [], context.request, { startTime });
@@ -932,21 +960,29 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
         const { data, error } = await supabase
           .from('users')
-          .select('id, email, firstName, lastName, name, phone, role, metadata')
+          .select('id, email, firstName, lastName, phone, metadata')
           .in('id', user_ids);
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+        // `users.role` was dropped (L8); surface the primary SSO role from the
+        // shadow so the response shape is unchanged for consumers.
+        const rows = await Promise.all((data || []).map(async (row: any) => ({
+          ...row,
+          role: await getShadowRoles(supabase, row.id).then(pickPrimaryRole).catch(() => null),
+        })));
+        return apiSuccess(rows, context.request, { startTime });
       }
 
       case 'get-users-by-role': {
         const { role } = params;
         if (!role) return apiError(400, 'VALIDATION_ERROR', 'Missing role', context.request, { startTime });
+        const ids = await getUserIdsWithRole(supabase, role);
+        if (!ids.length) return apiSuccess([], context.request, { startTime });
         const { data, error } = await supabase
           .from('users')
-          .select('id, email, firstName, lastName, name, role, metadata')
-          .eq('role', role);
+          .select('id, email, firstName, lastName, metadata')
+          .in('id', ids);
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+        return apiSuccess((data || []).map((row: any) => ({ ...row, role })), context.request, { startTime });
       }
 
       case 'reset-password': {
@@ -965,13 +1001,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         // `users.role` by arbitrary user_id — NOT an in-handler authz decision; deferred.
         const { user_id } = params;
         if (!user_id) return apiError(400, 'VALIDATION_ERROR', 'Missing user_id', context.request, { startTime });
-        const { data, error } = await supabase
-          .from('users')
-          .select('role')
-          .eq('id', user_id)
-          .maybeSingle();
-        if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || null, context.request, { startTime });
+        const shadowRoles = await getShadowRoles(supabase, user_id).catch(() => []);
+        return apiSuccess(shadowRoles.length ? { role: pickPrimaryRole(shadowRoles) } : null, context.request, { startTime });
       }
 
       case 'get-department-budgets-by-college': {

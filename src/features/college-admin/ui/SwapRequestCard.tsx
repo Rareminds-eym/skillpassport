@@ -1,17 +1,5 @@
 import React, { useState } from 'react';
-import { 
-  Calendar, 
-  Clock, 
-  MapPin, 
-  Users, 
-  CheckCircle, 
-  XCircle, 
-  AlertCircle,
-  RefreshCw,
-  Eye,
-  Ban,
-  User
-} from 'lucide-react';
+import { Calendar, MapPin, CheckCircle, XCircle, AlertCircle, Eye, Ban, User } from 'lucide-react';
 import { usePermission } from '@/entities/user/model/usePermissions';
 
 import type { ClassSwapRequestWithDetails } from '@/shared/types/classSwap';

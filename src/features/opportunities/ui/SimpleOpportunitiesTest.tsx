@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { apiPost } from '@/shared/api/apiClient';
 
 const SimpleOpportunitiesTest = () => {

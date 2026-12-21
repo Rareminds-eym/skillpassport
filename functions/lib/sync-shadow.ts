@@ -1,9 +1,6 @@
 /**
- * Shadow table sync utilities — keeps subscription_cache and plans_cache
- * in sync with the auth DB source of truth.
- *
- * Write-through: called after every subscription write to auth DB.
- * Self-healing: stale entries trigger async refresh on next read.
+ * Roles shadow sync only. Subscription/plan/feature-key shadow copy writers
+ * were retired in WS3 slice 19; SSO live reads are authoritative.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -12,167 +9,11 @@ import { createLogger } from './logger';
 const logger = createLogger('sync-shadow');
 const STALENESS_THRESHOLD_MINUTES = 60;
 
-export async function syncSubscriptionCache(
-  supabase: SupabaseClient,
-  subscription: Record<string, unknown>,
-  plan?: Record<string, unknown> | null,
-): Promise<void> {
-  // Preservation + staleness guard: don't overwrite existing 5000 with incomplete 1
-  const { data: existing } = await supabase
-    .from('subscription_cache')
-    .select('seat_count, assigned_seats, auth_updated_at, is_organization_subscription, organization_id')
-    .eq('id', subscription.id as string)
-    .maybeSingle() as unknown as { data: { seat_count: number; assigned_seats: number; auth_updated_at: string | null; is_organization_subscription: boolean; organization_id: string | null } | null };
-
-  const incomingTs = (subscription.updated_at as string | undefined) ? new Date(subscription.updated_at as string).getTime() : 0;
-  const existingTs = existing?.auth_updated_at ? new Date(existing.auth_updated_at as string).getTime() : 0;
-  if (existing && incomingTs && existingTs && incomingTs < existingTs) {
-    return;
-  }
-
-  const isOrg = (subscription.is_organization_subscription as boolean) ?? existing?.is_organization_subscription ?? false;
-  const incomingSeat = subscription.seat_count as number | undefined;
-  const incomingAssigned = (subscription.assigned_seats as number | undefined) ?? (subscription as unknown as { assignedSeats?: number }).assignedSeats;
-
-  let seatCount: number | undefined;
-  if (incomingSeat !== undefined && incomingSeat !== null) seatCount = incomingSeat;
-  else if (existing) seatCount = existing.seat_count;
-  else seatCount = isOrg ? undefined : 1;
-
-  // Require valid capacity for new org subs
-  if (isOrg && seatCount === undefined) {
-    logger.error('syncSubscriptionCache: missing seat_count for org subscription', { id: subscription.id });
-    return;
-  }
-
-  const assignedSeats = incomingAssigned !== undefined && incomingAssigned !== null ? incomingAssigned : (existing ? existing.assigned_seats : 0);
-
-  const { error } = await supabase
-    .from('subscription_cache')
-    .upsert({
-      id: subscription.id,
-      user_id: subscription.user_id,
-      organization_id: (subscription.organization_id as string | null) ?? existing?.organization_id ?? null,
-      plan_id: subscription.plan_id,
-      plan_code: subscription.plan_code || (plan as Record<string, unknown>)?.plan_code,
-      // Fix I4: plan_name should be plan.name not plan_type
-      plan_name: (plan as Record<string, unknown>)?.name || (subscription.plan_name as string) || (subscription.plan_type as string) || null,
-      plan_type: subscription.plan_type,
-      plan_amount: subscription.plan_amount,
-      billing_cycle: subscription.billing_cycle,
-      status: subscription.status,
-      // H8: an empty subscription.features array (`[]` on self-serve org purchases) is
-      // truthy and previously shadowed base_features, wiping every feature at sync time.
-      // Only accept a NON-EMPTY array; otherwise fall back to the plan's base_features.
-      features: (Array.isArray(subscription.features) && subscription.features.length > 0)
-        ? subscription.features
-        : ((plan as Record<string, unknown>)?.base_features || []),
-      subscription_start_date: subscription.subscription_start_date,
-      subscription_end_date: subscription.subscription_end_date,
-      is_organization_subscription: isOrg,
-      organization_type: subscription.organization_type || null,
-      seat_count: seatCount as number,
-      assigned_seats: assignedSeats,
-      product_id: subscription.product_id || (plan as Record<string, unknown>)?.product_id || null,
-      receipt_url: subscription.receipt_url || null,
-      synced_at: new Date().toISOString(),
-      auth_updated_at: subscription.updated_at,
-      ...(subscription.plan_revision_id === undefined ? {} : {
-        plan_revision_id: subscription.plan_revision_id,
-        lifecycle_state: subscription.lifecycle_state,
-        lifecycle_policy: subscription.lifecycle_policy,
-        lifecycle_activated_at: subscription.lifecycle_activated_at,
-      }),
-    }, { onConflict: 'id' });
-
-  if (error) {
-    logger.error('Failed to sync subscription_cache', { error: error.message });
-    logger.info('heal_metric', { metric: 'sync_shadow_failure', table: 'subscription_cache', error: error.message } as any);
-  }
-}
-
-export async function syncPlanCache(
-  supabase: SupabaseClient,
-  plan: Record<string, unknown>,
-): Promise<void> {
-  const { error } = await supabase
-    .from('plans_cache')
-    .upsert({
-      id: plan.id,
-      plan_code: plan.plan_code,
-      name: plan.name,
-      business_type: plan.business_type,
-      applicable_entities: plan.applicable_entities,
-      pricing_matrix: plan.pricing_matrix,
-      base_features: plan.base_features,
-      entity_config: plan.entity_config,
-      display_order: plan.display_order,
-      is_active: plan.is_active,
-      product_id: plan.product_id || null,
-      plan_family: (plan.plan_family as string) || (
-        Array.isArray(plan.applicable_entities) && plan.applicable_entities.includes('recruitment')
-          ? 'recruiter'
-          : (Array.isArray(plan.applicable_entities) && plan.applicable_entities.some((e: string) => ['school', 'college', 'university', 'institution'].includes(e))
-              ? 'institution'
-              : 'individual')
-      ),
-      hierarchy_order: (plan.hierarchy_order as number) ?? (plan.display_order as number) ?? 0,
-      synced_at: new Date().toISOString(),
-      auth_updated_at: plan.updated_at,
-    }, { onConflict: 'id' });
-
-  if (error) {
-    logger.error('Failed to sync plans_cache', { error: error.message });
-    throw new Error('Canonical plan cache write failed');
-  }
-}
-
-export async function syncAllPlansCache(
-  supabase: SupabaseClient,
-  plans: Record<string, unknown>[],
-): Promise<void> {
-  for (const plan of plans) {
-    await syncPlanCache(supabase, plan);
-  }
-}
-
-/** Replace a complete source snapshot atomically, including retirement of removed keys. */
-export async function syncAllFeatureKeysCache(
-  supabase: SupabaseClient, featureKeys: Record<string, unknown>[],
-): Promise<void> {
-  if (!Array.isArray(featureKeys) || featureKeys.some(row =>
-    !row.id || !row.product_code || !row.key || !row.role || typeof row.is_active !== 'boolean')) {
-    throw new Error('Invalid feature catalog snapshot');
-  }
-  const { error } = await supabase.rpc('refresh_feature_keys_cache', { catalog: featureKeys });
-  if (error) throw new Error(`Feature catalog sync failed: ${error.message}`);
-}
-
 export function isStale(syncedAt: string | null, thresholdMinutes = STALENESS_THRESHOLD_MINUTES): boolean {
   if (!syncedAt) return true;
   const synced = new Date(syncedAt).getTime();
   const threshold = thresholdMinutes * 60 * 1000;
   return Date.now() - synced > threshold;
-}
-
-/**
- * Ensure a user exists in users_shadow (App DB).
- * Must be called before syncSubscriptionCache since subscription_cache
- * has a FK constraint → users_shadow(id).
- */
-export async function syncUserShadow(
-  supabase: SupabaseClient,
-  userId: string,
-  email?: string,
-): Promise<void> {
-  // Use upsert to be idempotent under concurrent heals (fix I6: INSERT → 23505)
-  const { error } = await supabase
-    .from('users_shadow')
-    .upsert({ id: userId, email: email || `${userId}@unknown` }, { onConflict: 'id' });
-
-  if (error) {
-    logger.error('Failed to sync users_shadow', { error: error.message });
-  }
 }
 
 // ─── Roles shadow sync (P3, task 16.1) ─────────────────────────

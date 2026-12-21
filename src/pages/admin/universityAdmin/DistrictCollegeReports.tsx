@@ -1,29 +1,6 @@
 import React, { useState } from "react";
 import ReactApexChart from "react-apexcharts";
-import {
-  Building2,
-  GraduationCap,
-  Users,
-  TrendingUp,
-  Award,
-  CheckCircle,
-  AlertTriangle,
-  FileText,
-  Download,
-  Edit2,
-  Plus,
-  BarChart3,
-  Activity,
-  MapPin,
-  School,
-  UserCheck,
-  Calendar,
-  Filter,
-  Search,
-  Eye,
-  Settings,
-  X,
-} from "lucide-react";
+import { Building2, GraduationCap, Users, TrendingUp, Award, FileText, Download, Plus, BarChart3, Activity, MapPin, School, UserCheck, Filter, Search, Eye, Settings, X } from "lucide-react";
 import { KPICard } from '@/features/analytics';
 
 // TypeScript Interfaces

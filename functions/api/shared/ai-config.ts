@@ -10,6 +10,7 @@
 
 import { createLogger } from '../../lib/logger';
 import { createCloudflareClient, CF_FALLBACK_MODEL, CF_PRIMARY_MODEL, type CfAiBinding } from './cloudflare-ai.js';
+import type { CareerPathOperation } from '../../../shared/career-path';
 
 const logger = createLogger('ai-config');
 
@@ -29,6 +30,13 @@ export const AI_MODELS = {
     GPT_4O_MINI: 'openai/gpt-4o-mini',
     GEMINI_3_1_FLASH_LITE: 'google/gemini-3.1-flash-lite',
 } as const;
+
+/** Existing career-path service profiles, now enforced by the server boundary. */
+export const CAREER_PATH_COMPLETION_PROFILES = {
+    'career-path': { model: AI_MODELS.GPT_4O_MINI, maxTokens: 1500, temperature: 0.7 },
+    responsibilities: { model: AI_MODELS.GPT_4O_MINI, maxTokens: 300, temperature: 0.7 },
+    'industry-demand': { model: AI_MODELS.GPT_4O_MINI, maxTokens: 200, temperature: 0.7 },
+} as const satisfies Record<CareerPathOperation, { model: string; maxTokens: number; temperature: number }>;
 
 // ============================================================================
 // API Configuration

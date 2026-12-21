@@ -5,7 +5,7 @@
  */
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 
 export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
@@ -101,12 +101,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { data: transcript, error: tError } = await supabase.from('transcripts').select('*').eq('verification_id', verification_id).single();
         if (tError) return apiDbError(tError, context.request, { startTime });
         const { data: admission } = await supabase.from('learner_admissions').select('roll_number, program_id, user_id, cgpa').eq('user_id', transcript.learner_id).single();
-        const { data: user } = await supabase.from('users').select('name').eq('id', transcript.learner_id).single();
+        const { data: user } = await supabase.from('users').select('firstName, lastName').eq('id', transcript.learner_id).single();
         const { data: program } = await supabase.from('programs').select('name').eq('id', admission.program_id).single();
         const { data: markEntries } = await supabase.from('mark_entries').select('grade, assessment_id').eq('learner_id', transcript.learner_id);
 
+        const userName = user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : '';
         return apiSuccess({
-          learner: { name: user?.name || '', roll_number: admission?.roll_number || '', program: program?.name || '' },
+          learner: { name: userName, roll_number: admission?.roll_number || '', program: program?.name || '' },
           semesters: [],
           cgpa: admission?.cgpa || 0,
         }, context.request, { startTime });

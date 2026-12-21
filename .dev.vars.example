@@ -12,6 +12,10 @@
 # Runtime environment tag
 ENVIRONMENT=development
 
+# Origin used for links in emails (footers, invitation and registration links).
+# Local `pages:dev` otherwise inherits the production APP_URL from wrangler.toml.
+APP_URL=http://localhost:8788
+
 # ==================== SSO / AUTH CONFIGURATION ====================
 # Must match the SSO worker that issued the user's session token
 

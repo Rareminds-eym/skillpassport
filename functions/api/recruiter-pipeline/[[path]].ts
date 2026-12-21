@@ -1,7 +1,8 @@
-import {verifyOrgAccess,PERMISSIONS} from '../../lib/permissions';
+import {verifyOrgAccess} from '../../lib/permissions';
+import { verifyOrgPermission } from '../../lib/permissions';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { PagesEnv } from '../../lib/types';
 import { apiSuccess, apiError, apiDbError, apiMethodNotAllowed } from '../../lib/response';
 import { notifyLearnerOfPipelineChange } from '../../lib/pipelineNotifications';
@@ -59,7 +60,7 @@ async function handleAction(context: AuthenticatedContext, supabase: any, params
   const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request,
     actorId: user.id, subject: { kind: 'organization', id: orgId }, mode: mutating ? 'write' : 'read' });
   if (access instanceof Response) return access;
-  if (mutating && !(await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_CANDIDATES)).allowed) {
+  if (mutating && !(await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage')).allowed) {
     return apiError(403, 'FORBIDDEN', 'Candidate management permission is required', context.request);
   }
   switch (action) {

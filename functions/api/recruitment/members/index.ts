@@ -7,7 +7,7 @@
 import { withAuth } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
 import { verifyOrgAccess } from '../../../lib/permissions';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 /**
  * GET /api/recruitment/members
@@ -43,7 +43,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has access to this organization
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.sub, orgId);
     if (!access.allowed) {
         console.error('[members API] ❌ Access denied:', access);
         return access.error!;
@@ -74,7 +74,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
         if (invitedUserIds.length > 0) {
             const { data: userData, error: userError } = await supabase
                 .from('users')
-                .select('id, email, firstName, lastName, role')
+                .select('id, email, firstName, lastName')
                 .in('id', invitedUserIds);
 
             if (userError) {
@@ -138,7 +138,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
         if (directUserIds.length > 0) {
             const { data: userData, error: userError } = await supabase
                 .from('users')
-                .select('id, email, firstName, lastName, role')
+                .select('id, email, firstName, lastName')
                 .in('id', directUserIds);
 
             if (userError) {
@@ -236,7 +236,7 @@ export const onRequestGet_stats = withAuth(async (context: AuthenticatedContext)
     }
 
     // Verify user has access
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, undefined);
+    const access = await verifyOrgAccess(supabase, user.sub, orgId);
     if (!access.allowed) {
         return access.error!;
     }

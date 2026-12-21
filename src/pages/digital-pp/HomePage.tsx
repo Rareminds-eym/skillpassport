@@ -25,7 +25,7 @@ const HomePage: React.FC = () => {
   // Determine if user is viewing as admin/educator (not as learner)
   // Admins and educators should use public portfolio routes to view learner portfolios
   const roleStr = String(role || '');
-  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr === 'educator';
+  const isViewingAsNonLearner = roleStr.includes('admin') || roleStr.includes('educator');
 
   // For admins and educators, use the direct portfolio routes that don't require learner role
   const portfolioPath = isViewingAsNonLearner ? '/portfolio' : '/learner/digital-portfolio/portfolio';

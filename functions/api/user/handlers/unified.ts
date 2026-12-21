@@ -9,6 +9,7 @@
  */
 
 import { createSupabaseAdminClient } from '../../../lib/supabase';
+import { getShadowRoles, pickPrimaryRole } from '../../../lib/user-roles';
 import { apiSuccess, apiError } from '../../../lib/response';
 import type { PagesEnv } from '../../../lib/types';
 import type { UnifiedSignupRequest } from '../types';
@@ -29,7 +30,12 @@ import {
  * The `userId` field in the request body is the SSO user ID (from ssoClient.signup/signupMember).
  * The `authenticatedUserId` is extracted from the JWT via withAuth middleware.
  */
-export async function handleUnifiedSignup(request: Request, env: PagesEnv, authenticatedUserId?: string): Promise<Response> {
+export async function handleUnifiedSignup(
+  request: Request,
+  env: PagesEnv,
+  authenticatedUserId?: string,
+  options: { sendWelcomeEmail?: boolean } = {},
+): Promise<Response> {
   const supabaseAdmin = createSupabaseAdminClient(env);
 
   try {
@@ -62,7 +68,7 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
     // Check if profile already exists by SSO user ID (idempotency)
     const { data: existingUser, error: profileLookupError } = await supabaseAdmin
       .from('users')
-      .select('id, role, metadata')
+      .select('id, metadata')
       .eq('id', userId)
       .maybeSingle();
     if (profileLookupError) throw new Error('Unable to verify profile synchronization. Please retry.');
@@ -95,7 +101,7 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
       // Profile exists, but we must verify the role-specific record exists
       // because previous failed signups might have left the users record orphaned.
       let roleExists = false;
-      const checkRole = existingUser.role || body.role;
+      const checkRole = pickPrimaryRole(await getShadowRoles(supabaseAdmin, userId).catch(() => [])) || body.role;
       let roleTable = null;
 
       if (checkRole === 'learner') roleTable = 'learners';
@@ -139,7 +145,7 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
 
     // Email alone is not authority to delete or reassign an existing identity.
     const { data: existingByEmail, error: emailLookupError } = await supabaseAdmin
-      .from('users').select('id, role, metadata').eq('email', email).maybeSingle();
+      .from('users').select('id, metadata').eq('email', email).maybeSingle();
     if (emailLookupError) throw new Error('Unable to verify the existing profile. Please retry.');
     if (existingByEmail) {
       if (existingByEmail.id === userId) return completeExistingProfile(existingByEmail);
@@ -153,7 +159,6 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
         email,
         firstName,
         lastName,
-        role: body.role,
         isActive: true,
         phone: body.phone || null,
         organizationId: null,
@@ -177,7 +182,7 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
         if (userError.code === '23505') {
           // Sync or a parallel signup request can win after both existence reads.
           const { data: winner, error: winnerError } = await supabaseAdmin.from('users')
-            .select('id, role, metadata, email').eq('id', userId).maybeSingle();
+            .select('id, metadata, email').eq('id', userId).maybeSingle();
           if (winnerError) throw new Error('Unable to verify profile synchronization. Please retry.');
           if (winner && winner.email?.trim().toLowerCase() === email) return completeExistingProfile(winner);
           return apiError(409, 'PROFILE_IDENTITY_CONFLICT', 'A profile with these details already exists. Your account is preserved; please retry or contact support.', request);
@@ -195,9 +200,12 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
 
       // 4. Send welcome email
       const baseUrl = new URL(request.url).origin;
-      let emailSent = true;
+      const welcomeSkipped = options.sendWelcomeEmail === false;
+      let emailSent = !welcomeSkipped;
       try {
-        await sendWelcomeEmail(env, baseUrl, email, fullName, body.role, '');
+        if (!welcomeSkipped) {
+          await sendWelcomeEmail(env, baseUrl, email, fullName, body.role, '');
+        }
       } catch (emailError) {
         emailSent = false;
         apiLogger.error('Welcome email failed', emailError as Error);
@@ -212,7 +220,7 @@ export async function handleUnifiedSignup(request: Request, env: PagesEnv, authe
           role: body.role,
           emailSent: emailSent
         },
-        ...(emailSent ? {} : {
+        ...(emailSent || welcomeSkipped ? {} : {
           warning: 'Account created but welcome email could not be sent. Please check your email or contact support.'
         })
       }, request);

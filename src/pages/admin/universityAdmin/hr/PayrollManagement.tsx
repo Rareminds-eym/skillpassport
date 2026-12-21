@@ -1,36 +1,9 @@
 import React, { useState } from 'react';
-import {
-  CurrencyDollarIcon,
-  CalendarDaysIcon,
-  DocumentTextIcon,
-  EyeIcon,
-  PencilIcon,
-  DocumentArrowDownIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  ExclamationTriangleIcon,
-  XCircleIcon,
-  UsersIcon,
-} from '@heroicons/react/24/outline';
+import { CurrencyDollarIcon, EyeIcon, DocumentArrowDownIcon, CheckCircleIcon, ClockIcon, ExclamationTriangleIcon, XCircleIcon } from '@heroicons/react/24/outline';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('university-admin-hr-payroll-management');
-import {
-  Users,
-  AlertTriangle,
-  Edit2,
-  Plus,
-  BarChart3,
-  Activity,
-  Filter,
-  Search,
-  FileText,
-  DollarSign,
-  Calculator,
-  TrendingUp,
-  Clock,
-  CheckCircle,
-} from 'lucide-react';
+import { Users, Plus, BarChart3, Activity, Filter, Search, DollarSign, Calculator, TrendingUp, Clock, CheckCircle } from 'lucide-react';
 import { KPICard } from '@/features/analytics';
 
 interface PayrollRecord {

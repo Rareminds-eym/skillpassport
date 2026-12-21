@@ -1,4 +1,4 @@
-import { RecruiterContext } from '@/features/learner-profile/model';
+import type { RecruiterContext } from '../../model';
 import { ParsedRecruiterQuery } from '@/shared/api/queryParser';
 
 /**

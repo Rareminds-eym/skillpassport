@@ -1,6 +1,6 @@
 import React from 'react';
 import { X, Loader2, AlertCircle, Paperclip, FileText, CheckCircle2, Upload } from 'lucide-react';
-import { getApiUrl } from '@/shared/api/apiUtils';
+import { openFile } from '@/shared/lib/openFile';
 
 interface AssignmentDetailsModalProps {
   isOpen: boolean;
@@ -26,14 +26,6 @@ const AssignmentDetailsModal: React.FC<AssignmentDetailsModalProps> = ({
   getStatusBadge
 }) => {
   if (!isOpen) return null;
-
-  const openFile = (fileUrl: string) => {
-    const storageApiUrl = getApiUrl('storage');
-    const accessibleUrl = fileUrl.includes('/document-access')
-      ? fileUrl
-      : `${storageApiUrl}/document-access?url=${encodeURIComponent(fileUrl)}&mode=inline`;
-    window.open(accessibleUrl, '_blank');
-  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">

@@ -51,7 +51,7 @@ export * from './model/useTopHiringColleges';
 
 // Services
 export * from './api/fileUploadService';
-export { getAssignmentLearners, gradeAssignment } from './api/assignmentsService';
+export { getAssignmentLearners, gradeAssignment, createAssignmentsForClasses, createAssignmentsForClassesWithStagedFiles, getAssignmentsByEducator, getAssignmentById, updateAssignment, deleteAssignment, assignTolearners, getAssignmentStatistics, getInstructionFiles, schoolAssignmentFiles } from './api/assignmentsService';
 export { addResource, deleteResource, addLesson, updateLesson, deleteLesson, getAllCourses, getCoursesByEducator, createCourse, updateCourse, deleteCourse } from './api/coursesService';
 export * from './api/mentorNotes';
 export * from '@/features/educator-copilot/api/dashboardApi';

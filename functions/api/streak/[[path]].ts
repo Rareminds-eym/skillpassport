@@ -10,7 +10,7 @@
  * - POST /reset-daily - Reset daily flags (cron)
  */
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { getCorsHeaders } from '../../lib/cors';

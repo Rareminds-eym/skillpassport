@@ -17,12 +17,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
-import {
-    hasActiveAddonEntitlement,
-    hasAnyFeature,
-    hasFeatureEntitlement,
-} from '../entitlements';
-import { checkServerFeatureAccess } from '../../shared/lib/server-feature-gating';
+import { hasActiveAddonEntitlement } from '../entitlements';
 
 /**
  * Builds a Supabase mock that serves:
@@ -34,6 +29,9 @@ import { checkServerFeatureAccess } from '../../shared/lib/server-feature-gating
  */
 interface AddonRecord {
     id: string;
+    grant_tenant_id?: string | null;
+    fulfilment_kind?: string;
+    user_id?: string;
     feature_key?: string;
     status: string;
     end_date?: string | null;
@@ -51,6 +49,7 @@ function makeSupabaseMock(opts: {
         let orFilter: string | null = null;
         let inStatus: string[] = [];
         let eqFeature: string | null = null;
+        const scopeFilters: Record<string, unknown> = {};
 
         const chain: any = {
             _table: table,
@@ -60,16 +59,20 @@ function makeSupabaseMock(opts: {
             },
             eq(col: string, val: any) {
                 if (col === 'feature_key') eqFeature = val;
+                if (['grant_tenant_id', 'fulfilment_kind', 'user_id'].includes(col)) scopeFilters[col] = val;
                 return chain;
             },
             in(col: string, vals: any[]) {
                 if (col === 'status') inStatus = vals;
                 return chain;
             },
+            is(col: string, val: unknown) { scopeFilters[col] = val; return chain; },
             gt() { return chain; },
             gte() { return chain; },
             or(filter: string) {
-                orFilter = filter;
+                if (filter.includes('grant_tenant_id')) {
+                    scopeFilters.personalUser = filter.split('grant_tenant_id.eq.')[1];
+                } else orFilter = filter;
                 return chain;
             },
             order() { return chain; },
@@ -99,6 +102,15 @@ function makeSupabaseMock(opts: {
                     const rows = opts.addons ?? (opts.addon ? [opts.addon] : []);
                     const nowIso = new Date().toISOString();
                     const matching = rows.filter((a) => {
+                        for (const [key, value] of Object.entries(scopeFilters)) {
+                            if (key === 'personalUser') {
+                                if (a.grant_tenant_id && a.grant_tenant_id !== value) return false;
+                                continue;
+                            }
+                            const actual = (a as any)[key];
+                            if (key === 'user_id' && actual === undefined) continue;
+                            if ((actual ?? null) !== value) return false;
+                        }
                         if (eqFeature && a.feature_key && a.feature_key !== eqFeature) return false;
                         if (inStatus.length > 0 && a.status && !inStatus.includes(a.status)) return false;
                         if (orFilter && orFilter.includes('end_date.gte')) {
@@ -120,6 +132,28 @@ function makeSupabaseMock(opts: {
 const FRESH = new Date().toISOString();
 
 describe('hasActiveAddonEntitlement', () => {
+    it('accepts the buyer access grant only in its purchased organization', async () => {
+        const supabase = makeSupabaseMock({ addon: {
+            id: 'school-addon', status: 'active', user_id: 'user-1',
+            grant_tenant_id: 'school-1', fulfilment_kind: 'access',
+        } });
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder', 'school-1')).toBe(true);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder', 'school-2')).toBe(false);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-2', 'curriculum_builder', 'school-1')).toBe(false);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder')).toBe(false);
+    });
+
+    it('accepts a personal purchase scoped to the buyer ID', async () => {
+        const supabase = makeSupabaseMock({ addon: { id: 'personal', status: 'active', grant_tenant_id: 'user-1', user_id: 'user-1' } });
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'ai_job_matching')).toBe(true);
+        expect(await hasActiveAddonEntitlement(supabase, 'user-2', 'ai_job_matching')).toBe(false);
+    });
+
+    it('does not use a personal grant as a school access grant', async () => {
+        const supabase = makeSupabaseMock({ addon: { id: 'personal', status: 'active' } });
+        expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'curriculum_builder', 'school-1')).toBe(false);
+    });
+
     it('grants when an active add-on row exists', async () => {
         const supabase = makeSupabaseMock({ addon: { id: 'ent-1', status: 'active' } });
         expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'career_ai')).toBe(true);
@@ -159,147 +193,3 @@ describe('hasActiveAddonEntitlement', () => {
         expect(await hasActiveAddonEntitlement(supabase, 'user-1', 'career_ai')).toBe(false);
     });
 });
-
-describe('hasFeatureEntitlement', () => {
-    it('grants a plan-included feature from subscription_cache', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'professional', features: ['analytics'], synced_at: FRESH },
-        });
-        expect(await hasFeatureEntitlement(supabase, 'user-1', 'analytics')).toBe(true);
-    });
-
-    it('grants access for unexpired cancelled personal subscription', async () => {
-        const futureDate = new Date(Date.now() + 86400000).toISOString();
-        const supabase = makeSupabaseMock({
-            subscription: {
-                status: 'cancelled',
-                plan_code: 'professional',
-                features: ['career_ai'],
-                subscription_end_date: futureDate,
-            },
-        });
-        expect(await hasFeatureEntitlement(supabase, 'user-1', 'career_ai')).toBe(true);
-    });
-
-    it('denies access for expired cancelled personal subscription', async () => {
-        const pastDate = new Date(Date.now() - 86400000).toISOString();
-        const supabase = makeSupabaseMock({
-            subscription: {
-                status: 'cancelled',
-                plan_code: 'professional',
-                features: ['career_ai'],
-                subscription_end_date: pastDate,
-            },
-        });
-        expect(await hasFeatureEntitlement(supabase, 'user-1', 'career_ai')).toBe(false);
-    });
-
-    it('grants a freemium baseline feature even without a paid plan', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'freemium', features: [], synced_at: FRESH },
-        });
-        expect(await hasFeatureEntitlement(supabase, 'user-1', 'dashboard_access')).toBe(true);
-    });
-
-    it('falls back to an add-on entitlement when the plan does not include the feature', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'freemium', features: [], synced_at: FRESH },
-            addon: { id: 'ent-2', status: 'active' }, // purchased add-on grants it
-        });
-        expect(await hasFeatureEntitlement(supabase, 'user-1', 'career_ai')).toBe(true);
-    });
-
-    it('denies when neither the plan nor an add-on grants the feature', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'freemium', features: [], synced_at: FRESH },
-            addon: null,
-        });
-        expect(await hasFeatureEntitlement(supabase, 'user-1', 'mock_interviews')).toBe(false);
-    });
-
-    it('fails closed when there is no active subscription and no add-on', async () => {
-        const supabase = makeSupabaseMock({ subscription: null, addon: null });
-        expect(await hasFeatureEntitlement(supabase, 'user-1', 'analytics')).toBe(false);
-    });
-});
-
-describe('hasAnyFeature', () => {
-    it('grants when ANY of the keys resolves', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'professional', features: ['analytics'], synced_at: FRESH },
-        });
-        expect(await hasAnyFeature(supabase, 'user-1', ['missing_one', 'analytics'])).toBe(true);
-    });
-
-    it('denies when none of the keys resolve', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'freemium', features: [], synced_at: FRESH },
-            addon: null,
-        });
-        expect(await hasAnyFeature(supabase, 'user-1', ['analytics', 'mock_interviews'])).toBe(false);
-    });
-
-    it('fails closed on a missing user id', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'professional', features: ['analytics'], synced_at: FRESH },
-        });
-        expect(await hasAnyFeature(supabase, '', ['analytics'])).toBe(false);
-        expect(await hasAnyFeature(supabase, null, ['analytics'])).toBe(false);
-        expect(await hasAnyFeature(supabase, undefined, ['analytics'])).toBe(false);
-    });
-
-    it('fails closed on an empty or invalid key set', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'professional', features: ['analytics'], synced_at: FRESH },
-        });
-        expect(await hasAnyFeature(supabase, 'user-1', [])).toBe(false);
-        expect(await hasAnyFeature(supabase, 'user-1', ['', ''])).toBe(false);
-        expect(await hasAnyFeature(supabase, 'user-1', undefined as unknown as string[])).toBe(false);
-    });
-});
-
-describe('UI/API Access Agreement', () => {
-    it('agrees on unexpired cancelled subscription (both grant access)', async () => {
-        const futureDate = new Date(Date.now() + 86400000).toISOString();
-        const supabase = makeSupabaseMock({
-            subscription: {
-                status: 'cancelled',
-                plan_code: 'professional',
-                features: ['career_ai'],
-                subscription_end_date: futureDate,
-            },
-        });
-        const planAccess = await checkServerFeatureAccess(supabase, 'user-1', 'career_ai');
-        const apiAccess = await hasFeatureEntitlement(supabase, 'user-1', 'career_ai');
-        expect(planAccess.hasAccess).toBe(true);
-        expect(apiAccess).toBe(true);
-    });
-
-    it('agrees on expired cancelled subscription (both deny access)', async () => {
-        const pastDate = new Date(Date.now() - 86400000).toISOString();
-        const supabase = makeSupabaseMock({
-            subscription: {
-                status: 'cancelled',
-                plan_code: 'professional',
-                features: ['career_ai'],
-                subscription_end_date: pastDate,
-            },
-        });
-        const planAccess = await checkServerFeatureAccess(supabase, 'user-1', 'career_ai');
-        const apiAccess = await hasFeatureEntitlement(supabase, 'user-1', 'career_ai');
-        expect(planAccess.hasAccess).toBe(false);
-        expect(apiAccess).toBe(false);
-    });
-
-    it('agrees on add-on access when plan does not include the feature', async () => {
-        const supabase = makeSupabaseMock({
-            subscription: { status: 'active', plan_code: 'freemium', features: [] },
-            addon: { id: 'ent-1', status: 'active' },
-        });
-        const addonAccess = await hasActiveAddonEntitlement(supabase, 'user-1', 'career_ai');
-        const apiAccess = await hasFeatureEntitlement(supabase, 'user-1', 'career_ai');
-        expect(addonAccess).toBe(true);
-        expect(apiAccess).toBe(true);
-    });
-});
-

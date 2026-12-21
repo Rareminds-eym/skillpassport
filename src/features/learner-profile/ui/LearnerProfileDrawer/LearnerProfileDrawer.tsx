@@ -45,7 +45,6 @@ import {
   CurriculumTab,
   ClubsCompetitionsTab,
   ExamResultsTab,
-  NotesTab,
   EventsTab,
   DocumentsTab,
 } from '../tabs';
@@ -93,14 +92,13 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
     courses,
     projects,
     certificates,
-    admissionNotes,
     learnerAcademicYear,
+    learnerClassInfo,
     loadingAssessments,
     loadingCurriculum,
     loadingCourses,
     loadingProjects,
     loadingCertificates,
-    loadingNotes,
   } = useLearnerData(learner, isOpen);
 
   const {
@@ -139,8 +137,17 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
     // Add exam results tab
     baseTabs.push({ key: 'exam-results', label: 'Exam Results' });
 
-    // Add Events tab for all learners
-    baseTabs.push({ key: 'events', label: 'Events' });
+    // Add Events tab only for college/university contexts (college-related only)
+    if (
+      userRole !== 'school_admin' &&
+      userRole !== 'school_educator' &&
+      (userRole === 'college_admin' ||
+        userRole === 'college_educator' ||
+        userRole === 'university_admin' ||
+        checkIsCollegeLearner(learner))
+    ) {
+      baseTabs.push({ key: 'events', label: 'Events' });
+    }
 
     // Add Documents tab for all learners
     baseTabs.push({ key: 'documents', label: 'Documents' });
@@ -154,11 +161,6 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
     // For college educators: show college-specific tabs
     if (userRole === 'college_educator' || (userRole.includes('admin') && checkIsCollegeLearner(learner))) {
       baseTabs.push({ key: 'clubs', label: 'Clubs & Activities' });
-    }
-
-    // Add notes tab for admins only
-    if (userRole.includes('admin')) {
-      baseTabs.push({ key: 'notes', label: 'Admission Notes' });
     }
 
     return baseTabs;
@@ -184,11 +186,17 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
   const qrCodeValue = `${window.location.origin}/learner/profile/${learner.id}`;
 
   const renderTabContent = () => {
+    const resolvedLearner = {
+      ...learner,
+      grade: learner.grade || learnerClassInfo?.grade,
+      section: learner.section || learnerClassInfo?.section,
+    };
+
     switch (activeTab) {
       case 'overview':
-        return <OverviewTab learner={learner} />;
+        return <OverviewTab learner={resolvedLearner} />;
       case 'academic':
-        return <AcademicTab learner={learner} />;
+        return <AcademicTab learner={resolvedLearner} />;
       case 'courses':
         return <CoursesTab courses={courses} loading={loadingCourses} learnerId={learner?.user_id || learner?.id} />;
       case 'projects':
@@ -223,6 +231,7 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
           <DocumentsTab
             learner={learner}
             loading={false}
+            canManage={userRole.includes('admin')}
           />
         );
       case 'curriculum':
@@ -232,7 +241,7 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
             lessonPlans={lessonPlans}
             learnerAcademicYear={learnerAcademicYear}
             loading={loadingCurriculum}
-            learner={learner}
+            learner={resolvedLearner}
           />
         );
       case 'clubs':
@@ -242,16 +251,8 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
             loading={false}
           />
         );
-      case 'notes':
-        return (
-          <NotesTab
-            admissionNotes={admissionNotes}
-            loading={loadingNotes}
-            onAddNote={() => setShowAdmissionNoteModal(true)}
-          />
-        );
       default:
-        return <OverviewTab learner={learner} />;
+        return <OverviewTab learner={resolvedLearner} />;
     }
   };
 
@@ -281,11 +282,11 @@ const LearnerProfileDrawer: React.FC<LearnerProfileDrawerProps> = ({
                           </div>
                           <div>
                             <p className="text-xs text-gray-500 uppercase tracking-wide">Grade</p>
-                            <p className="text-sm font-medium text-gray-900 mt-1">{learner.grade || 'N/A'}</p>
+                            <p className="text-sm font-medium text-gray-900 mt-1">{learner.grade || learnerClassInfo?.grade || 'N/A'}</p>
                           </div>
                           <div>
                             <p className="text-xs text-gray-500 uppercase tracking-wide">Section</p>
-                            <p className="text-sm font-medium text-gray-900 mt-1">{learner.section || 'N/A'}</p>
+                            <p className="text-sm font-medium text-gray-900 mt-1">{learner.section || learnerClassInfo?.section || 'N/A'}</p>
                           </div>
                         </>
                       ) : (

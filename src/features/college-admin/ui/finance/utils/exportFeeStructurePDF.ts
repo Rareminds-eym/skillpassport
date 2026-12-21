@@ -1,4 +1,4 @@
-import { FeeStructure } from '@/features/learner-profile/model';
+import type { FeeStructure } from '../types';
 
 const getYearLabel = (semester: number) => {
   if (semester === 1) return "1st Year";

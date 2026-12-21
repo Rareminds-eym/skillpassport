@@ -5,9 +5,10 @@
 
 import { withAuth } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
+import { verifyOrgAccess} from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
 import { getActiveOrgId } from '../../../lib/org-ownership';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 /**
  * GET /api/recruitment/requisitions
@@ -32,7 +33,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     const offset = parseInt(url.searchParams.get('offset') || '0', 10);
 
     // Verify user has access to view candidates
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.VIEW_CANDIDATES);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
     if (!access.allowed) {
         return access.error!;
     }
@@ -96,7 +97,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has permission to create jobs
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.CREATE_JOBS);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.job_create');
     if (!access.allowed) {
         return access.error!;
     }
@@ -172,11 +173,11 @@ export const onRequestPut = withAuth(async (context: AuthenticatedContext) => {
         }
 
         // Verify user has access and permission to edit
-        const access = await verifyOrgAccess(
+        const access = await verifyOrgPermission(
             supabase,
-            user.sub,
+            user,
             existing.organization_id,
-            PERMISSIONS.EDIT_JOBS
+            'recruitment.job_edit'
         );
         if (!access.allowed) {
             return access.error!;
@@ -246,11 +247,11 @@ export const onRequestDelete = withAuth(async (context: AuthenticatedContext) =>
         }
 
         // Verify user has permission to delete (admin only)
-        const access = await verifyOrgAccess(
+        const access = await verifyOrgPermission(
             supabase,
-            user.sub,
+            user,
             existing.organization_id,
-            PERMISSIONS.DELETE_JOBS
+            'recruitment.job_delete'
         );
         if (!access.allowed) {
             return access.error!;

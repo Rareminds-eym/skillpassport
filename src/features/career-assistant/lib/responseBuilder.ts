@@ -3,20 +3,7 @@
  * Transforms raw data into interactive AI responses with cards, buttons, and visualizations
  */
 
-import {
-  EnhancedAIResponse,
-  InteractiveElements,
-  JobCard,
-  SkillCard,
-  CourseCard,
-  InsightCard,
-  ActionButton,
-  SuggestedAction,
-  VisualizationData,
-  JobMatchResponseData,
-  SkillGapResponseData,
-  ProfileAnalysisData
-} from '@/shared/types/interactive';
+import { EnhancedAIResponse, JobCard, SkillCard, CourseCard, InsightCard, ActionButton, SuggestedAction, JobMatchResponseData, SkillGapResponseData, ProfileAnalysisData } from '@/shared/types/interactive';
 
 /**
  * Build job match response with interactive job cards

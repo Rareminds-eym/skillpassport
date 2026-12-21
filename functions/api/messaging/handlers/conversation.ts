@@ -1,6 +1,7 @@
 // Conversation creation and management handlers
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { convertApplicationId, convertOpportunityId } from '../utils';
+import { getUserOrgContexts } from '../../../lib/permissions';
 
 interface Conversation {
   id: string;
@@ -71,12 +72,85 @@ interface UnarchiveParams {
   conversationId: string;
 }
 
-async function handleGetOrCreateConversation(supabase: SupabaseClient, params: GetOrCreateConversationParams): Promise<Conversation> {
-  const { learnerId, recruiterId, applicationId, opportunityId, subject } = params;
+/**
+ * conversations.recruiter_id references recruiters.id. Company owners who signed up through
+ * the current SSO flow have no recruiters row, so the client falls back to their auth user id
+ * and the insert failed (BUG-160). Resolve the id here: accept a recruiters.id or a
+ * recruiters.user_id; if there is no row and the id is the logged-in user's own id (never
+ * trusted from the client otherwise), create their recruiters row from their users profile.
+ */
+async function resolveRecruiterRecordId(supabase: SupabaseClient, recruiterId: string, callerUserId?: string): Promise<string> {
+  const { data: byId, error: byIdErr } = await supabase
+    .from('recruiters').select('id').eq('id', recruiterId).maybeSingle();
+  if (byIdErr) throw byIdErr;
+  if (byId?.id) return byId.id;
+
+  const { data: byUserId, error: byUserIdErr } = await supabase
+    .from('recruiters').select('id').eq('user_id', recruiterId).maybeSingle();
+  if (byUserIdErr) throw byUserIdErr;
+  if (byUserId?.id) return byUserId.id;
+
+  // Only ever create a recruiters row for the caller themselves, and only if they hold a
+  // recruitment role in an active organization (so learners cannot create one).
+  if (!callerUserId || recruiterId !== callerUserId) {
+    throw new Error(`Recruiter ${recruiterId} does not exist`);
+  }
+  const contexts = await getUserOrgContexts(supabase, callerUserId);
+  if (!contexts.some((ctx) => ctx.membership_status === 'active' && ctx.recruitment_role)) {
+    throw new Error(`Recruiter ${recruiterId} does not exist`);
+  }
+
+  const { data: user, error: userErr } = await supabase
+    .from('users').select('email, firstName, lastName, phone').eq('id', callerUserId).maybeSingle();
+  if (userErr) throw userErr;
+  if (!user?.email) throw new Error(`Recruiter ${recruiterId} does not exist`);
+
+  // recruiters.email is unique: link a legacy row with the same email to this user,
+  // as createUserProfile does (functions/api/user/handlers/actions.ts).
+  const { data: byEmail, error: byEmailErr } = await supabase
+    .from('recruiters').select('id').eq('email', user.email).maybeSingle();
+  if (byEmailErr) throw byEmailErr;
+  if (byEmail?.id) {
+    const { error: linkErr } = await supabase
+      .from('recruiters').update({ user_id: callerUserId, updatedat: new Date().toISOString() }).eq('id', byEmail.id);
+    if (linkErr) throw linkErr;
+    return byEmail.id;
+  }
+
+  const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email;
+  const { data: created, error: createErr } = await supabase
+    .from('recruiters').insert({ user_id: callerUserId, name, email: user.email, phone: user.phone || null, isactive: true })
+    .select('id').single();
+  if (createErr) throw createErr;
+  return created.id;
+}
+
+async function handleGetOrCreateConversation(supabase: SupabaseClient, params: GetOrCreateConversationParams, callerUserId?: string): Promise<Conversation> {
+  const { learnerId, applicationId, opportunityId, subject } = params;
+  const recruiterId = await resolveRecruiterRecordId(supabase, String(params.recruiterId), callerUserId);
+
+  // conversations.learner_id references learners.user_id. Callers may pass a
+  // learners.id (e.g. from applied_jobs, as the recruiter Applicants List does) or an
+  // already-resolved user_id, so resolve to the user_id here — mirroring the
+  // learner-educator handler below (BUG-160).
+  let { data: learnerRow, error: learnerErr } = await supabase
+    .from('learners').select('user_id').eq('id', String(learnerId)).maybeSingle();
+  if (learnerErr) throw learnerErr;
+  if (!learnerRow?.user_id) {
+    const { data: byUserId, error: byUserIdErr } = await supabase
+      .from('learners').select('user_id').eq('user_id', String(learnerId)).maybeSingle();
+    if (byUserIdErr) throw byUserIdErr;
+    learnerRow = byUserId;
+  }
+  if (!learnerRow?.user_id) {
+    throw new Error(`Learner not found or missing user_id for learnerId=${learnerId}`);
+  }
+  const resolvedLearnerId = learnerRow.user_id;
+
   const applicationIdOld = await convertApplicationId(supabase, applicationId);
   const opportunityIdOld = await convertOpportunityId(supabase, opportunityId);
 
-  let query = supabase.from('conversations').select('id, status, deleted_by_learner, deleted_by_recruiter, learner_id, recruiter_id, application_id, opportunity_id, subject, created_at, updated_at').eq('learner_id', learnerId).eq('recruiter_id', recruiterId).limit(1);
+  let query = supabase.from('conversations').select('id, status, deleted_by_learner, deleted_by_recruiter, learner_id, recruiter_id, application_id, opportunity_id, subject, created_at, updated_at').eq('learner_id', resolvedLearnerId).eq('recruiter_id', recruiterId).limit(1);
   if (applicationIdOld) query = query.eq('application_id', applicationIdOld);
   const { data: existing, error: fetchError } = await query.maybeSingle();
 
@@ -92,7 +166,7 @@ async function handleGetOrCreateConversation(supabase: SupabaseClient, params: G
   }
 
   const conversationId = `conv_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-  const { data, error } = await supabase.from('conversations').insert({ id: conversationId, learner_id: learnerId, recruiter_id: recruiterId, application_id: applicationIdOld, opportunity_id: opportunityIdOld, subject: subject, status: 'active' }).select().single();
+  const { data, error } = await supabase.from('conversations').insert({ id: conversationId, learner_id: resolvedLearnerId, recruiter_id: recruiterId, application_id: applicationIdOld, opportunity_id: opportunityIdOld, subject: subject, status: 'active' }).select().single();
   if (error) throw error;
   return data;
 }

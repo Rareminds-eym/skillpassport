@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { apiPost } from '@/shared/api/apiClient';
+import { getApiUrl } from '@/shared/api/apiUtils';
 import { ssoClient } from '@/shared/api/ssoClient';
 
 // Platform icon components
@@ -220,7 +221,6 @@ export default function AddLearningCourseModal({ isOpen, onClose, learnerId, onS
         }
       }
 
-      const { getApiUrl } = await import('@/shared/api/apiUtils');
       const workerUrl = getApiUrl('fetch-certificate');
 
       const response = await ssoClient.fetch(workerUrl, {

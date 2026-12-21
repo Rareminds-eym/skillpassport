@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiPost } from "@/shared/api/apiClient";
 import { getLogger } from '@/shared/config/logging';

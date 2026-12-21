@@ -1,4 +1,5 @@
-import { verifyOrgAccess, PERMISSIONS } from '../../lib/permissions';
+import { verifyOrgAccess} from '../../lib/permissions';
+import { verifyOrgPermission } from '../../lib/permissions';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
 import { getActiveOrgId, getOrgOwnedOpportunityIds } from '../../lib/org-ownership';
@@ -73,7 +74,7 @@ const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     return apiSuccess({ offers: [], total: 0 }, context.request);
   }
   const orgId=await getActiveOrgId(supabase,user);
-  const permission=orgId&&await verifyOrgAccess(supabase,user.id,orgId,PERMISSIONS.VIEW_CANDIDATES);
+  const permission=orgId&&await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
   if(!permission||!permission.allowed)return apiError(403,'FORBIDDEN','Candidate viewing permission is required',context.request);
 
   let query = supabase
@@ -139,7 +140,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   }
 
   const orgId = await getActiveOrgId(supabase, user);
-  const permission = orgId && await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_CANDIDATES);
+  const permission = orgId && await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
   if (!permission || !permission.allowed) return apiError(403, 'FORBIDDEN', 'You cannot manage offers', context.request);
   if (body.id) {
     const { data: existing, error: lookupError } = await supabase.from('offers').select('*').eq('id', String(body.id)).maybeSingle();
@@ -223,7 +224,7 @@ const onRequestDelete = withAuth(async (context: AuthenticatedContext) => {
   }
 
   const orgId = await getActiveOrgId(supabase, user);
-  const permission = orgId && await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_CANDIDATES);
+  const permission = orgId && await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
   if (!permission || !permission.allowed) return apiError(403, 'FORBIDDEN', 'You cannot delete offers', context.request);
   const { error } = await supabase.from('offers').delete().eq('id', row.id);
   if (error) return apiDbError(error, context.request);

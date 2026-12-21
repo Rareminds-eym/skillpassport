@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useRef } from 'react';
-import { useAuth } from '@/features/auth';
+
 import { addOnAnalyticsService } from '@/features/subscription';
 
 /**

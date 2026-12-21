@@ -25,9 +25,7 @@ BEGIN
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  ASSERT NOT EXISTS(SELECT 1 FROM public.users);
  ASSERT NOT EXISTS(SELECT 1 FROM public.learners);
- ASSERT NOT EXISTS(SELECT 1 FROM public.users_shadow);
- ASSERT NOT EXISTS(SELECT 1 FROM public.plans_cache);
- ASSERT NOT EXISTS(SELECT 1 FROM public.subscription_cache);
+ ASSERT NOT EXISTS(SELECT 1 FROM public.zoho_projection_versions);
  ASSERT NOT EXISTS(SELECT 1 FROM public.zoho_candidate_projections);
  result:=public.zoho_apply_candidate_projection(s,h);
  ASSERT public.zoho_check_candidate_projection((result->>'operationId')::uuid,result->>'sourceHash',h,(result->>'projectionReceiptId')::uuid);
@@ -46,11 +44,13 @@ BEGIN
  ASSERT (SELECT to_jsonb(u)=before_user FROM public.users u WHERE id=uid);
  ASSERT (SELECT to_jsonb(p)=before_learner FROM public.learners p WHERE id=l);
  -- A newer paid cache version cannot be overwritten by an old free snapshot.
- UPDATE public.subscription_cache SET plan_code='paid_fixture',plan_amount=100.50,auth_updated_at='2026-10-31T00:00:00Z' WHERE user_id=uid;
+ UPDATE public.zoho_projection_versions SET auth_updated_at='2026-10-31T00:00:00Z',
+  payload=payload||jsonb_build_object('plan_code','paid_fixture','plan_amount',100.50,'auth_updated_at','2026-10-31T00:00:00Z')
+ WHERE entity_kind='subscription' AND payload->>'user_id'=uid::text;
  BEGIN
   PERFORM public.zoho_apply_candidate_projection(s,h); RAISE EXCEPTION 'Stale projection overwrote paid state';
  EXCEPTION WHEN serialization_failure THEN NULL; END;
- ASSERT EXISTS(SELECT 1 FROM public.subscription_cache WHERE user_id=uid AND plan_code='paid_fixture' AND plan_amount=100.50);
+ ASSERT EXISTS(SELECT 1 FROM public.zoho_projection_versions WHERE entity_kind='subscription' AND payload->>'user_id'=uid::text AND payload->>'plan_code'='paid_fixture' AND (payload->>'plan_amount')::numeric=100.50);
  ASSERT NOT public.zoho_check_candidate_projection((result->>'operationId')::uuid,result->>'sourceHash',h,(result->>'projectionReceiptId')::uuid);
  ASSERT NOT has_function_privilege('anon','public.zoho_apply_candidate_projection(text,text)','EXECUTE');
  ASSERT NOT has_function_privilege('authenticated','public.zoho_check_candidate_projection(uuid,text,text,uuid)','EXECUTE');
@@ -71,9 +71,6 @@ DO $$ BEGIN
  ASSERT (SELECT count(*)=1 FROM public.learners);
  BEGIN
   UPDATE public.learners SET user_id=NULL; RAISE EXCEPTION 'Private learner owner reassigned';
- EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
- BEGIN
-  UPDATE public.users_shadow SET id='10000000-0000-4000-8000-000000000099'; RAISE EXCEPTION 'Private shadow owner reassigned';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
 END $$;
 RESET ROLE;

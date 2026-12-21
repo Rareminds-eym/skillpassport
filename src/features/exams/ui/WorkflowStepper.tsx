@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   DocumentCheckIcon,
   CalendarIcon,
@@ -11,13 +11,22 @@ import {
 } from '@heroicons/react/24/outline';
 import { UIExam } from '@/features/exams';
 import { WorkflowStage } from './types';
+import { examReadiness } from '../model/workflow';
 
 interface WorkflowStepperProps {
   exam: UIExam;
   onStepClick: (step: WorkflowStage) => void;
+  activeStep: WorkflowStage;
 }
 
-const WorkflowStepper: React.FC<WorkflowStepperProps> = ({ exam, onStepClick }) => {
+const WorkflowStepper: React.FC<WorkflowStepperProps> = ({ exam, onStepClick, activeStep }) => {
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const align = () => selectedButton.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    align();
+    window.addEventListener('resize', align);
+    return () => window.removeEventListener('resize', align);
+  }, [activeStep]);
   const steps = [
     { key: "creation" as WorkflowStage, label: "Exam Setup", icon: DocumentCheckIcon, description: "Basic details & subjects" },
     { key: "timetable" as WorkflowStage, label: "Timetable", icon: CalendarIcon, description: "Schedule exam sessions" },
@@ -28,54 +37,25 @@ const WorkflowStepper: React.FC<WorkflowStepperProps> = ({ exam, onStepClick }) 
     { key: "results" as WorkflowStage, label: "View Results", icon: EyeIcon, description: "View published results" },
   ];
 
-  const getStepStatus = (stepKey: WorkflowStage) => {
-    // Helper function to check if all sessions have invigilators
-    const allSessionsCovered = exam.timetable.length > 0 && exam.timetable.every(timetableEntry => 
-      exam.invigilation.some(duty => duty.timetableEntryId === timetableEntry.id)
-    );
-
-    if (stepKey === "creation") return "completed";
-    if (stepKey === "timetable") return exam.timetable.length > 0 ? "completed" : "current";
-    if (stepKey === "invigilation") return allSessionsCovered ? "completed" : exam.timetable.length > 0 ? "current" : "locked";
-    if (stepKey === "marks") return exam.marks.length === exam.subjects.length ? "completed" : allSessionsCovered ? "current" : "locked";
-    if (stepKey === "moderation") return exam.marks.length === exam.subjects.length ? "current" : "locked";
-    if (stepKey === "publishing") return exam.status === "published" ? "completed" : exam.marks.length === exam.subjects.length ? "current" : "locked";
-    if (stepKey === "results") return exam.status === "published" ? "current" : "locked";
-    return "locked";
-  };
-
-  const isStepClickable = (stepKey: WorkflowStage) => {
-    // If exam is published, only allow viewing (all steps are clickable for viewing)
-    if (exam.status === "published") return true;
-    
-    // For non-published exams, allow navigation to:
-    // 1. Always allow creation (exam setup)
-    // 2. Always allow timetable 
-    // 3. Allow invigilation if timetable exists
-    // 4. Allow marks if all sessions are covered
-    // 5. Don't allow moderation/publishing/results until appropriate conditions are met
-    
-    if (stepKey === "creation") return true;
-    if (stepKey === "timetable") return true;
-    if (stepKey === "invigilation") return exam.timetable.length > 0;
-    
-    // For marks and beyond, use the original logic
-    const allSessionsCovered = exam.timetable.length > 0 && exam.timetable.every(timetableEntry => 
-      exam.invigilation.some(duty => duty.timetableEntryId === timetableEntry.id)
-    );
-    
-    if (stepKey === "marks") return allSessionsCovered;
-    if (stepKey === "moderation") return exam.marks.length === exam.subjects.length;
-    if (stepKey === "publishing") return exam.marks.length === exam.subjects.length;
-    if (stepKey === "results") return exam.status === "published";
-    
-    return false;
+  const ready = examReadiness(exam);
+  const isStepClickable = (step: WorkflowStage) => exam.status === 'published' ||
+    ['creation', 'timetable'].includes(step) ||
+    (step === 'invigilation' && ready.timetableComplete) ||
+    (step === 'marks' && ready.assignmentsComplete) ||
+    (['moderation', 'publishing'].includes(step) && ready.marksComplete);
+  const getStepStatus = (step: WorkflowStage) => {
+    if (step === activeStep) return 'current';
+    if (exam.status === 'published') return step === 'results' ? 'current' : 'completed';
+    if (step === 'creation' || (step === 'timetable' && ready.timetableComplete) ||
+      (step === 'invigilation' && ready.assignmentsComplete) ||
+      (step === 'marks' && ready.marksComplete) || (step === 'moderation' && ready.moderationComplete)) return 'completed';
+    return 'locked';
   };
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm">
+    <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 shadow-sm">
       <h3 className="text-sm font-semibold text-gray-700 mb-4">Exam Workflow Progress</h3>
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="flex gap-2 overflow-x-auto py-2 sm:grid sm:grid-cols-3 lg:grid-cols-7 sm:gap-3 sm:overflow-visible">
         {steps.map((step) => {
           const status = getStepStatus(step.key);
           const Icon = step.icon;
@@ -84,10 +64,12 @@ const WorkflowStepper: React.FC<WorkflowStepperProps> = ({ exam, onStepClick }) 
           return (
             <button
               key={step.key}
+              ref={step.key === activeStep ? selectedButton : undefined}
+              aria-current={step.key === activeStep ? 'step' : undefined}
               onClick={() => isClickable && onStepClick(step.key)}
               disabled={!isClickable}
               className={`
-                relative p-4 rounded-xl border-2 transition-all text-left
+                relative min-w-[8.5rem] shrink-0 p-3 sm:min-w-0 sm:p-4 rounded-xl border-2 transition-all text-left
                 ${status === "completed" ? "bg-green-50 border-green-500 hover:bg-green-100" : ""}
                 ${status === "current" ? "bg-indigo-50 border-indigo-500 hover:bg-indigo-100" : ""}
                 ${status === "locked" && !isClickable ? "bg-gray-50 border-gray-200 opacity-50 cursor-not-allowed" : ""}
@@ -118,7 +100,7 @@ const WorkflowStepper: React.FC<WorkflowStepperProps> = ({ exam, onStepClick }) 
               }`}>
                 {step.label}
               </p>
-              <p className="text-xs text-gray-500">{step.description}</p>
+              <p className="hidden text-xs text-gray-500 sm:block">{step.description}</p>
             </button>
           );
         })}

@@ -1,21 +1,5 @@
 import React, { useState } from 'react';
-import { 
-  Download, 
-  Filter, 
-  Search, 
-  RefreshCw, 
-  TrendingUp, 
-  TrendingDown, 
-  Users, 
-  AlertCircle,
-  CheckCircle,
-  Clock,
-  IndianRupee,
-  Eye,
-  Calendar,
-  Building2,
-  GraduationCap
-} from 'lucide-react';
+import { Download, Filter, Search, RefreshCw, TrendingUp, TrendingDown, Users, AlertCircle, CheckCircle, Clock, IndianRupee, Building2, GraduationCap } from 'lucide-react';
 import { useExpenditureReports } from '../hooks/useExpenditureReports';
 import { ExpenditureFilters } from '../services/expenditureService';
 

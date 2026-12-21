@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { X, CheckCircle, Clock } from "lucide-react";
-import { LearnerFeeSummary, FeePayment, PaymentStatus } from '@/features/learner-profile/model';
+import type { LearnerFeeSummary, FeePayment, PaymentStatus } from '../types';
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 

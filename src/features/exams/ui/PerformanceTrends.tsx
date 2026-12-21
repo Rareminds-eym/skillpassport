@@ -1,3 +1,4 @@
+import {examGrade} from '@/shared/lib/examGrades';
 import React from "react";
 import {
   CheckCircleIcon,
@@ -53,7 +54,7 @@ const PerformanceTrends: React.FC<PerformanceTrendsProps> = ({ exams }) => {
           const subject = exam.subjects.find(s => s.id === subjectMark.subjectId);
           return {
             subjectName: subjectMark.subjectName,
-            marks: mark?.marks || null,
+            marks: mark?.marks ?? null,
             isAbsent: mark?.isAbsent || false,
             passed: mark && !mark.isAbsent && mark.marks !== null && mark.marks >= (subject?.passingMarks || 0),
             totalMarks: subject?.totalMarks || 100
@@ -103,16 +104,8 @@ const PerformanceTrends: React.FC<PerformanceTrendsProps> = ({ exams }) => {
 
     // Calculate grade distribution from all learner-exam results
     alllearnerExamResults.forEach(result => {
-      if (result.overallPassed && result.percentage > 0) {
-        const grade = result.percentage >= 90 ? 'A+' : 
-                     result.percentage >= 80 ? 'A' : 
-                     result.percentage >= 70 ? 'B+' : 
-                     result.percentage >= 60 ? 'B' : 
-                     result.percentage >= 50 ? 'C' : 'D';
-        gradeDistribution[grade as keyof typeof gradeDistribution]++;
-      } else {
-        gradeDistribution['F']++;
-      }
+      const grade=examGrade(result.percentage,result.overallPassed);
+      gradeDistribution[grade]++;
     });
 
     // Calculate overall pass rate across all subject instances
@@ -158,7 +151,7 @@ const PerformanceTrends: React.FC<PerformanceTrendsProps> = ({ exams }) => {
           <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-lg p-4 border border-blue-100">
             <h4 className="text-sm font-semibold text-blue-900 mb-3">Subject Performance Overview</h4>
             <div className="space-y-3">
-              {performanceData.subjectAverages.slice(0, 3).map((subject, index) => (
+              {performanceData.subjectAverages.slice(0, 3).map((subject) => (
                 <div key={subject.name} className="bg-white rounded-lg p-3 border border-blue-200">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-sm font-medium text-gray-700">{subject.name}</span>

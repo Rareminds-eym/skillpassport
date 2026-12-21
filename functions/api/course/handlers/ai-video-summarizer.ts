@@ -12,7 +12,7 @@
  * Requirements: 7.7, 7.8
  */
 
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { transcribeVideo } from '../utils/transcription';

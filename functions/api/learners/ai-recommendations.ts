@@ -20,7 +20,8 @@ import { privateRecommendations, stringSkills } from '../../lib/job-recommendati
 import { rankRecommendationCandidates } from '../../lib/recommendation-ranking';
 import { prepareRecommendationLearning } from '../../lib/recommendation-learning';
 import { learningDecisions, LearningError } from '../../lib/learning-eligibility';
-import { hasFeatureEntitlement } from '../../lib/entitlements';
+import type { PagesEnv } from '../../lib/types';
+import { requireSubscriptionAccess, MATCHED_OPPORTUNITY_ACCESS } from '../../shared/lib/subscription-access';
 import { buildLearnerRecommendationContext, readRecommendationFreshness } from '../embedding/services/textBuilder';
 import { EmbeddingError } from '../embedding/types';
 import { recommendationEnvelopeSchema } from '../../../shared/contracts/job-recommendations';
@@ -36,9 +37,9 @@ const authenticatedGet = withAuth(async (context: AuthenticatedContext) => {
   try {
     const userId = user.id;
     const userEmail = user.email;
-    if (!await hasFeatureEntitlement(supabase, userId, 'ai_job_matching')) return privateRecommendations(
-      apiError(403, 'FEATURE_ACCESS_DENIED', 'Job matching requires an active plan or matching add-on.', context.request),
-    );
+    const access = await requireSubscriptionAccess({ env: context.env as PagesEnv, request: context.request,
+      actorId: userId, subject: { kind: 'user', id: userId }, mode: 'read', feature: MATCHED_OPPORTUNITY_ACCESS });
+    if (access instanceof Response) return privateRecommendations(access);
     logger.info('Fetching AI recommendations', { userId, userEmail });
     
     // Step 1: Get learner by user_id

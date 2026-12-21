@@ -1,23 +1,21 @@
-// @public-endpoint: Internal cron invoked by the SSO worker scheduled handler; gated by X-Cron-Secret. FLAG: fail-open if CRON_SECRET is unset (RBAC guard-matrix, task 11.1/11.4; CC-2)
+// @public-endpoint: Internal cron invoked by the SSO worker scheduled handler; gated by X-Cron-Secret (fail-closed: unset secret rejects).
 /**
- * Reconcile Subscriptions
+ * Reconcile endpoint (retired shadow writers).
  *
  * POST /api/cron/reconcile-subscriptions
  *
- * Called by sso-worker's scheduled handler to reconcile subscription_cache
- * with the auth DB source of truth. Detects drift (stale entries, missing
- * entries, status mismatches) and self-heals. Also reconciles the read-only
- * `public.roles` shadow from the sso-worker (roles change ~never, so a periodic
- * reconcile here is sufficient — design.md "Sync Mechanism").
+ * subscription_cache / plans_cache / feature_keys_cache are no longer maintained:
+ * Gen2 live reads are authoritative. This endpoint now only reconciles the
+ * read-only `public.roles` shadow from the sso-worker. The subscription/plan/
+ * feature-key sync steps are retired and report zero counts.
  *
  * Protected by a shared cron secret — not accessible to end users.
  */
 
 import { createLogger } from '../../lib/logger';
 import { apiError, apiSuccess } from '../../lib/response';
-import { ssoListFeatureKeys, ssoSyncPlans, ssoSyncSubscription } from '../../lib/sso-client';
 import { getServiceClient } from '../../lib/supabase';
-import { syncAllFeatureKeysCache, syncAllPlansCache, syncRolesShadow, syncSubscriptionCache } from '../../lib/sync-shadow';
+import { syncRolesShadow } from '../../lib/sync-shadow';
 
 const logger = createLogger('reconcile');
 
@@ -56,21 +54,7 @@ export async function onRequestPost(context: { request: Request; env: ReconcileE
   };
 
   try {
-    // 1. Sync plans cache (rarely changes, always sync)
-    try {
-      const plansData = await ssoSyncPlans(env);
-      if (plansData.plans && plansData.plans.length > 0) {
-        await syncAllPlansCache(supabase, plansData.plans);
-        results.plans_synced = plansData.plans.length;
-      }
-    } catch (planErr: any) {
-      results.errors.push(`Plans sync failed: ${planErr.message}`);
-    }
-
-    // 1b. Reconcile the read-only roles shadow from the sso-worker (source of
-    //     truth). Roles change ~never, so a periodic reconcile alongside plans
-    //     is sufficient (design.md "Sync Mechanism"). FAIL-SOFT: syncRolesShadow
-    //     never throws — it logs and returns a summary with an optional error.
+    // Roles shadow only; subscription/plan/feature-key shadows are retired.
     try {
       const rolesResult = await syncRolesShadow(supabase, env);
       results.roles_synced = rolesResult.synced;
@@ -80,52 +64,8 @@ export async function onRequestPost(context: { request: Request; env: ReconcileE
       }
     } catch (rolesErr: any) {
       // Defensive: syncRolesShadow is already fail-soft, but never let a roles
-      // hiccup abort the subscription reconcile.
+      // hiccup abort the reconcile.
       results.errors.push(`Roles sync failed: ${rolesErr.message}`);
-    }
-
-    // 1c. Sync the admin-dashboard feature key catalog (rarely changes,
-    //     always sync alongside plans/roles). Source of truth is the auth
-    //     DB's public.feature_keys — see sso-worker's listFeatureKeys() RPC.
-    try {
-      const featureKeysData = await ssoListFeatureKeys(env);
-      if (!Array.isArray(featureKeysData.featureKeys)) throw new Error('Invalid feature catalog response');
-      {
-        await syncAllFeatureKeysCache(supabase, featureKeysData.featureKeys);
-        results.feature_keys_synced = featureKeysData.featureKeys.length;
-      }
-    } catch (featureKeysErr: unknown) {
-      const msg = featureKeysErr instanceof Error ? featureKeysErr.message : String(featureKeysErr);
-      results.errors.push(`Feature keys sync failed: ${msg}`);
-    }
-
-    // 2. Find stale subscription_cache entries
-    const threshold = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    const { data: staleEntries, error: staleError } = await supabase
-      .from('subscription_cache')
-      .select('id, user_id, synced_at')
-      .lt('synced_at', threshold)
-      .order('synced_at', { ascending: true })
-      .limit(100);
-
-    if (staleError) {
-      results.errors.push(`Stale query failed: ${staleError.message}`);
-      return apiSuccess(results, request);
-    }
-
-    results.subscriptions_checked = staleEntries?.length || 0;
-
-    // 3. Re-sync each entry from auth DB
-    for (const entry of staleEntries || []) {
-      try {
-        const syncData = await ssoSyncSubscription(env, entry.user_id);
-        if (syncData.subscription) {
-          await syncSubscriptionCache(supabase, syncData.subscription, syncData.plan);
-          results.subscriptions_synced++;
-        }
-      } catch (syncErr: any) {
-        results.errors.push(`User ${entry.user_id}: ${syncErr.message}`);
-      }
     }
 
     logger.info('Reconcile completed', { results });

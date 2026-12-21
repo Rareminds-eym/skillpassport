@@ -21,7 +21,7 @@ vi.mock('../../../../lib/supabase', () => ({
   }),
 }));
 vi.mock('../../../../lib/auth', () => ({ withAuth: (handler: unknown) => handler }));
-vi.mock('../../../../lib/permissions', () => ({ PERMISSIONS: {}, verifyOrgAccess: vi.fn() }));
+vi.mock('../../../../lib/permissions', () => ({ verifyOrgAccess: vi.fn(), verifyOrgPermission: vi.fn() }));
 vi.mock('../../../../lib/sso-client', () => {
   const stub = (name: string) => (...args: unknown[]) => { ssoCalls(name, ...args); return Promise.resolve(null); };
   return {

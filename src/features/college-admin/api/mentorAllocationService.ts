@@ -219,6 +219,7 @@ export const createMentorPeriod = async (period: Omit<MentorPeriod, 'id' | 'crea
     action: 'create-period',
     period,
     college_id: period.college_id,
+    created_by: period.created_by,
   });
   return result.data;
 };

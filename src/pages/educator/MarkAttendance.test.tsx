@@ -1,0 +1,21 @@
+import {afterEach,expect,it,vi} from 'vitest';
+import {cleanup,fireEvent,render,screen} from '@testing-library/react';
+import {MemoryRouter} from 'react-router-dom';
+vi.mock('@/features/external-teaching/model/teachingContext',()=>({useAssignedTeaching:()=>null}));
+vi.mock('@/features/external-teaching/api/teachingApi',()=>({markCombinedLearners:vi.fn(),teaching:vi.fn()}));
+vi.mock('@/shared/model/authStore',()=>({useAuthStore:{getState:()=>({user:{id:'teacher'}})}}));
+vi.mock('@/shared/config/logging',()=>({getLogger:()=>({info:vi.fn(),error:vi.fn()})}));
+vi.mock('@/shared/api/apiClient',()=>({apiPost:vi.fn(async(_path,body)=>body.action==='get-educator-type-by-user-id'?{data:{type:'school',schoolEducator:{id:'t',user_id:'teacher',school_id:'school'}}}:{slots:[]})}));
+vi.mock('@/features/exams/ui/ExamInvigilationAttendance',()=>({default:()=> <section aria-label="Exam sessions">Assigned exam attendance</section>}));
+import MarkAttendance from './MarkAttendance';
+afterEach(cleanup);
+it('opens exam attendance from its link and preserves the class attendance view',async()=>{
+ render(<MemoryRouter initialEntries={['/educator/mark-attendance?tab=exams']}><MarkAttendance/></MemoryRouter>);
+ expect(await screen.findByRole('region',{name:'Exam sessions'})).toBeInTheDocument();
+ expect(screen.getAllByRole('heading',{name:'Attendance Management'})).toHaveLength(1);
+ fireEvent.click(screen.getByRole('button',{name:'Class attendance'}));
+ expect(screen.queryByRole('region',{name:'Exam sessions'})).not.toBeInTheDocument();
+ expect(screen.getByPlaceholderText('Search by subject, class, room, or period...')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Exam attendance'}));
+ expect(screen.getByRole('region',{name:'Exam sessions'})).toBeInTheDocument();
+});

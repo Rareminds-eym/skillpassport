@@ -1,24 +1,5 @@
 import React, { useState, useEffect } from "react";
-import {
-  Users,
-  Search,
-  Filter,
-  Eye,
-  Download,
-  UserCheck,
-  Clock,
-  CheckCircle,
-  X,
-  Edit,
-  User,
-  GraduationCap,
-  Award,
-  AlertCircle,
-  CheckCircle2,
-  Calendar,
-  Bell,
-  Video,
-} from "lucide-react";
+import { Users, Search, Filter, Eye, Download, UserCheck, Clock, CheckCircle, X, User, GraduationCap, Award, AlertCircle, CheckCircle2, Calendar, Bell, Video } from "lucide-react";
 import toast from 'react-hot-toast';
 import { apiPost } from '@/shared/api/apiClient';
 import { opportunitiesService } from '@/features/opportunities';

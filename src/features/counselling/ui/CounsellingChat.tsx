@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, Plus, ArrowDown, Square, Bot, User, Sparkles } from 'lucide-react';
-import { useCounsellingStore } from '../model';
+
 import { counsellingService } from '../api';
 import { counsellingConfig } from '../lib/config';
 import { getLogger } from '@/shared/config/logging';

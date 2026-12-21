@@ -4,7 +4,7 @@
  */
 
 import { isSameEntity } from '@/shared/lib/comparison';
-import type { Course, CourseModule, CourseProgress } from '@/shared/types';
+import type { Course, CourseModule } from './types';
 
 // ============================================================================
 // Course Display Utilities

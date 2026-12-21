@@ -627,8 +627,6 @@ const MainSettings = () => {
 
         setShowEducationModal(false);
 
-        toast.success("Education updated successfully");
-
         try {
           if (refreshRecentUpdates && typeof refreshRecentUpdates === 'function') {
             refreshRecentUpdates().catch(err =>
@@ -664,8 +662,6 @@ const MainSettings = () => {
         if (refreshSoftSkills && typeof refreshSoftSkills === 'function') {
           await refreshSoftSkills();
         }
-
-        toast.success("Soft skills updated successfully");
       } else {
         throw new Error(result.error || 'Failed to update soft skills');
       }
@@ -701,8 +697,6 @@ const MainSettings = () => {
         if (refreshTechnicalSkills && typeof refreshTechnicalSkills === 'function') {
           await refreshTechnicalSkills();
         }
-
-        toast.success("Technical skills updated successfully");
       } else {
         throw new Error(result.error || 'Failed to update technical skills');
       }
@@ -735,8 +729,6 @@ const MainSettings = () => {
         }
 
         setShowExperienceModal(false);
-
-        toast.success("Experience updated successfully");
       } else {
         throw new Error(result.error || 'Failed to update experience');
       }
@@ -760,6 +752,7 @@ const MainSettings = () => {
         action: 'update_certificates',
         data: certificatesList,
         toast,
+        showSuccessToast: false,
         onSuccess: () => {
           setShowCertificatesModal(false);
           if (refreshCertificates) {
@@ -787,8 +780,6 @@ const MainSettings = () => {
         if (refreshProjects) {
           refreshProjects();
         }
-
-        toast.success("Projects updated successfully");
       } else {
         throw new Error(result.error || 'Failed to update projects');
       }
@@ -1601,212 +1592,212 @@ const MainSettings = () => {
           {/* RIGHT CONTENT AREA */}
           <div className="lg:col-span-3 order-2 lg:order-2">
             <Suspense fallback={<TabSkeleton />} >
-            {/* Profile Settings */}
-            {activeTab === "career" && <SettingsErrorBoundary section="Career preferences" variant="compact"><CareerPreferencesTab /></SettingsErrorBoundary>}
-            {activeTab === "profile" && (
-              <SettingsErrorBoundary section="Profile" variant="compact">
-                <ProfileTab
-                  profileData={profileData}
-                  handleProfileChange={handleProfileChange}
-                  handleInstitutionChange={handleInstitutionChange}
-                  isSaving={isSaving}
-                  initialActiveSubTab={location.state?.activeSubTab}
-                  onActiveSubTabChange={handleProfileTabChange}
-                  sectionsLoading={{
-                    academic: educationLoading || tableEducationLoading,
-                    skills: educationLoading || technicalSkillsLoading || softSkillsLoading,
-                    experience: educationLoading || experienceLoading,
-                    certificates: educationLoading || certificatesLoading,
-                    projects: educationLoading || projectsLoading,
-                  }}
-                  institutionsLoading={!institutionsRequested || institutionsLoading}
-                  institutionsError={institutionsError}
-                  refreshInstitutions={refreshInstitutions}
-                  // Tab-specific save handlers
-                  handleSavePersonalInfo={handleSavePersonalInfo}
-                  handleSaveAdditionalInfo={handleSaveAdditionalInfo}
-                  handleSaveInstitutionDetails={handleSaveInstitutionDetails}
-                  handleSaveAcademicDetails={handleSaveAcademicDetails}
-                  handleSaveGuardianInfo={handleSaveGuardianInfo}
-                  handleSaveSocialLinks={handleSaveSocialLinks}
-                  setShowResumeParser={setShowResumeParser}
-                  schools={schools}
-                  colleges={colleges}
-                  universities={universities}
-                  universityColleges={universityColleges}
-                  departments={departments}
-                  programs={programs}
-                  programSections={programSections}
-                  schoolClasses={schoolClasses}
-                  showCustomSchool={showCustomSchool}
-                  setShowCustomSchool={setShowCustomSchool}
-                  showCustomUniversity={showCustomUniversity}
-                  setShowCustomUniversity={setShowCustomUniversity}
-                  showCustomCollege={showCustomCollege}
-                  setShowCustomCollege={setShowCustomCollege}
-                  showCustomSchoolClass={showCustomSchoolClass}
-                  setShowCustomSchoolClass={setShowCustomSchoolClass}
-                  showCustomProgram={showCustomProgram}
-                  setShowCustomProgram={setShowCustomProgram}
-                  showCustomSemester={showCustomSemester}
-                  setShowCustomSemester={setShowCustomSemester}
-                  customSchoolName={customSchoolName}
-                  setCustomSchoolName={setCustomSchoolName}
-                  customUniversityName={customUniversityName}
-                  setCustomUniversityName={setCustomUniversityName}
-                  customCollegeName={customCollegeName}
-                  setCustomCollegeName={setCustomCollegeName}
-                  customSchoolClassName={customSchoolClassName}
-                  setCustomSchoolClassName={setCustomSchoolClassName}
-                  customProgramName={customProgramName}
-                  setCustomProgramName={setCustomProgramName}
-                  customSemesterName={customSemesterName}
-                  setCustomSemesterName={setCustomSemesterName}
-                  educationData={educationData}
-                  setShowEducationModal={setShowEducationModal}
-                  // New profile section props - now using real data
-                  softSkillsData={softSkillsData}
-                  setShowSoftSkillsModal={setShowSoftSkillsModal}
-                  technicalSkillsData={technicalSkillsData}
-                  setShowTechnicalSkillsModal={setShowTechnicalSkillsModal}
-                  experienceData={experienceData}
-                  setShowExperienceModal={setShowExperienceModal}
-                  certificatesData={certificatesData}
-                  setShowCertificatesModal={setShowCertificatesModal}
-                  projectsData={projectsData}
-                  setShowProjectsModal={setShowProjectsModal}
-                  learnerData={learnerData}
-                  // Toggle handlers for skills
-                  onToggleTechnicalSkillEnabled={handleToggleTechnicalSkillEnabled}
-                  onToggleSoftSkillEnabled={handleToggleSoftSkillEnabled}
-                />
-              </SettingsErrorBoundary>
-            )}
+              {/* Profile Settings */}
+              {activeTab === "career" && <SettingsErrorBoundary section="Career preferences" variant="compact"><CareerPreferencesTab /></SettingsErrorBoundary>}
+              {activeTab === "profile" && (
+                <SettingsErrorBoundary section="Profile" variant="compact">
+                  <ProfileTab
+                    profileData={profileData}
+                    handleProfileChange={handleProfileChange}
+                    handleInstitutionChange={handleInstitutionChange}
+                    isSaving={isSaving}
+                    initialActiveSubTab={location.state?.activeSubTab}
+                    onActiveSubTabChange={handleProfileTabChange}
+                    sectionsLoading={{
+                      academic: educationLoading || tableEducationLoading,
+                      skills: educationLoading || technicalSkillsLoading || softSkillsLoading,
+                      experience: educationLoading || experienceLoading,
+                      certificates: educationLoading || certificatesLoading,
+                      projects: educationLoading || projectsLoading,
+                    }}
+                    institutionsLoading={!institutionsRequested || institutionsLoading}
+                    institutionsError={institutionsError}
+                    refreshInstitutions={refreshInstitutions}
+                    // Tab-specific save handlers
+                    handleSavePersonalInfo={handleSavePersonalInfo}
+                    handleSaveAdditionalInfo={handleSaveAdditionalInfo}
+                    handleSaveInstitutionDetails={handleSaveInstitutionDetails}
+                    handleSaveAcademicDetails={handleSaveAcademicDetails}
+                    handleSaveGuardianInfo={handleSaveGuardianInfo}
+                    handleSaveSocialLinks={handleSaveSocialLinks}
+                    setShowResumeParser={setShowResumeParser}
+                    schools={schools}
+                    colleges={colleges}
+                    universities={universities}
+                    universityColleges={universityColleges}
+                    departments={departments}
+                    programs={programs}
+                    programSections={programSections}
+                    schoolClasses={schoolClasses}
+                    showCustomSchool={showCustomSchool}
+                    setShowCustomSchool={setShowCustomSchool}
+                    showCustomUniversity={showCustomUniversity}
+                    setShowCustomUniversity={setShowCustomUniversity}
+                    showCustomCollege={showCustomCollege}
+                    setShowCustomCollege={setShowCustomCollege}
+                    showCustomSchoolClass={showCustomSchoolClass}
+                    setShowCustomSchoolClass={setShowCustomSchoolClass}
+                    showCustomProgram={showCustomProgram}
+                    setShowCustomProgram={setShowCustomProgram}
+                    showCustomSemester={showCustomSemester}
+                    setShowCustomSemester={setShowCustomSemester}
+                    customSchoolName={customSchoolName}
+                    setCustomSchoolName={setCustomSchoolName}
+                    customUniversityName={customUniversityName}
+                    setCustomUniversityName={setCustomUniversityName}
+                    customCollegeName={customCollegeName}
+                    setCustomCollegeName={setCustomCollegeName}
+                    customSchoolClassName={customSchoolClassName}
+                    setCustomSchoolClassName={setCustomSchoolClassName}
+                    customProgramName={customProgramName}
+                    setCustomProgramName={setCustomProgramName}
+                    customSemesterName={customSemesterName}
+                    setCustomSemesterName={setCustomSemesterName}
+                    educationData={educationData}
+                    setShowEducationModal={setShowEducationModal}
+                    // New profile section props - now using real data
+                    softSkillsData={softSkillsData}
+                    setShowSoftSkillsModal={setShowSoftSkillsModal}
+                    technicalSkillsData={technicalSkillsData}
+                    setShowTechnicalSkillsModal={setShowTechnicalSkillsModal}
+                    experienceData={experienceData}
+                    setShowExperienceModal={setShowExperienceModal}
+                    certificatesData={certificatesData}
+                    setShowCertificatesModal={setShowCertificatesModal}
+                    projectsData={projectsData}
+                    setShowProjectsModal={setShowProjectsModal}
+                    learnerData={learnerData}
+                    // Toggle handlers for skills
+                    onToggleTechnicalSkillEnabled={handleToggleTechnicalSkillEnabled}
+                    onToggleSoftSkillEnabled={handleToggleSoftSkillEnabled}
+                  />
+                </SettingsErrorBoundary>
+              )}
 
-            {/* Security Settings */}
-            {activeTab === "security" && (
-              <SettingsErrorBoundary section="Security" variant="compact">
-                <SecurityTab passwordData={passwordData}
-                  handlePasswordChange={handlePasswordChange}
-                  handleSavePassword={handleSavePassword}
-                  isSaving={isSaving}
-                  userEmail={userEmail}
-                />
-              </SettingsErrorBoundary>
-            )}
+              {/* Security Settings */}
+              {activeTab === "security" && (
+                <SettingsErrorBoundary section="Security" variant="compact">
+                  <SecurityTab passwordData={passwordData}
+                    handlePasswordChange={handlePasswordChange}
+                    handleSavePassword={handleSavePassword}
+                    isSaving={isSaving}
+                    userEmail={userEmail}
+                  />
+                </SettingsErrorBoundary>
+              )}
 
-            {/* Notification Settings */}
-            {activeTab === "notifications" && (
-              <SettingsErrorBoundary section="Notifications" variant="compact">
-                <NotificationsTab notificationSettings={notificationSettings}
-                  handleNotificationToggle={handleNotificationToggle}
-                  handleSaveNotifications={handleSaveNotifications}
-                  isSaving={isSaving}
-                />
-              </SettingsErrorBoundary>
-            )}
+              {/* Notification Settings */}
+              {activeTab === "notifications" && (
+                <SettingsErrorBoundary section="Notifications" variant="compact">
+                  <NotificationsTab notificationSettings={notificationSettings}
+                    handleNotificationToggle={handleNotificationToggle}
+                    handleSaveNotifications={handleSaveNotifications}
+                    isSaving={isSaving}
+                  />
+                </SettingsErrorBoundary>
+              )}
 
-            {/* Privacy Settings */}
-            {activeTab === "privacy" && (
-              <SettingsErrorBoundary section="Privacy" variant="compact">
-                <PrivacyTab privacySettings={privacySettings}
-                  handlePrivacyChange={handlePrivacyChange}
-                  handleSavePrivacy={handleSavePrivacy}
-                  isSaving={isSaving}
-                />
-              </SettingsErrorBoundary>
-            )}
+              {/* Privacy Settings */}
+              {activeTab === "privacy" && (
+                <SettingsErrorBoundary section="Privacy" variant="compact">
+                  <PrivacyTab privacySettings={privacySettings}
+                    handlePrivacyChange={handlePrivacyChange}
+                    handleSavePrivacy={handleSavePrivacy}
+                    isSaving={isSaving}
+                  />
+                </SettingsErrorBoundary>
+              )}
 
-            {/* Subscription Settings */}
-            {activeTab === "subscription" && (
-              <SettingsErrorBoundary section="Subscription">
-                <SubscriptionSettingsSection />
-              </SettingsErrorBoundary>
-            )}
+              {/* Subscription Settings */}
+              {activeTab === "subscription" && (
+                <SettingsErrorBoundary section="Subscription">
+                  <SubscriptionSettingsSection />
+                </SettingsErrorBoundary>
+              )}
             </Suspense>
           </div>
         </div>
 
         <SettingsErrorBoundary section="Profile editor">
-        <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/30"><div className="rounded-xl bg-white p-6">Loading editor…</div></div>}>
-        {/* Education Edit Modal */}
-        {showEducationModal && (
-          <UnifiedProfileEditModal
-            type="education"
-            isOpen={showEducationModal}
-            onClose={() => setShowEducationModal(false)}
-            data={educationData}
-            onSave={handleEducationSave}
-          />
-        )}
+          <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/30"><div className="rounded-xl bg-white p-6">Loading editor…</div></div>}>
+            {/* Education Edit Modal */}
+            {showEducationModal && (
+              <UnifiedProfileEditModal
+                type="education"
+                isOpen={showEducationModal}
+                onClose={() => setShowEducationModal(false)}
+                data={educationData}
+                onSave={handleEducationSave}
+              />
+            )}
 
-        {/* Soft Skills Edit Modal */}
-        {showSoftSkillsModal && (
-          <UnifiedProfileEditModal
-            type="softSkills"
-            isOpen={showSoftSkillsModal}
-            onClose={() => setShowSoftSkillsModal(false)}
-            data={softSkillsData}
-            onSave={handleSoftSkillsSave}
-          />
-        )}
+            {/* Soft Skills Edit Modal */}
+            {showSoftSkillsModal && (
+              <UnifiedProfileEditModal
+                type="softSkills"
+                isOpen={showSoftSkillsModal}
+                onClose={() => setShowSoftSkillsModal(false)}
+                data={softSkillsData}
+                onSave={handleSoftSkillsSave}
+              />
+            )}
 
-        {/* Technical Skills Edit Modal - Using same modal type as Dashboard */}
-        {showTechnicalSkillsModal && (
-          <UnifiedProfileEditModal
-            type="skills"
-            isOpen={showTechnicalSkillsModal}
-            onClose={() => setShowTechnicalSkillsModal(false)}
-            data={technicalSkillsData || []}
-            onSave={handleTechnicalSkillsSave}
-            title="Skills"
-          />
-        )}
+            {/* Technical Skills Edit Modal - Using same modal type as Dashboard */}
+            {showTechnicalSkillsModal && (
+              <UnifiedProfileEditModal
+                type="skills"
+                isOpen={showTechnicalSkillsModal}
+                onClose={() => setShowTechnicalSkillsModal(false)}
+                data={technicalSkillsData || []}
+                onSave={handleTechnicalSkillsSave}
+                title="Skills"
+              />
+            )}
 
-        {/* Experience Edit Modal */}
-        {showExperienceModal && (
-          <UnifiedProfileEditModal
-            type="experience"
-            isOpen={showExperienceModal}
-            onClose={() => setShowExperienceModal(false)}
-            data={experienceData}
-            onSave={handleExperienceSave}
-          />
-        )}
+            {/* Experience Edit Modal */}
+            {showExperienceModal && (
+              <UnifiedProfileEditModal
+                type="experience"
+                isOpen={showExperienceModal}
+                onClose={() => setShowExperienceModal(false)}
+                data={experienceData}
+                onSave={handleExperienceSave}
+              />
+            )}
 
-        {/* Certificates Edit Modal */}
-        {showCertificatesModal && (
-          <UnifiedProfileEditModal
-            type="certificates"
-            isOpen={showCertificatesModal}
-            onClose={() => setShowCertificatesModal(false)}
-            data={certificatesData}
-            onSave={handleCertificatesSave}
-          />
-        )}
+            {/* Certificates Edit Modal */}
+            {showCertificatesModal && (
+              <UnifiedProfileEditModal
+                type="certificates"
+                isOpen={showCertificatesModal}
+                onClose={() => setShowCertificatesModal(false)}
+                data={certificatesData}
+                onSave={handleCertificatesSave}
+              />
+            )}
 
-        {/* Projects Edit Modal */}
-        {showProjectsModal && (
-          <UnifiedProfileEditModal
-            type="projects"
-            isOpen={showProjectsModal}
-            onClose={() => setShowProjectsModal(false)}
-            data={projectsData}
-            onSave={handleProjectsSave}
-          />
-        )}
+            {/* Projects Edit Modal */}
+            {showProjectsModal && (
+              <UnifiedProfileEditModal
+                type="projects"
+                isOpen={showProjectsModal}
+                onClose={() => setShowProjectsModal(false)}
+                data={projectsData}
+                onSave={handleProjectsSave}
+              />
+            )}
 
-        {/* Resume Parser Modal */}
-        {showResumeParser && (
-          <ResumeParser
-            onDataExtracted={handleResumeDataExtracted}
-            onClose={() => setShowResumeParser(false)}
-            userEmail={userEmail}
-            learnerData={learnerData}
-            user={user}
-          />
-        )}
-        </Suspense>
+            {/* Resume Parser Modal */}
+            {showResumeParser && (
+              <ResumeParser
+                onDataExtracted={handleResumeDataExtracted}
+                onClose={() => setShowResumeParser(false)}
+                userEmail={userEmail}
+                learnerData={learnerData}
+                user={user}
+              />
+            )}
+          </Suspense>
         </SettingsErrorBoundary>
       </div>
     </div>

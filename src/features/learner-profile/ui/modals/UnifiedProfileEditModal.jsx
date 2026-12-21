@@ -435,6 +435,25 @@ const UnifiedProfileEditModal = ({
     return processedData;
   }, [formData, config]);
 
+  const runAutoSave = async (updatedItems, successMessage, fallbackErrorMessage) => {
+    try {
+      const result = await onSave(updatedItems);
+      // Parent save handlers may catch errors, show toast.error, and return { success: false }
+      if (result && result.success === false) {
+        return false;
+      }
+      if (typeof onSave === 'function' && onSave.refresh) {
+        await onSave.refresh();
+      }
+      toast.success(successMessage);
+      return true;
+    } catch (error) {
+      logger.error('Error auto-saving item', error);
+      toast.error(fallbackErrorMessage);
+      return false;
+    }
+  };
+
   const saveItem = async () => {
     if (!validateForm()) {
       return;
@@ -464,17 +483,11 @@ const UnifiedProfileEditModal = ({
       setItems(updatedItems);
 
       // AUTO-SAVE: Save to database immediately to prevent data loss on Cancel
-      try {
-        await onSave(updatedItems);
-        // Trigger parent refresh if available
-        if (typeof onSave === 'function' && onSave.refresh) {
-          await onSave.refresh();
-        }
-        toast.success(`${config.title} updated successfully.`);
-      } catch (error) {
-        logger.error('Error auto-saving updated item', error);
-        toast.error(`${config.title} updated. Click 'Save All Changes' to save to database.`);
-      }
+      await runAutoSave(
+        updatedItems,
+        `${config.title} updated successfully.`,
+        `${config.title} updated. Click 'Save All Changes' to save to database.`
+      );
     } else {
       // Add new item
       const newItem = {
@@ -490,17 +503,11 @@ const UnifiedProfileEditModal = ({
       setItems(updatedItems);
 
       // AUTO-SAVE: Save new items immediately too
-      try {
-        await onSave(updatedItems);
-        // Trigger parent refresh if available
-        if (typeof onSave === 'function' && onSave.refresh) {
-          await onSave.refresh();
-        }
-        toast.success(`${config.title} added successfully.`);
-      } catch (error) {
-        logger.error('Error auto-saving new item', error);
-        toast.error(`${config.title} added. Click 'Save All Changes' to save to database.`);
-      }
+      await runAutoSave(
+        updatedItems,
+        `${config.title} added successfully.`,
+        `${config.title} added. Click 'Save All Changes' to save to database.`
+      );
     }
 
     resetForm();
@@ -534,7 +541,10 @@ const UnifiedProfileEditModal = ({
       }
 
       // Save directly to database
-      await onSave([updatedItem]);
+      const result = await onSave([updatedItem]);
+      if (result && result.success === false) {
+        return;
+      }
 
       toast.success(`${config.title} saved successfully.`);
 
@@ -674,13 +684,11 @@ const UnifiedProfileEditModal = ({
 
       // IMPORTANT: Auto-save to database immediately to prevent data loss
       // This ensures changes persist even if user clicks Cancel
-      try {
-        await onSave(updatedItems);
-        toast.success(`${config.title} updated successfully.`);
-      } catch (error) {
-        logger.error('Error auto-saving updated item (handleSaveItem)', error);
-        toast.error(`${config.title} updated. Click 'Save All Changes' to save to database.`);
-      }
+      await runAutoSave(
+        updatedItems,
+        `${config.title} updated successfully.`,
+        `${config.title} updated. Click 'Save All Changes' to save to database.`
+      );
     } else {
       // Add new item
       const newItem = {
@@ -690,13 +698,11 @@ const UnifiedProfileEditModal = ({
       setItems(updatedItems);
 
       // Auto-save new items too
-      try {
-        await onSave(updatedItems);
-        toast.success(`${config.title} added successfully.`);
-      } catch (error) {
-        logger.error('Error auto-saving new item (handleSaveItem)', error);
-        toast.error(`${config.title} added. Click 'Save All Changes' to save to database.`);
-      }
+      await runAutoSave(
+        updatedItems,
+        `${config.title} added successfully.`,
+        `${config.title} added. Click 'Save All Changes' to save to database.`
+      );
     }
     setIsItemModalOpen(false);
     setEditingItem(null);
@@ -741,7 +747,10 @@ const UnifiedProfileEditModal = ({
 
       }
 
-      await onSave(processedItems);
+      const result = await onSave(processedItems);
+      if (result && result.success === false) {
+        return;
+      }
 
       toast.success(`${config.title} saved successfully.`);
 

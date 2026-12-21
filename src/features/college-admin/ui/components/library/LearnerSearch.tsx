@@ -11,6 +11,23 @@ interface LearnerSearchProps {
   learnerSearchRef: RefObject<HTMLDivElement>;
 }
 
+export const LearnerDetailsMeta: React.FC<{ learner: any }> = ({ learner }) => (
+  <>
+    <div className="text-sm text-gray-600 mt-1">
+      {learner.roll_number && `Roll: ${learner.roll_number}`}
+      {learner.enrollmentNumber && ` | Enrollment: ${learner.enrollmentNumber}`}
+      {learner.admission_number && ` | Admission: ${learner.admission_number}`}
+    </div>
+    <div className="text-sm text-gray-600">
+      {learner.grade && `Grade: ${learner.grade}`}
+      {learner.section && ` Section: ${learner.section}`}
+      {learner.course_name && ` | Course: ${learner.course_name}`}
+      {learner.semester && ` | Semester: ${learner.semester}`}
+    </div>
+    {learner.email && <div className="text-xs text-gray-500 mt-1">{learner.email}</div>}
+  </>
+);
+
 export const LearnerSearch: React.FC<LearnerSearchProps> = ({
   learnerSearch,
   setlearnerSearch,
@@ -36,11 +53,6 @@ export const LearnerSearch: React.FC<LearnerSearchProps> = ({
             placeholder="Type learner name, roll number, enrollment number, or email..."
             value={learnerSearch}
             onChange={(e) => setlearnerSearch(e.target.value)}
-            onFocus={() => {
-              if (learnerSearchResults.length > 0 && learnerSearch.length >= 2) {
-                // Show dropdown on focus if there are results
-              }
-            }}
           />
           {/* Search Icon or Loading Spinner */}
           <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
@@ -64,20 +76,7 @@ export const LearnerSearch: React.FC<LearnerSearchProps> = ({
                 onClick={() => selectLearner(learner)}
               >
                 <div className="font-semibold text-gray-800">{learner.name}</div>
-                <div className="text-sm text-gray-600 mt-1">
-                  {learner.roll_number && `Roll: ${learner.roll_number}`}
-                  {learner.enrollmentNumber && ` | Enrollment: ${learner.enrollmentNumber}`}
-                  {learner.admission_number && ` | Admission: ${learner.admission_number}`}
-                </div>
-                <div className="text-sm text-gray-600">
-                  {learner.grade && `Grade: ${learner.grade}`}
-                  {learner.section && ` Section: ${learner.section}`}
-                  {learner.course_name && ` | Course: ${learner.course_name}`}
-                  {learner.semester && ` | Semester: ${learner.semester}`}
-                </div>
-                {learner.email && (
-                  <div className="text-xs text-gray-500 mt-1">{learner.email}</div>
-                )}
+                <LearnerDetailsMeta learner={learner} />
               </div>
             ))}
           </div>

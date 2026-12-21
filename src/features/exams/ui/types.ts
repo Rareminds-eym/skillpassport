@@ -1,3 +1,4 @@
+import {WrenchScrewdriverIcon,DocumentMagnifyingGlassIcon,StarIcon,ChartBarIcon,ScaleIcon} from '@heroicons/react/24/outline';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type ExamStatus = "draft" | "scheduled" | "ongoing" | "marks_pending" | "moderation" | "published";
 export type WorkflowStage = "creation" | "timetable" | "invigilation" | "marks" | "moderation" | "publishing" | "results";
@@ -25,9 +26,9 @@ export const EXAM_STATUSES = [
 ];
 
 export const MODERATION_TYPES = [
-  { value: "correction", label: "Correction", description: "Correcting calculation or entry errors", icon: "🔧" },
-  { value: "revaluation", label: "Revaluation", description: "Re-evaluating answer scripts", icon: "📝" },
-  { value: "grace_marks", label: "Grace Marks", description: "Awarding additional marks for specific reasons", icon: "⭐" },
-  { value: "normalization", label: "Normalization", description: "Statistical adjustment of marks", icon: "📊" },
-  { value: "appeal", label: "Appeal", description: "Result of learner appeal or review", icon: "⚖️" },
+  { value: "correction", label: "Correction", description: "Correcting calculation or entry errors", icon: WrenchScrewdriverIcon },
+  { value: "revaluation", label: "Revaluation", description: "Re-evaluating answer scripts", icon: DocumentMagnifyingGlassIcon },
+  { value: "grace_marks", label: "Grace Marks", description: "Awarding additional marks for specific reasons", icon: StarIcon },
+  { value: "normalization", label: "Normalization", description: "Statistical adjustment of marks", icon: ChartBarIcon },
+  { value: "appeal", label: "Appeal", description: "Result of learner appeal or review", icon: ScaleIcon },
 ];

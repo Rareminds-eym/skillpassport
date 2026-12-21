@@ -1,4 +1,4 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
@@ -22,11 +22,11 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const startTime = Date.now();
 
   try {
-    const account = await supabase.from('users').select('role,isActive,organizationId').eq('id', user.id).maybeSingle();
+    const account = await supabase.from('users').select('isActive,organizationId').eq('id', user.id).maybeSingle();
     if (account.error) return apiDbError(account.error, context.request, { startTime });
     const adminRoles = ['college_admin', 'university_admin', 'university_admin_dean'];
     if (!account.data?.isActive || !account.data.organizationId ||
-        (!adminRoles.includes(account.data.role) && !user.roles?.some(role => adminRoles.includes(role)))) {
+        (!user.roles?.some(role => adminRoles.includes(role)))) {
       return apiError(403, 'FORBIDDEN', 'College administrator access is required.', context.request, { startTime });
     }
     const adminCollegeId = account.data.organizationId;

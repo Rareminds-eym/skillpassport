@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { Search, Eye, CreditCard, AlertTriangle, CheckCircle, Clock, Users, Filter, Download } from "lucide-react";
-import { LearnerFeeSummary, PaymentStatus } from '@/features/learner-profile/model';
+import type { LearnerFeeSummary, PaymentStatus } from '../types';
 
 interface Props {
   learnerSummaries: LearnerFeeSummary[];

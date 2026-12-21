@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { XMarkIcon, ArrowUpTrayIcon, LockClosedIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
+import { XMarkIcon, LockClosedIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
 import { Save, Upload } from 'lucide-react';
 import type { MarkEntry } from '@/shared/types/college';
 

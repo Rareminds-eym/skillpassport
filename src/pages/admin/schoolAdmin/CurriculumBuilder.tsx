@@ -30,6 +30,38 @@ import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('school-admin-curriculum-builder');
 
+function AddSchoolConfiguration({ label, onCreate, onCreated }: {
+  label: string; onCreate: (name: string) => Promise<any>; onCreated?: (value: any) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const create = async () => {
+    if (name.trim().length < 2) { setError('Enter at least 2 characters.'); return; }
+    setSaving(true); setError('');
+    try { const value = await onCreate(name.trim()); onCreated?.(value); setName(''); setOpen(false); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not save. Try again.'); }
+    finally { setSaving(false); }
+  };
+  return <div className="mt-2 mb-3">
+    {!open ? <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-9 items-center gap-1 text-sm font-medium text-indigo-600 hover:text-indigo-800">
+      <PlusCircleIcon className="h-4 w-4" />Add {label}
+    </button> : <div className="space-y-2">
+      <label className="block text-sm text-gray-700">New {label}
+        <input autoFocus value={name} maxLength={100} disabled={saving} onChange={e => setName(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void create(); } }}
+          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+      </label>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button type="button" disabled={saving} onClick={() => void create()} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{saving ? 'Saving...' : 'Save'}</button>
+        <button type="button" disabled={saving} onClick={() => { setOpen(false); setError(''); setName(''); }} className="px-2 py-2 text-sm text-gray-600">Cancel</button>
+      </div>
+    </div>}
+  </div>;
+}
+
 /* ==============================
    TYPES & INTERFACES
    ============================== */
@@ -179,7 +211,7 @@ const AddChapterModal = ({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onCreated: (chapter: Chapter) => void;
+  onCreated: (chapter: Chapter) => void | Promise<void>;
   editChapter?: Chapter | null;
 }) => {
   const [name, setName] = useState("");
@@ -220,7 +252,7 @@ const AddChapterModal = ({
     onClose();
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!name || name.length < 3) {
       setError("Chapter name must be at least 3 characters long");
       return;
@@ -229,8 +261,8 @@ const AddChapterModal = ({
     setError(null);
     setSubmitting(true);
 
-    setTimeout(() => {
-      onCreated({
+    try {
+      await onCreated({
         id: editChapter?.id || Date.now().toString(),
         name: name.trim(),
         code: code.trim() || undefined,
@@ -239,9 +271,12 @@ const AddChapterModal = ({
         estimatedDuration: estimatedDuration ? parseInt(estimatedDuration) : undefined,
         durationUnit: estimatedDuration ? durationUnit : undefined,
       });
-      setSubmitting(false);
       handleClose();
-    }, 400);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -374,14 +409,16 @@ const AddLearningOutcomeModal = ({
   chapters,
   editOutcome,
   assessmentTypes,
+  onCreateAssessmentType,
   selectedChapterForOutcome,
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onCreated: (outcome: LearningOutcome) => void;
+  onCreated: (outcome: LearningOutcome) => void | Promise<void>;
   chapters: Chapter[];
   editOutcome?: LearningOutcome | null;
   assessmentTypes: AssessmentType[];
+  onCreateAssessmentType?: (name: string) => Promise<AssessmentType>;
   selectedChapterForOutcome?: string | null;
 }) => {
   const bloomLevels = [
@@ -446,6 +483,9 @@ const AddLearningOutcomeModal = ({
       return;
     }
 
+    if (currentWeightage && (!Number.isFinite(Number(currentWeightage)) || Number(currentWeightage) < 0 || Number(currentWeightage) > 100)) {
+      setError('Weightage must be between 0 and 100.'); return;
+    }
     const newMapping: AssessmentMapping = {
       assessmentType: currentAssessmentType,
       weightage: currentWeightage ? parseFloat(currentWeightage) : undefined,
@@ -461,7 +501,7 @@ const AddLearningOutcomeModal = ({
     setAssessmentMappings(assessmentMappings.filter(m => m.assessmentType !== assessmentType));
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!chapterId) {
       setError("Please select a chapter");
       return;
@@ -478,17 +518,20 @@ const AddLearningOutcomeModal = ({
     setError(null);
     setSubmitting(true);
 
-    setTimeout(() => {
-      onCreated({
+    try {
+      await onCreated({
         id: editOutcome?.id || Date.now().toString(),
         chapterId,
         outcome: outcome.trim(),
         assessmentMappings,
         bloomLevel: bloomLevel || undefined,
       });
-      setSubmitting(false);
       handleClose();
-    }, 400);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -576,6 +619,10 @@ const AddLearningOutcomeModal = ({
             Map this learning outcome to one or more assessment types
           </p>
 
+          {onCreateAssessmentType && <AddSchoolConfiguration label="assessment type" onCreate={onCreateAssessmentType}
+            onCreated={type => setCurrentAssessmentType(type.name)} />}
+          {assessmentTypes.length === 0 && <p className="mb-3 text-sm text-gray-600">No assessment types are configured for this school. Add a type to map this learning outcome.</p>}
+
           {/* Add Assessment Mapping */}
           <div className="p-4 bg-gray-50 rounded-lg border border-gray-200 mb-3">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
@@ -588,7 +635,7 @@ const AddLearningOutcomeModal = ({
                   onChange={(e) => setCurrentAssessmentType(e.target.value)}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-colors"
                 >
-                  <option value="">Select Type</option>
+                  <option value="">{assessmentTypes.length ? "Select Type" : "No assessment types configured"}</option>
                   {assessmentTypes.map((type) => (
                     <option key={type.id} value={type.name}>
                       {type.name}
@@ -616,7 +663,8 @@ const AddLearningOutcomeModal = ({
             <button
               type="button"
               onClick={handleAddAssessmentMapping}
-              className="w-full px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm font-medium inline-flex items-center justify-center gap-2"
+              disabled={!currentAssessmentType}
+              className="w-full px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <PlusCircleIcon className="h-4 w-4" />
               Add Assessment Mapping
@@ -1525,6 +1573,10 @@ interface CurriculumBuilderProps {
   onSubmitForApproval?: () => Promise<void>;
   onApprove?: () => Promise<void>;
   onReject?: () => Promise<void>;
+  onCreateSubject?: () => void;
+  onCreateAcademicYear?: () => void;
+  onCreateAssessmentType?: (name: string) => Promise<AssessmentType>;
+  onCurriculumCopied?: () => void;
 }
 
 const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
@@ -1657,9 +1709,15 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
   // Validation errors
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  useEffect(() => {
+    setErrors({});
+    setEditingChapter(null); setEditingOutcome(null);
+    setShowAddChapterModal(false); setShowAddOutcomeModal(false);
+  }, [selectedSubject, selectedClass, selectedAcademicYear]);
+
   // Track changes
   useEffect(() => {
-    if (chapters.length > 0 || learningOutcomes.length > 0) {
+    if (!props.onAddChapter && (chapters.length > 0 || learningOutcomes.length > 0)) {
       setHasUnsavedChanges(true);
     }
   }, [chapters, learningOutcomes]);
@@ -1873,7 +1931,8 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
   // Submit for approval handler
   const handleSubmitForApproval = async () => {
     if (props.onSubmitForApproval) {
-      await props.onSubmitForApproval();
+      try { await props.onSubmitForApproval(); }
+      catch (e) { setErrors({ submission: e instanceof Error ? e.message : 'Could not update curriculum.' }); }
     } else {
       // Fallback to local state
       if (!validateCurriculum()) {
@@ -1899,7 +1958,8 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
   // Approve handler (for Academic Coordinator only)
   const handleApprove = async () => {
     if (props.onApprove) {
-      await props.onApprove();
+      try { await props.onApprove(); }
+      catch (e) { setErrors({ submission: e instanceof Error ? e.message : 'Could not update curriculum.' }); }
     } else {
       // Fallback to local state
       if (window.confirm("Approve this curriculum?")) {
@@ -1912,7 +1972,8 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
   // Reject handler (for Academic Coordinator only)
   const handleReject = async () => {
     if (props.onReject) {
-      await props.onReject();
+      try { await props.onReject(); }
+      catch (e) { setErrors({ submission: e instanceof Error ? e.message : 'Could not update curriculum.' }); }
     } else {
       // Fallback to local state
       const reason = prompt("Please provide a reason for rejection:");
@@ -1925,6 +1986,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
   };
 
   const handleSaveDraft = () => {
+    if (props.onAddChapter) return;
     setSaveStatus("saving");
     setTimeout(() => {
       setSaveStatus("saved");
@@ -1981,7 +2043,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
         targetSubject,
         targetClass,
         targetAcademicYear,
-        createdBy: educatorData.id
+        createdBy: currentUser.id
       });
 
       // Fetch the copied curriculum data
@@ -2029,6 +2091,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
         });
       });
 
+      props.onCurriculumCopied?.();
       setChapters(transformedChapters);
       setLearningOutcomes(transformedOutcomes);
       setHasUnsavedChanges(false);
@@ -2036,6 +2099,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
       toast.success(
         `Curriculum copied successfully! ${transformedChapters.length} chapters and ${transformedOutcomes.length} learning outcomes copied to ${targetSubject} - Class ${targetClass} (${targetAcademicYear})`,
         {
+          id: 'school-curriculum-operation',
           duration: 5000,
           icon: '✅',
         }
@@ -2048,6 +2112,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
 
   // Export curriculum handler
   const handleExportCurriculum = async (format: "pdf" | "excel") => {
+    const exportToastId = "school-curriculum-operation";
     try {
       // Validate that we have data to export
       if (!selectedSubject || !selectedClass || !selectedAcademicYear) {
@@ -2061,7 +2126,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
       }
 
       // Show loading toast
-      const loadingToast = toast.loading(`Generating ${format.toUpperCase()} file...`);
+      toast.loading(`Generating ${format.toUpperCase()} file...`, { id: exportToastId });
 
       // Fetch school name if available from organizations table
       let schoolName = '';
@@ -2087,17 +2152,18 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
       };
 
       // Call export service
-      exportCurriculum(format, exportData);
+      await exportCurriculum(format, exportData);
 
       // Dismiss loading and show success
-      toast.dismiss(loadingToast);
       toast.success(`Curriculum exported successfully as ${format.toUpperCase()}!`, {
+        id: exportToastId,
         duration: 4000,
         icon: '📥',
       });
     } catch (error: any) {
       logger.error('Export error', error);
       toast.error(`Failed to export curriculum: ${error.message || 'Unknown error'}`, {
+        id: exportToastId,
         duration: 5000,
       });
     }
@@ -2120,7 +2186,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
   return (
     <div className="flex flex-col min-h-screen bg-gray-50 p-4 sm:p-6 lg:p-8">
       {/* Auto-save indicator */}
-      {saveStatus !== "idle" && (
+      {saveStatus !== "idle" && !props.onAddChapter && (
         <div className="fixed top-4 right-4 z-50">
           <div
             className={`px-4 py-2 rounded-lg shadow-lg flex items-center gap-2 ${
@@ -2246,7 +2312,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
             {(!selectedAcademicYear || !selectedSubject || !selectedClass) && (
               <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
                 <p className="text-xs font-medium text-amber-800">
-                  ⚠️ Please select all three fields below to start building your curriculum
+                  ⚠️ Select an academic year, subject and class. Add chapters and learning outcomes, then approve the curriculum for lesson planning.
                 </p>
               </div>
             )}
@@ -2256,8 +2322,11 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
               </label>
               <select
                 value={selectedAcademicYear}
-                onChange={(e) => setSelectedAcademicYear(e.target.value)}
-                disabled={(status === "approved" && !isSchoolAdmin) || status === "pending_approval"}
+                onChange={(e) => {
+                  if (e.target.value === '__create_academic_year__') props.onCreateAcademicYear?.();
+                  else setSelectedAcademicYear(e.target.value);
+                }}
+                disabled={loading || saveStatus === "saving"}
                 className={`w-full rounded-lg border ${
                   errors.academicYear ? "border-red-300" : "border-gray-300"
                 } px-4 py-2.5 text-sm font-medium focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-colors disabled:bg-gray-100 disabled:cursor-not-allowed`}
@@ -2268,6 +2337,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
                     {year}
                   </option>
                 ))}
+                {props.onCreateAcademicYear && <option value="__create_academic_year__">+ Add academic year</option>}
               </select>
             </div>
 
@@ -2277,8 +2347,11 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
               </label>
               <select
                 value={selectedSubject}
-                onChange={(e) => setSelectedSubject(e.target.value)}
-                disabled={(status === "approved" && !isSchoolAdmin) || status === "pending_approval"}
+                onChange={(e) => {
+                  if (e.target.value === '__create_subject__') props.onCreateSubject?.();
+                  else setSelectedSubject(e.target.value);
+                }}
+                disabled={loading || saveStatus === "saving"}
                 className={`w-full rounded-lg border ${
                   errors.subject ? "border-red-300" : "border-gray-300"
                 } px-4 py-2.5 text-sm font-medium focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-colors disabled:bg-gray-100 disabled:cursor-not-allowed`}
@@ -2289,7 +2362,9 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
                     {subject}
                   </option>
                 ))}
+                {props.onCreateSubject && <option value="__create_subject__">+ Create subject...</option>}
               </select>
+              {subjects.length === 0 && <p className="mt-2 text-sm text-gray-600">Add a subject to start building this school's curriculum.</p>}
             </div>
 
             <div>
@@ -2299,7 +2374,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
               <select
                 value={selectedClass}
                 onChange={(e) => setSelectedClass(e.target.value)}
-                disabled={(status === "approved" && !isSchoolAdmin) || status === "pending_approval" || !selectedAcademicYear || loadingClasses}
+                disabled={loading || saveStatus === "saving" || !selectedAcademicYear || loadingClasses}
                 className={`w-full rounded-lg border ${
                   errors.class ? "border-red-300" : "border-gray-300"
                 } px-4 py-2.5 text-sm font-medium focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-colors disabled:bg-gray-100 disabled:cursor-not-allowed`}
@@ -2733,19 +2808,21 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
           </section>
 
           {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-4 pb-6">
+          <div className="flex flex-wrap items-center justify-end gap-4 pb-6">
             {(status === "draft" || status === "rejected" || (status === "approved" && isSchoolAdmin)) && (
               <>
-                <button
+                {!props.onAddChapter && <button
                   onClick={handleSaveDraft}
                   disabled={!hasUnsavedChanges}
                   className="inline-flex items-center gap-2 px-6 py-3 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition font-medium disabled:bg-gray-300 disabled:cursor-not-allowed"
                 >
                   <ArchiveBoxIcon className="h-5 w-5" />
                   Save Draft
-                </button>
+                </button>}
+                {props.onAddChapter && <p className="text-sm text-gray-500">Chapters and learning outcomes are saved as you add or edit them.</p>}
                 <button
                   onClick={handleSubmitForApproval}
+                  disabled={loading || saveStatus === "saving" || !props.curriculumId && !!props.onAddChapter}
                   className="inline-flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition font-medium shadow-md hover:shadow-lg"
                 >
                   <DocumentCheckIcon className="h-5 w-5" />
@@ -2763,10 +2840,11 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
               </div>
             )}
             {/* Academic Coordinator approval buttons - role check needed */}
-            {status === "pending_approval" && false && (
+            {status === "pending_approval" && isSchoolAdmin && (
               <>
                 <button
                   onClick={handleReject}
+                  disabled={loading || saveStatus === "saving"}
                   className="inline-flex items-center gap-2 px-6 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 transition font-medium"
                 >
                   <ExclamationTriangleIcon className="h-5 w-5" />
@@ -2774,6 +2852,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
                 </button>
                 <button
                   onClick={handleApprove}
+                  disabled={loading || saveStatus === "saving"}
                   className="inline-flex items-center gap-2 px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition font-medium shadow-md hover:shadow-lg"
                 >
                   <CheckCircleIcon className="h-5 w-5" />
@@ -2807,6 +2886,7 @@ const CurriculumBuilder: React.FC<CurriculumBuilderProps> = (props) => {
         chapters={chapters}
         editOutcome={editingOutcome}
         assessmentTypes={assessmentTypes}
+        onCreateAssessmentType={props.onCreateAssessmentType}
         selectedChapterForOutcome={selectedChapterForOutcome}
       />
 

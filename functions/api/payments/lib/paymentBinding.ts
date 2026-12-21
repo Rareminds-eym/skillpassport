@@ -25,12 +25,6 @@ export interface VerifyPaymentResult {
   message: string;
 }
 
-export interface VerifyWebhookResult {
-  verified: boolean;
-  message: string;
-  payload?: unknown;
-}
-
 export interface RazorpayOrder {
   id: string;
   entity: 'order';
@@ -88,7 +82,6 @@ export interface PaymentWorkerBinding {
   getOrdersByReceipt(receipt: string): Promise<{ items: RazorpayOrder[] }>;
   getOrderPayments(orderId: string): Promise<{ items: RazorpayPayment[] }>;
   cancelSubscription(subscriptionId: string): Promise<RazorpaySubscription>;
-  verifyWebhookSignature(body: string, signature: string): Promise<VerifyWebhookResult>;
 }
 
 export interface RazorpayRefund {

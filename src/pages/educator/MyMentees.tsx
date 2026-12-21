@@ -22,7 +22,40 @@ import {
 import { useMentorAllocation } from '@/features/college-admin/model/useMentorAllocation';
 import { KPICard } from '@/features/analytics';
 import { MentorResponseModal } from '@/features/college-admin';
+import { useEducatorSchool } from '@/features/educator/model/useEducatorSchool';
+import { useUser } from '@/shared/model/authStore';
 import { Pagination } from '@/shared/ui';
+
+type PeriodTimelineStatus = 'active' | 'upcoming' | 'completed';
+
+function getPeriodTimelineStatus(startDateStr: string, endDateStr: string): PeriodTimelineStatus {
+  const currentDate = new Date();
+  currentDate.setHours(0, 0, 0, 0);
+
+  const startDate = new Date(startDateStr);
+  startDate.setHours(0, 0, 0, 0);
+
+  const endDate = new Date(endDateStr);
+  endDate.setHours(0, 0, 0, 0);
+
+  if (currentDate < startDate) return 'upcoming';
+  if (currentDate > endDate) return 'completed';
+  return 'active';
+}
+
+function isRelevantMenteeAllocation(allocation: {
+  period?: { is_active?: boolean; start_date: string; end_date: string } | null;
+  learners?: unknown[];
+}): boolean {
+  const period = allocation.period;
+  if (!period || !period.is_active) return false;
+
+  const status = getPeriodTimelineStatus(period.start_date, period.end_date);
+  if (status === 'upcoming') {
+    return (allocation.learners?.length || 0) > 0;
+  }
+  return true;
+}
 
 interface AuthUser {
   id: string;
@@ -38,19 +71,20 @@ interface AuthUser {
 const MyMentees: React.FC = () => {
   const navigate = useNavigate();
   const user = useUser() as AuthUser | null;
+  const { college: educatorCollege } = useEducatorSchool();
   
   const collegeId = useMemo(() => {
-    if (!user) return '';
-    const id = user.college_id || 
-           user.university_college_id ||
-           user.universityCollegeId || 
-           user.organizationId ||
-           (user as any).collegeId || 
-           (user as any).user_metadata?.college_id || 
+    const id = user?.college_id || 
+           user?.university_college_id ||
+           user?.universityCollegeId || 
+           user?.organizationId ||
+           (user as any)?.collegeId || 
+           (user as any)?.user_metadata?.college_id || 
+           educatorCollege?.id ||
            '';
     logger.info('College ID extracted', { id, userId: user?.id });
     return id;
-  }, [user]);
+  }, [user, educatorCollege?.id]);
 
   const {
     mentors,
@@ -77,40 +111,13 @@ const MyMentees: React.FC = () => {
   const mylearners = useMemo(() => {
     if (!currentMentor) return [];
     
-    // Get learners from active and completed allocations
+    // Get learners from active, completed, and allocated upcoming periods
     const relevantAllocations = myAllocations.filter(allocation => {
-      const period = allocation.period;
-      if (!period) {
+      if (!allocation.period) {
         logger.warn('Filtering out allocation - no period', { allocationId: allocation.id });
         return false;
       }
-      
-      // Check date range to determine if period is active or past (completed)
-      const currentDate = new Date();
-      currentDate.setHours(0, 0, 0, 0);
-      
-      const startDate = new Date(period.start_date);
-      startDate.setHours(0, 0, 0, 0);
-      
-      const endDate = new Date(period.end_date);
-      endDate.setHours(0, 0, 0, 0);
-      
-      const isCurrentPeriod = currentDate >= startDate && currentDate <= endDate;
-      const isPastPeriod = currentDate > endDate;
-      
-      // Include if period is active (current) or completed (past) AND is_active flag is true
-      const shouldInclude = period.is_active && (isCurrentPeriod || isPastPeriod);
-      
-      if (!shouldInclude) {
-        logger.info('Filtering out allocation - not active/completed', { 
-          allocationId: allocation.id,
-          isActive: period.is_active,
-          isCurrentPeriod,
-          isPastPeriod
-        });
-      }
-      
-      return shouldInclude;
+      return isRelevantMenteeAllocation(allocation);
     });
     
     logger.info('Relevant allocations', { 
@@ -252,7 +259,7 @@ const MyMentees: React.FC = () => {
   };
 
   const handleAddNote = (learner: any) => {
-    navigate('/educator/mentornotes', { state: { selectedLearner: learner } });
+    navigate('/educator/mentor-notes', { state: { selectedLearner: learner } });
   };
 
   const handleRespondToNote = (note: any) => {
@@ -504,56 +511,21 @@ const MyMentees: React.FC = () => {
                             All Learners ({mylearners.length})
                           </button>
                           {myAllocations
-                            .filter(allocation => {
-                              const period = allocation.period;
-                              if (!period) return false;
-                              
-                              const currentDate = new Date();
-                              currentDate.setHours(0, 0, 0, 0);
-                              const startDate = new Date(period.start_date);
-                              startDate.setHours(0, 0, 0, 0);
-                              const endDate = new Date(period.end_date);
-                              endDate.setHours(0, 0, 0, 0);
-                              
-                              const isCurrentPeriod = currentDate >= startDate && currentDate <= endDate;
-                              const isPastPeriod = currentDate > endDate;
-                              
-                              return period.is_active && (isCurrentPeriod || isPastPeriod);
-                            })
+                            .filter(isRelevantMenteeAllocation)
                             .sort((a, b) => {
-                              // Sort: Active periods first, then completed periods
-                              const currentDate = new Date();
-                              currentDate.setHours(0, 0, 0, 0);
-                              
+                              // Sort: Active periods first, then upcoming, then completed periods
+                              const order: Record<PeriodTimelineStatus, number> = { active: 0, upcoming: 1, completed: 2 };
+                              const aStatus = getPeriodTimelineStatus(a.period.start_date, a.period.end_date);
+                              const bStatus = getPeriodTimelineStatus(b.period.start_date, b.period.end_date);
+                              if (order[aStatus] !== order[bStatus]) return order[aStatus] - order[bStatus];
+
                               const aStartDate = new Date(a.period.start_date);
-                              aStartDate.setHours(0, 0, 0, 0);
-                              const aEndDate = new Date(a.period.end_date);
-                              aEndDate.setHours(0, 0, 0, 0);
-                              const aIsActive = currentDate >= aStartDate && currentDate <= aEndDate;
-                              
                               const bStartDate = new Date(b.period.start_date);
-                              bStartDate.setHours(0, 0, 0, 0);
-                              const bEndDate = new Date(b.period.end_date);
-                              bEndDate.setHours(0, 0, 0, 0);
-                              const bIsActive = currentDate >= bStartDate && currentDate <= bEndDate;
-                              
-                              // Active periods first
-                              if (aIsActive && !bIsActive) return -1;
-                              if (!aIsActive && bIsActive) return 1;
-                              
-                              // Within same status, sort by start date (most recent first)
                               return bStartDate.getTime() - aStartDate.getTime();
                             })
                             .map((allocation) => {
                               const period = allocation.period;
-                              const currentDate = new Date();
-                              currentDate.setHours(0, 0, 0, 0);
-                              const startDate = new Date(period.start_date);
-                              startDate.setHours(0, 0, 0, 0);
-                              const endDate = new Date(period.end_date);
-                              endDate.setHours(0, 0, 0, 0);
-                              
-                              const isCurrentPeriod = currentDate >= startDate && currentDate <= endDate;
+                              const isCurrentPeriod = getPeriodTimelineStatus(period.start_date, period.end_date) === 'active';
                               const isSelected = selectedPeriodId === period.id;
                               const learnerCount = allocation.learners?.length || 0;
                               
@@ -601,25 +573,21 @@ const MyMentees: React.FC = () => {
                               if (!selectedAllocation) return null;
                               
                               const period = selectedAllocation.period;
-                              const currentDate = new Date();
-                              currentDate.setHours(0, 0, 0, 0);
-                              const startDate = new Date(period.start_date);
-                              startDate.setHours(0, 0, 0, 0);
-                              const endDate = new Date(period.end_date);
-                              endDate.setHours(0, 0, 0, 0);
-                              const isCurrentPeriod = currentDate >= startDate && currentDate <= endDate;
+                              const periodStatus = getPeriodTimelineStatus(period.start_date, period.end_date);
+                              const periodBadges: Record<PeriodTimelineStatus, { className: string; label: string }> = {
+                                active: { className: 'bg-green-100 text-green-700', label: 'Active Period' },
+                                upcoming: { className: 'bg-blue-100 text-blue-700', label: 'Upcoming Period' },
+                                completed: { className: 'bg-gray-100 text-gray-600', label: 'Completed Period' },
+                              };
+                              const statusBadge = periodBadges[periodStatus];
                               const learnerCount = selectedAllocation.learners?.length || 0;
                               
                               return (
                                 <div className="space-y-3">
                                   {/* Status and Full Date */}
                                   <div className="flex items-center gap-3">
-                                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
-                                      isCurrentPeriod 
-                                        ? 'bg-green-100 text-green-700' 
-                                        : 'bg-gray-100 text-gray-600'
-                                    }`}>
-                                      {isCurrentPeriod ? 'Active Period' : 'Completed Period'}
+                                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${statusBadge.className}`}>
+                                      {statusBadge.label}
                                     </span>
                                     <span className="text-sm font-medium text-indigo-900">
                                       {new Date(period.start_date).toLocaleDateString('en-US', { 

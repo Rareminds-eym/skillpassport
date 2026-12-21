@@ -2,10 +2,12 @@ import { getOpenAIClient, DEFAULT_MODEL } from '@/features/career-assistant';
 import { fetchlearnerProfile, fetchOpportunities } from '@/features/career-assistant';
 import { buildlearnerContext, buildOpportunitiesContext } from '@/features/career-assistant';
 import { createJobMatchingPrompt, JOB_MATCHING_SYSTEM_PROMPT } from '../prompts/jobMatchingPrompt';
-import { AIResponse, JobMatch, LearnerProfile, LearnerContext } from '@/features/learner-profile/model';
+import type { JobMatch, LearnerProfile } from '../../model';
 import { buildJobMatchResponse } from "@/shared/lib/responseBuilder";
 import { EnhancedAIResponse } from '@/shared/types/interactive';
 import { getLogger } from '@/shared/config/logging';
+
+type EnrichedJobMatch = JobMatch & { opportunity: NonNullable<JobMatch['opportunity']> };
 
 const logger = getLogger('find-jobs-handler');
 
@@ -72,7 +74,7 @@ async function matchJobsWithAI(
   opportunities: any[],
   userQuery?: string,
   topN: number = 10
-): Promise<JobMatch[]> {
+): Promise<EnrichedJobMatch[]> {
   try {
     // Build learner context
     const learnerContext = buildlearnerContext(learnerProfile);
@@ -134,7 +136,7 @@ async function matchJobsWithAI(
  * Shows each job as a separate card
  */
 async function generateJobMatchResponse(
-  matches: JobMatch[],
+  matches: EnrichedJobMatch[],
   learnerProfile: LearnerProfile,
   userMessage: string
 ): Promise<string> {
@@ -212,7 +214,7 @@ function createFallbackMatches(
   learnerProfile: LearnerProfile,
   opportunities: any[],
   topN: number
-): JobMatch[] {
+): EnrichedJobMatch[] {
   return opportunities.slice(0, topN).map((opp, idx) => ({
     job_id: opp.id,
     job_title: opp.title,

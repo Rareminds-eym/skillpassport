@@ -11,7 +11,7 @@
  */
 
 import { withAuth, withAuthAllowUnverified } from '../../lib/auth';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiError, apiMethodNotAllowed, apiNotFound } from '../../lib/response';
 import { handleOrganizationPost, handleOrganizationGet } from './handler';
 

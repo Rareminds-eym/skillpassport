@@ -30,7 +30,7 @@ function throwOnNonSuccess<T extends { status: string }>(outcome: T, operation: 
   }
 }
 
-function legacyUser(identity: { subject: string; email: string; organizationId: string; roles: readonly string[]; products: readonly string[]; membershipStatus: string; emailVerified: boolean; userMetadata?: Readonly<Record<string, unknown>> }) {
+function legacyUser(identity: { subject: string; email: string; organizationId: string; roles: readonly string[]; products: readonly string[]; permissions?: readonly string[]; membershipStatus: string; emailVerified: boolean; userMetadata?: Readonly<Record<string, unknown>> }) {
   return {
     id: identity.subject,
     sub: identity.subject,
@@ -38,6 +38,7 @@ function legacyUser(identity: { subject: string; email: string; organizationId: 
     org_id: identity.organizationId,
     roles: [...identity.roles],
     products: [...identity.products],
+    permissions: identity.permissions ? [...identity.permissions] : [],
     membership_status: identity.membershipStatus,
     is_email_verified: identity.emailVerified,
     user_metadata: identity.userMetadata ?? {},

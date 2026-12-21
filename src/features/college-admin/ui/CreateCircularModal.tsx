@@ -1,11 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  XMarkIcon,
-  PaperClipIcon,
-  TrashIcon,
-  CalendarIcon,
-  UserGroupIcon,
-} from '@heroicons/react/24/outline';
+import { XMarkIcon, PaperClipIcon, TrashIcon, CalendarIcon } from '@heroicons/react/24/outline';
 import { circularService, type Circular, type CreateCircularData } from '@/features/college-admin';
 import { getLogger } from '@/shared/config/logging';
 import toast from 'react-hot-toast';

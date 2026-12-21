@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router-dom";
 import Loader from "@/shared/ui/Loader";
 import ScrollToTop from "@/shared/ui/ScrollToTop";
@@ -9,6 +9,8 @@ import { learnerRoutes } from "./learnerRoutes";
 import { educatorRoutes } from "./educatorRoutes";
 import { recruiterRoutes, recruiterSubscriptionPlanRoute, recruiterOnboardingRoute } from "./recruiterRoutes";
 import { collegeAdminRoutes, schoolAdminRoutes, universityAdminRoutes } from "./adminRoutes";
+
+const NotFound = lazy(() => import("@/pages/NotFound"));
 
 const AppRoutes = () => {
   return (
@@ -24,6 +26,7 @@ const AppRoutes = () => {
         {recruiterRoutes}
         {learnerRoutes}
         {educatorRoutes}
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </Suspense>
   );

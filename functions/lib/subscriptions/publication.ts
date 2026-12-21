@@ -18,6 +18,7 @@ const grant = z.discriminatedUnion('type', [
 const cadence = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('activation') }).strict(), z.object({ kind: z.literal('subscription_period') }).strict(),
   z.object({ kind: z.literal('monthly'), timePolicyId: uuid }).strict(),
+  z.object({ kind: z.literal('yearly'), timePolicyId: uuid }).strict(),
 ]);
 const expiry = z.discriminatedUnion('kind', [z.object({ kind: z.literal('subscription_end') }).strict(),
 z.object({ kind: z.literal('allocation_period_end') }).strict(),

@@ -3,10 +3,76 @@
  * POST: Action-based dispatch for books, issues, returns, reservations, reviews
  * GET: Resource-based queries for books, issued, overdue, reservations, reviews, statistics
  */
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { withAuth, getContextUser } from '../../lib/auth';
 import { getServiceClient } from '../../lib/supabase';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { resolveUserOrganization } from '../../lib/resolve-organization';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
+
+const COLLEGE_BOOK_FIELDS = [
+  'title',
+  'author',
+  'isbn',
+  'total_copies',
+  'available_copies',
+  'status',
+  'category',
+  'publisher',
+  'publication_year',
+  'description',
+  'location_shelf',
+] as const;
+
+const LEARNER_LIBRARY_FIELDS =
+  'id, name, roll_number, enrollmentNumber, admission_number, contact_number, email, grade, section, course_name, semester';
+
+function pickFields(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(fields.filter((f) => source[f] !== undefined).map((f) => [f, source[f]]));
+}
+
+function getPaginationRange(page?: string | number, limit?: string | number) {
+  const pg = Math.max(1, parseInt(String(page || '1'), 10));
+  const lim = Math.min(100, Math.max(1, parseInt(String(limit || '20'), 10)));
+  const offset = (pg - 1) * lim;
+  return { from: offset, to: offset + lim - 1 };
+}
+
+async function resolveCollegeScopeId(
+  supabase: SupabaseClient,
+  user: { id: string; email?: string | null },
+  knownCollegeId?: string | null,
+): Promise<string | null> {
+  const resolved = await resolveUserOrganization(supabase, {
+    knownOrgId: knownCollegeId,
+    userId: user.id,
+    email: user.email,
+    orgType: 'college',
+  });
+  return resolved?.organizationId ?? null;
+}
+
+async function listCollegeScopedTable(
+  supabase: SupabaseClient,
+  table: string,
+  orderBy: string,
+  collegeId: string | null,
+) {
+  let query = supabase.from(table).select('*').order(orderBy);
+  if (collegeId) query = query.eq('college_id', collegeId);
+  return query;
+}
+
+async function deleteCollegeScopedById(
+  supabase: SupabaseClient,
+  table: string,
+  id: string,
+  collegeId?: string,
+) {
+  let query = supabase.from(table).delete().eq('id', id);
+  if (collegeId) query = query.eq('college_id', collegeId);
+  return query;
+}
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const user = getContextUser(context);
@@ -213,75 +279,133 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ======================================================================
 
       case 'get-college-id': {
-        const { userId } = params;
-        if (!userId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId', context.request, { startTime });
+        const resolvedCollegeId = await resolveCollegeScopeId(supabase, user);
+        if (resolvedCollegeId) {
+          return apiSuccess({ college_id: resolvedCollegeId }, context.request, { startTime });
+        }
         const { data: learnerData, error: learnerError } = await supabase
           .from('learners')
           .select('college_id')
-          .eq('user_id', userId)
+          .eq('user_id', params.userId || user.id)
           .limit(1)
           .maybeSingle();
         if (learnerError) return apiDbError(learnerError, context.request, { startTime });
         if (learnerData?.college_id) {
           return apiSuccess({ college_id: learnerData.college_id }, context.request, { startTime });
         }
-        const { data: orgs, error: orgError } = await supabase
-          .from('organizations')
-          .select('id')
-          .eq('organization_type', 'college')
-          .limit(1);
-        if (orgError) return apiDbError(orgError, context.request, { startTime });
-        if (orgs && orgs.length > 0) {
-          return apiSuccess({ college_id: orgs[0].id }, context.request, { startTime });
-        }
         return apiError(404, 'NOT_FOUND', 'No college found for user', context.request, { startTime });
+      }
+
+      case 'add-book-college': {
+        const { data: bookData } = params;
+        if (!bookData) return apiError(400, 'VALIDATION_ERROR', 'Missing book data', context.request, { startTime });
+        const collegeId = await resolveCollegeScopeId(supabase, user, bookData.college_id || params.college_id);
+        if (!collegeId) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+        if (!bookData.title || !bookData.author || !bookData.isbn) {
+          return apiError(400, 'VALIDATION_ERROR', 'Missing required book fields: title, author, isbn', context.request, { startTime });
+        }
+        const totalCopies = Math.max(1, Number(bookData.total_copies ?? 1));
+        const availableCopies = bookData.available_copies !== undefined
+          ? Math.min(totalCopies, Math.max(0, Number(bookData.available_copies)))
+          : totalCopies;
+        const insertPayload = {
+          ...pickFields(bookData, COLLEGE_BOOK_FIELDS),
+          college_id: collegeId,
+          total_copies: totalCopies,
+          available_copies: availableCopies,
+          status: bookData.status || (availableCopies > 0 ? 'available' : 'all_issued'),
+        };
+        const { data, error } = await supabase
+          .from('library_books_college')
+          .insert([insertPayload])
+          .select()
+          .single();
+        if (error) return apiDbError(error, context.request, { startTime });
+        return apiSuccess({ book: data }, context.request, { startTime });
+      }
+
+      case 'update-book-college': {
+        const { id, college_id, data: bookData, ...rest } = params;
+        if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
+        const updates = pickFields(bookData || rest, COLLEGE_BOOK_FIELDS);
+        if (Object.keys(updates).length === 0) {
+          return apiError(400, 'VALIDATION_ERROR', 'No valid fields to update', context.request, { startTime });
+        }
+        let query = supabase.from('library_books_college').update(updates).eq('id', id);
+        if (college_id) query = query.eq('college_id', college_id);
+        const { data, error } = await query.select().single();
+        if (error) return apiDbError(error, context.request, { startTime });
+        return apiSuccess({ book: data }, context.request, { startTime });
+      }
+
+      case 'delete-book-college': {
+        const { id, college_id } = params;
+        if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
+        const { error } = await deleteCollegeScopedById(supabase, 'library_books_college', id, college_id);
+        if (error) return apiDbError(error, context.request, { startTime });
+        return apiSuccess({ success: true }, context.request, { startTime });
       }
 
       case 'get-books-college': {
         const { college_id, search, category, status, page, limit } = params;
         if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
-        const pg = Math.max(1, parseInt(page || '1', 10));
-        const lim = Math.min(100, Math.max(1, parseInt(limit || '20', 10)));
-        const offset = (pg - 1) * lim;
+        const { from, to } = getPaginationRange(page, limit);
         let query = supabase.from('library_books_college').select('*', { count: 'exact' }).eq('college_id', college_id).order('title');
-        if (search) query = query.or(`title.ilike.%${search}%,author.ilike.%${search}%,isbn.ilike.%${search}%,book_id.ilike.%${search}%`);
+        if (search) query = query.or(`title.ilike.%${search}%,author.ilike.%${search}%,isbn.ilike.%${search}%`);
         if (category) query = query.eq('category', category);
         if (status) query = query.eq('status', status);
-        query = query.range(offset, offset + lim - 1);
+        query = query.range(from, to);
         const { data, error, count } = await query;
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ books: data || [], count: count || 0 }, context.request, { startTime });
       }
 
+      case 'get-book-by-id-college': {
+        const { id, college_id } = params;
+        if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
+        let q = supabase.from('library_books_college').select('*').eq('id', id);
+        if (college_id) q = q.eq('college_id', college_id);
+        const { data, error } = await q.single();
+        if (error) return apiDbError(error, context.request, { startTime });
+        return apiSuccess({ book: data }, context.request, { startTime });
+      }
+
       case 'get-book-by-id': {
         const { id, college_id } = params;
         if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
-        const q = supabase.from('library_books').select('*').eq('id', id);
-        if (college_id) q.eq('college_id', college_id);
+        let q = supabase.from('library_books').select('*').eq('id', id);
+        if (college_id) q = q.eq('college_id', college_id);
         const { data, error } = await q.single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ book: data }, context.request, { startTime });
       }
 
       case 'issue-book-v2': {
-        const { learner_id, book_id } = params;
+        const { learner_id, book_id, college_id: rawCollegeId, learner_name, roll_number, class: learnerClass, academic_year, issued_by, remarks } = params;
         if (!learner_id || !book_id) return apiError(400, 'VALIDATION_ERROR', 'Missing learner_id or book_id', context.request, { startTime });
+        const college_id = await resolveCollegeScopeId(supabase, user, rawCollegeId);
+        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
         const { count: currentIssues, error: countError } = await supabase
-          .from('library_book_issues')
+          .from('library_book_issues_college')
           .select('*', { count: 'exact', head: true })
+          .eq('college_id', college_id)
           .eq('learner_id', learner_id)
           .eq('status', 'issued');
         if (countError) return apiDbError(countError, context.request, { startTime });
-        const settingsRes = await supabase.from('library_settings').select('setting_key, setting_value');
+        const settingsRes = await supabase
+          .from('library_settings_college')
+          .select('setting_key, setting_value')
+          .eq('college_id', college_id);
         const settings = settingsRes.data || [];
         const maxBooks = parseInt(settings.find((s: any) => s.setting_key === 'max_books_per_learner')?.setting_value || '3', 10);
         if (currentIssues && currentIssues >= maxBooks) {
           return apiError(400, 'LIMIT_EXCEEDED', `Learner has already issued ${maxBooks} books`, context.request, { startTime });
         }
         const { data: book, error: bookError } = await supabase
-          .from('library_books')
+          .from('library_books_college')
           .select('available_copies')
           .eq('id', book_id)
+          .eq('college_id', college_id)
           .single();
         if (bookError) return apiDbError(bookError, context.request, { startTime });
         if (!book || book.available_copies <= 0) {
@@ -292,40 +416,49 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const dueDate = new Date(issueDate);
         dueDate.setDate(dueDate.getDate() + loanPeriod);
         const issueData = {
-          ...params,
+          college_id,
+          book_id,
+          learner_id: String(learner_id),
+          learner_name: learner_name || '',
+          roll_number: roll_number || '',
+          class: learnerClass || '',
+          academic_year: academic_year || String(new Date().getFullYear()),
           issue_date: issueDate.toISOString().split('T')[0],
           due_date: dueDate.toISOString().split('T')[0],
           status: 'issued',
+          issued_by: issued_by || user.id,
+          ...(remarks !== undefined ? { remarks } : {}),
         };
         const { data, error } = await supabase
-          .from('library_book_issues')
+          .from('library_book_issues_college')
           .insert([issueData])
-          .select('*, book:library_books(*)')
+          .select('*, book:library_books_college(*)')
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ issue: data }, context.request, { startTime });
       }
 
       case 'return-book-v2': {
-        const { issueId, return_date, returned_by, remarks } = params;
+        const { issueId, college_id, return_date, returned_by, remarks } = params;
         if (!issueId) return apiError(400, 'VALIDATION_ERROR', 'Missing issueId', context.request, { startTime });
-        const { data: issue, error: fetchError } = await supabase
-          .from('library_book_issues')
+        let fetchQuery = supabase
+          .from('library_book_issues_college')
           .select('*')
           .eq('id', issueId)
-          .eq('status', 'issued')
-          .single();
+          .eq('status', 'issued');
+        if (college_id) fetchQuery = fetchQuery.eq('college_id', college_id);
+        const { data: issue, error: fetchError } = await fetchQuery.single();
         if (fetchError) return apiDbError(fetchError, context.request, { startTime });
         if (!issue) return apiError(404, 'NOT_FOUND', 'Issue record not found or already returned', context.request, { startTime });
         const retDate = return_date || new Date().toISOString().split('T')[0];
         const { data: fineData, error: fineError } = await supabase
-          .rpc('calculate_fine', { issue_date: issue.issue_date, return_date: retDate });
+          .rpc('calculate_fine_college', { p_college_id: issue.college_id, issue_date: issue.issue_date, return_date: retDate });
         if (fineError) return apiDbError(fineError, context.request, { startTime });
         const { data, error } = await supabase
-          .from('library_book_issues')
+          .from('library_book_issues_college')
           .update({ return_date: retDate, returned_by: returned_by || user.id, remarks, status: 'returned', fine_amount: fineData || 0 })
           .eq('id', issueId)
-          .select('*, book:library_books(*)')
+          .select('*, book:library_books_college(*)')
           .single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ issue: data }, context.request, { startTime });
@@ -334,18 +467,17 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-book-issues': {
         const { college_id, learner_id, book_id: bi, status: issueStatus, search, page, limit } = params;
         if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
-        const { data: learners } = await supabase.from('learners').select('id').eq('college_id', college_id);
-        const learnerIds = learners?.map((l: any) => l.id) || [];
-        if (learnerIds.length === 0) return apiSuccess({ issues: [], count: 0 }, context.request, { startTime });
-        const pg = Math.max(1, parseInt(page || '1', 10));
-        const lim = Math.min(100, Math.max(1, parseInt(limit || '20', 10)));
-        const off = (pg - 1) * lim;
-        let q = supabase.from('library_book_issues').select('*, book:library_books(*)', { count: 'exact' }).in('learner_id', learnerIds).order('issue_date', { ascending: false });
+        const { from, to } = getPaginationRange(page, limit);
+        let q = supabase
+          .from('library_book_issues_college')
+          .select('*, book:library_books_college(*)', { count: 'exact' })
+          .eq('college_id', college_id)
+          .order('issue_date', { ascending: false });
         if (learner_id) q = q.eq('learner_id', learner_id);
         if (bi) q = q.eq('book_id', bi);
         if (issueStatus) q = q.eq('status', issueStatus);
         if (search) q = q.or(`learner_name.ilike.%${search}%,roll_number.ilike.%${search}%`);
-        q = q.range(off, off + lim - 1);
+        q = q.range(from, to);
         const { data, error, count } = await q;
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ issues: data || [], count: count || 0 }, context.request, { startTime });
@@ -354,12 +486,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'search-issued-book': {
         const { book_id, learner_id, college_id } = params;
         if (!book_id && !learner_id) return apiError(400, 'VALIDATION_ERROR', 'Provide book_id or learner_id', context.request, { startTime });
-        let q = supabase.from('library_book_issues').select('*, book:library_books(*)').eq('status', 'issued');
-        if (college_id && !learner_id) {
-          const { data: learners } = await supabase.from('learners').select('id').eq('college_id', college_id);
-          const ids = learners?.map((l: any) => l.id) || [];
-          if (ids.length > 0) q = q.in('learner_id', ids);
-        }
+        let q = supabase.from('library_book_issues_college').select('*, book:library_books_college(*)').eq('status', 'issued');
+        if (college_id) q = q.eq('college_id', college_id);
         if (book_id && learner_id) {
           q = q.eq('book_id', book_id).eq('learner_id', learner_id);
         } else if (book_id) {
@@ -367,7 +495,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         } else if (learner_id) {
           q = q.eq('learner_id', learner_id);
         }
-        const { data, error } = await q.maybeSingle();
+        const { data, error } = await q.limit(1).maybeSingle();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ issue: data }, context.request, { startTime });
       }
@@ -375,13 +503,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-overdue-books-college': {
         const { college_id } = params;
         if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
-        const { data: learners } = await supabase.from('learners').select('id').eq('college_id', college_id);
-        const learnerIds = learners?.map((l: any) => l.id) || [];
-        if (learnerIds.length === 0) return apiSuccess({ overdue: [] }, context.request, { startTime });
         const { data, error } = await supabase
-          .from('overdue_books')
+          .from('overdue_books_college')
           .select('*')
-          .in('learner_id', learnerIds)
+          .eq('college_id', college_id)
           .order('days_overdue', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ overdue: data || [] }, context.request, { startTime });
@@ -390,22 +515,22 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'get-library-stats-college': {
         const { college_id } = params;
         if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
-        const { data: learners } = await supabase.from('learners').select('id').eq('college_id', college_id);
-        const learnerIds = learners?.map((l: any) => l.id) || [];
-        const { data: booksData } = await supabase.from('library_books').select('total_copies, available_copies');
-        const totalBooks = booksData?.length || 0;
-        const totalCopies = booksData?.reduce((s: number, b: any) => s + (b.total_copies || 0), 0) || 0;
-        const availableCopies = booksData?.reduce((s: number, b: any) => s + (b.available_copies || 0), 0) || 0;
-        let currentlyIssued = 0;
-        let overdueCount = 0;
-        let totalPendingFines = 0;
-        if (learnerIds.length > 0) {
-          const { count: ic } = await supabase.from('library_book_issues').select('*', { count: 'exact', head: true }).in('learner_id', learnerIds).eq('status', 'issued');
-          currentlyIssued = ic || 0;
-          const { data: od } = await supabase.from('overdue_books').select('current_fine').in('learner_id', learnerIds);
-          overdueCount = od?.length || 0;
-          totalPendingFines = od?.reduce((s: number, item: any) => s + (item.current_fine || 0), 0) || 0;
-        }
+        const [booksRes, issuedRes, overdueRes] = await Promise.all([
+          supabase.from('library_books_college').select('total_copies, available_copies').eq('college_id', college_id),
+          supabase.from('library_book_issues_college').select('*', { count: 'exact', head: true }).eq('college_id', college_id).eq('status', 'issued'),
+          supabase.from('overdue_books_college').select('current_fine').eq('college_id', college_id),
+        ]);
+        if (booksRes.error) return apiDbError(booksRes.error, context.request, { startTime });
+        if (issuedRes.error) return apiDbError(issuedRes.error, context.request, { startTime });
+        if (overdueRes.error) return apiDbError(overdueRes.error, context.request, { startTime });
+        const booksData = booksRes.data || [];
+        const totalBooks = booksData.length;
+        const totalCopies = booksData.reduce((s: number, b: any) => s + (b.total_copies || 0), 0);
+        const availableCopies = booksData.reduce((s: number, b: any) => s + (b.available_copies || 0), 0);
+        const currentlyIssued = issuedRes.count || 0;
+        const od = overdueRes.data || [];
+        const overdueCount = od.length;
+        const totalPendingFines = od.reduce((s: number, item: any) => s + Number(item.current_fine || 0), 0);
         return apiSuccess({
           college_id, total_books: totalBooks, total_copies: totalCopies,
           available_copies: availableCopies, currently_issued: currentlyIssued,
@@ -414,7 +539,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'get-settings': {
-        const { data, error } = await supabase.from('library_settings').select('*').order('setting_key');
+        const college_id = await resolveCollegeScopeId(supabase, user, params.college_id);
+        const { data, error } = await listCollegeScopedTable(supabase, 'library_settings_college', 'setting_key', college_id);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ settings: data || [] }, context.request, { startTime });
       }
@@ -422,13 +548,22 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'update-setting': {
         const { key, value } = params;
         if (!key || value === undefined) return apiError(400, 'VALIDATION_ERROR', 'Missing key or value', context.request, { startTime });
-        const { data, error } = await supabase.from('library_settings').update({ setting_value: value }).eq('setting_key', key).select().single();
+        const college_id = await resolveCollegeScopeId(supabase, user, params.college_id);
+        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+        const { data, error } = await supabase
+          .from('library_settings_college')
+          .update({ setting_value: value })
+          .eq('college_id', college_id)
+          .eq('setting_key', key)
+          .select()
+          .single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ setting: data }, context.request, { startTime });
       }
 
       case 'get-categories-list': {
-        const { data, error } = await supabase.from('library_categories').select('*').order('name');
+        const college_id = await resolveCollegeScopeId(supabase, user, params.college_id);
+        const { data, error } = await listCollegeScopedTable(supabase, 'library_categories_college', 'name', college_id);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ categories: data || [] }, context.request, { startTime });
       }
@@ -436,27 +571,32 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'add-category': {
         const { name, description, color_code } = params;
         if (!name) return apiError(400, 'VALIDATION_ERROR', 'Missing category name', context.request, { startTime });
-        const { data, error } = await supabase.from('library_categories').insert([{ name, description, color_code }]).select().single();
+        const college_id = await resolveCollegeScopeId(supabase, user, params.college_id);
+        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+        const { data, error } = await supabase
+          .from('library_categories_college')
+          .insert([{ college_id, name, description, color_code }])
+          .select()
+          .single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ category: data }, context.request, { startTime });
       }
 
       case 'update-category': {
-        const { id, name, description, color_code } = params;
+        const { id, college_id, name, description, color_code } = params;
         if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
-        const updates: Record<string, any> = {};
-        if (name !== undefined) updates.name = name;
-        if (description !== undefined) updates.description = description;
-        if (color_code !== undefined) updates.color_code = color_code;
-        const { data, error } = await supabase.from('library_categories').update(updates).eq('id', id).select().single();
+        const updates = pickFields({ name, description, color_code }, ['name', 'description', 'color_code']);
+        let query = supabase.from('library_categories_college').update(updates).eq('id', id);
+        if (college_id) query = query.eq('college_id', college_id);
+        const { data, error } = await query.select().single();
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ category: data }, context.request, { startTime });
       }
 
       case 'delete-category': {
-        const { id } = params;
+        const { id, college_id } = params;
         if (!id) return apiError(400, 'VALIDATION_ERROR', 'Missing id', context.request, { startTime });
-        const { error } = await supabase.from('library_categories').delete().eq('id', id);
+        const { error } = await deleteCollegeScopedById(supabase, 'library_categories_college', id, college_id);
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });
       }
@@ -464,28 +604,34 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'calculate-fine': {
         const { issue_date, return_date } = params;
         if (!issue_date) return apiError(400, 'VALIDATION_ERROR', 'Missing issue_date', context.request, { startTime });
+        const college_id = await resolveCollegeScopeId(supabase, user, params.college_id);
+        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
         const retDate = return_date || new Date().toISOString().split('T')[0];
-        const { data, error } = await supabase.rpc('calculate_fine', { issue_date, return_date: retDate });
+        const { data, error } = await supabase.rpc('calculate_fine_college', { p_college_id: college_id, issue_date, return_date: retDate });
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ fine: data }, context.request, { startTime });
       }
 
       case 'get-learner-issued-count': {
-        const { learner_id } = params;
+        const { learner_id, college_id } = params;
         if (!learner_id) return apiError(400, 'VALIDATION_ERROR', 'Missing learner_id', context.request, { startTime });
-        const { count, error } = await supabase.from('library_book_issues').select('*', { count: 'exact', head: true }).eq('learner_id', learner_id).eq('status', 'issued');
+        let query = supabase.from('library_book_issues_college').select('*', { count: 'exact', head: true }).eq('learner_id', learner_id).eq('status', 'issued');
+        if (college_id) query = query.eq('college_id', college_id);
+        const { count, error } = await query;
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ count: count || 0 }, context.request, { startTime });
       }
 
       case 'get-learner-borrow-history': {
-        const { learner_id } = params;
+        const { learner_id, college_id } = params;
         if (!learner_id) return apiError(400, 'VALIDATION_ERROR', 'Missing learner_id', context.request, { startTime });
-        const { data, error } = await supabase
-          .from('library_book_issues')
-          .select('*, book:library_books(*)')
+        let query = supabase
+          .from('library_book_issues_college')
+          .select('*, book:library_books_college(*)')
           .eq('learner_id', learner_id)
           .order('issue_date', { ascending: false });
+        if (college_id) query = query.eq('college_id', college_id);
+        const { data, error } = await query;
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ issues: data || [] }, context.request, { startTime });
       }
@@ -496,10 +642,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!search_term) return apiError(400, 'VALIDATION_ERROR', 'Missing search_term', context.request, { startTime });
         const { data, error } = await supabase
           .from('learners')
-          .select('id, name, roll_number, enrollment_number, admission_number, contact_number, email, grade, section, course_name, semester')
+          .select(LEARNER_LIBRARY_FIELDS)
           .eq('college_id', college_id)
           .eq('is_deleted', false)
-          .or(`name.ilike.%${search_term}%,roll_number.ilike.%${search_term}%,enrollment_number.ilike.%${search_term}%,admission_number.ilike.%${search_term}%,email.ilike.%${search_term}%`)
+          .or(`name.ilike.%${search_term}%,roll_number.ilike.%${search_term}%,enrollmentNumber.ilike.%${search_term}%,admission_number.ilike.%${search_term}%,email.ilike.%${search_term}%`)
           .order('name')
           .limit(10);
         if (error) return apiDbError(error, context.request, { startTime });
@@ -511,7 +657,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!learner_id) return apiError(400, 'VALIDATION_ERROR', 'Missing learner_id', context.request, { startTime });
         let q = supabase
           .from('learners')
-          .select('id, name, roll_number, enrollment_number, admission_number, contact_number, email, grade, section, course_name, semester')
+          .select(LEARNER_LIBRARY_FIELDS)
           .eq('id', learner_id)
           .eq('is_deleted', false);
         if (college_id) q = q.eq('college_id', college_id);

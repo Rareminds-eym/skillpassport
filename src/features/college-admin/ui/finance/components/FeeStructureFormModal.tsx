@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { X, Plus, Trash2, ChevronLeft, ChevronRight, Check, GraduationCap, Tag, IndianRupee, Calendar, CheckCircle, AlertCircle, Sparkles } from "lucide-react";
-import { FeeStructure, FeeHead, DueSchedule, Program, Department } from '@/features/learner-profile/model';
+import type { FeeStructure, FeeHead, DueSchedule, Program, Department } from '../types';
 import { FEE_CATEGORIES, FEE_QUOTAS, DEFAULT_FEE_HEADS, PU_STREAMS, PU_YEARS } from '../types';
 
 interface Props {

@@ -33,10 +33,10 @@ import {
 import { apiPost, apiGet } from '@/shared/api/apiClient';
 import { enrollmentService as courseEnrollmentService, recordCourseInterest } from '@/features/courses';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
-import { PLAN_IDS, PLAN_HIERARCHY_LEVELS } from '@/shared/config/subscriptionPlans';
+import { canOpenCourse } from '@/shared/lib/planGrants';
 import { getLogger } from '@/shared/config/logging';
 import toast from 'react-hot-toast';
-import { useCertificateModal } from '@/features/certificate-generation';
+import { useCertificateAvailability, useCertificateModal } from '@/features/certificate-generation';
 import { viewCertificate } from '@/shared/lib/certificateUtils';
 
 import { useUser } from '@/shared/model/authStore';
@@ -47,7 +47,6 @@ const Courses = () => {
   const navigate = useNavigate();
   const user = useUser();
   const { subscriptionData } = useSubscriptionQuery();
-  const userPlan = subscriptionData?.plan ?? PLAN_IDS.FREEMIUM;
   
   const [courses, setCourses] = useState([]);
   const [assignedCourseIds, setAssignedCourseIds] = useState([]);
@@ -101,21 +100,7 @@ const Courses = () => {
   const userEmailRef = useRef(user?.email);
   const preparingCertificateRef = useRef(new Set()); // Track certificates currently being prepared
   
-  // Helper function to check if user has access to a course
-  const canAccessCourse = useCallback((course) => {
-    const coursePlanType = course.plan_type?.toLowerCase() || 'freemium';
-    
-    // If course is freemium, everyone can access
-    if (coursePlanType === 'freemium') {
-      return true;
-    }
-    
-    // For non-freemium courses, check user's plan level using shared constant
-    const userPlanLevel = PLAN_HIERARCHY_LEVELS[userPlan?.toLowerCase()] || 0;
-    const coursePlanLevel = PLAN_HIERARCHY_LEVELS[coursePlanType] || 0;
-    
-    return userPlanLevel >= coursePlanLevel;
-  }, [userPlan]);
+  const canAccessCourse = useCallback((course) => canOpenCourse(subscriptionData, course), [subscriptionData]);
 
   // Memoized callback for fetching enrollments
   const fetchEnrollments = useCallback(async () => {
@@ -200,6 +185,7 @@ const Courses = () => {
     userEmail: user?.email,
     onSuccess: handleCertificateSuccess
   });
+  const canGetCertificate = useCertificateAvailability(user?.id);
 
   // Handle window resize for responsive pagination
   useEffect(() => {
@@ -341,6 +327,9 @@ const Courses = () => {
     return certificateUrls[courseId] || null;
   };
 
+  // Show the button only for an issued certificate, or when a design is set up for this course and learner
+  const showCertificateButton = (courseId) => Boolean(getCertificateUrl(courseId)) || canGetCertificate(courseId);
+
   /**
    * Handle "Get Certificate" button click
    * 
@@ -412,17 +401,9 @@ const Courses = () => {
         return;
       }
 
-      const normalizedLearnerType = learnerData.learner_type?.trim().toLowerCase();
-      const isEducator = normalizedLearnerType === 'teacher' || normalizedLearnerType === 'educator';
+      // An issued certificate is always opened, never created again
       const existingCertUrl = certificateUrls[courseId];
-      const hasEducatorTemplate = existingCertUrl
-        ? decodeURIComponent(existingCertUrl).includes('/educator/')
-        : false;
-
-      // Existing standard certificates can be viewed immediately. Educators
-      // with a legacy certificate must pass through generation once so their
-      // stored enrollment URL is replaced with the educator template.
-      if (existingCertUrl && (!isEducator || hasEducatorTemplate)) {
+      if (existingCertUrl) {
         viewCertificate(existingCertUrl);
         return;
       }
@@ -1179,23 +1160,25 @@ const Courses = () => {
                         >
                           View Course
                         </Button>
-                        <Button
-                          onClick={(e) => handleGetCertificate(course, e)}
-                          disabled={preparingCertificate === course.course_id}
-                          className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-700 hover:to-green-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          {preparingCertificate === course.course_id ? (
-                            <>
-                              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                              Preparing...
-                            </>
-                          ) : (
-                            <>
-                              <Award className="w-4 h-4" />
-                              {getCertificateUrl(course.course_id) ? 'View Certificate' : 'Get Certificate'}
-                            </>
-                          )}
-                        </Button>
+                        {showCertificateButton(course.course_id) && (
+                          <Button
+                            onClick={(e) => handleGetCertificate(course, e)}
+                            disabled={preparingCertificate === course.course_id}
+                            className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-700 hover:to-green-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {preparingCertificate === course.course_id ? (
+                              <>
+                                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                Preparing...
+                              </>
+                            ) : (
+                              <>
+                                <Award className="w-4 h-4" />
+                                {getCertificateUrl(course.course_id) ? 'View Certificate' : 'Get Certificate'}
+                              </>
+                            )}
+                          </Button>
+                        )}
                       </div>
                     ) : (
                       <Button
@@ -1367,23 +1350,25 @@ const Courses = () => {
                             >
                               View Course
                             </Button>
-                            <Button
-                              onClick={(e) => handleGetCertificate(course, e)}
-                              disabled={preparingCertificate === course.course_id}
-                              className="flex items-center gap-2 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-700 hover:to-green-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              {preparingCertificate === course.course_id ? (
-                                <>
-                                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                  Preparing...
-                                </>
-                              ) : (
-                                <>
-                                  <Award className="w-4 h-4" />
-                                  {getCertificateUrl(course.course_id) ? 'View Certificate' : 'Get Certificate'}
-                                </>
-                              )}
-                            </Button>
+                            {showCertificateButton(course.course_id) && (
+                              <Button
+                                onClick={(e) => handleGetCertificate(course, e)}
+                                disabled={preparingCertificate === course.course_id}
+                                className="flex items-center gap-2 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-700 hover:to-green-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                {preparingCertificate === course.course_id ? (
+                                  <>
+                                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                    Preparing...
+                                  </>
+                                ) : (
+                                  <>
+                                    <Award className="w-4 h-4" />
+                                    {getCertificateUrl(course.course_id) ? 'View Certificate' : 'Get Certificate'}
+                                  </>
+                                )}
+                              </Button>
+                            )}
                           </div>
                         ) : (
                           <Button

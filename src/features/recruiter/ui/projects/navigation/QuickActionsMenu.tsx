@@ -1,12 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  PlusIcon, 
-  DocumentPlusIcon,
-  BriefcaseIcon,
-  ChartBarIcon,
-  Squares2X2Icon,
-  XMarkIcon
-} from '@heroicons/react/24/outline';
+import { PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
 
 interface QuickAction {
   id: string;

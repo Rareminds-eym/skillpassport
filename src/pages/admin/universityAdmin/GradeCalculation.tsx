@@ -1,25 +1,5 @@
 import React, { useState } from "react";
-import {
-  Calculator,
-  Users,
-  CheckCircle,
-  Plus,
-  Search,
-  Download,
-  Edit,
-  Save,
-  Eye,
-  BookOpen,
-  Award,
-  Building2,
-  AlertTriangle,
-  TrendingUp,
-  FileSpreadsheet,
-  Settings,
-  RefreshCw,
-  Clock,
-  Target,
-} from "lucide-react";
+import { Calculator, Users, CheckCircle, Search, Download, Edit, Save, Eye, FileSpreadsheet, RefreshCw, Clock } from "lucide-react";
 
 const GradeCalculation: React.FC = () => {
   const [activeTab, setActiveTab] = useState("pending");

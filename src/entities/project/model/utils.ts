@@ -2,6 +2,9 @@
  * Project Entity - Utility Functions
  */
 
+import { formatBudget } from '@/shared/lib/format';
+export { formatBudget } from '@/shared/lib/format';
+
 import type {
   Project,
   ProjectStatus,
@@ -10,7 +13,7 @@ import type {
   ContractMilestone,
   MilestoneStatus,
   ProjectAnalytics
-} from '@/shared/types';
+} from './types';
 
 // ============================================================================
 // Project Status Utilities

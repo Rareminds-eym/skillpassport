@@ -8,9 +8,6 @@ const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(), refresh: vi.fn(), entitled: vi.fn(),
 }));
 vi.mock('../../lib/supabase', () => ({ getServiceClient: () => ({}) }));
-vi.mock('../../lib/entitlements', () => ({
-  hasFeatureEntitlement: mocks.entitled, hasAnyFeature: vi.fn(),
-}));
 vi.mock('../../lib/learning-eligibility', async () => ({
   ...await vi.importActual<any>('../../lib/learning-eligibility'),
   readLearningSnapshot: mocks.snapshot, refreshLearningCatalog: mocks.refresh,

@@ -1,7 +1,22 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
+import { ADMIN_ROLES } from '../../lib/roleCategories';
+import { requireSubscriptionAccess } from '../../shared/lib/subscription-access';
+
+/** Portfolio reviewers are administrators; learners only ever access their own videos. */
+function isPortfolioReviewer(user: any): boolean {
+  return !!user?.roles?.some((role: string) =>
+    (ADMIN_ROLES as readonly string[]).includes(role) || role === 'super_admin' || role === 'rm_admin');
+}
+
+async function canAccessLearner(supabase: any, user: any, learnerId: string): Promise<boolean> {
+  if (isPortfolioReviewer(user)) return true;
+  const { data, error } = await supabase.from('learners').select('id, user_id').eq('id', learnerId).maybeSingle();
+  if (error) throw error;
+  return !!data && data.user_id === user.id;
+}
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   getContextUser(context);
@@ -240,6 +255,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!targetLearnerId) {
           return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
         }
+        if (!(await canAccessLearner(supabase, user, targetLearnerId))) {
+          return apiError(403, 'FORBIDDEN', 'You can only access your own videos', context.request, { startTime });
+        }
 
         // Query videos directly from video_portfolio table
         const { data: videos, error, count } = await supabase
@@ -300,9 +318,18 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           showOnPublic
         } = params;
 
-        // Verify ownership
         if (!learnerId || !title || !videoUrl) {
           return apiError(400, 'VALIDATION_ERROR', 'Missing required fields: learnerId, title, videoUrl', context.request, { startTime });
+        }
+
+        if (!(await canAccessLearner(supabase, user, learnerId))) {
+          return apiError(403, 'FORBIDDEN', 'You can only add videos to your own portfolio', context.request, { startTime });
+        }
+        if (!isPortfolioReviewer(user)) {
+          const videoAccess = await requireSubscriptionAccess({ env: context.env, request: context.request, actorId: user.id, subject: { kind: 'user', id: user.id }, mode: 'read', feature: { key: 'video_portfolio' } });
+          if (videoAccess instanceof Response) {
+            return apiError(403, 'FORBIDDEN', 'The video portfolio add-on is required to upload videos', context.request, { startTime });
+          }
         }
 
         // Check quota (max 5 videos per learner)
@@ -377,6 +404,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         if (fetchError) return apiDbError(fetchError, context.request, { startTime });
         if (!video) return apiError(404, 'NOT_FOUND', 'Video not found', context.request, { startTime });
+        if (!(await canAccessLearner(supabase, user, video.learner_id))) {
+          return apiError(403, 'FORBIDDEN', 'You can only update your own videos', context.request, { startTime });
+        }
 
         // Build update object
         const updates: Record<string, any> = {};
@@ -391,6 +421,12 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (showOnPublic !== undefined) updates.show_on_public = showOnPublic;
         if (status !== undefined) updates.status = status;
         if (approvalStatus !== undefined) updates.approval_status = approvalStatus;
+
+        // Owners can never self-approve: moderation fields are reviewer-only.
+        if (!isPortfolioReviewer(user)) {
+          delete updates.status;
+          delete updates.approval_status;
+        }
 
         if (Object.keys(updates).length === 0) {
           return apiError(400, 'VALIDATION_ERROR', 'No fields to update', context.request, { startTime });
@@ -424,6 +460,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         if (fetchError) return apiDbError(fetchError, context.request, { startTime });
         if (!video) return apiError(404, 'NOT_FOUND', 'Video not found', context.request, { startTime });
+        if (!(await canAccessLearner(supabase, user, video.learner_id))) {
+          return apiError(403, 'FORBIDDEN', 'You can only delete your own videos', context.request, { startTime });
+        }
 
         // Delete from R2 first
         try {
@@ -453,6 +492,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!videoId) {
           return apiError(400, 'VALIDATION_ERROR', 'Missing videoId', context.request, { startTime });
         }
+        if (!isPortfolioReviewer(user)) {
+          return apiError(403, 'FORBIDDEN', 'Only portfolio reviewers can approve videos', context.request, { startTime });
+        }
 
         // Update video approval status
         const { error } = await supabase
@@ -478,6 +520,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!videoId || !rejectionReason) {
           return apiError(400, 'VALIDATION_ERROR', 'Missing videoId or rejectionReason', context.request, { startTime });
         }
+        if (!isPortfolioReviewer(user)) {
+          return apiError(403, 'FORBIDDEN', 'Only portfolio reviewers can reject videos', context.request, { startTime });
+        }
 
         // Update video approval status
         const { error } = await supabase
@@ -497,6 +542,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'get-pending-videos': {
+        const user = getContextUser(context);
+        if (!isPortfolioReviewer(user)) {
+          return apiError(403, 'FORBIDDEN', 'Only portfolio reviewers can list pending videos', context.request, { startTime });
+        }
         const { limit = 50 } = params;
 
         // Use helper function to get pending videos

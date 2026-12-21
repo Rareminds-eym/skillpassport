@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { X, CreditCard, Calendar, FileText, AlertCircle } from "lucide-react";
-import { LearnerFeeSummary, PaymentMode } from '@/features/learner-profile/model';
+import type { LearnerFeeSummary, PaymentMode } from '../types';
 
 interface Props {
   isOpen: boolean;

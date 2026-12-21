@@ -8,6 +8,7 @@ import { generateSkillEmbedding } from './embeddingService';
 import { fetchCoursesWithEmbeddings, fetchCoursesBySkillName } from './courseRepository';
 import { calculateRelevanceScore, generateWhyThisCourse } from './utils';
 import { MAX_COURSES_PER_SKILL_GAP, SKILL_SIMILARITY_THRESHOLD } from './config';
+import type { SkillReference, SkillEmbeddingCourse, SkillMatchCourse, RankedSkillMatch, ExplainedSkillMatch } from './matchingTypes';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('skill-gap-matcher');
@@ -18,7 +19,7 @@ const logger = getLogger('skill-gap-matcher');
  * @param {string} skillName - The skill name to search for
  * @returns {Promise<Array>} - Array of matching courses
  */
-export const getDirectSkillMatches = async (skillName) => {
+export const getDirectSkillMatches = async (skillName: string): Promise<SkillMatchCourse[]> => {
   return fetchCoursesBySkillName(skillName);
 };
 
@@ -29,18 +30,18 @@ export const getDirectSkillMatches = async (skillName) => {
  * @param {Array} allCoursesWithEmbeddings - Pre-fetched courses with embeddings (optional)
  * @returns {Promise<Array>} - Array of semantically matching courses
  */
-export const getSemanticSkillMatches = async (skillName, allCoursesWithEmbeddings = null) => {
+export const getSemanticSkillMatches = async (skillName: string, allCoursesWithEmbeddings: SkillEmbeddingCourse[] | null = null) => {
   try {
     // Generate embedding for the skill
     let skillEmbedding;
     try {
       skillEmbedding = await generateSkillEmbedding(skillName);
-    } catch (error) {
+    } catch {
       return [];
     }
 
     // Get courses with embeddings
-    const courses = allCoursesWithEmbeddings || await fetchCoursesWithEmbeddings();
+    const courses: SkillEmbeddingCourse[] = allCoursesWithEmbeddings || await fetchCoursesWithEmbeddings();
     
     if (courses.length === 0) {
       return [];
@@ -48,7 +49,7 @@ export const getSemanticSkillMatches = async (skillName, allCoursesWithEmbedding
 
     // Calculate similarity scores
     const scoredCourses = courses
-      .filter(course => course.embedding && Array.isArray(course.embedding))
+      .filter((course): course is SkillEmbeddingCourse & { embedding: number[] } => !!(course.embedding && Array.isArray(course.embedding)))
       .map(course => {
         const similarity = cosineSimilarity(skillEmbedding, course.embedding);
         return {
@@ -84,8 +85,8 @@ export const getSemanticSkillMatches = async (skillName, allCoursesWithEmbedding
  * @param {string} skillLower - Lowercase skill name for additional matching
  * @returns {Array} - Combined and ranked courses
  */
-export const combineAndRankCourses = (directMatches, semanticMatches, skillLower) => {
-  const courseMap = new Map();
+export const combineAndRankCourses = (directMatches: SkillMatchCourse[], semanticMatches: SkillMatchCourse[], skillLower: string) => {
+  const courseMap = new Map<string, RankedSkillMatch>();
 
   // Add direct matches first (higher priority)
   directMatches.forEach(course => {
@@ -98,9 +99,9 @@ export const combineAndRankCourses = (directMatches, semanticMatches, skillLower
 
   // Add semantic matches, merging if already exists
   semanticMatches.forEach(course => {
-    if (courseMap.has(course.course_id)) {
+    const existing = courseMap.get(course.course_id);
+    if (existing) {
       // Course already exists from direct match - boost its score
-      const existing = courseMap.get(course.course_id);
       existing.relevance_score = Math.min(100, existing.relevance_score + 10);
       existing.match_reasons.push('Strong semantic match to skill');
     } else {
@@ -131,7 +132,7 @@ export const combineAndRankCourses = (directMatches, semanticMatches, skillLower
  * 
  * Requirements: 5.1, 5.2, 5.4
  */
-export const getCoursesForSkillGap = async (skillGap, allCoursesWithEmbeddings = null) => {
+export const getCoursesForSkillGap = async (skillGap: SkillReference | null | undefined, allCoursesWithEmbeddings: SkillEmbeddingCourse[] | null = null) => {
   if (!skillGap || !skillGap.skill) {
     return [];
   }
@@ -173,7 +174,7 @@ export const getCoursesForSkillGap = async (skillGap, allCoursesWithEmbeddings =
  * @param {Array} skillGaps - Array of skill gap objects
  * @returns {Promise<Object>} - Map of skill name to array of courses
  */
-export const getCoursesForMultipleSkillGaps = async (skillGaps) => {
+export const getCoursesForMultipleSkillGaps = async (skillGaps: (SkillReference | null | undefined)[] | null | undefined) => {
   if (!skillGaps || !Array.isArray(skillGaps) || skillGaps.length === 0) {
     return {};
   }
@@ -183,7 +184,7 @@ export const getCoursesForMultipleSkillGaps = async (skillGaps) => {
     const allCourses = await fetchCoursesWithEmbeddings();
     
     // Process each skill gap
-    const results = {};
+    const results: Record<string, ExplainedSkillMatch[]> = {};
     for (const skillGap of skillGaps) {
       if (skillGap && skillGap.skill) {
         results[skillGap.skill] = await getCoursesForSkillGap(skillGap, allCourses);

@@ -1,9 +1,10 @@
 import { catalogInventoryDatabase } from './catalog-inventory';
 import { withSubscriptionReadInvalidation } from './read-cache';
 import { z } from 'zod';
-import { getAcceptedOfferSnapshot, getStoredReferralCodeAndRole } from '../../api/payments/lib/promoCode';
+import { computePromoPriceAdjustmentMinor, getAcceptedOfferSnapshot, getStoredReferralCodeAndRole } from '../../api/payments/lib/promoCode';
 import { completePlanSelection } from '../../shared/lib/org-subscription';
 import { getServiceClient } from '../supabase';
+import { getServiceUserSubscription } from '../../shared/lib/subscription-access';
 import { DraftRequestError, readDraftRequest } from './authoring';
 import { subscriptionConsumerEndpoint, subscriptionFailure, subscriptionResponseHeaders } from './current-subscription';
 import { readApplicationPlanProjectionByRevision } from './publication';
@@ -43,8 +44,12 @@ async function computePromoAdjustment(
     if (!matchedPrice) return null;
     // Published revisions are immutable once published, so this base price never changes â€”
     // this reproduces exactly the adjustment that produced the accepted amount, every time.
-    const priceAdjustmentMinor = offer.amountMinor - matchedPrice.amountMinor;
-    if (!Number.isSafeInteger(priceAdjustmentMinor) || offer.amountMinor < 1 || priceAdjustmentMinor > 1_000_000) return null;
+    const priceAdjustmentMinor = computePromoPriceAdjustmentMinor({
+      fixedPriceMinor: offer.amountMinor,
+      baseAmountMinor: matchedPrice.amountMinor,
+      minorUnit: matchedPrice.minorUnit,
+    });
+    if (priceAdjustmentMinor === null) return null;
     return { planId: draft.plan.id, priceAdjustmentMinor };
   } catch {
     return null;
@@ -59,6 +64,7 @@ const requestSchema = z.union([
   z.object({ ...common, kind: z.literal('quote'), purpose: z.enum(['purchase', 'renew', 'upgrade', 'retake']), revisionId: reference, priceId: reference.optional(), referenceId: reference.optional() }).strict(),
   z.object({ ...common, kind: z.literal('order'), quoteId: reference }).strict(),
   z.object({ ...common, kind: z.literal('checkout'), quoteId: reference }).strict(),
+  z.object({ ...common, kind: z.literal('void_order'), quoteId: reference }).strict(),
   z.object({ ...common, kind: z.literal('settle'), quoteId: reference, paymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/).optional(), reconcile: z.literal(true).optional() }).strict().refine(value => value.reconcile === true ? value.paymentId === undefined : value.paymentId !== undefined),
   z.object({ ...common, kind: z.literal('refund'), settlementId: reference }).strict(),
   z.object({ ...common, kind: z.literal('refund_confirm'), settlementId: reference, refundId: z.string().regex(/^rfnd_[A-Za-z0-9]+$/) }).strict(),
@@ -73,7 +79,7 @@ const quoteSchema = z.object({
 const settlementSchema = z.object({ id: reference, quoteId: reference, subscriptionId: reference, productId: reference, subject, purpose: z.enum(['purchase', 'renew', 'upgrade', 'retake']), referenceId: reference.nullable(), providerPaymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/), amountMinor: amount, currency: z.string(), settledAt: z.number().int().nonnegative() }).strict();
 const orderReceipt = z.object({ kind: z.literal('order'), operationId: reference, quoteId: reference, order: z.object({ id: z.string().regex(/^order_[A-Za-z0-9]+$/), amount, currency: z.string(), receipt: z.string(), status: z.string(), notes: z.record(z.string()), key_id: z.string().optional() }).passthrough() }).strict();
 /** Mirrors the SSO owner's COMMERCE_REJECTION_REASONS (sso-worker/src/lib/subscriptions/commerce.ts). */
-export const commerceRejectionReasons = ['order_unavailable', 'operation_pending', 'existing_subscription', 'quote_expired', 'state_changed', 'reconciliation_required', 'checkout_released'] as const;
+export const commerceRejectionReasons = ['order_unavailable', 'operation_pending', 'existing_subscription', 'quote_expired', 'state_changed', 'reconciliation_required', 'checkout_released', 'operation_conflict', 'upgrade_unavailable'] as const;
 const rejectionSchema = z.object({ kind: z.literal('rejected'), reason: z.enum(commerceRejectionReasons) }).strict();
 const receiptSchema = z.union([
   z.object({ kind: z.literal('activation'), operationId: reference, contractId: reference, subscriptionId: reference, productId: reference, subject, revisionId: reference }).strict(),
@@ -84,6 +90,7 @@ const receiptSchema = z.union([
   z.object({ kind: z.literal('checkout'), status: z.enum(['not_issued', 'order_pending']), operationId: reference, quoteId: reference }).strict(),
   z.object({ kind: z.literal('settlement'), operationId: reference, quoteId: reference, settlement: settlementSchema }).strict(),
   z.object({ kind: z.literal('refund'), operationId: reference, settlementId: reference, refundId: z.string().regex(/^rfnd_[A-Za-z0-9]+$/), amountMinor: amount, status: z.enum(['pending', 'processed', 'failed']), accessRevoked: z.boolean() }).strict(),
+  z.object({ kind: z.literal('voided_unpaid'), operationId: reference, quoteId: reference, voidedAt: z.number().int().nonnegative() }).strict(),
 ]);
 
 export const commerceEndpoint = subscriptionConsumerEndpoint('POST', async context => {
@@ -130,11 +137,16 @@ export const commerceEndpoint = subscriptionConsumerEndpoint('POST', async conte
     if (request.kind !== 'settle' || receipt.operationId !== operationId || receipt.quoteId !== request.quoteId || s.id !== operationId || s.quoteId !== request.quoteId || (request.reconcile !== true && s.providerPaymentId !== request.paymentId) || s.subscriptionId !== request.subscriptionId || s.productId !== context.productId || s.subject.kind !== request.subject.kind || s.subject.id !== request.subject.id) throw new Error('Commerce settlement acknowledgement differs');
     // A confirmed personal purchase completes the app's plan-selection onboarding, as the legacy
     // checkout does. Failure surfaces as 503; replaying the same settlement is idempotent.
-    if (s.subject.kind === 'user' && s.purpose !== 'retake') await completePlanSelection(getServiceClient(context.env as Parameters<typeof getServiceClient>[0]), context.actorId);
+    if (s.subject.kind === 'user' && s.purpose !== 'retake') await completePlanSelection(getServiceClient(context.env as Parameters<typeof getServiceClient>[0]), context.actorId, undefined, async () => {
+      const row = await getServiceUserSubscription(context.env as Parameters<typeof getServiceClient>[0], context.actorId);
+      return !!row;
+    });
     // R16/R17: promo quota is already committed, atomically with its offer snapshot, at explicit
     // acceptance time (functions/lib/subscriptions/promo-offer.ts) â€” well before checkout. There
     // is nothing left to redeem at settlement; the snapshot read in computePromoAdjustment() above
     // is what determined this settlement's price.
+  } else if (receipt.kind === 'voided_unpaid') {
+    if (request.kind !== 'void_order' || receipt.operationId !== operationId || receipt.quoteId !== request.quoteId) throw new Error('Commerce void acknowledgement differs');
   } else if ((request.kind !== 'refund' && request.kind !== 'refund_confirm') || receipt.settlementId !== request.settlementId || receipt.accessRevoked !== (receipt.status === 'processed')
     || (request.kind === 'refund' && receipt.operationId !== operationId) || (request.kind === 'refund_confirm' && receipt.refundId !== request.refundId)) throw new Error('Commerce refund acknowledgement differs');
   return Response.json(receipt, { headers: subscriptionResponseHeaders });

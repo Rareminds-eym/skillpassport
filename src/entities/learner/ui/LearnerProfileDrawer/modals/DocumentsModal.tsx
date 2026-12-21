@@ -376,7 +376,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { XMarkIcon, DocumentIcon, EyeIcon, ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckCircleIcon, ExclamationCircleIcon } from '@heroicons/react/24/outline';
+import { XMarkIcon, DocumentIcon, EyeIcon, ArrowDownTrayIcon, CheckCircleIcon, ExclamationCircleIcon } from '@heroicons/react/24/outline';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('documents-modal');

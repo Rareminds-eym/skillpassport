@@ -36,15 +36,29 @@ import { apiPost } from '@/shared/api/apiClient';
 import { uploadFile, validateFile } from '@/shared/api';
 import { deleteFile } from '@/shared/api/storageApiService';
 import { getApiUrl } from '@/shared/api/apiUtils';
+import { downloadStorageFile } from '@/shared/api/downloadStorageFile';
 import { getLogger } from '@/shared/config/logging';
 
 
 const logger = getLogger('school-admin-lesson-plan');
 
+async function downloadLessonResource(file: { url?: string; name: string }) {
+  if (!file.url) { toast.error('This file has no download URL.'); return; }
+  const id = toast.loading('Downloading file...', { id: 'lesson-resource-download' });
+  try {
+    await downloadStorageFile(file.url, file.name);
+    toast.dismiss(id);
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'Could not download file.', { id });
+  }
+}
+
+
 /* ==============================
    TYPES & INTERFACES
    ============================== */
 interface ResourceFile {
+  title?: string;
   id: string;
   name: string;
   size: number;
@@ -93,6 +107,7 @@ interface Curriculum {
 
 interface LessonPlan {
   id: string;
+  classId?: string;
   title: string;
   subject: string;
   class: string;
@@ -499,40 +514,7 @@ const ViewLessonPlanModal = ({
                             </button>
 
                             <button
-                              onClick={() => {
-                                logger.info('Download button clicked', { fileName: file.name, fileType: file.type });
-
-                                const storageApiUrl = getApiUrl('storage');
-                                let downloadUrl;
-                                let method = 'unknown';
-
-                                // Extract key from lesson-plans URL pattern
-                                if (file.url!.includes('lesson-plans/')) {
-                                  const keyMatch = file.url!.match(/lesson-plans\/(.+)$/);
-                                  if (keyMatch) {
-                                    const extractedKey = 'lesson-plans/' + keyMatch[1];
-                                    downloadUrl = `${storageApiUrl}/document-access?key=${encodeURIComponent(extractedKey)}&mode=download`;
-                                    method = 'key-extraction';
-                                    logger.info('Using KEY method for download', { extractedKey });
-                                  }
-                                }
-                                // Fallback to full URL parameter
-                                if (!downloadUrl) {
-                                  downloadUrl = `${storageApiUrl}/document-access?url=${encodeURIComponent(file.url!)}&mode=download`;
-                                  method = 'full-url';
-                                  logger.info('Using FULL URL method for download');
-                                }
-
-                                logger.info('Download method used', { method });
-                                logger.info('Final download URL generated', { url: downloadUrl, urlLength: downloadUrl.length });
-
-                                try {
-                                  window.open(downloadUrl, '_blank');
-                                  logger.info('Download window opened successfully');
-                                } catch (error) {
-                                  logger.error('Invalid download URL', error);
-                                }
-                              }}
+                              onClick={() => void downloadLessonResource(file)}
                               className="text-xs text-blue-600 hover:underline"
                               title="Download file"
                             >
@@ -673,7 +655,7 @@ interface LessonPlanProps {
   onCreateLessonPlan?: (formData: any, classId: string | null) => Promise<{ data: any; error: any }>;
   onUpdateLessonPlan?: (id: string, formData: any, classId: string | null) => Promise<{ data: any; error: any }>;
   onDeleteLessonPlan?: (id: string) => Promise<{ error: any }>;
-  subjects?: string[];
+  subjects?: (string | { name: string; school_id?: string | null; class_ids?: string[] })[];
   classes?: any[];
   schoolId?: string;
 }
@@ -691,7 +673,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
   schoolId,
 }) => {
   // State for dynamic data from database
-  const [subjects, setSubjects] = useState<string[]>(propSubjects || []);
+  const [subjects, setSubjects] = useState<string[]>((propSubjects || []).map(s => typeof s === "string" ? s : s.name));
   const [classes, setClasses] = useState<string[]>(propClasses?.map(c => c.grade || c) || []);
   const [academicYears, setAcademicYears] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -703,6 +685,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
       title: plan.title,
       subject: plan.subject,
       class: plan.class_name,
+      classId: plan.class_id,
       academicYear: plan.academic_year,
       date: plan.date,
       chapterId: plan.chapter_id || "",
@@ -726,6 +709,10 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
   const [lessonPlans, setLessonPlans] = useState<LessonPlan[]>(
     initialLessonPlans ? convertToUIFormat(initialLessonPlans) : []
   );
+
+  const [subjectRecords, setSubjectRecords] = useState(propSubjects || []);
+  const [classRecords, setClassRecords] = useState<any[]>(propClasses || []);
+  const [selectedClassId, setSelectedClassId] = useState('');
 
   // Placeholder for loadCurriculumData (used by edit/duplicate)
   const loadCurriculumData = async (_subject: string, _className: string) => {
@@ -759,15 +746,21 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
   useEffect(() => {
     const loadFilterData = async () => {
       try {
-        const subjectsResult = await getSubjects(schoolId);
-        const classesResult = schoolId ? await getClasses(schoolId) : { data: null, error: null };
-        const yearsData = curriculumService.getAcademicYears();
+        const subjectsResult = propSubjects !== undefined
+          ? { data: propSubjects, error: null } : await getSubjects(schoolId);
+        const classesResult = propClasses !== undefined
+          ? { data: propClasses, error: null }
+          : schoolId ? await getClasses(schoolId) : { data: null, error: null };
+        const classYears: string[] = [...new Set<string>((classesResult.data || []).map((c: any) => c.academic_year).filter(Boolean))].sort().reverse();
+        const yearsData = classYears.length ? classYears : curriculumService.getAcademicYears();
         const currentYear = yearsData[0] || null;
 
         if (subjectsResult.data) {
+          setSubjectRecords(subjectsResult.data);
           setSubjects(subjectsResult.data.map((s: any) => typeof s === 'string' ? s : s.name));
         }
         if (classesResult.data) {
+          setClassRecords(classesResult.data);
           setClasses(classesResult.data.map((c: any) => c.grade || c.name || c));
         }
         setAcademicYears(yearsData);
@@ -783,6 +776,16 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
 
     loadFilterData();
   }, []);
+
+  const lessonSubjects = useMemo(() => {
+    if (!formData.class || !formData.academicYear) return [];
+    const selectedRows = classRecords.filter(c => c.grade === formData.class && c.academic_year === formData.academicYear && (!selectedClassId || c.id === selectedClassId));
+    return [...new Set(subjects)].filter(name => {
+      const matches = subjectRecords.filter(s => typeof s !== 'string' && s.name === name) as { name: string; school_id?: string | null; class_ids?: string[] }[];
+      const config = matches.find(s => s.school_id != null) || matches[0];
+      return config && (config.school_id === null || selectedRows.some(c => config.class_ids?.includes(c.id)));
+    });
+  }, [formData.class, formData.academicYear, selectedClassId, subjects, subjectRecords, classRecords]);
 
   // Load curriculum when subject, class, or academic year changes
   useEffect(() => {
@@ -881,6 +884,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
 
   // Reset form
   const resetForm = () => {
+    setSelectedClassId('');
     setFormData({
       title: "",
       subject: "",
@@ -924,7 +928,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
         // Validate file
         const validation = validateFile(file, {
           maxSize: 50, // 50MB max
-          allowedTypes: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'gif', 'mp4', 'mov', 'avi', 'wmv', 'mkv', 'webm']
+          allowedTypes: ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'gif', 'mp4', 'mov', 'avi', 'wmv', 'mkv', 'webm']
         });
 
         if (!validation.valid) {
@@ -1107,9 +1111,9 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
 
     try {
       // Find class ID - need to fetch from school_classes using grade and academic year
-      let classId: string | null = null;
+      let classId: string | null = selectedClassId || null;
 
-      if (formData.class && formData.academicYear) {
+      if (!classId && formData.class && formData.academicYear) {
         const resp: any = await apiPost('/school-admin/actions', {
           action: 'findClassId',
           schoolId,
@@ -1233,7 +1237,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
     // If academic year is not set, try to get the current academic year as default
     let academicYear = plan.academicYear || "";
     if (!academicYear) {
-      const currentYear = curriculumService.getAcademicYears()[0] || null;
+      const currentYear = academicYears[0] || null;
       academicYear = currentYear || "";
     }
 
@@ -1255,6 +1259,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
     setResourceFiles(plan.resourceFiles || []);
     setResourceLinks(plan.resourceLinks || []);
     setEvaluationItems(plan.evaluationItems || []);
+    setSelectedClassId(plan.classId || '');
     setEditingPlan(plan);
     setShowEditor(true);
   };
@@ -1284,6 +1289,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
     setResourceFiles(plan.resourceFiles || []);
     setResourceLinks(plan.resourceLinks || []);
     setEvaluationItems(plan.evaluationItems || []);
+    setSelectedClassId(plan.classId || '');
     setEditingPlan(null);
     setShowEditor(true);
   };
@@ -1323,7 +1329,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
               onClick={async () => {
                 resetForm();
                 // Set current academic year as default for new lesson plans
-                const currentYear = curriculumService.getAcademicYears()[0] || null;
+                const currentYear = academicYears[0] || null;
                 if (currentYear) {
                   setFormData(prev => ({ ...prev, academicYear: currentYear }));
                 }
@@ -1556,43 +1562,26 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Subject
-                    </label>
-                    <select
-                      value={formData.subject}
-                      onChange={(e) =>
-                        setFormData({ ...formData, subject: e.target.value })
-                      }
-                      className="w-full px-4 py-2.5 rounded-lg border border-gray-300 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-colors"
-                    >
-                      <option value="">Select Subject</option>
-                      {subjects.map((subject) => (
-                        <option key={subject} value={subject}>
-                          {subject}
-                        </option>
-                      ))}
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Class <span className="text-red-500">*</span></label>
+                    <select value={selectedClassId || classRecords.find(c => c.grade === formData.class && c.academic_year === formData.academicYear)?.id || ''}
+                      onChange={e => {
+                        const row = classRecords.find(c => c.id === e.target.value);
+                        setSelectedClassId(row?.id || '');
+                        setFormData(previous => ({ ...previous, class: row?.grade || '', academicYear: row?.academic_year || previous.academicYear, subject: '', chapterId: '' }));
+                        setSelectedLearningOutcomes([]);
+                      }} className="w-full px-4 py-2.5 rounded-lg border border-gray-300 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20">
+                      <option value="">Select Class</option>{classRecords.map(c => <option key={c.id} value={c.id}>{c.name || `Class ${c.grade}`} ({c.academic_year})</option>)}
                     </select>
                   </div>
-
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Class
-                    </label>
-                    <select
-                      value={formData.class}
-                      onChange={(e) =>
-                        setFormData({ ...formData, class: e.target.value })
-                      }
-                      className="w-full px-4 py-2.5 rounded-lg border border-gray-300 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-colors"
-                    >
-                      <option value="">Select Class</option>
-                      {classes.map((cls) => (
-                        <option key={cls} value={cls}>
-                          Class {cls}
-                        </option>
-                      ))}
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Subject <span className="text-red-500">*</span></label>
+                    <select value={formData.subject} disabled={!formData.class || !formData.academicYear}
+                      onChange={e => { setFormData(previous => ({ ...previous, subject: e.target.value, chapterId: '' })); setSelectedLearningOutcomes([]); }}
+                      className="w-full px-4 py-2.5 rounded-lg border border-gray-300 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-gray-100 disabled:cursor-not-allowed">
+                      <option value="">{!formData.class ? 'Select a class first' : !lessonSubjects.length ? 'No subjects assigned to this class' : 'Select Subject'}</option>
+                      {lessonSubjects.map(name => <option key={name} value={name}>{name}</option>)}
                     </select>
+                    {formData.class && !lessonSubjects.length && <p className="mt-1 text-xs text-gray-500">Assign subjects to this class in Settings.</p>}
                   </div>
 
                   <div>
@@ -1602,7 +1591,8 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
                     <select
                       value={formData.academicYear}
                       onChange={(e) => {
-                        setFormData({ ...formData, academicYear: e.target.value, chapterId: "" });
+                        setSelectedClassId('');
+                        setFormData({ ...formData, academicYear: e.target.value, class: "", subject: "", chapterId: "" });
                         setSelectedLearningOutcomes([]); // Reset when academic year changes
                       }}
                       className="w-full px-4 py-2.5 rounded-lg border border-gray-300 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-colors"
@@ -1858,7 +1848,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
                               Click to upload or drag and drop
                             </span>
                             <span className="text-xs text-gray-500">
-                              PDF, DOC, PPT, Images, Videos (Max 50MB)
+                              PDF, DOC/DOCX, PPT/PPTX, XLS/XLSX, images and videos (Max 50MB)
                             </span>
                           </>
                         )}
@@ -1868,7 +1858,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
                           onChange={handleFileUpload}
                           disabled={uploadingFiles}
                           className="hidden"
-                          accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.mp4,.mov,.avi,.wmv,.mkv,.webm"
+                          accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.jpg,.jpeg,.png,.gif,.mp4,.mov,.avi,.wmv,.mkv,.webm"
                         />
                       </label>
                     </div>
@@ -1890,6 +1880,11 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
                               <p className="text-sm font-medium text-gray-900 truncate">
                                 {file.name}
                               </p>
+                              <label className="mb-2 mt-2 block text-xs font-medium text-gray-600">Material title (optional)
+                                <input type="text" value={file.title || ''} maxLength={120} placeholder="e.g. Online safety presentation"
+                                  onChange={event => setResourceFiles(previous => previous.map(item => item.id === file.id ? { ...item, title: event.target.value } : item))}
+                                  className="mt-1 block min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900" />
+                              </label>
                               <div className="flex items-center gap-2">
                                 <p className="text-xs text-gray-500">
                                   {formatFileSize(file.size)}
@@ -1936,41 +1931,8 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
                                     </button>
 
                                     <button
-                                      onClick={() => {
-                                        logger.info('Download button clicked', { fileName: file.name, fileType: file.type });
-
-                                        const storageApiUrl = getApiUrl('storage');
-                                        let downloadUrl;
-                                        let method = 'unknown';
-
-                                        // Extract key from lesson-plans URL pattern
-                                        if (file.url!.includes('lesson-plans/')) {
-                                          const keyMatch = file.url!.match(/lesson-plans\/(.+)$/);
-                                          if (keyMatch) {
-                                            const extractedKey = 'lesson-plans/' + keyMatch[1];
-                                            downloadUrl = `${storageApiUrl}/document-access?key=${encodeURIComponent(extractedKey)}&mode=download`;
-                                            method = 'key-extraction';
-                                            logger.info('Using KEY method for download', { extractedKey });
-                                          }
-                                        }
-                                        // Fallback to full URL parameter
-                                        if (!downloadUrl) {
-                                          downloadUrl = `${storageApiUrl}/document-access?url=${encodeURIComponent(file.url!)}&mode=download`;
-                                          method = 'full-url';
-                                          logger.info('Using FULL URL method for download');
-                                        }
-
-                                        logger.info('Download method used', { method });
-                                        logger.info('Final download URL generated', { url: downloadUrl, urlLength: downloadUrl.length });
-
-                                        try {
-                                          window.open(downloadUrl, '_blank');
-                                          logger.info('Download window opened successfully');
-                                        } catch (error) {
-                                          logger.error('Invalid download URL', error);
-                                        }
-                                      }}
-                                      className="text-xs text-blue-600 hover:underline"
+                                      onClick={() => void downloadLessonResource(file)}
+                              className="text-xs text-blue-600 hover:underline"
                                       title="Download file"
                                     >
                                       Download

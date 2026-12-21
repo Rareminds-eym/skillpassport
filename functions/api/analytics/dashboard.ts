@@ -6,8 +6,6 @@ import {
   scopedRecruitmentQuery,
   RecruitmentAccessError,
 } from "../../lib/recruitment-scope";
-import { PERMISSIONS } from "../../lib/permissions";
-
 export const onRequestPost = withAuth(async (context) => {
   const user = getContextUser(context);
   const db = getServiceClient(context.env as any);
@@ -40,7 +38,7 @@ export const onRequestPost = withAuth(async (context) => {
     );
   const limit = Math.min(100, Math.max(1, Number(body.limit) || 15));
   try {
-    const scope = await recruitmentScope(db, user, PERMISSIONS.VIEW_ANALYTICS);
+    const scope = await recruitmentScope(db, user, 'recruitment.analytics_view');
     const query = (table: string, select = "*") =>
       scopedRecruitmentQuery(db, scope, table, select);
     const read = async (q: any): Promise<any[]> => {

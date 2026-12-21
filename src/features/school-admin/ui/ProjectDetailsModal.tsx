@@ -32,6 +32,15 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
 
   if (!isOpen || !project) return null;
 
+  const isPending = (project.approval_status || 'pending').toLowerCase() === 'pending';
+
+  const getStatusBadge = (status?: string): { label: string; className: string } => {
+    const normalized = (status || 'pending').toLowerCase();
+    if (normalized === 'approved') return { label: 'Approved', className: 'bg-green-100 text-green-800' };
+    if (normalized === 'rejected') return { label: 'Rejected', className: 'bg-red-100 text-red-800' };
+    return { label: 'Pending Approval', className: 'bg-yellow-100 text-yellow-800' };
+  };
+
   const handleApprove = async () => {
     if (!currentUserId) {
       toast.error('User not authenticated');
@@ -286,6 +295,23 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
             </div>
           </div>
 
+          {/* Submission Details */}
+          <div className="bg-yellow-50 rounded-xl p-4">
+            <h4 className="font-medium text-gray-900 mb-3">Submission Details</h4>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-sm text-gray-600">Status</p>
+                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(project.approval_status).className}`}>
+                  {getStatusBadge(project.approval_status).label}
+                </span>
+              </div>
+              <div>
+                <p className="text-sm text-gray-600">Submitted On</p>
+                <p className="font-medium text-gray-900">{formatDate(project.created_at)}</p>
+              </div>
+            </div>
+          </div>
+
           {/* Notes Input */}
           {showNotesInput && (
             <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4">
@@ -308,27 +334,33 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between p-6 border-t border-gray-200 bg-gray-50 rounded-b-2xl">
+        <div className="border-t border-gray-200 bg-gray-50 rounded-b-2xl">
+          {!isPending && (
+            <p className="px-6 pt-4 text-sm text-gray-500">
+              This project has already been {project.approval_status}. No further action is available.
+            </p>
+          )}
+          <div className="flex items-center justify-between p-6">
           <div className="text-sm text-gray-600">
             Submitted on {formatDate(project.created_at)}
           </div>
-          
+
           <div className="flex items-center gap-3">
             {!showNotesInput ? (
               <>
                 <button
                   onClick={() => handleActionClick('reject')}
-                  className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                  disabled={isProcessing}
+                  className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                  disabled={isProcessing || !isPending}
                 >
                   <XCircle className="h-4 w-4" />
                   Reject
                 </button>
-                
+
                 <button
                   onClick={() => handleActionClick('approve')}
-                  className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white hover:bg-green-700 rounded-lg transition-colors"
-                  disabled={isProcessing}
+                  className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white hover:bg-green-700 rounded-lg transition-colors disabled:opacity-50"
+                  disabled={isProcessing || !isPending}
                 >
                   <CheckCircle className="h-4 w-4" />
                   Approve
@@ -368,6 +400,7 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
                 </button>
               </>
             )}
+          </div>
           </div>
         </div>
       </div>

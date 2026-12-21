@@ -5,8 +5,9 @@
 
 import { withAuth } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { verifyOrgAccess} from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 
 /**
  * GET /api/recruitment/pipeline
@@ -32,7 +33,7 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has access to view candidates
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.VIEW_CANDIDATES);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_view');
     if (!access.allowed) {
         return access.error!;
     }
@@ -96,7 +97,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     }
 
     // Verify user has permission to manage candidates
-    const access = await verifyOrgAccess(supabase, user.sub, orgId, PERMISSIONS.MANAGE_CANDIDATES);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.candidates_manage');
     if (!access.allowed) {
         return access.error!;
     }
@@ -170,11 +171,11 @@ export const onRequestPut = withAuth(async (context: AuthenticatedContext) => {
         }
 
         // Verify user has access and permission to manage candidates
-        const access = await verifyOrgAccess(
+        const access = await verifyOrgPermission(
             supabase,
-            user.sub,
+            user,
             existing.organization_id,
-            PERMISSIONS.MANAGE_CANDIDATES
+            'recruitment.candidates_manage'
         );
         if (!access.allowed) {
             return access.error!;
@@ -263,11 +264,11 @@ export const onRequestPatch = withAuth(async (context: AuthenticatedContext) => 
         }
 
         // Verify user has access and permission
-        const access = await verifyOrgAccess(
+        const access = await verifyOrgPermission(
             supabase,
-            user.sub,
+            user,
             existing.organization_id,
-            PERMISSIONS.MANAGE_CANDIDATES
+            'recruitment.candidates_manage'
         );
         if (!access.allowed) {
             return access.error!;
@@ -348,11 +349,11 @@ export const onRequestPatch_assign = withAuth(async (context: AuthenticatedConte
         }
 
         // Verify user has access and permission
-        const access = await verifyOrgAccess(
+        const access = await verifyOrgPermission(
             supabase,
-            user.sub,
+            user,
             existing.organization_id,
-            PERMISSIONS.MANAGE_CANDIDATES
+            'recruitment.candidates_manage'
         );
         if (!access.allowed) {
             return access.error!;

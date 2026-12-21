@@ -1,4 +1,5 @@
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import { resolveEducatorLearners, authorizeEducatorProfileWrite, EducatorAccessError } from '../../../lib/educator-data-access';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import { notifyRealtime } from '../../../lib/realtime';
 import { apiDbError, apiError, apiSuccess  } from '../../../lib/response';
 import { getServiceClient } from '../../../lib/supabase';
@@ -127,19 +128,27 @@ export async function handleCreateCourseNotification(params: any, context: Authe
 
 export async function handleDbSelect(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
-  const { table, dbSelect, dbFilters } = params;
-  const allowedTables = ['learners', 'projects', 'trainings', 'certificates'];
-  if (!table || !allowedTables.includes(table)) return apiError(400, 'VALIDATION_ERROR', `Table not allowed: ${table}`, context.request, { startTime });
-  let dbQuery = supabase.from(table).select(dbSelect || '*');
-  if (dbFilters) {
-    if (dbFilters.school_id?.eq) dbQuery = dbQuery.eq('school_id', dbFilters.school_id.eq);
-    if (dbFilters.college_id?.eq) dbQuery = dbQuery.eq('college_id', dbFilters.college_id.eq);
-    if (dbFilters.school_class_id?.in) dbQuery = dbQuery.in('school_class_id', dbFilters.school_class_id.in);
-    if (dbFilters.is_deleted?.eq !== undefined) dbQuery = dbQuery.eq('is_deleted', dbFilters.is_deleted.eq);
-    if (dbFilters.learner_id?.in) dbQuery = dbQuery.in('learner_id', dbFilters.learner_id.in);
-    if (dbFilters.learner_id?.eq) dbQuery = dbQuery.eq('learner_id', dbFilters.learner_id.eq);
+  const { table, select, filters } = params;
+  if (!['learners', 'projects', 'trainings', 'certificates'].includes(table)) throw new EducatorAccessError('Table not allowed', 400);
+  if (select !== undefined && (typeof select !== 'string' || !/^(\*|[a-zA-Z_][a-zA-Z_0-9]*(?:\s*,\s*[a-zA-Z_][a-zA-Z_0-9]*)*)$/.test(select))) throw new EducatorAccessError('Invalid column selection', 400);
+  const scope = await resolveEducatorLearners(supabase, context);
+  if (filters?.school_id?.eq !== undefined && (scope.college || filters.school_id.eq !== scope.orgId)) throw new EducatorAccessError('School scope mismatch');
+  if (filters?.college_id?.eq !== undefined && (!scope.college || filters.college_id.eq !== scope.orgId)) throw new EducatorAccessError('College scope mismatch');
+  const ids = scope.learners.map(row => row.id);
+  let query = supabase.from(table).select(select || '*').in(table === 'learners' ? 'id' : 'learner_id', ids);
+  if (filters?.school_class_id?.in !== undefined) {
+    if (!Array.isArray(filters.school_class_id.in)) throw new EducatorAccessError('Invalid class filter', 400);
+    query = query.in('school_class_id', filters.school_class_id.in);
   }
-  const { data, error } = await dbQuery;
+  if (filters?.learner_id?.in !== undefined) {
+    if (!Array.isArray(filters.learner_id.in) || filters.learner_id.in.some((id: unknown) => typeof id !== 'string' || !ids.includes(id))) throw new EducatorAccessError('Learner scope mismatch');
+    query = query.in(table === 'learners' ? 'id' : 'learner_id', filters.learner_id.in);
+  }
+  if (filters?.learner_id?.eq !== undefined) {
+    if (!ids.includes(filters.learner_id.eq)) throw new EducatorAccessError('Learner scope mismatch');
+    query = query.eq(table === 'learners' ? 'id' : 'learner_id', filters.learner_id.eq);
+  }
+  const { data, error } = await query;
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data || [], context.request, { startTime });
 }
@@ -147,22 +156,29 @@ export async function handleDbSelect(params: any, context: AuthenticatedContext,
 export async function handleDbUpdate(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
   const { table, values, filters } = params;
-  const allowedUpdateTables = ['projects', 'trainings', 'certificates'];
-  if (!table || !allowedUpdateTables.includes(table)) return apiError(400, 'VALIDATION_ERROR', `Table not allowed: ${table}`, context.request, { startTime });
-  if (!values || !filters?.id?.eq) return apiError(400, 'VALIDATION_ERROR', 'Missing values or id filter', context.request, { startTime });
-  const { data, error } = await supabase.from(table).update(values).eq('id', filters.id.eq).select().maybeSingle();
+  if (!['projects', 'trainings', 'certificates'].includes(table)) throw new EducatorAccessError('Table not allowed', 400);
+  if (!values || typeof values !== 'object' || Array.isArray(values) || !filters?.id?.eq) throw new EducatorAccessError('Invalid activity update', 400);
+  if (Object.keys(values).some(key => !['approval_status', 'approval_notes', 'updated_at'].includes(key)) || !['sent_to_admin', 'rejected'].includes(values.approval_status)) throw new EducatorAccessError('Invalid educator approval fields', 400);
+  const scope = await resolveEducatorLearners(supabase, context);
+  const ids = scope.learners.map(row => row.id);
+  const target = await supabase.from(table).select('learner_id').eq('id', filters.id.eq).in('learner_id', ids).maybeSingle();
+  if (target.error) return apiDbError(target.error, context.request, { startTime });
+  if (!target.data) throw new EducatorAccessError('Activity is outside the educator scope');
+  const { data, error } = await supabase.from(table).update({ ...values, updated_at: new Date().toISOString() }).eq('id', filters.id.eq).in('learner_id', ids).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
-  return apiSuccess(data || null, context.request, { startTime });
+  return apiSuccess(data, context.request, { startTime });
 }
 
 export async function handleUpdateEducatorTable(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
+  await authorizeEducatorProfileWrite(supabase, context, params, 'update-educator-table');
   const { table, values, id, idField } = params;
   const allowedTables2 = ['school_educators', 'college_lecturers'];
   if (!table || !allowedTables2.includes(table)) return apiError(400, 'VALIDATION_ERROR', `Table not allowed: ${table}`, context.request, { startTime });
   if (!values || !id || !idField) return apiError(400, 'VALIDATION_ERROR', 'Missing values, id, or idField', context.request, { startTime });
   const tsField = table === 'college_lecturers' ? 'updatedAt' : 'updated_at';
-  const { data, error } = await supabase.from(table).update({ ...values, [tsField]: new Date().toISOString() }).eq(idField, id).select().maybeSingle();
+  const updateValues: Record<string, unknown> = { ...values, [tsField]: new Date().toISOString() };
+  const { data, error } = await supabase.from(String(table)).update(updateValues).eq(String(idField), id).eq('user_id', context.data.user.sub).select().maybeSingle();
   if (error) return apiDbError(error, context.request, { startTime });
   return apiSuccess(data || null, context.request, { startTime });
 }

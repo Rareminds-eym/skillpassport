@@ -1,3 +1,4 @@
+import { SchoolEducatorCourses } from '@/features/school-educator-courses/ui/SchoolEducatorCourses';
 import { useUser, useIsAuthenticated } from '@/shared/model/authStore';
 import { EducatorMappedCourses } from '@/features/college-course-workflow';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -131,35 +132,6 @@ const Courses: React.FC = () => {
           info: {
             type: 'college' as const,
             name: orgData?.name || 'College'
-          }
-        };
-      }
-
-      // Check if educator is part of a university
-      const uniResult = await apiPost<any>('/educator/actions', {
-        action: 'get-university-educator-by-user-id',
-        userId: educatorId,
-        select: 'university_id'
-      });
-      const universityEducator = uniResult?.data;
-
-      logger.info('University check result:', { universityEducator });
-
-      if (universityEducator?.university_id) {
-        // Fetch university name from organizations table
-        const orgResult = await apiPost<any>('/educator/actions', {
-          action: 'get-organization-by-id',
-          id: universityEducator.university_id,
-          select: 'name'
-        });
-        const orgData = orgResult?.data;
-        
-        logger.info('✅ Educator is affiliated with university:', orgData?.name);
-        return {
-          isAffiliated: true,
-          info: {
-            type: 'university' as const,
-            name: orgData?.name || 'University'
           }
         };
       }
@@ -515,6 +487,10 @@ const Courses: React.FC = () => {
   /** ─────────────────────────────────────────────
    *  UI STATES
    * ───────────────────────────────────────────── */
+  if (affiliationInfo?.type === 'school') {
+    return <div className="p-4 sm:p-6 lg:p-8"><SchoolEducatorCourses /></div>;
+  }
+
   if (affiliationInfo?.type === 'college') {
     return <div className="p-4 sm:p-6 lg:p-8"><EducatorMappedCourses /></div>;
   }

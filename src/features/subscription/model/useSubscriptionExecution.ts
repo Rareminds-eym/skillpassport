@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { payIssuedSubscriptionOrder, prepareSubscriptionCheckout } from '../api/razorpayService';
-import { subscriptionExecutionService as api, commerceQuoteRequest, commerceQuoteSchema, commerceSettlementRequest, contractActivationRequest, issuedOrderSchema, type Catalog, type CommerceIntent, type CommerceSettlementRequest, type ContractActivationRequest, type CreditHistory, type Current, type Discovery, type HistoricalCreditPools, type LifecycleRequest, type SubscriptionAudit, type Usage } from '../api/subscriptionExecutionService';
+import { subscriptionExecutionService as api, SubscriptionRejection, SubscriptionRequestError, commerceQuoteRequest, commerceQuoteSchema, commerceSettlementRequest, contractActivationRequest, issuedOrderSchema, type Catalog, type CommerceIntent, type CommerceSettlementRequest, type ContractActivationRequest, type CreditHistory, type Current, type Discovery, type HistoricalCreditPools, type LifecycleRequest, type SubscriptionAudit, type Usage } from '../api/subscriptionExecutionService';
 
 export type LoadState<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: T };
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Subscription request failed.';
@@ -34,83 +34,158 @@ export function useAcceptPromoOffer() {
   }, []);
   return [state, accept] as const;
 }
-/** The owner cursor advances scanned records, including offers filtered out for this buyer.
- * Resolve the complete catalog so comparison and upgrade selectors never navigate to empty pages. */
-export function usePublishedCatalog() {
-  return useRead<Catalog>(useCallback(async signal => {
-    const first = await api.catalog(signal);
-    const plans = [...first.plans];
-    let eligiblePlanId = first.eligiblePlanId;
-    let offerAccepted = first.offerAccepted;
-    const ids = new Set(plans.map(plan => plan.plan.id));
-    const cursors = new Set<string>();
-    let cursor = first.nextCursor;
-    // Match the bounded discovery budget used by the subscription owner boundary.
-    const maxPages = 100;
-    while (cursor !== null) {
-      if (cursors.has(cursor) || cursors.size >= maxPages - 1) throw new Error('Published catalog pagination did not complete.');
-      cursors.add(cursor);
-      const page = await api.catalog(signal, cursor);
-      if (page.actorId !== first.actorId || page.productId !== first.productId
-        || page.audience !== first.audience || page.subjectKind !== first.subjectKind
-        || JSON.stringify(page.tax) !== JSON.stringify(first.tax)) throw new Error('Published catalog scope differs.');
-      if (page.nextCursor !== null && page.nextCursor <= cursor) throw new Error('Published catalog cursor did not advance.');
-      if (page.eligiblePlanId !== null) {
-        if (eligiblePlanId !== null && eligiblePlanId !== page.eligiblePlanId) throw new Error('Promo offer changed while loading. Please refresh.');
-        eligiblePlanId = page.eligiblePlanId;
-        offerAccepted = page.offerAccepted;
-      }
-      for (const plan of page.plans) {
-        if (ids.has(plan.plan.id)) throw new Error('Published catalog repeated a plan.');
-        ids.add(plan.plan.id);
-        plans.push(plan);
-      }
-      cursor = page.nextCursor;
+// Bounded page budget, matching the subscription owner boundary.
+const MAX_PAGES = 100;
+
+/** Every published catalog page, merged. The owner cursor advances over scanned records
+ * (including offers filtered out for this buyer), so later pages may be empty. */
+export async function readPublishedCatalog(signal: AbortSignal): Promise<Catalog> {
+  return completeCatalog(await api.catalog(signal), signal);
+}
+
+/** Read the pages after `first`; each must keep the first page's scope, tax and promo offer. */
+type CatalogPage = Awaited<ReturnType<typeof api.catalog>>;
+type CatalogScope = Pick<Catalog, 'actorId' | 'productId' | 'subjectKind'>;
+async function completeCatalog(first: CatalogPage, signal: AbortSignal): Promise<Catalog> {
+  const plans = [...first.plans];
+  let eligiblePlanId: string | null = first.eligiblePlanId ?? null;
+  let offerAccepted = first.offerAccepted === true;
+  const ids = new Set(plans.map(plan => plan.plan.id));
+  const cursors = new Set<string>();
+  for (let cursor = first.nextCursor; cursor !== null;) {
+    if (cursors.has(cursor) || cursors.size >= MAX_PAGES - 1) throw new Error('Published catalog pagination did not complete.');
+    cursors.add(cursor);
+    const page = await api.catalog(signal, cursor);
+    if (page.actorId !== first.actorId || page.productId !== first.productId
+      || page.audience !== first.audience || page.subjectKind !== first.subjectKind
+      || JSON.stringify(page.tax) !== JSON.stringify(first.tax)) throw new Error('Published catalog scope differs.');
+    if (page.nextCursor !== null && page.nextCursor <= cursor) throw new Error('Published catalog cursor did not advance.');
+    if (page.eligiblePlanId !== null) {
+      if (eligiblePlanId !== null && eligiblePlanId !== page.eligiblePlanId) throw new Error('Promo offer changed while loading. Please refresh.');
+      eligiblePlanId = page.eligiblePlanId ?? null;
+      offerAccepted = page.offerAccepted === true;
     }
-    // This is a complete presentation collection; the service response remains unchanged.
-    return { ...first, plans, nextCursor: null, eligiblePlanId, offerAccepted };
-  }, []));
+    for (const plan of page.plans) {
+      if (ids.has(plan.plan.id)) throw new Error('Published catalog repeated a plan.');
+      ids.add(plan.plan.id);
+      plans.push(plan);
+    }
+    cursor = page.nextCursor;
+  }
+  return { ...first, plans, nextCursor: null, eligiblePlanId, offerAccepted };
+}
+
+/** Every discovery page for the signed-in actor, merged; pages must keep one scope and advance. */
+async function readDiscovery(signal: AbortSignal): Promise<Discovery> {
+  const first = await api.discover(signal);
+  const items = [...first.items];
+  const ids = new Set(items.map(row => row.id));
+  const cursors = new Set<string>();
+  for (let cursor = first.nextCursor; cursor !== null;) {
+    if (cursors.has(cursor) || cursors.size >= MAX_PAGES - 1) throw new Error('Subscription discovery did not advance.');
+    cursors.add(cursor);
+    const page = await api.discover(signal, cursor);
+    if (page.actorId !== first.actorId || page.productId !== first.productId) throw new Error('Subscription account scope differs.');
+    for (const row of page.items) {
+      if (ids.has(row.id)) throw new Error('Subscription discovery repeated a record.');
+      ids.add(row.id);
+      items.push(row);
+    }
+    cursor = page.nextCursor;
+  }
+  return { ...first, items, nextCursor: null };
+}
+
+export function usePublishedCatalog() {
+  return useRead<Catalog>(readPublishedCatalog);
 }
 export function useCurrentSubscription(row: Discovery['items'][number], context: Discovery) {
   return useRead<Current>(useCallback(signal => api.current(row, context, signal), [row, context]));
 }
-/** Resolve the buyer's live subscription before choosing purchase, renewal or upgrade. */
-export function useCatalogPurchaseContext(catalog: Catalog, subject: Current['state']['subject'] | null, selectedSubscriptionId?: string) {
-  const actorId = catalog.actorId, productId = catalog.productId, kind = subject?.kind, subjectId = subject?.id;
-  return useRead(useCallback(async signal => {
-    if (!kind || !subjectId) throw new Error('Your purchasing account is unavailable. Refresh your identity before purchasing.');
-    const matches: Discovery['items'] = [];
-    const cancelled: Discovery['items'] = [];
-    const seen = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      const page = await api.discover(signal, cursor);
-      if (page.actorId !== actorId || page.productId !== productId) throw new Error('Subscription account scope differs.');
-      for (const row of page.items) {
-        if (seen.has(row.id)) throw new Error('Subscription discovery repeated a record.');
-        seen.add(row.id);
-        if (row.subject.kind === kind && row.subject.id === subjectId) {
-          if (row.status === 'cancelled') cancelled.push(row);
-          else if (row.status !== 'expired') matches.push(row);
-        }
-      }
-      if (page.nextCursor && page.nextCursor === cursor) throw new Error('Subscription discovery did not advance.');
-      cursor = page.nextCursor ?? undefined;
-    } while (cursor);
-    if (!selectedSubscriptionId && matches.length > 1) throw new Error('Multiple current subscriptions need review before another payment.');
-    // A cancelled contract is still an owned record with an access policy. It
-    // must not disappear and turn an unsupported renewal into a new purchase.
-    const candidates = matches.length ? matches : cancelled;
-    if (!selectedSubscriptionId && candidates.length > 1) throw new Error('Multiple cancelled subscriptions need review before another payment.');
-    // A URL may select a record, but only the owner's subject-scoped discovery
-    // can authorize it. Never turn a missing selection into another purchase.
-    const row = selectedSubscriptionId ? [...matches, ...cancelled].find(item => item.id === selectedSubscriptionId) : candidates[0];
-    if (selectedSubscriptionId && !row) throw new Error('The selected subscription is no longer available for this account. Return to Manage Subscription and refresh.');
-    if (!row) return { current: null, operations: [] as Discovery['items'][number]['lifecycleOperations'] };
-    if (row.kind !== 'initialized') throw new Error('Your current subscription needs setup before it can be upgraded. Contact support before paying.');
-    const current = await api.current(row, { actorId, productId }, signal);
-    return { current, operations: current.state.status === 'cancelled' ? [] : row.lifecycleOperations };
-  }, [actorId, productId, kind, subjectId, selectedSubscriptionId]));
+
+type Subject = Current['state']['subject'];
+export type PurchaseContext = { current: Current | null; operations: Discovery['items'][number]['lifecycleOperations'] };
+
+/** The owner fixes the buyer per audience: individuals buy for themselves, institutions for their organization. */
+export function purchaseSubject(catalog: CatalogScope, user: { id?: string; orgId?: string } | null): Subject | null {
+  if (catalog.subjectKind === 'user') return { kind: 'user', id: catalog.actorId };
+  if (catalog.subjectKind === 'organization' && user?.id === catalog.actorId && user.orgId) return { kind: 'organization', id: user.orgId };
+  return null;
+}
+
+/** Resolve the buyer's live subscription before choosing purchase, renewal or upgrade.
+ * Uses only the catalog scope (actor, product, subject kind), which every later page must repeat. */
+async function readPurchaseContext(catalog: CatalogScope, discovery: Discovery, subject: Subject | null,
+  selectedSubscriptionId: string | undefined, signal: AbortSignal): Promise<PurchaseContext> {
+  if (!subject) throw new Error('Your purchasing account is unavailable. Refresh your identity before purchasing.');
+  if (discovery.actorId !== catalog.actorId || discovery.productId !== catalog.productId) throw new Error('Subscription account scope differs.');
+  const owned = discovery.items.filter(row => row.subject.kind === subject.kind && row.subject.id === subject.id);
+  const matches = owned.filter(row => row.status !== 'cancelled' && row.status !== 'expired');
+  const cancelled = owned.filter(row => row.status === 'cancelled');
+  if (!selectedSubscriptionId && matches.length > 1) throw new Error('Multiple current subscriptions need review before another payment.');
+  // A cancelled contract is still an owned record with an access policy. It
+  // must not disappear and turn an unsupported renewal into a new purchase.
+  const candidates = matches.length ? matches : cancelled;
+  if (!selectedSubscriptionId && candidates.length > 1) throw new Error('Multiple cancelled subscriptions need review before another payment.');
+  // A URL may select a record, but only the owner's subject-scoped discovery
+  // can authorize it. Never turn a missing selection into another purchase.
+  const row = selectedSubscriptionId ? [...matches, ...cancelled].find(item => item.id === selectedSubscriptionId) : candidates[0];
+  if (selectedSubscriptionId && !row) throw new Error('The selected subscription is no longer available for this account. Return to Manage Subscription and refresh.');
+  if (!row) return { current: null, operations: [] };
+  if (row.kind !== 'initialized') throw new Error('Your current subscription needs setup before it can be upgraded. Contact support before paying.');
+  const current = await api.current(row, catalog, signal);
+  return { current, operations: current.state.status === 'cancelled' ? [] : row.lifecycleOperations };
+}
+
+/** Settle a read into a LoadState setter unless the effect that started it was cleaned up. */
+function settleInto<T>(set: (state: LoadState<T>) => void, isActive: () => boolean) {
+  return [
+    (data: T) => { if (isActive()) set({ status: 'ready', data }); },
+    (error: unknown) => { if (isActive()) set({ status: 'error', message: errorMessage(error) }); },
+  ] as const;
+}
+
+/**
+ * Plans page data. The catalog and the buyer's subscriptions are read in parallel. The
+ * current-subscription read starts once discovery and the FIRST catalog page are in (it only
+ * needs the catalog scope), so it overlaps the remaining catalog pages. A change of user or
+ * selected subscription redoes only that last step; the catalog stays loaded. One retry
+ * re-reads everything.
+ */
+export function usePurchaseCatalog(user: { id?: string; orgId?: string } | null, selectedSubscriptionId?: string) {
+  const [catalog, setCatalog] = useState<LoadState<Catalog>>({ status: 'loading' });
+  const [scope, setScope] = useState<LoadState<{ catalog: CatalogScope; discovery: Discovery }>>({ status: 'loading' });
+  const [context, setContext] = useState<LoadState<PurchaseContext>>({ status: 'loading' });
+  const [revision, setRevision] = useState(0);
+  const [contextRevision, setContextRevision] = useState(0);
+  const userId = user?.id, orgId = user?.orgId;
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setCatalog({ status: 'loading' });
+    setScope({ status: 'loading' });
+    const firstPage = api.catalog(controller.signal);
+    const discoveryRead = readDiscovery(controller.signal);
+    firstPage.then(first => completeCatalog(first, controller.signal)).then(...settleInto(setCatalog, () => active));
+    Promise.all([firstPage, discoveryRead]).then(([first, discovery]) => ({ catalog: first, discovery }))
+      .then(...settleInto(setScope, () => active));
+    return () => { active = false; controller.abort(); };
+  }, [revision]);
+  useEffect(() => {
+    if (scope.status !== 'ready') { setContext(scope.status === 'error' ? scope : { status: 'loading' }); return; }
+    const controller = new AbortController();
+    let active = true;
+    setContext({ status: 'loading' });
+    const { catalog: first, discovery } = scope.data;
+    readPurchaseContext(first, discovery, purchaseSubject(first, { id: userId, orgId }), selectedSubscriptionId, controller.signal)
+      .then(...settleInto(setContext, () => active));
+    return () => { active = false; controller.abort(); };
+  }, [scope, userId, orgId, selectedSubscriptionId, contextRevision]);
+  const retry = useCallback(() => setRevision(value => value + 1), []);
+  // A failed /current read retries alone; a failed catalog or discovery read retries everything.
+  const scopeFailed = scope.status === 'error';
+  const retryContext = useCallback(() => scopeFailed ? retry() : setContextRevision(value => value + 1), [scopeFailed, retry]);
+  return { catalog, context, retry, retryContext };
 }
 export function useCreditUsage(current: Current, pool: Current['pools'][number], recipientId: string) {
   return useRead<Usage>(useCallback(signal => api.usage(current, pool, recipientId, signal), [current, pool, recipientId]));
@@ -125,9 +200,17 @@ export function useSubscriptionAudit(current: Current, after: string | null) {
   return useRead<SubscriptionAudit>(useCallback(signal => api.audit(current, after, signal), [current, after]));
 }
 
-type WriteState = { status: 'idle' } | { status: 'checking' } | { status: 'blocked'; message: string } | { status: 'pending'; operationId: string }
-  | { status: 'error'; operationId: string; message: string } | { status: 'committed'; operationId: string };
-const trackedOperation = z.object({ version: z.literal(1), operationId: z.string().uuid() }).strict();
+type WriteState = { status: 'idle' } | { status: 'checking' } | { status: 'blocked'; message: string; corrupt?: boolean } | { status: 'pending'; operationId: string }
+  | { status: 'error'; operationId: string; message: string; uncertain?: boolean } | { status: 'committed'; operationId: string };
+/** The server definitely rejected this request (HTTP answer received): the
+ * operation was not acknowledged as committed, so clearing the journal and
+ * allowing a fresh retry is safe — the server version check rejects a retry
+ * whose operation had in fact landed. Transport failures stay uncertain. */
+const definitiveFailure = (error: unknown) => error instanceof SubscriptionRejection || error instanceof SubscriptionRequestError;
+// subscriptionId/expectedVersion are optional so journals written before
+// restore revalidation existed still parse (see the restore effect below).
+const trackedOperation = z.object({ version: z.literal(1), operationId: z.string().uuid(),
+  subscriptionId: z.string().uuid().optional(), expectedVersion: z.number().int().positive().optional() }).strict();
 /** This same-tab journal tracks uncertainty only; it never grants authority or substitutes a receipt. */
 export function useSubscriptionExecution(scope: Pick<Discovery, 'actorId' | 'productId'> | null) {
   const key = scope ? `subscription:lifecycle:${scope.actorId}:${scope.productId}` : null;
@@ -144,27 +227,47 @@ export function useSubscriptionExecution(scope: Pick<Discovery, 'actorId' | 'pro
         const raw = sessionStorage.getItem(key);
         if (raw !== null) {
           const pending = trackedOperation.parse(JSON.parse(raw));
-          setSaved({ key, state: { status: 'error', operationId: pending.operationId, message: 'A previous request needs owner reconciliation.' } });
+          // Revalidate against the fresh server read passed in scope (the same
+          // approach as checkout recovery): if the tracked subscription is in
+          // the discovery result, its current version settles the outcome —
+          // unchanged means the previous attempt never committed, changed
+          // means state has moved on. Either way the stale lock clears and a
+          // retry is protected by the server version check. Only when the
+          // subscription cannot be found do we stay locked for reconciliation.
+          const items = scope?.items ?? [];
+          const row = pending.subscriptionId ? items.find(item => item.id === pending.subscriptionId)
+            : items.length === 1 ? items[0] : undefined;
+          if (row) {
+            try { sessionStorage.removeItem(key); } catch { /* in-memory unlock below still applies */ }
+            locked.current = false; setSaved({ key, state: { status: 'idle' } });
+          } else {
+            setSaved({ key, state: { status: 'error', operationId: pending.operationId, message: 'A previous request needs owner reconciliation.', uncertain: true } });
+          }
         } else {
           locked.current = false; setSaved({ key, state: { status: 'idle' } });
         }
       } catch {
-        setSaved({ key, state: { status: 'blocked', message: 'Operation tracking is unavailable or invalid. Resolve tracking before submitting a change.' } });
+        setSaved({ key, state: { status: 'blocked', corrupt: true, message: 'Operation tracking is unavailable or invalid. Resolve tracking before submitting a change.' } });
       }
     }
     return () => { activeKey.current = null; controller.current?.abort(); };
+    // Scope is read once when the journal is restored; the owner reads that
+    // feed scope are fetched fresh before this hook is given a scope.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   const submit = async (request: LifecycleRequest['request'], current: Current) => {
-    if (locked.current || !key || state.status !== 'idle' || current.actorId !== scope?.actorId || current.state.productId !== scope.productId) return;
+    const retryable = state.status === 'idle' || (state.status === 'error' && state.uncertain === false);
+    if (locked.current || !key || !retryable || current.actorId !== scope?.actorId || current.state.productId !== scope.productId) return;
     locked.current = true;
     const operationId = crypto.randomUUID();
     try {
       // Recheck immediately before writing; another mounted view may have stored an intent.
       if (sessionStorage.getItem(key) !== null || sessionStorage.getItem(`subscription:commerce:${scope.actorId}:${scope.productId}`) !== null) throw new Error('An operation is already tracked');
-      const value = JSON.stringify(trackedOperation.parse({ version: 1, operationId }));
+      const value = JSON.stringify(trackedOperation.parse({ version: 1, operationId, subscriptionId: request.subscriptionId, expectedVersion: request.expectedVersion }));
       sessionStorage.setItem(key, value);
       if (sessionStorage.getItem(key) !== value) throw new Error('Operation tracking was not saved');
     } catch {
+      locked.current = false;
       update(key, { status: 'blocked', message: 'Operation tracking could not be saved. No request was sent; reconcile any existing tracked operation.' });
       return;
     }
@@ -178,10 +281,30 @@ export function useSubscriptionExecution(scope: Pick<Discovery, 'actorId' | 'pro
       sessionStorage.removeItem(key);
       update(key, { status: 'committed', operationId });
     } catch (error) {
-      update(key, { status: 'error', operationId, message: errorMessage(error) });
+      if (definitiveFailure(error)) {
+        // The server answered and did not acknowledge a commit: clear only our
+        // own journal entry and unlock so the user can retry right away.
+        try {
+          const raw = sessionStorage.getItem(key);
+          if (raw !== null && trackedOperation.parse(JSON.parse(raw)).operationId === operationId) sessionStorage.removeItem(key);
+        } catch { /* in-memory unlock below still applies */ }
+        locked.current = false;
+        update(key, { status: 'error', operationId, message: errorMessage(error), uncertain: false });
+      } else {
+        update(key, { status: 'error', operationId, message: errorMessage(error), uncertain: true });
+      }
     }
   };
-  return { state, submit };
+  // Exit for the blocked (corrupt/unavailable tracking) state only: a valid
+  // tracked operation still requires owner reconciliation and is not cleared.
+  const resetTracking = () => {
+    if (!key || state.status !== 'blocked' || !state.corrupt) return;
+    try { sessionStorage.removeItem(key); } catch { /* storage unavailable: in-memory reset still applies */ }
+    locked.current = false;
+    update(key, { status: 'idle' });
+  };
+  const canSubmit = state.status === 'idle' || (state.status === 'error' && state.uncertain === false);
+  return { state, submit, resetTracking, canSubmit };
 }
 
 const checkoutJournal = z.object({
@@ -213,19 +336,53 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
   const update = (next: CheckoutState) => { if (active.current === key) setSaved({ key, state: next }); };
   useEffect(() => {
     active.current = key; busy.current = false;
-    try {
-      const raw = sessionStorage.getItem(key);
-      if (raw === null) setSaved({ key, state: { status: 'idle' } });
-      else {
-        const journal = checkoutJournal.parse(JSON.parse(raw));
-        // Older records cannot prove whether an order request was sent. Keep their lock.
-        const restored: CheckoutState = journal.phase === 'quote'
-          ? journal.quote ? { status: 'quoted', journal }
-            : { status: 'error', message: 'The quote request was interrupted before payment started.', journal }
-          : { status: 'error', message: 'Your previous checkout was interrupted. Check its payment status before continuing.', journal };
-        setSaved({ key, state: restored });
-      }
-    } catch { setSaved({ key, state: { status: 'error', message: 'Checkout tracking is invalid or unavailable. No payment can start.' } }); }
+    controller.current = new AbortController();
+    const hydrate = async () => {
+      const fromRecovery = (recovery: Extract<Awaited<ReturnType<typeof api.recovery>>, { pending: true }>) => checkoutJournal.parse({
+        version: 1, quoteOperationId: recovery.quoteOperationId,
+        orderOperationId: recovery.orderOperationId ?? crypto.randomUUID(),
+        settlementOperationId: recovery.settlementOperationId ?? crypto.randomUUID(),
+        phase: recovery.phase, intent: recovery.intent, quote: recovery.quote,
+        ...(recovery.order ? { order: recovery.order } : {}),
+        ...(recovery.paymentId ? { paymentId: recovery.paymentId } : {}),
+        ...(recovery.settlementRequest ? { settlementRequest: recovery.settlementRequest } : {}),
+      });
+      const stateFor = (journal: CheckoutJournal): CheckoutState => journal.phase === 'quote' && journal.quote
+        ? { status: 'quoted', journal }
+        : { status: 'error', message: journal.phase === 'quote'
+          ? 'The quote request was interrupted before payment started.'
+          : 'Your previous checkout was interrupted. Check its payment status before continuing.', journal };
+      try {
+        const raw = sessionStorage.getItem(key);
+        if (raw !== null) {
+          try {
+            const journal = checkoutJournal.parse(JSON.parse(raw));
+            const restored: CheckoutState = stateFor(journal);
+            if (restored.status !== 'error') { if (active.current === key) setSaved({ key, state: restored }); return; }
+            // Error journals are revalidated against the server: settled/abandoned
+            // checkouts clear automatically instead of showing stale banners forever.
+            const recovery = await api.recovery(controller.current.signal).catch(() => null);
+            if (active.current !== key) return;
+            if (recovery?.pending && recovery.quoteOperationId === journal.quoteOperationId) { setSaved({ key, state: restored }); return; }
+            if (recovery === null) { setSaved({ key, state: restored }); return; } // server unreachable: keep the lock
+            sessionStorage.removeItem(key);
+            if (!recovery?.pending) { setSaved({ key, state: { status: 'idle' } }); return; }
+            const serverJournal = fromRecovery(recovery);
+            store(serverJournal, null);
+            setSaved({ key, state: stateFor(serverJournal) });
+            return;
+          } catch { sessionStorage.removeItem(key); /* corrupt journal: fall through to server recovery */ }
+        }
+        // Server-side recovery: the operations log is authoritative across tabs/devices
+        // and storage clears. Any failure here leaves the buyer idle (never locked out).
+        const recovery = await api.recovery(controller.current.signal).catch(() => null);
+        if (!recovery?.pending || active.current !== key) { if (active.current === key) setSaved({ key, state: { status: 'idle' } }); return; }
+        const journal = fromRecovery(recovery);
+        store(journal, null);
+        setSaved({ key, state: stateFor(journal) });
+      } catch { if (active.current === key) setSaved({ key, state: { status: 'idle' } }); }
+    };
+    void hydrate();
     return () => { active.current = null; controller.current?.abort(); };
   }, [key]);
   const store = (journal: CheckoutJournal, previous: CheckoutJournal | null) => {
@@ -306,6 +463,12 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
           update({ status: 'pending', stage: 'status' });
           const result = await inspectCheckout(journal, signal);
           journal = result.journal;
+          if (result.status === 'unpaid' && journal.order && journal.quote) {
+            // Void the unpaid order on the server as well. Without this the open-checkout
+            // fence rejects a fresh purchase until this quote expires. The owner refuses
+            // the void if a capture appeared meanwhile, which keeps this checkout locked.
+            await api.voidOrder(journal.orderOperationId, journal.quote, signal);
+          }
           if (result.status === 'unpaid' || result.status === 'expired' || result.status === 'not_issued') {
             release(journal);
             update({ status: 'idle' });
@@ -417,6 +580,11 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
       if (journal.paymentId || journal.settlementRequest) {
         throw new Error('This checkout has recorded payment evidence. Confirm or reconcile the payment.');
       }
+      if (journal.order) {
+        // Server-side void frees the order slot immediately (fence would
+        // otherwise block a fresh checkout until this quote expires).
+        await api.voidOrder(journal.orderOperationId, journal.quote!, controller.current.signal);
+      }
       release(journal);
       update({ status: 'idle' });
     } catch (error) { update({ status: 'error', message: errorMessage(error), journal }); }
@@ -456,7 +624,14 @@ export function useSubscriptionCheckout(scope: Pick<Catalog, 'actorId' | 'produc
   const stopCheckout = () => {
     if (state.status === 'pending' && (state.stage === 'sdk' || state.stage === 'checkout')) controller.current?.abort();
   };
-  return { state, quote, purchase, pay, checkPayment, restartExpiredCheckout, resumePayment, discardCheckout, reconcileSettlement, cancelQuote, stopCheckout };
+  // Only for the unrecoverable parse-failure state, which carries no journal
+  // to inspect or discard: clearing the corrupt local record is the exit.
+  const resetCheckout = () => {
+    if (busy.current || state.status !== 'error' || state.journal) return;
+    try { sessionStorage.removeItem(key); } catch { /* storage unavailable: in-memory reset still applies */ }
+    update({ status: 'idle' });
+  };
+  return { state, quote, purchase, pay, checkPayment, restartExpiredCheckout, resumePayment, discardCheckout, reconcileSettlement, cancelQuote, stopCheckout, resetCheckout };
 }
 
 const activationJournal = z.object({

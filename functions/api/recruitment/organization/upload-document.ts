@@ -5,9 +5,10 @@
 
 import { withAuth, getContextUser } from '../../../lib/auth';
 import { getServiceClient } from '../../../lib/supabase';
-import { verifyOrgAccess, PERMISSIONS } from '../../../lib/permissions';
+import { verifyOrgAccess} from '../../../lib/permissions';
+import { verifyOrgPermission } from '../../../lib/permissions';
 import { R2Client } from '../../storage/utils/r2-client';
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../../lib/types';
 import type { PagesEnv } from '../../../lib/types';
 
 // Allowed file types and sizes
@@ -42,7 +43,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             }, { status: 400 });
         }
 
-        const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_TEAM);
+        const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
         if (!access.allowed) {
             return access.error!;
         }
@@ -133,7 +134,7 @@ export const onRequestDelete = withAuth(async (context: AuthenticatedContext) =>
         }, { status: 400 });
     }
 
-    const access = await verifyOrgAccess(supabase, user.id, orgId, PERMISSIONS.MANAGE_TEAM);
+    const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
     if (!access.allowed) {
         return access.error!;
     }

@@ -1,4 +1,4 @@
-import { LearnerContext, OpportunityContext } from '@/features/learner-profile/model';
+import type { LearnerContext, OpportunityContext } from '../../model';
 
 /**
  * Job Matching Prompt Templates

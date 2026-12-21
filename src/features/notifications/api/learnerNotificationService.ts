@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/shared/api/apiClient';
+import { apiPost } from '@/shared/api/apiClient';
 import { getWSClient } from '@/shared/api/wsRealtimeClient';
 import { getLogger } from '@/shared/config/logging';
 

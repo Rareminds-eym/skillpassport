@@ -13,7 +13,7 @@
  * 'get-enrollment-overview', 'get-course-options', 'get-academic-status',
  * 'get-directory-tree', and 'get-learner-directory'.
  */
-import type { AuthenticatedContext } from '@rareminds-eym/auth-core';
+import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import {
   buildAcademicStatusOverview,

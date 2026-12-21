@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiDelete } from '@/shared/api/apiClient';
+import { apiGet, apiPost } from '@/shared/api/apiClient';
 import type { Organization, OrganizationSubscription, RenewalOptions } from '../model/types';
 
 export const createOrganization = async (

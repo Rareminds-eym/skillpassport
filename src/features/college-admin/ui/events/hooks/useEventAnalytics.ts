@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { CollegeEvent } from '@/features/learner-profile/model';
+import type { CollegeEvent } from '../types';
 
 export interface EventAnalytics {
   // Event counts by type

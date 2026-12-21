@@ -1,5 +1,7 @@
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {learningDecisions} from './learning-eligibility';
+import {hasServiceFeatureEntitlement} from '../shared/lib/subscription-access';
+import type {PagesEnv} from './types';
 
 /** A bounded, leased batch. Partial delivery is safe because receipts are atomic. */
 async function dispatchNotificationPage(db:SupabaseClient,env:Record<string,any>,deadline:number){
@@ -20,6 +22,8 @@ async function dispatchNotificationPage(db:SupabaseClient,env:Record<string,any>
    await Promise.all((rows||[]).slice(start,start+5).map(async(row:any)=>{
     const learner=work.learner_id?fixedLearner:row,job=work.learner_id?row:fixedJob;
     if(!learner?.user_id||!job?.learning_requirements?.length||job.status!=='open'||!job.is_active)return;
+    // Eligibility no longer checks the AI Job Matching add-on (RQD-259); keep these alerts for add-on holders only, as before.
+    if(!await hasServiceFeatureEntitlement(env as PagesEnv,learner.user_id,'ai_job_matching'))return;
     const [result]=await learningDecisions(db,env,learner.user_id,learner.id,[job]);
     if(result.learning_eligibility?.state==='unknown')throw new Error('Authoritative learning evidence unavailable');
     if(result.learning_eligibility?.state!=='eligible')return;

@@ -1,4 +1,4 @@
-import { EducatorContext } from '@/features/learner-profile/model';
+import type { EducatorContext } from '../../model';
 
 /**
  * Senior Prompt Engineering: Educator AI Copilot System Prompt

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks=vi.hoisted(()=>({from:vi.fn(),rpc:vi.fn(),convert:vi.fn(),insert:vi.fn(),warn:vi.fn()}));
 vi.mock('../../../../lib/logger',()=>({createLogger:()=>({warn:mocks.warn})}));
-vi.mock('../../../../lib/auth',()=>({getContextUser:()=>({id:'teacher'}),getServiceClient:()=>mocks}));
+vi.mock('../../../../lib/auth',()=>({getContextUser:()=>({id:'teacher',roles:['college_educator']}),getServiceClient:()=>mocks}));
 vi.mock('../../utils/course-index',()=>({requireCourseAccess:async()=>true}));
 vi.mock('../../utils/saved-assessment',async original=>({...await original<typeof import('../../utils/saved-assessment')>(),structureSavedWorksheet:mocks.convert}));
 import { AssessmentModelError } from '../../utils/saved-assessment';

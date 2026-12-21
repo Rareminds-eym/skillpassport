@@ -1,17 +1,5 @@
 import React, { useState } from 'react';
-import {
-  XMarkIcon,
-  ExclamationTriangleIcon,
-  CheckCircleIcon,
-  LockClosedIcon,
-  ChatBubbleLeftRightIcon,
-  CalendarIcon,
-  ShieldExclamationIcon,
-  ClockIcon,
-  DocumentTextIcon,
-  PencilSquareIcon,
-  ArrowPathIcon,
-} from '@heroicons/react/24/outline';
+import { XMarkIcon, ExclamationTriangleIcon, CheckCircleIcon, LockClosedIcon, ChatBubbleLeftRightIcon, CalendarIcon, ClockIcon, DocumentTextIcon, PencilSquareIcon, ArrowPathIcon } from '@heroicons/react/24/outline';
 
 interface MentorResponseModalProps {
   note: {

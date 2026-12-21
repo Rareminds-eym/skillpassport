@@ -1,15 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState, useEffect } from "react";
-import {
-  BookOpenIcon,
-  ChartBarIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  ExclamationTriangleIcon,
-  AcademicCapIcon,
-  CalendarIcon,
-  FunnelIcon,
-} from "@heroicons/react/24/outline";
+import { BookOpenIcon, ChartBarIcon, CheckCircleIcon, ExclamationTriangleIcon, FunnelIcon } from "@heroicons/react/24/outline";
 import { getLogger } from '@/shared/config/logging';
 import { apiPost } from '@/shared/api/apiClient';
 

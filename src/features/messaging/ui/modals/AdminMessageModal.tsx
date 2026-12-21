@@ -61,7 +61,7 @@ const AdminMessageModal: FC<AdminMessageModalProps> = ({
       }
 
       // educator / college_educator — need to resolve educator record id first
-      const { data: educatorData } = await apiPost<{ data: { id: string; collegeId?: string } }>('/messaging/actions', {
+      const { data: educatorData } = await apiPost<{ data: { id: string; user_id?: string; collegeId?: string } }>('/messaging/actions', {
         action: 'resolve-user-context',
         userId: currentUser?.id,
         type: userRole === 'college_educator' ? 'college_educator' : 'educator',
@@ -71,9 +71,11 @@ const AdminMessageModal: FC<AdminMessageModalProps> = ({
       if (userRole === 'college_educator') {
         const collegeId = educatorData.collegeId || learner.college_id;
         if (!collegeId) throw new Error('No college ID found');
+        // Use user_id (auth UUID) not id (college_lecturers PK) so conversations.educator_id FK matches the actor
+        const lecturerId = educatorData.user_id || educatorData.id;
         return MessageService.getOrCreatelearnerCollegeLecturerConversation(
-          learnerId,
-          educatorData.id,
+          learner.user_id || learnerId,
+          lecturerId,
           collegeId,
           undefined,
           'General Inquiry'
@@ -109,7 +111,7 @@ const AdminMessageModal: FC<AdminMessageModalProps> = ({
     mutationFn: async (text: string) => {
       if (!conversation) throw new Error('No conversation');
       if (!currentUser?.id) throw new Error('User not authenticated');
-      const senderType = userRole;
+      const senderType = (userRole === 'school_educator' || userRole === 'educator') ? 'educator' : userRole;
       const receiverId = learner.id;
       if (!receiverId) throw new Error('Learner ID is required');
 

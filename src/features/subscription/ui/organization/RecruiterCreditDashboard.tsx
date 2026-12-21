@@ -1,6 +1,6 @@
 import React from 'react';
 import { useEntitlementManifest } from '@/features/subscription/model/useEntitlementManifest';
-import { AlertTriangle, Users, Mail, Phone, Briefcase, Zap, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Users, Mail, Phone, Briefcase, ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 interface CreditCardProps {

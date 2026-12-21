@@ -6,7 +6,7 @@ import {
     UserPlus,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import ReactApexChart from "react-apexcharts";
+import ApexChartImport from "react-apexcharts";
 import { useNavigate } from "react-router-dom";
 import { KPIDashboard } from '@/widgets/kpi-dashboard';
 
@@ -15,6 +15,11 @@ import { getLogger } from '@/shared/config/logging';
 
 import { useUser } from '@/shared/model/authStore';
 const logger = getLogger('school-admin-dashboard');
+
+// Handle both Vite's CommonJS export wrapper and the direct chart component.
+const ReactApexChart =
+  (ApexChartImport as unknown as { default?: typeof ApexChartImport }).default ?? ApexChartImport;
+
 
 interface CourseStats {
   category: string;

@@ -5,7 +5,7 @@ import type { User } from '@/shared/types/college';
 interface UserFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (userData: Partial<User>) => Promise<{ success: boolean; error?: string }>;
+  onSubmit: (userData: Partial<User>) => Promise<{ success: boolean; error?: any }>;
   user?: User | null;
   departments: Array<{ id: string; name: string }>;
 }
@@ -55,7 +55,10 @@ const UserFormModal: React.FC<UserFormModalProps> = ({
     if (result.success) {
       onClose();
     } else {
-      setError(result.error || 'Failed to save user');
+      const errorMessage = typeof result.error === 'object' && result.error !== null
+        ? (result.error as any).message || JSON.stringify(result.error)
+        : result.error;
+      setError(errorMessage || 'Failed to save user');
     }
 
     setLoading(false);
@@ -78,7 +81,7 @@ const UserFormModal: React.FC<UserFormModalProps> = ({
 
   if (!isOpen) return null;
 
-  const availableRoles = ['College Admin', 'HoD', 'Faculty', 'Lecturer', 'Exam Cell', 'Finance Admin', 'Placement Officer'];
+  const availableRoles = ['HoD', 'Faculty', 'Lecturer', 'Exam Cell', 'Finance Admin', 'Placement Officer'];
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">

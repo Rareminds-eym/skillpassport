@@ -140,9 +140,11 @@ export function formatOtp(value) {
   return value.replace(/\D/g, '').slice(0, 4);
 }
 
+// Uppercase the first letter only; keep the rest as typed ("QA", "McDonald").
 export function capitalizeFirstLetter(name) {
   if (!name || typeof name !== 'string') return '';
-  return name.trim().charAt(0).toUpperCase() + name.trim().slice(1).toLowerCase();
+  const trimmed = name.trim();
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
 export function capitalizeName(name) {
@@ -150,6 +152,6 @@ export function capitalizeName(name) {
   return name
     .trim()
     .split(' ')
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ');
 }
