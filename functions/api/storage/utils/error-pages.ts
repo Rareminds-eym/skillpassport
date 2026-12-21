@@ -313,7 +313,7 @@ export function generateUnauthorizedPage(): string {
 /**
  * Escape HTML to prevent XSS
  */
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   const map: Record<string, string> = {
     '&': '&amp;',
     '<': '&lt;',

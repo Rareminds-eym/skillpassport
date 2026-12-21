@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiPost } from '@/shared/api/apiClient';
-import { downloadCertificate, getCertificateProxyUrl } from '@/shared/lib/certificateUtils';
+import { downloadCertificate, getCertificateProxyUrl, getCertificateViewUrl } from '@/shared/lib/certificateUtils';
 import '@/shared/lib/suppressRechartsWarnings'; // Auto-suppress Recharts warnings
 
 // Compact tooltip for chart
@@ -605,7 +605,7 @@ const CompactCourseCard = ({ course, onClick }) => {
     e.stopPropagation();
     if (certificateUrl) {
       const viewUrl = getCertificateProxyUrl(certificateUrl, 'inline');
-      window.open(viewUrl, '_blank');
+      window.open(getCertificateViewUrl(viewUrl, course.courseName), '_blank');
     }
   };
 

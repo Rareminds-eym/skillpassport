@@ -22,7 +22,7 @@ import { useNavigate } from "react-router-dom";
 import { useUser } from '@/shared/model/authStore';
 import { useLearnerDataById } from '@/entities/learner';
 import { apiPost, apiGet } from '@/shared/api/apiClient';
-import { downloadCertificate, viewCertificate } from "@/shared/lib/certificateUtils";
+import { downloadCertificate, getCertificateViewUrl, viewCertificate } from "@/shared/lib/certificateUtils";
 import toast from 'react-hot-toast';
 import { getLogger } from '@/shared/config/logging';
 import { useCertificateAvailability, useCertificateModal } from '@/features/certificate-generation';
@@ -282,7 +282,7 @@ const ModernLearningCard = ({
 
       // An issued certificate is always opened, never created again
       if (certificateUrl) {
-        viewCertificate(certificateUrl);
+        viewCertificate(certificateUrl, item.course || item.title);
         return;
       }
     
@@ -465,7 +465,7 @@ const ModernLearningCard = ({
   const renderListCertificateButton = () => (
     <button
       type="button"
-      onClick={() => window.open(certificateUrl, "_blank")}
+      onClick={() => window.open(getCertificateViewUrl(certificateUrl, item.course || item.title), "_blank")}
       className="flex items-center justify-center gap-2 px-4 sm:px-6 py-2.5 rounded-xl sm:rounded-2xl font-semibold text-sm bg-gradient-to-r from-green-500 to-green-600 text-white hover:from-green-600 hover:to-green-700 transition-all duration-300 hover:scale-105 shadow-lg shadow-green-500/25"
     >
       <Award className="w-4 h-4" />
@@ -576,7 +576,7 @@ const ModernLearningCard = ({
   const renderCertificateButton = () => (
     <button
       type="button"
-      onClick={() => window.open(certificateUrl, "_blank")}
+      onClick={() => window.open(getCertificateViewUrl(certificateUrl, item.course || item.title), "_blank")}
       className="flex items-center justify-center gap-2 w-full py-3 rounded-xl sm:rounded-2xl font-bold text-sm bg-gradient-to-r from-green-500 to-green-600 text-white hover:from-green-600 hover:to-green-700 transition-all duration-300 hover:scale-105 shadow-lg shadow-green-500/25"
     >
       <Award className="w-4 sm:w-5 h-4 sm:h-5" />
@@ -696,7 +696,7 @@ const ModernLearningCard = ({
           onCancelConfirmation={certificateModal.cancelConfirmation}
           validationError={certificateModal.validationError}
           generatedCertificateUrl={certificateModal.generatedUrl}
-          onView={() => viewCertificate(certificateModal.generatedUrl)}
+          onView={() => viewCertificate(certificateModal.generatedUrl, certificateModal.pendingData?.courseName)}
           onDownload={certificateModal.downloadGeneratedCertificate}
           courseName={certificateModal.pendingData?.courseName}
         />
@@ -1001,7 +1001,7 @@ const ModernLearningCard = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           if (certificateUrl) {
-                            viewCertificate(certificateUrl);
+                            viewCertificate(certificateUrl, item.course || item.title);
                           }
                           setShowDropdown(false);
                         }}
@@ -1077,7 +1077,7 @@ const ModernLearningCard = ({
         onCancelConfirmation={certificateModal.cancelConfirmation}
         validationError={certificateModal.validationError}
         generatedCertificateUrl={certificateModal.generatedUrl}
-        onView={() => viewCertificate(certificateModal.generatedUrl)}
+        onView={() => viewCertificate(certificateModal.generatedUrl, certificateModal.pendingData?.courseName)}
         onDownload={certificateModal.downloadGeneratedCertificate}
         courseName={certificateModal.pendingData?.courseName}
       />
@@ -1168,7 +1168,7 @@ const ModernLearningCard = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         if (certificateUrl) {
-                          viewCertificate(certificateUrl);
+                          viewCertificate(certificateUrl, item.course || item.title);
                         }
                         setShowDropdown(false);
                       }}

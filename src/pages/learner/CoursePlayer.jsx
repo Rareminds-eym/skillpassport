@@ -1865,7 +1865,7 @@ const CoursePlayer = () => {
             onCancelConfirmation={certificateModal.cancelConfirmation}
             validationError={certificateModal.validationError}
             generatedCertificateUrl={certificateModal.generatedUrl}
-            onView={() => viewCertificate(certificateModal.generatedUrl)}
+            onView={() => viewCertificate(certificateModal.generatedUrl, certificateModal.pendingData?.courseName)}
             onDownload={certificateModal.downloadGeneratedCertificate}
           />
         )}
