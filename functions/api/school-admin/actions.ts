@@ -1008,9 +1008,12 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
   if (scope instanceof Response) return scope;
   const schoolId = scope.schoolId;
   const { data: competition, error: competitionError } = await supabase.from('competitions')
-    .select('competition_date').eq('comp_id', competitionId).eq('school_id', schoolId).maybeSingle();
+    .select('competition_date,status').eq('comp_id', competitionId).eq('school_id', schoolId).maybeSingle();
   if (competitionError) return apiDbError(competitionError, context.request);
   if (!competition) return apiError(403, 'AUTH_ERROR', 'Competition does not belong to this school', context.request);
+  if (competition.status === 'cancelled') {
+    return apiError(400, 'VALIDATION_ERROR', 'Results cannot be saved because this competition is cancelled.', context.request);
+  }
   // Fast feedback only: the RPC rechecks the date under its row lock before
   // writing results. Completion and certificates still run as separate steps.
   const scheduleError = validateCompetitionSchedule(competition.competition_date, 'completed');
@@ -1080,6 +1083,9 @@ async function handleSaveCompetitionResults(supabase: any, context: Authenticate
       ...(result.result_id != null ? { result_id: result.result_id } : {}),
     })),
   });
+  if (saveError?.code === 'P2001') {
+    return apiError(400, 'VALIDATION_ERROR', 'Results cannot be saved because this competition is cancelled.', context.request);
+  }
   if (saveError?.code === '40001') {
     return apiError(409, 'CONFLICT', 'Competition schedule changed. Refresh and try saving results again.', context.request);
   }
@@ -1143,22 +1149,24 @@ async function handleGenerateCompetitionCertificates(supabase: any, context: Aut
   if (!schoolId || !competitionId) return apiError(400, 'VALIDATION_ERROR', 'schoolId and competitionId are required', context.request);
   const scope = await resolveCompetitionWriteSchool(supabase, context, schoolId);
   if (scope instanceof Response) return scope;
-  const { data, error } = await supabase.rpc('generate_competition_certificates', {
+  const { data, error } = await supabase.rpc('generate_competition_certificates_with_summary', {
     p_school_id: scope.schoolId, p_comp_id: competitionId, p_issuer_type: scope.type,
     p_issuer_id: scope.type === 'educator' ? scope.id : context.data.user.sub,
   });
   if (error?.code === '40001') return apiError(409, 'CONFLICT', 'Competition changed. Refresh before retrying certificates.', context.request);
   if (error?.code === '22023') return apiError(400, 'VALIDATION_ERROR', 'Valid saved results are required before generating certificates.', context.request);
   if (error) return apiDbError(error, context.request);
+  const certificates = data?.certificates || [];
+  const skippedLearners = data?.skippedLearners || [];
   // The RPC returns only newly issued certificates, so retries do not send duplicate alerts.
-  if (data?.length) context.waitUntil((async () => {
-    const emails = [...new Set(data.map((cert: any) => cert.learner_email))];
+  if (certificates.length) context.waitUntil((async () => {
+    const emails = [...new Set(certificates.map((cert: any) => cert.learner_email))];
     const [{ data: learners }, { data: competition }] = await Promise.all([
       supabase.from('learners').select('email,user_id').eq('school_id', scope.schoolId).eq('is_deleted', false).in('email', emails),
       supabase.from('competitions').select('name').eq('comp_id', competitionId).eq('school_id', scope.schoolId).maybeSingle(),
     ]);
     const recipients = new Map((learners || []).map((learner: any) => [learner.email, learner.user_id]));
-    await Promise.all(data.map((cert: any) => {
+    await Promise.all(certificates.map((cert: any) => {
       const recipient = recipients.get(cert.learner_email);
       if (!recipient) return;
       return publishErpNotification(supabase, context.env, 'certificate_issued', {
@@ -1166,7 +1174,7 @@ async function handleGenerateCompetitionCertificates(supabase: any, context: Aut
       });
     }));
   })());
-  return apiSuccess(legacyResponse ? (data || []) : { created: data?.length || 0 }, context.request);
+  return apiSuccess(legacyResponse ? certificates : { created: certificates.length, skippedLearners }, context.request);
 }
 
 async function handleSaveCertificates(supabase: any, context: AuthenticatedContext, body: any) {

@@ -1419,7 +1419,16 @@ const handlelearnerLeave = async (learnerId: string, club: Club) => {
 
             const updatedCompetitions = competitions.map(c =>
                 c.comp_id === editCompModal.comp_id
-                    ? { ...c, ...editCompForm, status: editCompForm.status, competition_date: editCompForm.date }
+                    ? {
+                        ...c,
+                        name: editCompForm.name,
+                        level: editCompForm.level,
+                        description: editCompForm.description,
+                        category: editCompForm.category,
+                        status: editCompForm.status,
+                        participatingClubs: editCompForm.participatingClubs,
+                        ...(dateChanged ? { date: editCompForm.date, competition_date: editCompForm.date } : {})
+                    }
                     : c
             );
             setCompetitions(updatedCompetitions);

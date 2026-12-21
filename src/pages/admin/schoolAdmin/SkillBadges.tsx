@@ -350,15 +350,17 @@ const CompetitionResults = () => {
       }
 
       // Auto-generate certificates for all participants
-      await generateCertificatesForCompetition(resultsModal.competition.comp_id);
+      const skippedLearners = await generateCertificatesForCompetition(resultsModal.competition.comp_id);
       setCertificatesPending(false);
 
       // Reload competitions to get updated certificate data
       await loadCompetitions();
 
       setNotice({
-        type: "success",
-        text: `Results saved successfully for ${resultsModal.competition?.name}! Certificates generated.`
+        type: skippedLearners.length ? "info" : "success",
+        text: skippedLearners.length
+          ? `Results saved. Certificate processing finished for eligible learners. Skipped learners no longer in this school: ${skippedLearners.join(', ')}.`
+          : `Results saved successfully for ${resultsModal.competition?.name}! Certificates generated.`
       });
 
       setResultsModal({ open: false, competition: null });
@@ -380,9 +382,10 @@ const CompetitionResults = () => {
 
   const generateCertificatesForCompetition = async (compId) => {
     // The server derives certificates from committed results and reuses existing records.
-    await apiPost('/school-admin/actions', {
+    const response = await apiPost<{ data?: { skippedLearners?: string[] } }>('/school-admin/actions', {
       action: 'generateCompetitionCertificates', schoolId: currentUser.school_id, competitionId: compId,
     });
+    return response?.data?.skippedLearners || [];
   };
 
   const getAwardPreview = (score) => {
