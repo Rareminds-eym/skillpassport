@@ -5,7 +5,7 @@ const denied = () => Object.assign(new Error('Message context does not belong to
 /** Persist only the related records already bound to the authorized conversation. */
 export async function resolveMessageContext(db: SupabaseClient, conversation: {
   application_id?: number | null; opportunity_id?: number | null; class_id?: string | null; subject?: string | null;
-}, supplied: { applicationId?: unknown; opportunityId?: unknown; classId?: unknown }) {
+}, supplied: { applicationId?: unknown; opportunityId?: unknown; classId?: unknown; subject?: unknown }) {
   const relatedId = async (table: string, stored: number | null | undefined, claimed: unknown) => {
     if (claimed == null) return stored ?? undefined;
     if (stored == null) throw denied();
@@ -23,10 +23,17 @@ export async function resolveMessageContext(db: SupabaseClient, conversation: {
     return stored;
   };
   if (supplied.classId != null && supplied.classId !== conversation.class_id) throw denied();
+  let subject = conversation.subject?.trim() || undefined;
+  if (!subject && supplied.subject != null) {
+    if (typeof supplied.subject !== 'string') {
+      throw Object.assign(new Error('Message subject must be text'), { code: '22P02' });
+    }
+    subject = supplied.subject.trim() || undefined;
+  }
   return {
     applicationId: await relatedId('applied_jobs', conversation.application_id, supplied.applicationId),
     opportunityId: await relatedId('opportunities', conversation.opportunity_id, supplied.opportunityId),
     classId: conversation.class_id ?? undefined,
-    subject: conversation.subject ?? undefined,
+    subject,
   };
 }
