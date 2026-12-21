@@ -12,7 +12,7 @@ vi.mock('../lib/admin-gate', () => ({
 import { handleCreateLearner } from '../api/user/handlers/authenticated';
 const actor = { id: 'verified-admin', org_id: 'org', roles: ['college_admin'] };
 const body = { userEmail: 'spoofed@example.test', collegeId: 'org', learner: { name: 'Learner', email: 'learner@example.test', contactNumber: '1234567890', rollNumber: '12', district: 'District' } };
-const post = (value: unknown = body, caller = actor) => handleCreateLearner(new Request('https://app.test/api/user/create-learner', { method: 'POST', body: JSON.stringify(value) }), { SSO_SERVICE: { createLearnerUser: f.create } } as never, caller);
+const post = (value: unknown = body, caller = actor, env: Record<string, unknown> = { CLOUDFLARE_R2_PUBLIC_URL: 'https://files.example.test' }) => handleCreateLearner(new Request('https://app.test/api/user/create-learner', { method: 'POST', body: JSON.stringify(value) }), { SSO_SERVICE: { createLearnerUser: f.create }, ...env } as never, caller);
 beforeEach(() => { vi.clearAllMocks(); f.type = 'college'; f.filters = []; f.gate.mockResolvedValue(null); f.create.mockResolvedValue({ success: true, user_id: 'learner' }); });
 it('uses verified actor and tenant, ignoring the client-supplied admin email', async () => {
   expect((await post()).status).toBe(200);
@@ -98,9 +98,29 @@ describe('school class', () => {
     expect(metadata().profilePicture).toBeUndefined();
   });
 
-  it.each(['javascript:alert(1)', 'photo.png', `https://files.example.test/${'a'.repeat(500)}`, 5])('rejects the picture link %s', async (profilePicture) => {
-    expect((await add({ profilePicture })).status).toBe(400);
-    expect(f.create).not.toHaveBeenCalled();
+  it.each([
+    'https://i.pravatar.cc/150?img=12', // sample link in the educator CSV template
+    'http://files.example.test/photo.png',
+    'https://files.example.test.evil.test/photo.png',
+    'https://files.example.test@evil.test/photo.png',
+    'javascript:alert(1)',
+    'photo.png',
+    `https://files.example.test/${'a'.repeat(500)}`,
+    5,
+  ])('adds the learner without the picture link %s, which is not from our storage', async (profilePicture) => {
+    expect((await add({ profilePicture })).status).toBe(200);
+    expect(metadata().profilePicture).toBeUndefined();
+  });
+
+  it('accepts the link the upload returns when no public storage address is set', async () => {
+    const picture = 'https://app.test/api/storage/document-access?key=uploads%2Fphoto.png&mode=inline';
+    const send = (profilePicture: string) =>
+      post({ schoolId: 'org', learner: { ...body.learner, profilePicture } }, schoolActor, {});
+    expect((await send(picture)).status).toBe(200);
+    expect(metadata().profilePicture).toBe(picture);
+    f.create.mockClear();
+    expect((await send('https://i.pravatar.cc/150?img=12')).status).toBe(200);
+    expect(metadata().profilePicture).toBeUndefined();
   });
 
   it('creates no account when the classes cannot be read', async () => {

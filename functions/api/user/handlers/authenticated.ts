@@ -23,8 +23,11 @@ import {
   validateEmail,
 } from '../utils/helpers';
 
-/** A web link that fits the 500 characters the learner sync keeps. */
-const isPictureUrl = (value: unknown) => typeof value === 'string' && value.length <= 500 && /^https?:\/\/\S+$/i.test(value);
+/** True for a link that our own upload endpoint returned and that fits the 500 characters the learner sync keeps. */
+function isUploadedPicture(value: unknown, env: PagesEnv, request: Request): value is string {
+  const storage = env.CLOUDFLARE_R2_PUBLIC_URL?.replace(/\/+$/, '') || `${new URL(request.url).origin}/api/storage`;
+  return typeof value === 'string' && value.length <= 500 && value.startsWith(`${storage}/`);
+}
 
 /**
  * Handle admin creating a learner
@@ -105,10 +108,8 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
 
   // The class and the picture are for school admins only; educator requests, including their CSV rows, stay as they were.
   const isSchoolAdmin = Boolean(schoolId && actor.roles?.includes('school_admin'));
-  const profilePicture = isSchoolAdmin && learner.profilePicture ? learner.profilePicture : undefined;
-  if (profilePicture && !isPictureUrl(profilePicture)) {
-    return apiError(400, 'VALIDATION_ERROR', 'Invalid profile picture link', request);
-  }
+  // Any other link is dropped, not refused: the educator CSV template, which school admins can also use, has outside links.
+  const profilePicture = isSchoolAdmin && isUploadedPicture(learner.profilePicture, env, request) ? learner.profilePicture : undefined;
 
   // The sync only logs a missing or full class, so check it before the account exists.
   let grade = learner.grade;
