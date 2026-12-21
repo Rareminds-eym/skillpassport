@@ -1051,8 +1051,32 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // plain post-filter inside the org scope below.
       const collegeAdminView = typeof college_id === 'string' && college_id.length > 0
         && organizationId === college_id && user.roles?.includes('college_admin') === true;
+      if (collegeAdminView) {
+        // A global role and active-org claim do not prove college administration.
+        const { data: colleges, error: collegeError } = await supabase.from('organizations')
+          .select('id, admin_id').eq('id', college_id).eq('organization_type', 'college').limit(1);
+        if (collegeError) return apiDbError(collegeError, context.request);
+        const college = colleges?.[0];
+        if (!college) return apiError(403, 'FORBIDDEN', 'College administrator access is required.', context.request);
+        // Preserve primary-admin access for legacy colleges without membership rows.
+        if (college.admin_id !== user.id) {
+          const { data: memberships, error: membershipError } = await supabase.from('organization_members')
+            .select('organization_id').eq('organization_id', college.id).eq('user_id', user.id)
+            .eq('status', 'active').in('role', ['owner', 'admin']).limit(1);
+          if (membershipError) return apiDbError(membershipError, context.request);
+          if (!memberships?.length) return apiError(403, 'FORBIDDEN', 'College administrator access is required.', context.request);
+        }
+      }
       // Recruiter ownership lookups are not needed for a college-scoped read.
-      const ownedOpportunityIds = collegeAdminView || !organizationId ? [] : await getOrgOwnedOpportunityIds(supabase, organizationId);
+      let ownedOpportunityIds: string[] = [];
+      if (!collegeAdminView && organizationId) {
+        // The shared helper treats lookup failures as empty scope. Here that
+        // would falsely signal the end of a successfully loaded application list.
+        const { data: ownedOpportunities, error: scopeError } = await supabase
+          .from('opportunities').select('id').eq('organization_id', organizationId);
+        if (scopeError) return apiDbError(scopeError, context.request);
+        ownedOpportunityIds = (ownedOpportunities || []).map(row => row.id);
+      }
       if (!collegeAdminView && ownedOpportunityIds.length === 0) return emptyResult();
       let query: any = collegeAdminView
         ? supabase.from('applied_jobs').select(`${COLLEGE_APPLICATION_FIELDS.join(',')},college_scope:learners!fk_applied_jobs_learner!inner(college_id)`).eq('college_scope.college_id', college_id)

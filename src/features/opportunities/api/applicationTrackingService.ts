@@ -92,18 +92,39 @@ class ApplicationTrackingService {
   /**
    * Get all applications with learner, opportunity, and company details
    */
-  async getAllApplications(filters: ApplicationFilters = {}): Promise<ApplicationTrackingData[]> {
+  async getAllApplications(
+    filters: ApplicationFilters = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ApplicationTrackingData[]> {
+    const signal = options.signal;
+    const timeoutMessage = 'Application loading timed out before the full list could be loaded. Please try again.';
+    const cancelledMessage = 'Application loading was cancelled before the full list could be loaded.';
+    const deadline = Date.now() + 30_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     try {
+      if (signal?.aborted) throw new Error(cancelledMessage);
+      // apiPost has no transport-abort option. Stop waiting and scheduling pages;
+      // at most the one already in-flight request can finish in the background.
+      const stopped = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(timeoutMessage)), 30_000);
+        onAbort = () => reject(new Error(cancelledMessage));
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
       // Keep the complete-list contract used by filtering, counts and exports,
       // while bounding each database query and its related enrichment requests.
       const applications: ApplicationTrackingData[] = [];
       let cursor: { appliedAt: string; id: string } | undefined;
       const seenCursors = new Set<string>();
-      while (true) {
-        const response = await apiPost<{
+      for (let page = 0; page < 200; page++) {
+        if (signal?.aborted) throw new Error(cancelledMessage);
+        if (Date.now() >= deadline) throw new Error(timeoutMessage);
+        const response = await Promise.race([apiPost<{
           data?: { applications: ApplicationTrackingData[]; nextCursor?: { appliedAt: string; id: string } | null };
           error?: { message: string };
-        }>('/opportunities', { action: 'get-all-applications', ...filters, limit: 100, ...(cursor ? { cursor } : {}) });
+        }>('/opportunities', { action: 'get-all-applications', ...filters, limit: 100, ...(cursor ? { cursor } : {}) }), stopped]);
+        if (signal?.aborted) throw new Error(cancelledMessage);
+        if (Date.now() >= deadline) throw new Error(timeoutMessage);
         if (response?.error) throw new Error(response.error.message);
         applications.push(...(response?.data?.applications || []));
         const nextCursor = response?.data?.nextCursor;
@@ -115,9 +136,13 @@ class ApplicationTrackingService {
         seenCursors.add(key);
         cursor = nextCursor;
       }
+      throw new Error('Application loading reached the request limit before the full list could be loaded.');
     } catch (error) {
       logger.error('Failed to fetch all applications', error as Error);
       throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
   }
 
