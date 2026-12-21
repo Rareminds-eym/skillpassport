@@ -97,20 +97,23 @@ class ApplicationTrackingService {
       // Keep the complete-list contract used by filtering, counts and exports,
       // while bounding each database query and its related enrichment requests.
       const applications: ApplicationTrackingData[] = [];
-      let offset = 0;
+      let cursor: { appliedAt: string; id: string } | undefined;
+      const seenCursors = new Set<string>();
       while (true) {
         const response = await apiPost<{
-          data?: { applications: ApplicationTrackingData[]; nextOffset?: number | null };
+          data?: { applications: ApplicationTrackingData[]; nextCursor?: { appliedAt: string; id: string } | null };
           error?: { message: string };
-        }>('/opportunities', { action: 'get-all-applications', ...filters, limit: 100, offset });
+        }>('/opportunities', { action: 'get-all-applications', ...filters, limit: 100, ...(cursor ? { cursor } : {}) });
         if (response?.error) throw new Error(response.error.message);
         applications.push(...(response?.data?.applications || []));
-        const nextOffset = response?.data?.nextOffset;
-        if (nextOffset == null) return applications;
-        if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset) {
+        const nextCursor = response?.data?.nextCursor;
+        if (nextCursor == null) return applications;
+        const key = JSON.stringify(nextCursor);
+        if (!nextCursor.appliedAt || !nextCursor.id || seenCursors.has(key)) {
           throw new Error('Invalid application pagination response.');
         }
-        offset = nextOffset;
+        seenCursors.add(key);
+        cursor = nextCursor;
       }
     } catch (error) {
       logger.error('Failed to fetch all applications', error as Error);
@@ -149,8 +152,7 @@ class ApplicationTrackingService {
       if (response?.error) throw new Error(response.error.message);
 
       // Return the updated application with joined data
-      const applications = await this.getAllApplications();
-      const updatedApplication = applications.find(app => app.id === applicationId);
+      const updatedApplication = await this.getApplicationById(applicationId);
       
       return updatedApplication || response?.data?.application;
     } catch (error) {
@@ -233,8 +235,11 @@ class ApplicationTrackingService {
    */
   async getApplicationById(id: number): Promise<ApplicationTrackingData | null> {
     try {
-      const applications = await this.getAllApplications();
-      return applications.find(app => app.id === id) || null;
+      const response = await apiPost<{ data?: { application: ApplicationTrackingData | null }; error?: { message: string } }>(
+        '/opportunities', { action: 'get-application', id },
+      );
+      if (response?.error) throw new Error(response.error.message);
+      return response?.data?.application || null;
     } catch (error) {
       logger.error('Failed to get application by ID', error as Error);
       throw error;
