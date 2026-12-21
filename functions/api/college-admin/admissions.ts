@@ -5,20 +5,13 @@ import { resolveAdmissionsScope } from '../../lib/admissions-scope';
  * POST: Action-based dispatch for learner_admissions CRUD + workflows
  */
 import { withAuth, getContextUser } from '../../lib/auth';
+import { activeSchoolClasses } from '../../lib/school-classes';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { PagesEnv } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../lib/response';
 import Papa from 'papaparse';
 import { placeLearnersInSchoolClasses, type SchoolClassSeats } from '../../../src/shared/lib/schoolClassPlacement';
-
-/** Active classes of one school, with what the learner import needs to place learners. */
-function activeSchoolClasses(supabase: ReturnType<typeof getServiceClient>, schoolId: string) {
-  return supabase.from('school_classes')
-    .select('id, grade, section, academic_year, max_learners, current_learners')
-    .eq('school_id', schoolId)
-    .eq('account_status', 'active');
-}
 
 export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as unknown as PagesEnv;
@@ -86,7 +79,11 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             console.warn('[admissions] Failed to fetch seat availability:', err instanceof Error ? err.message : String(err));
           }
         }
-        return apiSuccess({ id: scope!.organizationId, organization_type: scope!.type, seat_availability }, context.request);
+        // Display only: a failed read must not block enrollment.
+        const { data: organization, error: nameError } = await supabase.from('organizations')
+          .select('name').eq('id', scope!.organizationId).maybeSingle();
+        if (nameError) console.warn('[admissions] Failed to read organization name:', nameError.message);
+        return apiSuccess({ id: scope!.organizationId, organization_type: scope!.type, name: organization?.name ?? null, seat_availability }, context.request);
       }
       case 'get-admission-classes': {
         const type = scope!.type;

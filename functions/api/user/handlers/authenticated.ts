@@ -9,11 +9,13 @@ import { requireAdminRequestFeature } from '../../../lib/admin-gate';
  */
 
 import { FacultyCredentialsError, facultyLoginUrl, generateFacultyPassword, recordCredentialStatus, requireFacultyAdmin, sendFacultyCredentials } from '../../../lib/faculty-credentials';
-import { apiError, apiSuccess } from '../../../lib/response';
+import { apiDbError, apiError, apiSuccess } from '../../../lib/response';
 import { resolveUserOrganization } from '../../../lib/resolve-organization';
+import { activeSchoolClasses } from '../../../lib/school-classes';
 import { ssoCreateMember } from '../../../lib/sso-client';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import type { PagesEnv } from '../../../lib/types';
+import { normalizeAcademicYear, placeLearnersInSchoolClasses } from '../../../../src/shared/lib/schoolClassPlacement';
 import type { Fetcher } from "@cloudflare/workers-types";
 import {
   generatePassword,
@@ -37,8 +39,11 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
       enrollmentNumber?: string;
       grade?: string;
       section?: string;
+      academicYear?: string;
       guardianName?: string;
       guardianPhone?: string;
+      guardianEmail?: string;
+      guardianRelation?: string;
       rollNumber?: string;
       category?: string;
       quota?: string;
@@ -91,6 +96,24 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
   const schoolId = scope.type === 'school' ? organizationId : null;
   const collegeId = scope.type === 'college' ? organizationId : null;
 
+  // The sync only logs a missing or full class, so check it before the account exists.
+  // The educator form sends grade and section without academicYear; those pass through unchecked.
+  let grade = learner.grade;
+  let section = learner.section;
+  let academicYear: string | null = null;
+  if (schoolId && learner.academicYear) {
+    const { data: classes, error } = await activeSchoolClasses(supabaseAdmin, schoolId);
+    if (error) return apiDbError(error, request);
+    const [placement] = placeLearnersInSchoolClasses([learner], classes);
+    const schoolClass = classes.find(c => c.id === placement.classId);
+    if (!schoolClass) {
+      return apiError(400, 'VALIDATION_ERROR', placement.error || 'Grade, section and academic year are required', request);
+    }
+    grade = schoolClass.grade;
+    section = schoolClass.section;
+    academicYear = normalizeAcademicYear(schoolClass.academic_year);
+  }
+
   // NEW APPROACH: Call SSO Worker's createLearnerUser RPC
   // This creates user in SSO, syncs to Skillpassport, and queues invitation email
   try {
@@ -107,10 +130,13 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
       metadata: {
         dateOfBirth: learner.dateOfBirth || undefined,
         gender: learner.gender || undefined,
-        grade: learner.grade || undefined,
-        section: learner.section || undefined,
+        grade: grade || undefined,
+        section: section || undefined,
+        admission_academic_year: academicYear || undefined,
         guardianName: learner.guardianName || undefined,
         guardianPhone: learner.guardianPhone || undefined,
+        guardianEmail: learner.guardianEmail || undefined,
+        guardianRelation: learner.guardianRelation || undefined,
         roll_number: learner.rollNumber || undefined,
         category: learner.category || undefined,
         quota: learner.quota || undefined,

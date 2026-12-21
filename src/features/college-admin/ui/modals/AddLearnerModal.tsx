@@ -10,7 +10,7 @@ import { getFileSizeLimit } from '@/shared/config/fileSizeLimits'
 import { getLogger } from '@/shared/config/logging'
 import { useAuthStore } from '@/shared/model/authStore'
 import { learnerAdmissionService, type BulkUploadError } from '@/features/college-admin/api/learnerAdmissionService';
-import { matchSchoolClass, placeLearnersInSchoolClasses, type SchoolClassSeats } from '@/shared/lib/schoolClassPlacement'
+import { matchSchoolClass, normalizeAcademicYear, placeLearnersInSchoolClasses, type SchoolClassSeats } from '@/shared/lib/schoolClassPlacement'
 
 
 interface DocumentUploadProgress {
@@ -69,6 +69,8 @@ interface Props {
   // Resolving to false means they did not all appear in time, so the modal does not report success.
   onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | boolean | Promise<void | boolean>
   seatAvailability?: SeatAvailability | null
+  /** School Admin only: show and require the learner's class in Manual Entry. */
+  showSchoolClass?: boolean
 }
 
 interface LearnerFormData {
@@ -79,6 +81,9 @@ interface LearnerFormData {
   gender: string
   enrollmentNumber: string
   rollNumber: string
+  academicYear: string
+  grade: string
+  section: string
   category: string
   quota: string
   guardianName: string
@@ -97,7 +102,26 @@ interface LearnerFormData {
 
 const logger = getLogger('add-learner-modal')
 
-const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvailability: initialSeatAvailability = null }) => {
+const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+const classHasNoSeat = (cls: SchoolClassSeats) => cls.max_learners != null && (cls.current_learners ?? 0) >= cls.max_learners
+
+const matchesClass = (classes: SchoolClassSeats[], chosen: { academicYear: string; grade: string; section: string }) =>
+  classes.some(cls => normalizeAcademicYear(cls.academic_year) === chosen.academicYear &&
+    sameText(cls.grade, chosen.grade) && sameText(cls.section ?? '', chosen.section))
+
+/** Dropdown choices without duplicates. A choice is full only when every class behind it is full. */
+function classOptions(classes: SchoolClassSeats[], field: 'grade' | 'section') {
+  const options: { name: string; full: boolean }[] = []
+  for (const cls of classes) {
+    const name = (cls[field] ?? '').trim()
+    const existing = options.find(option => sameText(option.name, name))
+    if (existing) existing.full = existing.full && classHasNoSeat(cls)
+    else options.push({ name, full: classHasNoSeat(cls) })
+  }
+  return options.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+}
+
+const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvailability: initialSeatAvailability = null, showSchoolClass = false }) => {
   const [loading, setLoading] = useState(false)
   const [seatAvailability, setSeatAvailability] = useState<SeatAvailability | null>(initialSeatAvailability)
   useEffect(() => {
@@ -141,6 +165,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
     gender: '',
     enrollmentNumber: '',
     rollNumber: '',
+    academicYear: '',
+    grade: '',
+    section: '',
     category: '',
     quota: '',
     guardianName: '',
@@ -170,6 +197,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
         gender: '',
         enrollmentNumber: '',
         rollNumber: '',
+        academicYear: '',
+        grade: '',
+        section: '',
         category: '',
         quota: '',
         guardianName: '',
@@ -196,6 +226,48 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
       setIsUploadingDocuments(false)
     }
   }, [isOpen])
+
+  const [classLoad, setClassLoad] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [classReload, setClassReload] = useState(0)
+  const [classChoices, setClassChoices] = useState<SchoolClassSeats[]>([])
+  const [schoolName, setSchoolName] = useState('')
+
+  useEffect(() => {
+    if (!isOpen || !showSchoolClass || mode !== 'manual') return
+    let active = true
+    setClassLoad('loading')
+    Promise.all([
+      // The name is display only, so a failure here must not block the form.
+      apiPost<{ data: { name?: string | null } }>('/college-admin/admissions', { action: 'get-admission-context' }).catch(() => null),
+      apiPost<{ data: SchoolClassSeats[] }>('/college-admin/admissions', { action: 'get-admission-classes' }),
+    ]).then(([context, result]) => {
+      if (!active) return
+      // The sync cannot match a class without a section or with an unreadable year.
+      const usable = (result?.data ?? []).filter(cls => cls.section?.trim() && normalizeAcademicYear(cls.academic_year))
+      setSchoolName(context?.data?.name ?? '')
+      setClassChoices(usable)
+      // Clear a chosen class that no longer exists, so the form never submits a hidden value.
+      setFormData(prev => !prev.section || matchesClass(usable, prev) ? prev : { ...prev, academicYear: '', grade: '', section: '' })
+      setClassLoad('ready')
+    }).catch((failure: unknown) => {
+      if (!active) return
+      logger.error('Could not load school classes', failure instanceof Error ? failure : new Error(String(failure)))
+      setClassLoad('error')
+    })
+    return () => { active = false }
+  }, [isOpen, showSchoolClass, mode, classReload])
+
+  const academicYears = [...new Set(classChoices.map(cls => normalizeAcademicYear(cls.academic_year)!))].sort().reverse()
+  const yearClasses = classChoices.filter(cls => normalizeAcademicYear(cls.academic_year) === formData.academicYear)
+  const grades = classOptions(yearClasses, 'grade')
+  const sections = classOptions(yearClasses.filter(cls => sameText(cls.grade, formData.grade)), 'section')
+
+  // A new year or grade has its own sections, so the later choices are cleared.
+  const handleClassChange = (field: 'academicYear' | 'grade' | 'section', value: string) => {
+    if (field === 'academicYear') handleInputChange('grade', '')
+    if (field !== 'section') handleInputChange('section', '')
+    handleInputChange(field, value)
+  }
 
   // Download sample CSV template
   const downloadSampleCSV = () => {
@@ -294,6 +366,22 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
     if (!validateRollNumber(formData.rollNumber)) {
       setError('Roll number must be 3-20 characters long and contain only letters, numbers, and hyphens')
       return false
+    }
+
+    // Class - Required fields (School Admin)
+    if (showSchoolClass) {
+      if (!formData.academicYear) {
+        setError('Academic Year is required')
+        return false
+      }
+      if (!formData.grade) {
+        setError('Grade is required')
+        return false
+      }
+      if (!formData.section) {
+        setError('Section is required')
+        return false
+      }
     }
 
     // Category & Quota Information - Required fields
@@ -429,6 +517,7 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
             gender: formData.gender || null,
             enrollmentNumber: formData.enrollmentNumber.trim() || null,
             rollNumber: formData.rollNumber.trim() || null,
+            ...(showSchoolClass ? { grade: formData.grade, section: formData.section, academicYear: formData.academicYear } : {}),
             category: formData.category || null,
             quota: formData.quota || null,
             guardianName: formData.guardianName.trim() || null,
@@ -487,6 +576,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create learner. Please try again.')
       setSuccess(null)
+      // No account was created: the class may have filled up, so refresh the "Full" labels.
+      if (showSchoolClass && !enrollmentRef.current) setClassReload(n => n + 1)
     } finally {
       submitting.current = false
       setLoading(false)
@@ -1214,6 +1305,83 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
                     </p>
                   )}
                 </div>
+
+                {showSchoolClass && (
+                  <>
+                    <div>
+                      <label htmlFor="learner-school-name" className="block text-sm font-medium text-gray-700 mb-1">School Name</label>
+                      <input
+                        id="learner-school-name"
+                        type="text"
+                        value={classLoad === 'loading' && !schoolName ? 'Loading...' : schoolName || 'Your school'}
+                        readOnly
+                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm bg-gray-100 text-gray-700"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="learner-academic-year" className="block text-sm font-medium text-gray-700 mb-1">
+                        Academic Year <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        id="learner-academic-year"
+                        value={formData.academicYear}
+                        onChange={(e) => handleClassChange('academicYear', e.target.value)}
+                        disabled={classLoad !== 'ready'}
+                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+                      >
+                        <option value="">{classLoad === 'loading' ? 'Loading classes...' : 'Select Academic Year'}</option>
+                        {academicYears.map(year => <option key={year} value={year}>{year}</option>)}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="learner-grade" className="block text-sm font-medium text-gray-700 mb-1">
+                        Grade <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        id="learner-grade"
+                        value={formData.grade}
+                        onChange={(e) => handleClassChange('grade', e.target.value)}
+                        disabled={classLoad !== 'ready' || !formData.academicYear}
+                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+                      >
+                        <option value="">{classLoad === 'loading' ? 'Loading classes...' : 'Select Grade'}</option>
+                        {grades.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="learner-section" className="block text-sm font-medium text-gray-700 mb-1">
+                        Section <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        id="learner-section"
+                        value={formData.section}
+                        onChange={(e) => handleClassChange('section', e.target.value)}
+                        disabled={classLoad !== 'ready' || !formData.grade}
+                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+                      >
+                        <option value="">{classLoad === 'loading' ? 'Loading classes...' : 'Select Section'}</option>
+                        {sections.map(({ name, full }) => (
+                          <option key={name} value={name} disabled={full}>{full ? `${name} (Full)` : name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {classLoad === 'error' && (
+                      <p role="alert" className="md:col-span-2 text-sm text-red-600">
+                        Could not load the classes.{' '}
+                        <button type="button" onClick={() => setClassReload(n => n + 1)} className="font-medium underline">Retry</button>
+                      </p>
+                    )}
+                    {classLoad === 'ready' && academicYears.length === 0 && (
+                      <p className="md:col-span-2 text-sm text-amber-700">
+                        No classes found. Please create a class first, with an academic year like 2026-2027.
+                      </p>
+                    )}
+                  </>
+                )}
 
                 {/* Category & Quota Information */}
                 <div className="md:col-span-2 mt-4">
