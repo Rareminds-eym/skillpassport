@@ -27,7 +27,7 @@ beforeEach(() => {
   io.view.mockReturnValue({ id: candidate, name: 'Synthetic learner', email: null, contact_number: null });
   io.interviews.mockResolvedValue([{id:'synthetic-interview',candidate_email:null,candidate_phone:null}]);
   const query: Record<string, unknown> = {};
-  for (const name of ['select', 'eq', 'in', 'order', 'limit', 'insert', 'update', 'delete']) query[name] = vi.fn(() => query);
+  for (const name of ['select', 'eq', 'in', 'not', 'order', 'limit', 'insert', 'update', 'delete']) query[name] = vi.fn(() => query);
   query.maybeSingle = vi.fn(async () => ({ data: { id: candidate, user_id: learnerUser, email: 'private@synthetic.invalid', contact_number: 'private-phone' }, error: null }));
   query.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => Promise.resolve({
     data: [{ id: candidate, user_id: learnerUser, email: 'private@synthetic.invalid', contact_number: 'private-phone' }], error: null,
@@ -125,6 +125,7 @@ describe('actual recruiter endpoint subscription enforcement', () => {
   it('applies consent-aware projection to list rows, including paid contact records', async () => {
     const response = await run(recruiter, 'list-learners');
     expect(response.status).toBe(200); expect(io.permissions).toHaveBeenCalled();
+    expect(io.from.mock.results.at(-1)?.value.not).toHaveBeenCalledWith('user_id', 'is', null);
     expect(JSON.stringify(await response.json())).not.toContain('private@synthetic.invalid');
   });
   it('propagates missing contact authority before disclosing candidate fields', async () => {

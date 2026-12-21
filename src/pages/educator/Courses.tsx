@@ -136,35 +136,6 @@ const Courses: React.FC = () => {
         };
       }
 
-      // Check if educator is part of a university
-      const uniResult = await apiPost<any>('/educator/actions', {
-        action: 'get-university-educator-by-user-id',
-        userId: educatorId,
-        select: 'university_id'
-      });
-      const universityEducator = uniResult?.data;
-
-      logger.info('University check result:', { universityEducator });
-
-      if (universityEducator?.university_id) {
-        // Fetch university name from organizations table
-        const orgResult = await apiPost<any>('/educator/actions', {
-          action: 'get-organization-by-id',
-          id: universityEducator.university_id,
-          select: 'name'
-        });
-        const orgData = orgResult?.data;
-        
-        logger.info('✅ Educator is affiliated with university:', orgData?.name);
-        return {
-          isAffiliated: true,
-          info: {
-            type: 'university' as const,
-            name: orgData?.name || 'University'
-          }
-        };
-      }
-
       // Not affiliated with any institution
       logger.info('✅ Educator is independent (not affiliated)');
       return {

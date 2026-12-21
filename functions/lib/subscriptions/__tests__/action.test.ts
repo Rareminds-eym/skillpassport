@@ -392,7 +392,16 @@ describe('authoritative recruiter contact consent', () => {
     expect(permissions.get(plan)?.visible).toBe(false);
   });
   it('denies failed consent reads', async () => {
-    unavailable = true; expect(await read()).toMatchObject({ status: 503 });
+    unavailable = true; const response = await read();
+    expect(response).toMatchObject({ status: 503 });
+    expect(await (response as Response).json()).toMatchObject({ error: { code: 'CANDIDATE_PRIVACY_UNAVAILABLE' } });
+  });
+  it('reports malformed candidate rows as a privacy failure, not a subscription outage', async () => {
+    const response = await readRecruiterContactPermissions({ env: env(), request: request(), actorId: actor, organizationId: other, database: database() }, [{ ...candidate, user_id: null }], 'profile');
+    expect(response).toMatchObject({ status: 503 });
+    const body = await (response as Response).json() as { error: unknown };
+    expect(body.error).toMatchObject({ code: 'CANDIDATE_PRIVACY_UNAVAILABLE' });
+    expect(JSON.stringify(body)).not.toContain('Subscription service unavailable');
   });
   it('permits previously paid contact reads during owner read-only retention', async () => {
     const raw = await io.action(); io.action.mockResolvedValue({ ...raw, access: 'read_only' });

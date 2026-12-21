@@ -211,16 +211,6 @@ export async function handleGetCollegeLecturerByUserId(params: any, context: Aut
   return apiSuccess(data || null, context.request, { startTime });
 }
 
-export async function handleGetUniversityEducatorByUserId(params: any, context: AuthenticatedContext, startTime: number) {
-  const supabase = getSub(context);
-  let { userId, select } = params;
-  if (!userId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId', context.request, { startTime });
-  userId = String(userId);
-  const { data, error } = await supabase.from('college_lecturers').select(select || 'user_id').eq('user_id', userId).maybeSingle();
-  if (error && error.code !== 'PGRST116') return apiDbError(error, context.request, { startTime });
-  return apiSuccess(data || null, context.request, { startTime });
-}
-
 export async function handleListOrganizations(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
   const { select, filters } = params;

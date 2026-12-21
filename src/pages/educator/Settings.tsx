@@ -30,6 +30,7 @@ import { openFile } from '@/shared/lib/openFile';
 // @ts-ignore - JSX file without declaration
 import { SubscriptionSettingsSection } from '@/features/subscription';
 import { apiPost } from '@/shared/api/apiClient';
+import { updatePassword } from '@/entities/user/api/mutations';
 import { getLogger } from '@/shared/config/logging';
 import { PASSWORD_MIN } from '@/shared/constants';
 import { useUser, useUserRole } from '@/shared/model/authStore';
@@ -1085,7 +1086,6 @@ const Settings: React.FC = () => {
 
     setSaveStatus('saving');
     try {
-      const { updatePassword } = await import('@/entities/user/api/mutations');
       await updatePassword(passwordData.newPassword, passwordData.currentPassword);
       setSaveStatus('saved');
       setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });

@@ -22,6 +22,8 @@ import CertificateNameModal from '@/shared/ui/CertificateNameModal';
 import { useUser } from '@/features/auth';
 import { useSessionRestore } from '@/features/courses/model/useSessionRestore';
 import { apiPost } from '@/shared/api/apiClient';
+import { getApiUrl } from '@/shared/api/apiUtils';
+import { ssoClient } from '@/shared/api/ssoClient';
 import { useAssignedTeaching } from '@/features/external-teaching/model/teachingContext';
 import { loadPlayerCourse } from '@/features/courses/api/loadPlayerCourse';
 import { downloadCertificate, viewCertificate } from '@/shared/lib/certificateUtils';
@@ -690,10 +692,15 @@ const CoursePlayer = () => {
 
       // Update learner streak after completing lesson
       try {
-        const { getApiUrl } = await import('@/shared/api/apiUtils');
-        const { ssoClient } = await import('@/shared/api/ssoClient');
+        // The streak API is keyed by learners.id, not the SSO user id.
+        const learnerRes = await apiPost('/learner-pages/actions', {
+          action: 'fetch-learner-record',
+          userId: user.id,
+        });
+        const learnerId = learnerRes?.data?.id;
+        if (!learnerId) throw new Error('Learner record not found');
         const STREAK_API_URL = getApiUrl('streak');
-        const response = await ssoClient.fetch(`${STREAK_API_URL}/${user.id}/complete`, {
+        const response = await ssoClient.fetch(`${STREAK_API_URL}/${learnerId}/complete`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

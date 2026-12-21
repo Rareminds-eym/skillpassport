@@ -1,5 +1,6 @@
 
 import { apiGet, apiPost } from '@/shared/api/apiClient';
+import { useAuthStore } from '@/shared/model/authStore';
 import userApiService from './userApiService';
 import type { QualificationData, ImportError, UserRoleHistoryRecord } from '@/types/LearnerManagement';
 
@@ -259,7 +260,7 @@ class UserManagementService {
     status: 'verified' | 'rejected',
     reason?: string
   ): Promise<void> {
-    const currentUser = (await import('@/shared/model/authStore')).useAuthStore.getState().user;
+    const currentUser = useAuthStore.getState().user;
     if (!currentUser.user) throw new Error('Not authenticated');
 
     await apiPost('/user/actions', {
@@ -307,17 +308,6 @@ class UserManagementService {
   }> {
     const response: any = await apiGet('/user/stats');
     return response?.data ?? { total: 0, active: 0, inactive: 0, by_role: {} };
-  }
-
-  async resetUserPassword(userId: string, newPassword: string): Promise<void> {
-    const { apiPost } = await import('@/shared/api/apiClient');
-    const res = (await apiPost('/auth/admin-reset-password', {
-      user_id: userId,
-      new_password: newPassword
-    })) as any;
-    if (!res.success) {
-      throw new Error(res.error || 'Failed to reset password');
-    }
   }
 
   async getUserRoleHistory(userId: string): Promise<UserRoleHistoryRecord[]> {

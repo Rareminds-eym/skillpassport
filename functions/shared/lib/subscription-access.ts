@@ -2,6 +2,7 @@ import { promoPaymentRequired } from './promo-access';
 import { SKILLPASSPORT_PRODUCT_ID } from '../../lib/subscription-config';
 import { z } from 'zod';
 import { apiError } from '../../lib/response';
+import { createLogger } from '../../lib/logger';
 import type { CreditConsumptionCommand } from '../../lib/subscriptions/credits';
 import { refreshSubscriptionCredits } from '../../lib/subscriptions/credit-refresh';
 import { subscriptionCreditOccurrenceSchema } from '../../lib/subscriptions/credits';
@@ -294,21 +295,36 @@ const privacy = z.object({ profileVisibility: z.enum(['public', 'recruiters', 'p
   showEmail: z.boolean(), showPhone: z.boolean() }).passthrough();
 export interface CandidateContactPermission { visible: boolean; unlocked: boolean; email: boolean; phone: boolean; location: boolean }
 interface RecruiterRequest { env: PagesEnv; request: Request; actorId: string; organizationId: string; database: SupabaseClient }
+/** PostgREST sends `.in()` filters in the GET URL; batches keep it under the gateway's URL limit (HTTP 414). */
+const IN_FILTER_BATCH = 100;
+async function selectInBatches(ids: readonly string[], select: (batch: string[]) => PromiseLike<{ data: unknown[] | null; error: unknown }>) {
+  const batches: string[][] = [];
+  for (let start = 0; start < ids.length; start += IN_FILTER_BATCH) batches.push(ids.slice(start, start + IN_FILTER_BATCH));
+  const results = await Promise.all(batches.map(select));
+  if (results.some(result => result.error)) return { data: null, error: true };
+  return { data: results.flatMap(result => result.data ?? []), error: null };
+}
 
 /** Consent is the learner's existing settings record; absent settings never imply consent. */
 export async function readRecruiterContactPermissions(input: RecruiterRequest, candidateValues: readonly unknown[], purpose: 'discovery' | 'profile') {
+  let organizationId: string;
   try {
-    const organizationId = uuid.parse(input.organizationId), candidates = z.array(candidateReference).parse(candidateValues);
+    organizationId = uuid.parse(input.organizationId);
     const decision = await requireSubscriptionAccess({ ...input, subject: { kind: 'organization', id: organizationId },
       mode: 'read', actionKey: 'recruiter.contact.read' });
     if (decision instanceof Response) return decision;
+  } catch { return subscriptionFailure(503); }
+  // Candidate consent and unlock evidence is application data, not subscription state;
+  // report its failures as such so they are not mistaken for a subscription outage.
+  try {
+    const candidates = z.array(candidateReference).parse(candidateValues);
     // Company verification approval is not required for recruiter access (product decision).
     // Contact details stay protected by learner consent and paid unlocks below.
     const result = new Map<string, CandidateContactPermission>();
     if (!candidates.length) return result;
     const [settings, unlocks] = await Promise.all([
-      input.database.from('user_settings').select('user_id,privacy_settings').in('user_id', [...new Set(candidates.map(row => row.user_id))]),
-      input.database.from('candidate_contact_unlocks').select('candidate_id').eq('organization_id', organizationId).in('candidate_id', candidates.map(row => row.id)),
+      selectInBatches([...new Set(candidates.map(row => row.user_id))], batch => input.database.from('user_settings').select('user_id,privacy_settings').in('user_id', batch)),
+      selectInBatches(candidates.map(row => row.id), batch => input.database.from('candidate_contact_unlocks').select('candidate_id').eq('organization_id', organizationId).in('candidate_id', batch)),
     ]);
     if (settings.error || unlocks.error) throw new Error('Recruiter consent or unlock evidence unavailable');
     const rows = z.array(z.object({ user_id: uuid, privacy_settings: z.unknown() }).strict()).parse(settings.data);
@@ -326,7 +342,11 @@ export async function readRecruiterContactPermissions(input: RecruiterRequest, c
         location: visible && consent.success && consent.data.showLocation === true });
     }
     return result;
-  } catch { return subscriptionFailure(503); }
+  } catch (error) {
+    createLogger('recruiter-contact-permissions', input.env.ENVIRONMENT).error('candidate_privacy_unavailable', undefined,
+      { reason: error instanceof z.ZodError ? 'invalid candidate reference' : error instanceof Error ? error.message : 'unknown' });
+    return apiError(503, 'CANDIDATE_PRIVACY_UNAVAILABLE', 'Candidate privacy settings could not be verified. Please retry.', input.request);
+  }
 }
 
 /** Only declared profile fields travel to recruiter clients; raw nested profile/contact data never does. */
