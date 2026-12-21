@@ -5,7 +5,7 @@ import { getServiceClient } from '../../supabase';
 import { safeParseFloat } from '../../numbers';
 
 export async function handleAddonAnalytics(context: AuthenticatedContext): Promise<Response> {
-  const env = context.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
   const user = getContextUser(context);
   const userId = user.id;
 

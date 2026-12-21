@@ -16,7 +16,7 @@ describe('Gateway Actions Registry Handlers', () => {
     },
     env: {
       SUPABASE_URL: 'https://example.supabase.co',
-      SUPABASE_SERVICE_ROLE_KEY: 'mock-key',
+      SUPABASE_SECRET_KEY: 'mock-key',
     } as any,
     request: new Request('https://example.test'),
     requestId: 'test-req-id',

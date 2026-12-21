@@ -37,7 +37,7 @@ let transport = vi.fn<typeof fetch>();
 function run(handler: PagesFunction, query = '', body?: string, bearer = true, contentType = 'application/json') {
   return handler({ request: new Request(`https://owner.example.invalid/api/admin/subscriptions/test${query}`, {
     method: body === undefined ? 'GET' : 'POST', headers: { ...(bearer ? { authorization: 'Bearer synthetic-token' } : {}), 'content-type': contentType }, body,
-  }), env: { SSO_SERVICE: sso, SKILLPASSPORT_PRODUCT_ID: product, SUPABASE_URL: 'https://app.example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-key' },
+  }), env: { SSO_SERVICE: sso, SKILLPASSPORT_PRODUCT_ID: product, SUPABASE_URL: 'https://app.example.invalid', SUPABASE_SECRET_KEY: 'synthetic-key' },
   data: {}, params: {}, waitUntil: vi.fn(), next: vi.fn() } as unknown as Parameters<PagesFunction>[0]);
 }
 beforeEach(() => {

@@ -1,6 +1,8 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const io=vi.hoisted(()=>({acknowledge:vi.fn()}));
-vi.mock('../../../../../../lib/supabase',()=>({getServiceClient:()=>({})}));
+vi.mock('../../../../../../lib/supabase',async original=>({
+ ...await original<typeof import('../../../../../../lib/supabase')>(),getServiceClient:()=>({}),
+}));
 vi.mock('../../../../../../lib/subscriptions/resource-delivery',async original=>({
  ...await original<typeof import('../../../../../../lib/subscriptions/resource-delivery')>(),acknowledgeResourceDelivery:io.acknowledge,
 }));
@@ -19,7 +21,7 @@ async function run(options:{token?:string;actions?:string[];user?:string;payload
  return onRequestPost({request:new Request('https://fixture.invalid/api/internal/lte/v1',{method:'POST',headers:{Authorization:`Bearer ${token}`,
   'X-Lte-Claim':claim.claim,'X-Lte-Sig':claim.sig,'Content-Type':'application/json'},body:JSON.stringify({action:'subscription-resource:acknowledge',
   requestId:operation,payload:options.payload??{outcome:outcome()}})}),env:{LTE_INTERNAL_SECRET:secret,SUPABASE_URL:'https://database.fixture.invalid',
-  SUPABASE_SERVICE_ROLE_KEY:'isolated-unusable-fixture'}} as never);
+  SUPABASE_SECRET_KEY:'isolated-unusable-fixture'}} as never);
 }
 beforeEach(()=>{vi.clearAllMocks();io.acknowledge.mockResolvedValue({status:'confirmed'});});
 it('requires the existing service signature and exact action scope before acknowledging',async()=>{

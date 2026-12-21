@@ -24,8 +24,8 @@ primary deployment its “production” environment.
 Configure these in each project's **Settings → Variables and Secrets**. Secrets
 are not inherited between projects and must never be committed:
 
-- `SUPABASE_ANON_KEY` or `VITE_SUPABASE_ANON_KEY`: the selected database's public key.
-- `SUPABASE_SERVICE_ROLE_KEY`: server-only database access.
+- `SUPABASE_PUBLISHABLE_KEY`: the selected database's `sb_publishable_` key, used by Functions and the frontend build.
+- `SUPABASE_SECRET_KEY`: the selected database's server-only `sb_secret_` key.
 - `SIGNING_SECRET`, `LTE_INTERNAL_SECRET`, `INTERNAL_WEBHOOK_SECRET`:
   the corresponding media, LTE, and internal callback secrets.
 - `GOOGLE_CLIENT_SECRET` when Google OAuth is enabled; optionally `OAUTH_STATE_SECRET`.
@@ -103,8 +103,8 @@ controls; this configuration update does not change their behavior.
 `GOOGLE_OAUTH_ENABLED`, `CLOUDFLARE_R2_PUBLIC_URL`, and `REALTIME_PARTITIONS` are
 already specified in each TOML. `COOKIE_DOMAIN` is set only for production;
 pages.dev projects require host-only cookies. `NODE_ENV` belongs to the toolchain.
-`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are existing public configuration
-aliases; they do not authorize exposing a service-role key.
+The build derives `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`; it rejects
+any other `VITE_SUPABASE_*` variable and any `sb_secret_` value in a `VITE_*` variable.
 
 The Pages Functions use the R2 binding and email RPC, so
 `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `EMAIL_API_KEY`,

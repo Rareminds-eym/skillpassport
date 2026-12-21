@@ -72,9 +72,9 @@ export function createMockSupabaseClient() {
 export function createMockEnv() {
   return {
     SUPABASE_URL: 'https://test.supabase.co',
-    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_fixture',
     VITE_SUPABASE_URL: 'https://test.supabase.co',
-    VITE_SUPABASE_ANON_KEY: 'test-anon-key'
+    VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_fixture'
   };
 }
 

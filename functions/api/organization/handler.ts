@@ -21,7 +21,7 @@ import {
 const logger = createLogger('organization-handler');
 
 function getSupabase(context: AuthenticatedContext) {
-  const env = context.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
   return getServiceClient(env);
 }
 

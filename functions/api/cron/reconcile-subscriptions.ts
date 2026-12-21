@@ -21,7 +21,7 @@ const logger = createLogger('reconcile');
 
 interface ReconcileEnv {
   SUPABASE_URL: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
+  SUPABASE_SECRET_KEY: string;
   SSO_SERVICE: Fetcher;
   CRON_SECRET?: string;
 }

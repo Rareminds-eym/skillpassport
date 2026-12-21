@@ -8,6 +8,11 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: './src/test/setup.js',
+    // Synthetic public fixtures keep module-level clients independent of local .env files.
+    env: {
+      VITE_SUPABASE_URL: 'https://database.invalid',
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_fixture',
+    },
     testTimeout: 120000, // 120 seconds for E2E tests
     watch: false,
     passWithNoTests: false,

@@ -224,7 +224,7 @@ export const onRequest: PagesFunction = async (context) => {
     // All other endpoints require authentication
     return withAuth(async (authContext: AuthenticatedContext) => {
       const user = getContextUser(authContext);
-      const supabase = getServiceClient(authContext.env as unknown as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string }) as unknown as SupabaseClient;
+      const supabase = getServiceClient(authContext.env as unknown as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string }) as unknown as SupabaseClient;
 
       // POST /reset-daily - require admin role.
       // Sourced from the shared ADMIN_ROLES group (NOT an inline literal — bug

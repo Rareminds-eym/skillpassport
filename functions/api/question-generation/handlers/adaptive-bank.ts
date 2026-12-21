@@ -24,21 +24,6 @@ async function generateQuestionsFromBank(
     console.log(`🎯 [Question-Bank] Fetching questions`);
     console.log(`📋 Parameters:`, { gradeLevel, phase, difficulty, count, excludeCount: excludeIds.size });
 
-    // Create Supabase client
-    const supabaseUrl = env.SUPABASE_URL;
-    const supabaseKey = env.SUPABASE_ANON_KEY;
-    
-    console.log(`🔑 [Question-Bank] Env check:`, { 
-        hasSupabaseUrl: !!supabaseUrl, 
-        hasSupabaseKey: !!supabaseKey,
-        urlPrefix: supabaseUrl?.substring(0, 20)
-    });
-    
-    if (!supabaseUrl || !supabaseKey) {
-        console.error('❌ [Question-Bank] Missing Supabase credentials');
-        throw new Error('Supabase credentials not configured');
-    }
-    
     const supabase = createSupabaseClient(env);
 
     // Map grade level to numeric grade

@@ -30,7 +30,8 @@ LTE_INTERNAL_SECRET=your_lte_internal_secret_here_min_32_chars
 # ==================== SUPABASE CONFIGURATION ====================
 # SUPABASE_URL is preferred by Pages Functions;
 SUPABASE_URL=https://dpooleduinyyzxgrcwko.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key_here
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_your_key_here
+SUPABASE_SECRET_KEY=sb_secret_your_key_here
 
 
 

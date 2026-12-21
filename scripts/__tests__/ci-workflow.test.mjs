@@ -63,11 +63,11 @@ test('workflow oracle rejects bypassed dependencies, automatic releases, skipped
   ]) { const value = workflow(); mutate(value); assert.throws(() => validateWorkflow(value)); }
 });
 test('compile fixtures strip ambient browser/database values while retaining the toolchain environment', () => {
-  const env = compileEnvironment({ PATH: 'synthetic-path', VITE_OPENAI_API_KEY: 'synthetic-private', VITE_SUPABASE_URL: 'https://foreign.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-private' });
+  const env = compileEnvironment({ PATH: 'synthetic-path', VITE_OPENAI_API_KEY: 'synthetic-private', VITE_SUPABASE_URL: 'https://foreign.invalid', SUPABASE_SECRET_KEY: 'synthetic-private' });
   assert.equal(env.PATH, 'synthetic-path');
-  assert.equal(env.VITE_OPENAI_API_KEY, undefined); assert.equal(env.SUPABASE_SERVICE_ROLE_KEY, undefined);
+  assert.equal(env.VITE_OPENAI_API_KEY, undefined); assert.equal(env.SUPABASE_SECRET_KEY, undefined);
   assert.equal(env.VITE_SUPABASE_URL, 'https://compile-fixture.invalid');
-  assert.equal(env.VITE_SUPABASE_ANON_KEY, 'sb_publishable_compile_fixture');
+  assert.equal(env.VITE_SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_compile_fixture');
 });
 test('real verification compiler excludes synthetic env files and ambient process values in every mode', () => {
   const directory = mkdtempSync(join(tmpdir(), 'skillpassport-compile-isolation-'));
@@ -106,7 +106,7 @@ test('CI runner invokes local verified owners and passes isolated compile inputs
   const calls = [];
   verifyCiBuild({ environment: { PATH: 'synthetic-path', VITE_PROVIDER_KEY: 'synthetic-private' }, run: (command, args, options) => {
     calls.push({ command, args }); assert.equal(command, process.execPath); assert.equal(options.cwd, root);
-    assert.equal(options.env.VITE_PROVIDER_KEY, undefined); assert.equal(options.env.VITE_SUPABASE_ANON_KEY, 'sb_publishable_compile_fixture');
+    assert.equal(options.env.VITE_PROVIDER_KEY, undefined); assert.equal(options.env.VITE_SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_compile_fixture');
     return { status: 0 };
   } });
   assert.equal(calls.at(-1).args[0], 'scripts/checks/verify-build-exports.mjs');

@@ -15,7 +15,7 @@ it('normal Pages development commands select the local profile without changing 
  expect(readZohoProjectionConfig({ENVIRONMENT:'production',SUPABASE_URL:'http://127.0.0.1:54321'}).projectionDelivery).toBe(false);
 });
 it('uses the same local fallback URL as the application database client',async()=>{
- const env:PagesEnv={ENVIRONMENT:'development',VITE_SUPABASE_URL:'http://127.0.0.1:54321',SUPABASE_SERVICE_ROLE_KEY:'synthetic'};
+ const env:PagesEnv={ENVIRONMENT:'development',VITE_SUPABASE_URL:'http://127.0.0.1:54321',SUPABASE_SECRET_KEY:'synthetic'};
  const fetcher=vi.fn(async(_input:unknown,_init?:unknown)=>Response.json(true));
  vi.stubGlobal('fetch',fetcher);
  try {

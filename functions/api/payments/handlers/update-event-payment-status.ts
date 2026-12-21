@@ -26,7 +26,7 @@ const PLAN_TABLE_MAP: Record<string, string> = {
 };
 
 export async function handleUpdateEventPaymentStatus(context: AuthenticatedContext): Promise<Response> {
-  const env = context.env as unknown as PaymentWorkerEnv & { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as unknown as PaymentWorkerEnv & { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
   const user = getContextUser(context);
 
   try {

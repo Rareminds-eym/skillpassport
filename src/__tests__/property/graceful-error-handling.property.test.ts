@@ -149,7 +149,7 @@ function initializeApi(env: Record<string, string | undefined>): ApiResponse<{ i
   const supabaseError = validateSupabaseUrl(env.SUPABASE_URL);
   if (supabaseError) return supabaseError;
   
-  const anonKeyError = validateEnvVar('SUPABASE_ANON_KEY', env.SUPABASE_ANON_KEY);
+  const anonKeyError = validateEnvVar('SUPABASE_PUBLISHABLE_KEY', env.SUPABASE_PUBLISHABLE_KEY);
   if (anonKeyError) return anonKeyError;
   
   // Validate AI API keys (if required)
@@ -165,7 +165,7 @@ describe('Property 16: Graceful Error Handling', () => {
   describe('Missing Environment Variables', () => {
     it('should return clear error for missing SUPABASE_URL', () => {
       const response = initializeApi({
-        SUPABASE_ANON_KEY: 'test-key',
+        SUPABASE_PUBLISHABLE_KEY: 'test-key',
       });
       
       expect(response.success).toBe(false);
@@ -176,7 +176,7 @@ describe('Property 16: Graceful Error Handling', () => {
       }
     });
 
-    it('should return clear error for missing SUPABASE_ANON_KEY', () => {
+    it('should return clear error for missing SUPABASE_PUBLISHABLE_KEY', () => {
       const response = initializeApi({
         SUPABASE_URL: 'https://test.supabase.co',
       });
@@ -184,7 +184,7 @@ describe('Property 16: Graceful Error Handling', () => {
       expect(response.success).toBe(false);
       if (!response.success) {
         expect(response.error.type).toBe('MISSING_ENV_VAR');
-        expect(response.error.message).toContain('SUPABASE_ANON_KEY');
+        expect(response.error.message).toContain('SUPABASE_PUBLISHABLE_KEY');
         expect(response.statusCode).toBe(500);
       }
     });
@@ -192,7 +192,7 @@ describe('Property 16: Graceful Error Handling', () => {
     it('should return clear error for missing AI API key', () => {
       const response = initializeApi({
         SUPABASE_URL: 'https://test.supabase.co',
-        SUPABASE_ANON_KEY: 'test-key',
+        SUPABASE_PUBLISHABLE_KEY: 'test-key',
         REQUIRES_AI: 'true',
       });
       
@@ -218,7 +218,7 @@ describe('Property 16: Graceful Error Handling', () => {
     it('should return clear error for invalid Supabase URL format', () => {
       const response = initializeApi({
         SUPABASE_URL: 'not-a-valid-url',
-        SUPABASE_ANON_KEY: 'test-key',
+        SUPABASE_PUBLISHABLE_KEY: 'test-key',
       });
       
       expect(response.success).toBe(false);
@@ -243,7 +243,7 @@ describe('Property 16: Graceful Error Handling', () => {
     it('should include expected format in error message', () => {
       const response = initializeApi({
         SUPABASE_URL: 'http://wrong-protocol.com',
-        SUPABASE_ANON_KEY: 'test-key',
+        SUPABASE_PUBLISHABLE_KEY: 'test-key',
       });
       
       expect(response.success).toBe(false);
@@ -397,7 +397,7 @@ describe('Property 16: Graceful Error Handling', () => {
     it('should succeed with valid environment', () => {
       const response = initializeApi({
         SUPABASE_URL: 'https://test.supabase.co',
-        SUPABASE_ANON_KEY: 'test-key',
+        SUPABASE_PUBLISHABLE_KEY: 'test-key',
       });
       
       expect(response.success).toBe(true);
@@ -417,20 +417,20 @@ describe('Property 16: Graceful Error Handling', () => {
     });
 
     it('should validate in correct order', () => {
-      // Missing SUPABASE_URL should be caught before SUPABASE_ANON_KEY
+      // Missing SUPABASE_URL should be caught before SUPABASE_PUBLISHABLE_KEY
       const response1 = initializeApi({});
       expect(response1.success).toBe(false);
       if (!response1.success) {
         expect(response1.error.details?.variable).toBe('SUPABASE_URL');
       }
       
-      // Missing SUPABASE_ANON_KEY should be caught after SUPABASE_URL is valid
+      // Missing SUPABASE_PUBLISHABLE_KEY should be caught after SUPABASE_URL is valid
       const response2 = initializeApi({
         SUPABASE_URL: 'https://test.supabase.co',
       });
       expect(response2.success).toBe(false);
       if (!response2.success) {
-        expect(response2.error.details?.variable).toBe('SUPABASE_ANON_KEY');
+        expect(response2.error.details?.variable).toBe('SUPABASE_PUBLISHABLE_KEY');
       }
     });
   });

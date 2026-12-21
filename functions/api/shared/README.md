@@ -183,8 +183,8 @@ All shared utilities expect these environment variables:
 
 **Required for Auth:**
 - `SUPABASE_URL`
-- `SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SECRET_KEY`
 
 ## Testing
 

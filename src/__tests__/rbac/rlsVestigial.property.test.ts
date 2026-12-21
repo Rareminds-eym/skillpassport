@@ -23,7 +23,7 @@
  *     Every server-side read/write of the scoped tables happens in Cloudflare
  *     Functions via the `service_role` client (`functions/lib/supabase.ts ::
  *     getServiceClient` / `createSupabaseAdminClient`, built with
- *     `SUPABASE_SERVICE_ROLE_KEY`). `service_role` BYPASSES RLS entirely, so the
+ *     `SUPABASE_SECRET_KEY`). `service_role` BYPASSES RLS entirely, so the
  *     policies gate nothing on the server (bugfix.md CC-2).
  *
  *   PREMISE 2 — the frontend client is anon AND sessionless ⇒ auth.uid() is NULL.
@@ -61,7 +61,7 @@
  *   • The anon frontend starts reading/writing one of the 28 scoped tables
  *     directly (`supabase.from('<scoped table>')`)                            [P3]
  *   • `getServiceClient` / `createSupabaseAdminClient` stops being built with
- *     `SUPABASE_SERVICE_ROLE_KEY` (loses the RLS-bypass basis)                 [P1]
+ *     `SUPABASE_SECRET_KEY` (loses the RLS-bypass basis)                 [P1]
  *   • The migration grows a non-DROP-POLICY statement, or drifts away from the
  *     assessed 28-policy set                                                   [P4]
  *
@@ -263,8 +263,8 @@ describe('RBAC FC-12: vestigial-RLS-removal invariant (P4 / backs 21.2 + 2026060
                 expect(exists(SERVICE_CLIENT_REL), `${SERVICE_CLIENT_REL} must exist`).toBe(true);
                 const env = {
                     SUPABASE_URL: 'https://database.example.test',
-                    SUPABASE_ANON_KEY: 'test-anon-key',
-                    SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+                    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_fixture',
+                    SUPABASE_SECRET_KEY: 'test-service-role-key',
                 } as PagesEnv;
                 const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('[]', {
                     headers: { 'Content-Type': 'application/json' },
@@ -274,8 +274,8 @@ describe('RBAC FC-12: vestigial-RLS-removal invariant (P4 / backs 21.2 + 2026060
                     expect(error).toBeNull();
                     expect(fetchSpy).toHaveBeenCalledOnce();
                     const headers = new Headers(fetchSpy.mock.calls[0][1]?.headers);
-                    expect(headers.get('Authorization')).toBe(`Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`);
-                    expect(headers.get('apikey')).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
+                    expect(headers.get('Authorization')).toBe(`Bearer ${env.SUPABASE_SECRET_KEY}`);
+                    expect(headers.get('apikey')).toBe(env.SUPABASE_SECRET_KEY);
                 } finally {
                     fetchSpy.mockRestore();
                 }
@@ -287,21 +287,21 @@ describe('RBAC FC-12: vestigial-RLS-removal invariant (P4 / backs 21.2 + 2026060
     // PREMISE 2 — frontend client is anon + sessionless ⇒ auth.uid() is NULL.
     // ──────────────────────────────────────────────────────────────────────────
     describe('Premise 2: frontend client is anon + sessionless (auth.uid() is NULL)', () => {
-        it('supabaseClient.ts builds the frontend client with the ANON key', () => {
+        it('supabaseClient.ts builds the frontend client with the publishable (anon-role) key', () => {
             expect(exists(FRONTEND_CLIENT_REL), `${FRONTEND_CLIENT_REL} must exist`).toBe(true);
             const src = read(FRONTEND_CLIENT_REL);
             expect(
-                /createClient\(\s*[\w$]*[Uu]rl[\w$]*\s*,\s*[\w$]*[Aa]non[\w$]*\s*[,)]/.test(src),
-                'The frontend client must be constructed with the ANON key (VITE_SUPABASE_ANON_KEY), not a service key. ' +
+                /createClient\(\s*[\w$]*[Uu]rl[\w$]*\s*,\s*[\w$]*[Pp]ublishable[\w$]*\s*[,)]/.test(src),
+                'The frontend client must be constructed with the publishable key (VITE_SUPABASE_PUBLISHABLE_KEY), not a secret key. ' +
                 'An anon client with no session is the basis for "auth.uid() is NULL on the frontend".',
             ).toBe(true);
             expect(
-                /VITE_SUPABASE_ANON_KEY/.test(src),
-                'The frontend client key must come from VITE_SUPABASE_ANON_KEY.',
+                /VITE_SUPABASE_PUBLISHABLE_KEY/.test(src),
+                'The frontend client key must come from VITE_SUPABASE_PUBLISHABLE_KEY.',
             ).toBe(true);
             expect(
-                /SERVICE_ROLE/.test(src),
-                'The frontend client must NEVER reference a SERVICE_ROLE key.',
+                /SERVICE_ROLE|SECRET_KEY|sb_secret_/.test(src),
+                'The frontend client must NEVER reference a secret key.',
             ).toBe(false);
         });
 

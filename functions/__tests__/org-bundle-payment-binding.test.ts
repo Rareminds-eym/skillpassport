@@ -68,7 +68,7 @@ vi.mock('../lib/sso-client', () => ({
 import { handleCreateBundleOrder } from '../lib/subscriptions/addon-handlers/create-bundle-order';
 import { handleVerifyBundlePayment } from '../lib/subscriptions/addon-handlers/verify-bundle-payment';
 
-const env = { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY: 'test', SSO_SERVICE: {} };
+const env = { SUPABASE_URL: 'https://example.test', SUPABASE_SECRET_KEY: 'test', SSO_SERVICE: {} };
 const post = (path: string, body: Record<string, unknown>) => new Request(`https://example.test${path}`, {
   method: 'POST',
   body: JSON.stringify(body),

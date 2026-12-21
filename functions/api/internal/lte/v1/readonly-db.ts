@@ -15,6 +15,7 @@
  * separately and given its own write-capable client — never this one.
  */
 
+import { supabaseSecretRest } from '../../../../lib/supabase';
 import type { PagesEnv } from '../../../../lib/types';
 
 export interface ReadOnlyDb {
@@ -28,19 +29,8 @@ export interface ReadOnlyDb {
 const SELECT_ONLY_METHOD = 'GET';
 
 export function createReadOnlyDb(env: PagesEnv): ReadOnlyDb {
-  const baseUrl = env.SUPABASE_URL;
-  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!baseUrl || !serviceRoleKey) {
-    throw new Error('Read-only DB requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
-  }
-
-  const base = `${baseUrl}/rest/v1`;
-  const headers: Record<string, string> = {
-    apikey: serviceRoleKey,
-    Authorization: `Bearer ${serviceRoleKey}`,
-    Accept: 'application/json',
-  };
+  const { restUrl: base, headers: auth } = supabaseSecretRest(env);
+  const headers: Record<string, string> = { ...auth, Accept: 'application/json' };
 
   async function select<T>(path: string): Promise<T[]> {
     // method is hardcoded to GET; callers cannot override it (options are not accepted).

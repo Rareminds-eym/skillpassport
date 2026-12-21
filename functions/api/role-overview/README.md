@@ -250,7 +250,7 @@ functions/api/role-overview/
 ## Environment Variables Required
 
 - `VITE_SUPABASE_URL` - Supabase project URL (optional, for caching)
-- `VITE_SUPABASE_ANON_KEY` - Supabase anon key (optional)
+- `VITE_SUPABASE_PUBLISHABLE_KEY` - Supabase anon key (optional)
 - `OPENROUTER_API_KEY` or `OPENROUTER_API_KEY` - OpenRouter API key
 - `GEMINI_API_KEY` or `VITE_GEMINI_API_KEY` - Gemini API key (fallback)
 
