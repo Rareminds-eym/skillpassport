@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 const denied = () => Object.assign(new Error('Conversation access denied'), { code: '42501' });
 type Participant = { type: string; id: string; login: string; aliases: string[]; organization?: string | null };
+type AdminProfile = { id: string; user_id: string | null; role?: string; account_status?: string; accountStatus?: string };
 
 /** Resolve participants from persisted records, never from claimed message identities. */
 export async function authorizeMessageParticipants(db: SupabaseClient, actorId: string, params: {
@@ -19,14 +20,47 @@ export async function authorizeMessageParticipants(db: SupabaseClient, actorId: 
     if (result.error) throw result.error;
     const row = result.data;
     if (!row?.user_id) throw denied();
-    return { type, id: type === 'recruiter' ? row.id : row.user_id, login: row.user_id, aliases: [row.id, row.user_id], organization: type === 'educator' ? row.school_id : type === 'college_educator' ? row.collegeId : type === 'learner' ? (conversation.college_id ? row.college_id : row.school_id) : null };
+    // Both links are supported by the college recipient list. Match the actual
+    // conversation college rather than preferring one link over the other.
+    const learnerCollege = conversation.college_id && [row.college_id, row.university_college_id].includes(conversation.college_id)
+      ? conversation.college_id : null;
+    return { type, id: type === 'recruiter' ? row.id : row.user_id, login: row.user_id, aliases: [row.id, row.user_id], organization: type === 'educator' ? row.school_id : type === 'college_educator' ? row.collegeId : type === 'learner' ? (conversation.college_id ? learnerCollege : row.school_id) : null };
   };
   const admin = async (type: string, orgId: unknown): Promise<Participant> => {
     if (!orgId) throw denied();
-    const { data, error } = await db.from('organizations').select('admin_id').eq('id', String(orgId)).maybeSingle();
-    if (error) throw error;
-    if (!data?.admin_id) throw denied();
-    return { type, id: data.admin_id, login: data.admin_id, aliases: [data.admin_id], organization: String(orgId) };
+    const organization = String(orgId);
+    const { data: org, error: orgError } = await db.from('organizations').select('admin_id').eq('id', organization).maybeSingle();
+    if (orgError) throw orgError;
+    if (!org) throw denied();
+    // Bind outgoing admin identity to the authenticated caller; resolve an
+    // incoming admin only after checking the requested recipient in this org.
+    const candidate = type === params.senderType ? actorId : String(params.receiverId || '');
+    if (!candidate) throw denied();
+    if (candidate === org.admin_id) {
+      return { type, id: candidate, login: candidate, aliases: [candidate], organization };
+    }
+    const school = type === 'school_admin';
+    const table = school ? 'school_educators' : 'college_lecturers';
+    const orgColumn = school ? 'school_id' : 'collegeId';
+    const columns = school ? 'id,user_id,role,account_status' : 'id,user_id,accountStatus';
+    let result = await db.from(table).select(columns).eq(orgColumn, organization).eq('user_id', candidate).maybeSingle<AdminProfile>();
+    if (result.error) throw result.error;
+    if (!result.data) result = await db.from(table).select(columns).eq(orgColumn, organization).eq('id', candidate).maybeSingle<AdminProfile>();
+    if (result.error) throw result.error;
+    const row = result.data;
+    const login = row?.user_id || candidate;
+    if (row && (school ? row.account_status : row.accountStatus) !== 'active') throw denied();
+    const { data: membership, error: membershipError } = await db.from('organization_members')
+      .select('role,status').eq('organization_id', organization).eq('user_id', login).maybeSingle();
+    if (membershipError) throw membershipError;
+    if (membership) {
+      if (membership.status !== 'active' || !['owner', 'admin', type].includes(membership.role)) throw denied();
+    } else if (!(school && row?.role === 'school_admin' && row?.account_status === 'active')) {
+      // Legacy school admins can be represented by an active admin profile.
+      // A college lecturer profile by itself does not confer admin privileges.
+      throw denied();
+    }
+    return { type, id: login, login, aliases: row ? [row.id, login] : [login], organization };
   };
   let pair: Participant[];
   switch (conversation.conversation_type) {
@@ -55,5 +89,5 @@ export async function authorizeMessageParticipants(db: SupabaseClient, actorId: 
   const receiver = pair.find(p => p !== sender && p.type === params.receiverType && p.aliases.includes(String(params.receiverId)));
   if (!sender || !receiver || !sender.aliases.includes(String(params.senderId)) ||
       receiver.type !== params.receiverType || !receiver.aliases.includes(String(params.receiverId))) throw denied();
-  return { senderId: sender.id, senderType: sender.type, receiverId: receiver.id, receiverType: receiver.type };
+  return { senderId: sender.id, senderType: sender.type, receiverId: receiver.id, receiverType: receiver.type, conversation };
 }

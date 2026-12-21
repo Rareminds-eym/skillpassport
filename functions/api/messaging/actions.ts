@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { notifyRealtime } from '../../lib/realtime';
+import { resolveMessageContext } from '../../lib/message-context';
 import { authorizeMessageParticipants } from '../../lib/message-participants';
 import { publishMessageNotification } from '../../lib/message-notifications';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
@@ -18,7 +19,7 @@ import {
   handleGetOrCreateLearnerEducatorConversation,
   handleUnarchiveConversation,
 } from './handlers/conversation';
-import { convertApplicationId, convertOpportunityId, fetchEducatorDetailsForConversations } from './utils';
+import { fetchEducatorDetailsForConversations } from './utils';
 
 const logger = createLogger('messaging-actions');
 
@@ -72,8 +73,9 @@ interface SendMessageParams {
 }
 
 async function handleSendMessage(supabase: SupabaseClient, params: SendMessageParams, actorId: string): Promise<Message> {
-  const identities = await authorizeMessageParticipants(supabase, actorId, params);
-  const { conversationId, senderId, senderType, receiverId, receiverType, messageText, applicationId, opportunityId, classId, subject, attachments } = { ...params, ...identities };
+  const { conversation, ...identities } = await authorizeMessageParticipants(supabase, actorId, params);
+  const context = await resolveMessageContext(supabase, conversation, params);
+  const { conversationId, senderId, senderType, receiverId, receiverType, messageText, applicationId, opportunityId, classId, subject, attachments } = { ...params, ...identities, ...context };
 
   if (!conversationId || !senderId || !receiverId || !messageText?.trim()) {
     throw new Error('Missing required fields for message');
@@ -121,18 +123,15 @@ async function handleSendMessage(supabase: SupabaseClient, params: SendMessagePa
     }
   }
 
-  const applicationIdOld = await convertApplicationId(supabase, applicationId);
-  const opportunityIdOld = await convertOpportunityId(supabase, opportunityId);
-
   const messageData: MessageInsert = { conversation_id: convId, sender_id: sendId, sender_type: senderType, receiver_id: recvId, receiver_type: receiverType, message_text: messageText.trim() };
-  if (applicationIdOld) messageData.application_id = applicationIdOld;
-  if (opportunityIdOld) messageData.opportunity_id = opportunityIdOld;
+  if (applicationId != null) messageData.application_id = applicationId;
+  if (opportunityId != null) messageData.opportunity_id = opportunityId;
   if (classId) messageData.class_id = classId;
   if (subject) messageData.subject = subject;
   if (attachments?.length) messageData.attachments = attachments;
 
   const { data, error } = await supabase.from('messages').insert(messageData).select('id, conversation_id, sender_id, sender_type, receiver_id, receiver_type, message_text, is_read, read_at, created_at, updated_at').single();
-  // Ignore FK errors from the notifications trigger — the message itself was saved
+  // Message and notification save together; propagate insert errors so failed sends are reported.
   if (error) throw error;
   if (!data) {
   logger.warn('Message insert succeeded but returned no data', { error });
