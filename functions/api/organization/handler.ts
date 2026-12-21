@@ -812,12 +812,24 @@ async function updateOrganizationHandler(context: AuthenticatedContext, body: an
   delete safeUpdates.deleted_at;
 
   if (Object.prototype.hasOwnProperty.call(safeUpdates, 'phone')) {
+    // The phone is optional; null is another way to clear it.
+    if (safeUpdates.phone === null) safeUpdates.phone = '';
     if (typeof safeUpdates.phone !== 'string') {
       return apiError(400, 'VALIDATION_ERROR', 'phone must be text', context.request);
     }
-    safeUpdates.phone = normalizeOrganizationPhone(safeUpdates.phone);
-    if (!isValidOrganizationPhone(safeUpdates.phone)) {
-      return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
+    const normalizedPhone = normalizeOrganizationPhone(safeUpdates.phone);
+    if (isValidOrganizationPhone(normalizedPhone)) {
+      safeUpdates.phone = normalizedPhone;
+    } else {
+      const { data: existingOrg, error: phoneLookupError } = await supabase.from('organizations')
+        .select('phone').eq('id', id).maybeSingle();
+      if (phoneLookupError) return apiDbError(phoneLookupError, context.request);
+      if (!existingOrg) return apiError(404, 'NOT_FOUND', 'Organization not found', context.request);
+      if (safeUpdates.phone !== existingOrg.phone) {
+        return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
+      }
+      // Preserve an unchanged legacy value without writing it back over newer data.
+      delete safeUpdates.phone;
     }
   }
 

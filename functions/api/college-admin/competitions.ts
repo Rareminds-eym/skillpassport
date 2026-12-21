@@ -187,8 +187,18 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           if (linksError) return apiDbError(linksError, context.request, { startTime });
           currentIds = new Set((currentClubs ?? []).map((club: { club_id: string }) => club.club_id));
         }
-        const { error: updateError } = await supabase.from('competitions').update(updateData).eq('comp_id', comp_id).eq('school_id', ctx.schoolId);
+        // Compare the validated snapshot in the UPDATE itself, not in another read.
+        let guardedUpdate = supabase.from('competitions').update(updateData)
+          .eq('comp_id', comp_id).eq('school_id', ctx.schoolId);
+        guardedUpdate = existingComp.competition_date == null
+          ? guardedUpdate.is('competition_date', null)
+          : guardedUpdate.eq('competition_date', existingComp.competition_date);
+        guardedUpdate = existingComp.status == null
+          ? guardedUpdate.is('status', null)
+          : guardedUpdate.eq('status', existingComp.status);
+        const { data: savedCompetition, error: updateError } = await guardedUpdate.select('comp_id').maybeSingle();
         if (updateError) return apiDbError(updateError, context.request, { startTime });
+        if (!savedCompetition) return apiError(409, 'CONFLICT', 'Competition changed. Refresh and try again.', context.request, { startTime });
 
         if (updates.participatingClubs !== undefined) {
           const newIds = new Set(updates.participatingClubs as string[]);

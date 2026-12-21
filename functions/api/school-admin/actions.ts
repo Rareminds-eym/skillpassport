@@ -1125,10 +1125,13 @@ async function handleUpdateCompetitionStatus(supabase: any, context: Authenticat
     .update({ status })
     .eq('comp_id', competitionId)
     .eq('school_id', schoolId)
-    .select();
+    .eq('competition_date', competition.competition_date)
+    .select()
+    .maybeSingle();
 
   if (error) throw error;
-  return apiSuccess(data?.[0] || {}, context.request);
+  if (!data) return apiError(409, 'CONFLICT', 'Competition changed. Refresh and try again.', context.request);
+  return apiSuccess(data, context.request);
 }
 
 async function handleSaveCertificates(supabase: any, context: AuthenticatedContext, body: any) {
