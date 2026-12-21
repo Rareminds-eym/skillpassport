@@ -1067,20 +1067,13 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           if (!memberships?.length) return apiError(403, 'FORBIDDEN', 'College administrator access is required.', context.request);
         }
       }
-      // Recruiter ownership lookups are not needed for a college-scoped read.
-      let ownedOpportunityIds: string[] = [];
-      if (!collegeAdminView && organizationId) {
-        // The shared helper treats lookup failures as empty scope. Here that
-        // would falsely signal the end of a successfully loaded application list.
-        const { data: ownedOpportunities, error: scopeError } = await supabase
-          .from('opportunities').select('id').eq('organization_id', organizationId);
-        if (scopeError) return apiDbError(scopeError, context.request);
-        ownedOpportunityIds = (ownedOpportunities || []).map(row => row.id);
-      }
-      if (!collegeAdminView && ownedOpportunityIds.length === 0) return emptyResult();
+      // Scope recruiter applications in the database instead of enumerating all
+      // organization opportunities into an unbounded, potentially truncated IN list.
+      if (!collegeAdminView && !organizationId) return emptyResult();
       let query: any = collegeAdminView
         ? supabase.from('applied_jobs').select(`${COLLEGE_APPLICATION_FIELDS.join(',')},college_scope:learners!fk_applied_jobs_learner!inner(college_id)`).eq('college_scope.college_id', college_id)
-        : supabase.from('applied_jobs').select('*').in('opportunity_id', ownedOpportunityIds);
+        : supabase.from('applied_jobs').select('*,opportunity_scope:opportunities!fk_applied_jobs_opportunity!inner(organization_id)')
+          .eq('opportunity_scope.organization_id', organizationId);
       query = query.order('applied_at', { ascending: false }).order('id', { ascending: false });
       if (singleApplication) query = query.eq('id', body.id);
       if (!singleApplication && cursor) {
@@ -1099,7 +1092,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         ? { appliedAt: lastRow.applied_at, id: lastRow.id } : null;
       const appliedJobs = collegeAdminView
         ? (appliedRows || []).map((job: Record<string, unknown>) => collegeFields(job, COLLEGE_APPLICATION_FIELDS))
-        : appliedRows;
+        : (appliedRows || []).map(({ opportunity_scope: _scope, ...job }: Record<string, unknown>) => job);
       if (!appliedJobs || appliedJobs.length === 0) return emptyResult();
 
       const learnerIds = [...new Set(appliedJobs.map(job => job.learner_id))];

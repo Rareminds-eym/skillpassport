@@ -4,9 +4,9 @@ import { apiPost } from '@/shared/api/apiClient';
 const logger = getLogger('applicationTrackingService');
 
 export interface ApplicationTrackingData {
-  id: number;
+  id: string;
   learner_id: string;
-  opportunity_id: number;
+  opportunity_id: string;
   application_status: 'applied' | 'viewed' | 'under_review' | 'interview_scheduled' | 'interviewed' | 'offer_received' | 'accepted' | 'rejected' | 'withdrawn';
   applied_at: string;
   updated_at: string;
@@ -33,7 +33,7 @@ export interface ApplicationTrackingData {
   };
   
   opportunity?: {
-    id: number;
+    id: string;
     title: string;
     job_title: string;
     company_name: string;
@@ -168,7 +168,7 @@ class ApplicationTrackingService {
    * Update application status
    */
   async updateApplicationStatus(
-    applicationId: number, 
+    applicationId: string,
     status: string, 
     notes?: string
   ): Promise<ApplicationTrackingData> {
@@ -176,10 +176,16 @@ class ApplicationTrackingService {
       const response: any = await apiPost('/opportunities', { action: 'update-application-status', id: applicationId, status, notes });
       if (response?.error) throw new Error(response.error.message);
 
-      // Return the updated application with joined data
-      const updatedApplication = await this.getApplicationById(applicationId);
-      
-      return updatedApplication || response?.data?.application;
+      // The write is committed. Refreshing joined details is best-effort and
+      // must not turn a successful status update into a reported write failure.
+      const savedApplication = response?.data?.application;
+      try {
+        const updatedApplication = await this.getApplicationById(applicationId);
+        return updatedApplication || savedApplication;
+      } catch (refreshError) {
+        logger.error('Application status saved, but refreshing its details failed', refreshError as Error);
+        return savedApplication;
+      }
     } catch (error) {
       logger.error('Failed to update application status', error as Error);
       throw error;
@@ -190,7 +196,7 @@ class ApplicationTrackingService {
    * Bulk update application statuses
    */
   async bulkUpdateApplications(
-    applicationIds: number[], 
+    applicationIds: string[],
     status: string, 
     notes?: string
   ): Promise<ApplicationTrackingData[]> {
@@ -244,7 +250,7 @@ class ApplicationTrackingService {
   /**
    * Get pipeline data for a specific application
    */
-  async getPipelineDataForApplication(learnerId: string, opportunityId: number): Promise<any> {
+  async getPipelineDataForApplication(learnerId: string, opportunityId: string): Promise<any> {
     try {
       const response: any = await apiPost('/opportunities', { action: 'get-pipeline-data-for-application', learner_id: learnerId, opportunity_id: opportunityId });
       if (response?.error) return null;
@@ -258,7 +264,7 @@ class ApplicationTrackingService {
   /**
    * Get application by ID with full details
    */
-  async getApplicationById(id: number): Promise<ApplicationTrackingData | null> {
+  async getApplicationById(id: string): Promise<ApplicationTrackingData | null> {
     try {
       const response = await apiPost<{ data?: { application: ApplicationTrackingData | null }; error?: { message: string } }>(
         '/opportunities', { action: 'get-application', id },
