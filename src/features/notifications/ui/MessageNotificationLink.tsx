@@ -16,7 +16,9 @@ export function MessageNotificationLink({ notification, markRead, onClose }: {
   const target = messageNotificationTarget(notification);
   if (!target) return null;
   return <button className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800" onClick={() => {
-    void markRead(notification.id);
+    void Promise.resolve().then(() => markRead(notification.id)).catch(error => {
+      console.error('Failed to mark message notification as read', error);
+    });
     navigate(target);
     onClose();
   }}>Open message</button>;

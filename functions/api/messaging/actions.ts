@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { createLogger } from '../../lib/logger';
 import { notifyRealtime } from '../../lib/realtime';
+import { authorizeMessageParticipants } from '../../lib/message-participants';
 import { publishMessageNotification } from '../../lib/message-notifications';
 import { apiDbError, apiError, apiMethodNotAllowed, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
@@ -70,8 +71,9 @@ interface SendMessageParams {
   attachments?: any[];
 }
 
-async function handleSendMessage(supabase: SupabaseClient, params: SendMessageParams): Promise<Message> {
-  const { conversationId, senderId, senderType, receiverId, receiverType, messageText, applicationId, opportunityId, classId, subject, attachments } = params;
+async function handleSendMessage(supabase: SupabaseClient, params: SendMessageParams, actorId: string): Promise<Message> {
+  const identities = await authorizeMessageParticipants(supabase, actorId, params);
+  const { conversationId, senderId, senderType, receiverId, receiverType, messageText, applicationId, opportunityId, classId, subject, attachments } = { ...params, ...identities };
 
   if (!conversationId || !senderId || !receiverId || !messageText?.trim()) {
     throw new Error('Missing required fields for message');
@@ -131,7 +133,7 @@ async function handleSendMessage(supabase: SupabaseClient, params: SendMessagePa
 
   const { data, error } = await supabase.from('messages').insert(messageData).select('id, conversation_id, sender_id, sender_type, receiver_id, receiver_type, message_text, is_read, read_at, created_at, updated_at').single();
   // Ignore FK errors from the notifications trigger — the message itself was saved
-  if (error && !(error.code === '23503' && error.message?.includes('notifications'))) throw error;
+  if (error) throw error;
   if (!data) {
   logger.warn('Message insert succeeded but returned no data', { error });
   throw new Error('Message insert returned no data');
@@ -363,7 +365,7 @@ async function handlePermanentlyDeleteConversation(supabase: SupabaseClient, par
   if (error) throw error;
 }
 
-async function handleSendLearnerEducatorMessage(supabase: SupabaseClient, params: any): Promise<any> {
+async function handleSendLearnerEducatorMessage(supabase: SupabaseClient, params: any, actorId: string): Promise<any> {
   const { conversationId, learnerId, messageText, classId, subject, attachments } = params;
   const convId = String(conversationId);
   const { data: conversation, error: convError } = await supabase.from('conversations').select('educator_id, class_id, subject').eq('id', convId).maybeSingle();
@@ -373,10 +375,10 @@ async function handleSendLearnerEducatorMessage(supabase: SupabaseClient, params
 
   return handleSendMessage(supabase, {
     conversationId, senderId: learnerId, senderType: 'learner', receiverId: conversation.educator_id, receiverType: 'educator', messageText, applicationId: undefined, opportunityId: undefined, classId: classId || conversation.class_id, subject: subject || conversation.subject, attachments
-  });
+  }, actorId);
 }
 
-async function handleSendLearnerAdminMessage(supabase: SupabaseClient, params: any): Promise<any> {
+async function handleSendLearnerAdminMessage(supabase: SupabaseClient, params: any, actorId: string): Promise<any> {
   const { conversationId, learnerId, messageText, subject, attachments } = params;
   const convId = String(conversationId);
   const { data: conversation, error: convError } = await supabase.from('conversations').select('school_id, subject').eq('id', convId).maybeSingle();
@@ -392,10 +394,10 @@ async function handleSendLearnerAdminMessage(supabase: SupabaseClient, params: a
 
   return handleSendMessage(supabase, {
     conversationId, senderId: learnerId, senderType: 'learner', receiverId: org.admin_id, receiverType: 'school_admin', messageText, applicationId: undefined, opportunityId: undefined, classId: undefined, subject: subject || conversation.subject, attachments
-  });
+  }, actorId);
 }
 
-async function handleSendLearnerCollegeAdminMessage(supabase: SupabaseClient, params: any): Promise<any> {
+async function handleSendLearnerCollegeAdminMessage(supabase: SupabaseClient, params: any, actorId: string): Promise<any> {
   const { conversationId, learnerId, messageText, subject, attachments } = params;
   const convId = String(conversationId);
   const { data: conversation, error: convError } = await supabase.from('conversations').select('college_id, subject').eq('id', convId).maybeSingle();
@@ -411,10 +413,10 @@ async function handleSendLearnerCollegeAdminMessage(supabase: SupabaseClient, pa
 
   return handleSendMessage(supabase, {
     conversationId, senderId: learnerId, senderType: 'learner', receiverId: org.admin_id, receiverType: 'college_admin', messageText, applicationId: undefined, opportunityId: undefined, classId: undefined, subject: subject || conversation.subject, attachments
-  });
+  }, actorId);
 }
 
-async function handleSendEducatorAdminMessage(supabase: SupabaseClient, params: any): Promise<any> {
+async function handleSendEducatorAdminMessage(supabase: SupabaseClient, params: any, actorId: string): Promise<any> {
   const { conversationId, educatorId, messageText, subject, attachments } = params;
   const convId = String(conversationId);
   const { data: conversation, error: convError } = await supabase.from('conversations').select('school_id, subject').eq('id', convId).maybeSingle();
@@ -430,10 +432,10 @@ async function handleSendEducatorAdminMessage(supabase: SupabaseClient, params: 
 
   return handleSendMessage(supabase, {
     conversationId, senderId: educatorId, senderType: 'educator', receiverId: org.admin_id, receiverType: 'school_admin', messageText, applicationId: undefined, opportunityId: undefined, classId: undefined, subject: subject || conversation.subject, attachments
-  });
+  }, actorId);
 }
 
-async function handleSendCollegeEducatorAdminMessage(supabase: SupabaseClient, params: any): Promise<any> {
+async function handleSendCollegeEducatorAdminMessage(supabase: SupabaseClient, params: any, actorId: string): Promise<any> {
   const { conversationId, educatorId, messageText, subject, attachments } = params;
   const convId = String(conversationId);
   const { data: conversation, error: convError } = await supabase.from('conversations').select('college_id, subject').eq('id', convId).maybeSingle();
@@ -449,7 +451,7 @@ async function handleSendCollegeEducatorAdminMessage(supabase: SupabaseClient, p
 
   return handleSendMessage(supabase, {
     conversationId, senderId: educatorId, senderType: 'college_educator', receiverId: org.admin_id, receiverType: 'college_admin', messageText, applicationId: undefined, opportunityId: undefined, classId: undefined, subject: subject || conversation.subject, attachments
-  });
+  }, actorId);
 }
 
 async function handleMarkAsRead(supabase: SupabaseClient, params: any): Promise<void> {
@@ -759,7 +761,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'send-message': {
-        const msgData = await handleSendMessage(supabase, params);
+        const msgData = await handleSendMessage(supabase, params, getContextUser(context).id);
         context.waitUntil(Promise.all([
           notifyRealtime(env as any, 'messages', 'INSERT', msgData),
           publishMessageNotification(supabase, env as any, msgData.id),
@@ -768,7 +770,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'send-learner-educator-message': {
-        const msgData = await handleSendLearnerEducatorMessage(supabase, params);
+        const msgData = await handleSendLearnerEducatorMessage(supabase, params, getContextUser(context).id);
         context.waitUntil(Promise.all([
           notifyRealtime(env as any, 'messages', 'INSERT', msgData),
           publishMessageNotification(supabase, env as any, msgData.id),
@@ -777,7 +779,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'send-learner-admin-message': {
-        const msgData = await handleSendLearnerAdminMessage(supabase, params);
+        const msgData = await handleSendLearnerAdminMessage(supabase, params, getContextUser(context).id);
         context.waitUntil(Promise.all([
           notifyRealtime(env as any, 'messages', 'INSERT', msgData),
           publishMessageNotification(supabase, env as any, msgData.id),
@@ -786,7 +788,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'send-learner-college-admin-message': {
-        const msgData = await handleSendLearnerCollegeAdminMessage(supabase, params);
+        const msgData = await handleSendLearnerCollegeAdminMessage(supabase, params, getContextUser(context).id);
         context.waitUntil(Promise.all([
           notifyRealtime(env as any, 'messages', 'INSERT', msgData),
           publishMessageNotification(supabase, env as any, msgData.id),
@@ -795,7 +797,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'send-educator-admin-message': {
-        const msgData = await handleSendEducatorAdminMessage(supabase, params);
+        const msgData = await handleSendEducatorAdminMessage(supabase, params, getContextUser(context).id);
         context.waitUntil(Promise.all([
           notifyRealtime(env as any, 'messages', 'INSERT', msgData),
           publishMessageNotification(supabase, env as any, msgData.id),
@@ -804,7 +806,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'send-college-educator-admin-message': {
-        const msgData = await handleSendCollegeEducatorAdminMessage(supabase, params);
+        const msgData = await handleSendCollegeEducatorAdminMessage(supabase, params, getContextUser(context).id);
         context.waitUntil(Promise.all([
           notifyRealtime(env as any, 'messages', 'INSERT', msgData),
           publishMessageNotification(supabase, env as any, msgData.id),

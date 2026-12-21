@@ -30,8 +30,7 @@ BEGIN
     SELECT user_id INTO recipient FROM public.learners WHERE id = NEW.receiver_id;
   END IF;
   IF recipient IS NULL THEN
-    RAISE WARNING 'message_notification_recipient_missing message_id=% receiver_type=%', NEW.id, NEW.receiver_type;
-    RETURN NEW;
+    RAISE EXCEPTION 'Message notification recipient is unavailable' USING ERRCODE = '23503';
   END IF;
 
   -- The existing setting explicitly controls recruiters, not school communication.
@@ -65,7 +64,7 @@ BEGIN
     tab := CASE WHEN NEW.sender_type = 'school_admin' THEN 'admin' ELSE 'learners' END;
     target := '/educator/communication?tab=' || tab;
   ELSE
-    tab := CASE NEW.sender_type WHEN 'school_admin' THEN 'admin' WHEN 'educator' THEN 'educators'
+    tab := CASE NEW.sender_type WHEN 'school_admin' THEN 'admin' WHEN 'educator' THEN 'educators' WHEN 'college_educator' THEN 'educators'
       WHEN 'college_admin' THEN 'college_admin' ELSE 'recruiters' END;
     target := '/learner/messages?tab=' || tab;
   END IF;
@@ -78,11 +77,6 @@ BEGIN
     substring(NEW.message_text FROM 1 FOR 100), false, target,
     jsonb_build_object('message_id', NEW.id::text, 'conversation_id', NEW.conversation_id::text))
   ON CONFLICT ((metadata->>'message_id')) WHERE type = 'new_message' AND metadata ? 'message_id' DO NOTHING;
-  RETURN NEW;
-EXCEPTION WHEN OTHERS THEN
-  -- Preserve message delivery, but expose the failed notification and SQLSTATE.
-  RAISE WARNING 'message_notification_failed message_id=% receiver_type=% sqlstate=% error=%',
-    NEW.id, NEW.receiver_type, SQLSTATE, SQLERRM;
   RETURN NEW;
 END;
 $function$;
