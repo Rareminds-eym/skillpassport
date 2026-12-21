@@ -1,18 +1,16 @@
+import { lazy, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Header, Footer } from '@/shared/ui';
 import PromotionalBanner from '@/shared/ui/marketing/PromotionalBanner';
 import AssessmentPromotionalBanner from '@/shared/ui/marketing/AssessmentPromotionalBanner';
-
-
 import { isActiveOrPaused } from '@/features/subscription/lib/subscriptionHelpers';
+import SubscriptionPurchaseHeader from '@/features/subscription/ui/SubscriptionPurchaseHeader';
 
 // Import role-specific headers
 const LearnerHeader = lazy(() => import('@/widgets/learner-dashboard/ui/Header'));
 const EducatorHeader = lazy(() => import('@/features/educator/ui/Header'));
 const AdminHeader = lazy(() => import('@/features/admin/ui/Header'));
 const RecruiterHeader = lazy(() => import('@/features/recruiter-pipeline/ui/Header'));
-import SubscriptionPurchaseHeader from '@/features/subscription/ui/SubscriptionPurchaseHeader';
-import { lazy, useState } from 'react';
 
 import { useAssessmentPromotional, useCurrentPromotional } from '@/features/promotional/model/promotionalStore';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
