@@ -70,7 +70,7 @@ Instructions: [Clear guidance for students]
 Questions:
 [${config.questionCount} varied questions testing different skills]
 
-${config.includeAnswerKey ? 'Answer Key:\n[Answers with brief explanations]' : '**IMPORTANT: Do NOT include answers, solutions, or any indication of correct responses. The worksheet must be student-facing only.**'}
+${config.includeAnswerKey ? 'Answer Key:\n[One numbered entry per question, in the exact shape: <number>. (<marks> marks) | Answer: <accepted answer or complete sample answer> | Explanation: <correct-answer explanation or, for descriptive questions, the key points a correct answer must include>]' : '**IMPORTANT: Do NOT include answers, solutions, or any indication of correct responses in the student questions. The private answer section must still contain one numbered entry per question in the exact shape below, clearly separated from the student questions: <number>. (<marks> marks) | Answer: <accepted answer or complete sample answer> | Explanation: <why this is correct / key points required>**'}
 ${config.includeRubric ? 'Grading Rubric:\n[Point distribution and criteria]' : ''}
 ${config.includeExtension ? 'Extension Activity:\n[Challenge for advanced students]' : ''}`;
 }
@@ -100,10 +100,10 @@ Learning Objective: [What this assesses]
 Instructions: Choose the best answer.
 
 Questions:
-${config.includeAnswerKey ? `[${config.questionCount} questions with options A, B, C, D - you can mark correct answers]` : `[${config.questionCount} questions with options A, B, C, D - DO NOT indicate which answer is correct, DO NOT write "Correct Answer:", DO NOT mark the right answer in any way]`}
+${config.includeAnswerKey ? `[${config.questionCount} questions with options A, B, C, D - NEVER mark or indicate the correct answer in the student questions]` : `[${config.questionCount} questions with options A, B, C, D - DO NOT indicate which answer is correct in the student questions, DO NOT write "Correct Answer:", DO NOT mark the right answer in any way]`}
 
 ${config.includeAnswerKey ? `Answer Key:
-[Separate section at the end with correct letter and explanation for each question]` : '**IMPORTANT: Do NOT include answers, solutions, or any indication of correct responses. The worksheet must be student-facing only.**'}`;
+[One numbered entry per question in a separate private section, exact shape: <number>. (<marks> marks) | Answer: <exact correct option text, copied word-for-word> | Explanation: <why this option is correct>. Never give only the option letter.]` : '**IMPORTANT: Do NOT include answers in the student questions. The private answer section must still contain one numbered entry per question in the exact shape below: <number>. (<marks> marks) | Answer: <exact correct option text, copied word-for-word> | Explanation: <why this option is correct>**'}`;
 }
 
 /**
@@ -133,7 +133,7 @@ Questions:
 [${config.questionCount} questions requiring explanation or analysis]
 
 ${config.includeRubric ? 'Grading Rubric:\n[Point values and what makes a complete answer]' : ''}
-${config.includeAnswerKey ? 'Sample Answers:\n[Key points that should be included in each answer]' : '**IMPORTANT: Do NOT include answers, solutions, or any indication of correct responses. The worksheet must be student-facing only.**'}`;
+${config.includeAnswerKey ? 'Sample Answers:\n[One numbered entry per question in a separate private section, exact shape: <number>. (<marks> marks) | Answer: <complete sample answer> | Explanation: <key points a correct answer must include>]' : '**IMPORTANT: Do NOT include answers in the student questions. The private answer section must still contain one numbered entry per question in the exact shape below: <number>. (<marks> marks) | Answer: <complete sample answer> | Explanation: <key points a correct answer must include>**'}`;
 }
 
 /**
@@ -178,16 +178,17 @@ Sentences:
 3. ___________ is the green pigment found in leaves.
 
 ${config.includeAnswerKey ? `Answer Key:
-1. [correct word]
-2. [correct word]
-3. [correct word]
-[Continue through ${config.questionCount}]` : '**IMPORTANT: Do NOT include answers, solutions, or any indication of correct responses. The worksheet must be student-facing only.**'}
+[One numbered entry per question in a separate private section, exact shape: <number>. (<marks> marks) | Answer: <exact word or phrase that fills the blank> | Explanation: <why this fits the sentence>
+1. (1 mark) | Answer: [correct word] | Explanation: [why this fits]
+2. (1 mark) | Answer: [correct word] | Explanation: [why this fits]
+[Continue through ${config.questionCount}]` : '**IMPORTANT: Do NOT include answers in the student questions. The private answer section must still contain one numbered entry per question in the exact shape below: <number>. (<marks> marks) | Answer: <exact word or phrase that fills the blank> | Explanation: <why this fits the sentence>**'}
 
 **CRITICAL FORMATTING RULES:**
 - Every sentence MUST start with a number followed by a period (1., 2., 3., etc.)
 - Number sentences sequentially from 1 to ${config.questionCount}
 - Each sentence must be on its own line
-- Do NOT use bullet points or dashes instead of numbers`;
+- Do NOT use bullet points or dashes instead of numbers
+- EVERY sentence MUST contain exactly one visible blank written as "___________" (at least 8 underscores) replacing the missing word or phrase. A complete sentence with no blank is NOT a fill-in-the-blank question and must never be output.`;
 }
 
 /**
@@ -215,10 +216,10 @@ Learning Objective: [What this tests]
 Instructions: Write T for True or F for False.
 
 Questions:
-${config.includeAnswerKey ? `[${config.questionCount} clear statements - you can mark which are true/false]` : `[${config.questionCount} clear statements - DO NOT indicate which are true or false, DO NOT write "Answer: T" or "Answer: F"]`}
+${config.includeAnswerKey ? `[${config.questionCount} clear statements - NEVER indicate which are true/false in the student questions]` : `[${config.questionCount} clear statements - DO NOT indicate which are true or false in the student questions, DO NOT write "Answer: T" or "Answer: F" there]`}
 
 ${config.includeAnswerKey ? `Answer Key:
-[T or F with brief explanation for each]` : '**IMPORTANT: Do NOT include answers, solutions, or any indication of correct responses. The worksheet must be student-facing only.**'}`;
+[One numbered entry per statement in a separate private section, exact shape: <number>. (<marks> marks) | Answer: <True or False> | Explanation: <why the statement is true or false>]` : '**IMPORTANT: Do NOT include answers in the student questions. The private answer section must still contain one numbered entry per statement in the exact shape below: <number>. (<marks> marks) | Answer: <True or False> | Explanation: <why the statement is true or false>**'}`;
 }
 
 /**
@@ -248,7 +249,7 @@ Problems:
 [${config.questionCount} multi-step problems with space for work]
 
 ${config.includeRubric ? 'Grading Rubric:\n[Points for correct answer, method, and showing work]' : ''}
-${config.includeAnswerKey ? 'Solutions:\n[Step-by-step solutions with final answers]' : '**IMPORTANT: Do NOT include answers, solutions, or any indication of correct responses. The worksheet must be student-facing only.**'}`;
+${config.includeAnswerKey ? 'Solutions:\n[One numbered entry per problem in a separate private section, exact shape: <number>. (<marks> marks) | Answer: <complete step-by-step solution with final answer> | Explanation: <method and key points a correct solution must show>]' : '**IMPORTANT: Do NOT include answers in the student questions. The private answer section must still contain one numbered entry per problem in the exact shape below: <number>. (<marks> marks) | Answer: <complete step-by-step solution with final answer> | Explanation: <method and key points a correct solution must show>**'}`;
 }
 
 // ==================== MAIN PROMPT BUILDER ====================

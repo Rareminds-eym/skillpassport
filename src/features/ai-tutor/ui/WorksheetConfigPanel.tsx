@@ -20,6 +20,9 @@ const DIFFICULTY_OPTIONS: { value: DifficultyLevel; label: string; desc: string 
   { value: 'high', label: 'Advanced', desc: 'Critical thinking' },
 ];
 
+const supportsRubric = (type: WorksheetTemplateType) => ['comprehensive', 'short_answer', 'problem_solving'].includes(type);
+const supportsExtension = (type: WorksheetTemplateType) => type === 'comprehensive';
+
 const WorksheetConfigPanel = ({
   config,
   onChange,
@@ -30,6 +33,8 @@ const WorksheetConfigPanel = ({
   isGenerationLimitReached = false,
   isUsageLoading = false
 }: WorksheetConfigPanelProps) => {
+  const showRubric = supportsRubric(config.templateType);
+  const showExtension = supportsExtension(config.templateType);
   const selectedLevels = config.difficultyLevels ?? [config.difficulty];
   const isGenerateDisabled = !config.gradeLevel || selectedLevels.length === 0 || isGenerating || isUsageLoading || isGenerationLimitReached;
 
@@ -37,6 +42,14 @@ const WorksheetConfigPanel = ({
     key: K,
     value: WorksheetConfig[K]
   ) => {
+    if (key === 'templateType') {
+      const templateType = value as WorksheetTemplateType;
+      onChange({ ...config, templateType,
+        includeRubric: supportsRubric(templateType) && config.includeRubric,
+        includeExtension: supportsExtension(templateType) && config.includeExtension,
+      });
+      return;
+    }
     onChange({ ...config, [key]: value });
   };
 
@@ -141,9 +154,10 @@ const WorksheetConfigPanel = ({
         <span className="block text-xs font-medium text-slate-700 mb-1.5">
           Include in Output:
         </span>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className={`grid grid-cols-1 gap-2 ${showExtension ? 'sm:grid-cols-3' : showRubric ? 'sm:grid-cols-2' : ''}`}>
           <button
             type="button"
+            aria-pressed={config.includeAnswerKey}
             onClick={() => handleChange('includeAnswerKey', !config.includeAnswerKey)}
             className={`flex items-center justify-between p-2 rounded-lg border text-xs text-left transition-all ${
               config.includeAnswerKey
@@ -159,39 +173,45 @@ const WorksheetConfigPanel = ({
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => handleChange('includeRubric', !config.includeRubric)}
-            className={`flex items-center justify-between p-2 rounded-lg border text-xs text-left transition-all ${
-              config.includeRubric
-                ? 'bg-blue-50/50 border-blue-200 text-slate-800 font-medium'
-                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-            }`}
-          >
-            <span>Grading Rubric</span>
-            <div className={`w-4 h-4 rounded flex items-center justify-center transition-colors ${
-              config.includeRubric ? 'bg-blue-600 text-white' : 'border border-slate-300'
-            }`}>
-              {config.includeRubric && <Check className="w-3 h-3 stroke-[3]" />}
-            </div>
-          </button>
+          {showRubric && (
+            <button
+              type="button"
+              aria-pressed={config.includeRubric}
+              onClick={() => handleChange('includeRubric', !config.includeRubric)}
+              className={`flex items-center justify-between p-2 rounded-lg border text-xs text-left transition-all ${
+                config.includeRubric
+                  ? 'bg-blue-50/50 border-blue-200 text-slate-800 font-medium'
+                  : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+              }`}
+            >
+              <span>Grading Rubric</span>
+              <div className={`w-4 h-4 rounded flex items-center justify-center transition-colors ${
+                config.includeRubric ? 'bg-blue-600 text-white' : 'border border-slate-300'
+              }`}>
+                {config.includeRubric && <Check className="w-3 h-3 stroke-[3]" />}
+              </div>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => handleChange('includeExtension', !config.includeExtension)}
-            className={`flex items-center justify-between p-2 rounded-lg border text-xs text-left transition-all ${
-              config.includeExtension
-                ? 'bg-blue-50/50 border-blue-200 text-slate-800 font-medium'
-                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-            }`}
-          >
-            <span>Extension Task</span>
-            <div className={`w-4 h-4 rounded flex items-center justify-center transition-colors ${
-              config.includeExtension ? 'bg-blue-600 text-white' : 'border border-slate-300'
-            }`}>
-              {config.includeExtension && <Check className="w-3 h-3 stroke-[3]" />}
-            </div>
-          </button>
+          {showExtension && (
+            <button
+              type="button"
+              aria-pressed={config.includeExtension}
+              onClick={() => handleChange('includeExtension', !config.includeExtension)}
+              className={`flex items-center justify-between p-2 rounded-lg border text-xs text-left transition-all ${
+                config.includeExtension
+                  ? 'bg-blue-50/50 border-blue-200 text-slate-800 font-medium'
+                  : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+              }`}
+            >
+              <span>Extension Task</span>
+              <div className={`w-4 h-4 rounded flex items-center justify-center transition-colors ${
+                config.includeExtension ? 'bg-blue-600 text-white' : 'border border-slate-300'
+              }`}>
+                {config.includeExtension && <Check className="w-3 h-3 stroke-[3]" />}
+              </div>
+            </button>
+          )}
         </div>
       </div>
 

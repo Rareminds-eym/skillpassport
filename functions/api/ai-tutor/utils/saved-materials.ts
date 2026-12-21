@@ -40,8 +40,18 @@ export async function materialContextFingerprint(db: SupabaseClient, courseId: s
   });
   return textHash(JSON.stringify(canonical({ course: course.data, modules: modules.data, lessons: lessons.data, resources: stableResources, videos: videos.data, index: index.data })));
 }
-export function savedAssignmentMarkdown(content: { questions: Array<{position: number; prompt: string; options: string[]; difficulty: string}> }, rules: Array<{questionId: string; acceptedAnswers: string[]; rubric: string}>) {
+export function savedAssignmentMarkdown(
+  content: { questions: Array<{id?: string; position: number; prompt: string; options: string[]; maxMarks?: number; difficulty: string}> },
+  rules: Array<{questionId: string; acceptedAnswers: string[]; rubric: string; explanation?: string}>,
+) {
+  const ruleById = new Map(rules.map(rule => [rule.questionId, rule]));
   const questions = content.questions.map(q => `${q.position}. ${q.prompt}\n${q.options.map((option, i) => `   ${String.fromCharCode(65 + i)}) ${option}`).join('\n')}`).join('\n\n');
-  const solutions = rules.map((rule, i) => `${i + 1}. ${rule.acceptedAnswers.join('; ')} ${rule.rubric}`).join('\n\n');
+  const solutions = content.questions.map((q, i) => {
+    const rule = (q.id && ruleById.get(q.id)) || rules[i];
+    const marks = q.maxMarks ?? 1;
+    const answer = rule?.acceptedAnswers.join('; ') || '';
+    const explanation = rule?.explanation || rule?.rubric || '';
+    return `${i + 1}. (${marks} mark${marks === 1 ? '' : 's'}) | Answer: ${answer} | Explanation: ${explanation}`.trim();
+  }).join('\n\n');
   return `<!-- STUDENT_WORKSHEET -->\n## Questions\n${questions}\n<!-- PRIVATE_SOLUTIONS -->\n## Answer key\n${solutions}\n<!-- END_WORKSHEET -->`;
 }

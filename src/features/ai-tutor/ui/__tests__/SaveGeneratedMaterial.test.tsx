@@ -103,6 +103,47 @@ it('selects eligible learners, confirms a reviewed assignment and allows closing
  expect(await screen.findByRole('button',{name:'Assign to learners'})).toBeInTheDocument();
 });
 
+it.each(['individual', 'select all'])('adds more learners after a successful assignment using %s selection',async selection=>{
+ const assigned=new Set<string>();let existingDueAt:string|null=null;
+ const all=[{id:'alex',name:'Alex'},{id:'blair',name:'Blair'},{id:'casey',name:'Casey'},{id:'drew',name:'Drew'}];
+ mocks.action.mockImplementation(async(action:string,data:any)=>{
+  if(action==='allocation-learners')return {learners:all.filter(l=>!assigned.has(l.id)),blockedCount:0,assignedCount:assigned.size,existingDueAt};
+  if(action==='allocate'){
+   expect(data.learnerIds.every((id:string)=>!assigned.has(id))).toBe(true);
+   existingDueAt ??= data.dueAt;
+   expect(data.dueAt).toBe(existingDueAt);
+   data.learnerIds.forEach((id:string)=>assigned.add(id));
+   return {learnerCount:data.learnerIds.length};
+  }
+  return {content:{questions:[]},grading_rules:[]};
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
+ render(<QueryClientProvider client={client}><AllocateSavedMaterial courseId="course" assignmentId="assignment"/></QueryClientProvider>);
+ fireEvent.click(await screen.findByRole('button',{name:'Assign to learners'}));
+ fireEvent.click(await screen.findByLabelText('Alex'));fireEvent.click(screen.getByLabelText('Blair'));
+ fireEvent.change(screen.getByLabelText('Assignment deadline'),{target:{value:'2099-01-01T12:00'}});
+ fireEvent.click(screen.getByLabelText('I reviewed the questions, answers and rubrics.'));
+ fireEvent.click(screen.getByRole('button',{name:'Confirm assignment'}));
+ await waitFor(()=>expect(screen.queryByLabelText('Alex')).not.toBeInTheDocument());
+ expect(screen.queryByLabelText('Blair')).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Assigned'})).toBeDisabled();
+ expect(screen.getByLabelText('Assignment deadline')).toBeDisabled();
+ if(selection==='select all')fireEvent.click(screen.getByRole('button',{name:'Select all'}));
+ else fireEvent.click(screen.getByLabelText('Casey'));
+ expect(screen.getByRole('button',{name:'Confirm assignment'})).toBeDisabled();
+ fireEvent.click(screen.getByLabelText('I reviewed the questions, answers and rubrics.'));
+ expect(screen.getByRole('button',{name:'Confirm assignment'})).toBeEnabled();
+ fireEvent.click(screen.getByRole('button',{name:'Confirm assignment'}));
+ await waitFor(()=>expect(assigned.has('casey')).toBe(true));
+ await waitFor(()=>expect(screen.queryByLabelText('Casey')).not.toBeInTheDocument());
+ const calls=mocks.action.mock.calls.filter(([action])=>action==='allocate');
+ expect(calls).toHaveLength(2);
+ expect(calls[0][1].learnerIds).toEqual(['alex','blair']);
+ expect(calls[1][1].learnerIds).toEqual(selection==='select all'?['casey','drew']:['casey']);
+ expect(calls[1][1].dueAt).toBe(calls[0][1].dueAt);
+ client.clear();
+});
+
 it('retains the assignment handoff across a panel remount and completes allocation',async()=>{
  let saved=false;
  mocks.action.mockImplementation(async(action:string)=>{

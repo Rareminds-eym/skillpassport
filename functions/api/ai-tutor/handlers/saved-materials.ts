@@ -4,9 +4,9 @@ import { getContextUser, getServiceClient } from '../../../lib/auth';
 import type { PagesEnv } from '../../../lib/types';
 import { apiSuccess, apiError } from '../../../lib/response';
 import { requireCourseAccess } from '../utils/course-index';
-import { splitWorksheetContent } from '../utils/worksheet-content';
+import { parseDeterministicWorksheet, splitWorksheetContent } from '../utils/worksheet-content';
 import { assignmentDisplayTitle, materialRequestFingerprint, materialContextFingerprint } from '../utils/saved-materials';
-import { AssessmentModelError, structureSavedWorksheet } from '../utils/saved-assessment';
+import { AssessmentModelError } from '../utils/saved-assessment';
 import { evaluateSavedSubmission } from '../utils/assignment-evaluation';
 import { broadcastAssignmentNotifications } from '../utils/assignment-notifications';
 
@@ -87,7 +87,9 @@ export async function handleSavedMaterials(context: Context) {
       return apiSuccess(rows, request);
     }
     if (body.action === 'allocate') {
-      const id = uuid.parse(body.assignmentId), learners = z.array(uuid).min(1).max(500).parse(body.learnerIds), due = z.string().datetime().parse(body.dueAt);
+      // Reused PostgREST deadlines include an offset (+00:00), not necessarily Z.
+      // Preserve the original precision for the database's existing-deadline check.
+      const id = uuid.parse(body.assignmentId), learners = z.array(uuid).min(1).max(500).parse(body.learnerIds), due = z.string().datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value)), 'Invalid deadline').parse(body.dueAt);
       const material = await db.from('ai_assignments').select('id').eq('id', id).eq('course_id', courseId).single();
       if (material.error) return fail(404, 'Saved assignment not found');
       if (body.reviewed !== true) return fail(400, 'Review questions and grading rules before assigning');
@@ -148,7 +150,7 @@ export async function handleSavedMaterials(context: Context) {
         stage = 'worksheet_separation';
         const variants = message.worksheetVariants.map((v: any) => ({ difficulty: v.difficulty, ...splitWorksheetContent(v.content, config) }));
         stage = 'worksheet_conversion';
-        const structured = await structureSavedWorksheet(variants, config, env.OPENROUTER_API_KEY);
+        const structured = parseDeterministicWorksheet(variants, config);
         data.title = assignmentDisplayTitle(String(data.title), structured.questions);
         data.content = { questions: structured.questions }; data.grading_rules = structured.rules;
       } else data.content = { markdown: message.content };
@@ -170,11 +172,11 @@ export async function handleSavedMaterials(context: Context) {
       ...(error instanceof AssessmentModelError ? { reason: error.reason, providerStatus: error.status } : {}),
       ...(error && typeof error === 'object' && 'code' in error ? { databaseCode: String(error.code) } : {}) });
     if (error instanceof AssessmentModelError) {
-      if (error.status === 429) return fail(429, 'The question conversion service is busy. Your worksheet is retained. Wait briefly, then retry saving.');
-      if (error.reason === 'configuration' || [401,402,403].includes(error.status ?? 0)) return fail(503, 'The question conversion service is unavailable. Ask your administrator to check the AI provider access and credits. Your worksheet is retained.');
-      return fail(503, 'The question conversion service did not complete. Your worksheet is retained. Retry saving.');
+      if (error.status === 429) return fail(429, 'The assessment service is busy. Your worksheet is retained. Wait briefly, then retry.');
+      if (error.reason === 'configuration' || [401,402,403].includes(error.status ?? 0)) return fail(503, 'The assessment service is unavailable. Ask your administrator to check the AI provider access and credits. Your worksheet is retained.');
+      return fail(503, 'The assessment service did not complete. Your worksheet is retained. Retry saving.');
     }
-    if (error instanceof Error && error.message === 'Worksheet conversion failed validation') return fail(503, 'The worksheet could not be converted into saved questions. Your conversation is retained. Retry saving; no assignment was created.');
+    if (error instanceof Error && error.message === 'Worksheet conversion failed validation') return fail(422, 'The saved worksheet could not be prepared as a graded assignment. Regenerate it, then save again; no assignment was created.');
     if (stage === 'worksheet_separation') return fail(422, 'The questions and private answer key could not be separated safely. Regenerate the worksheet before saving.');
     if (error instanceof z.ZodError || error instanceof SyntaxError) return fail(400, 'Invalid material request');
     if (stage === 'message_link') return fail(503, 'The material was saved, but its conversation link could not be updated. Retry saving to reconnect it; the existing material will be reused.');

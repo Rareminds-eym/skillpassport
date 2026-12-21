@@ -1,9 +1,26 @@
 // @vitest-environment node
 import {it,expect,vi} from 'vitest';
-const mocks=vi.hoisted(()=>({from:vi.fn(),roles:[] as string[]}));
+const mocks=vi.hoisted(()=>({from:vi.fn(),rpc:vi.fn(),roles:[] as string[]}));
 vi.mock('../../../../lib/auth',()=>({getContextUser:()=>({id:'user',roles:mocks.roles}),getServiceClient:()=>mocks}));
 vi.mock('../../utils/course-index',()=>({requireCourseAccess:async()=>true}));
+vi.mock('../../utils/assignment-notifications',()=>({broadcastAssignmentNotifications:vi.fn()}));
 import {handleSavedMaterials} from '../saved-materials';
+it.each(['2099-01-01T12:00:00Z','2099-01-01T12:00:00+00:00','2099-01-01T17:30:00+05:30','2099-01-01T12:00:00.123456+00:00'])(
+ 'accepts an existing allocation deadline %s without changing its precision',async dueAt=>{
+ mocks.roles=['college_educator'];
+ mocks.rpc.mockReset().mockResolvedValue({data:2,error:null});
+ mocks.from.mockImplementation(()=>{const q:any={select:()=>q,eq:()=>q,in:()=>q,single:async()=>({data:{id:'assignment'},error:null}),limit:async()=>({data:[],error:null})};return q;});
+ const response=await handleSavedMaterials({env:{},request:new Request('https://test',{method:'POST',body:JSON.stringify({action:'allocate',courseId:'00000000-0000-4000-8000-000000000001',assignmentId:'00000000-0000-4000-8000-000000000002',learnerIds:['00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000004'],dueAt,reviewed:true})})} as never);
+ expect(response.status).toBe(200);
+ expect(mocks.rpc).toHaveBeenCalledWith('allocate_saved_ai_assignment',expect.objectContaining({p_due:dueAt,p_learners:['00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000004']}));
+ expect((await response.json() as any).data.learnerCount).toBe(2);
+});
+it.each(['not-a-date','2099-01-01T12:00:00','2099-01-01T12:00:00+25:00'])(
+ 'rejects an invalid or timezone-free deadline %s before allocation',async dueAt=>{
+ mocks.roles=['college_educator'];mocks.rpc.mockReset();
+ const response=await handleSavedMaterials({env:{},request:new Request('https://test',{method:'POST',body:JSON.stringify({action:'allocate',courseId:'00000000-0000-4000-8000-000000000001',assignmentId:'00000000-0000-4000-8000-000000000002',learnerIds:['00000000-0000-4000-8000-000000000003'],dueAt,reviewed:true})})} as never);
+ expect(response.status).toBe(400);expect(mocks.rpc).not.toHaveBeenCalled();
+});
 it.each(['learner','college_educator'].flatMap(role=>['object','array','null'].flatMap(submissionShape=>['object','array','null'].map(resultShape=>({role,submissionShape,resultShape})))))(
  'returns stable lists for $role with $submissionShape submissions and $resultShape results',async({role,submissionShape,resultShape})=>{
  const evaluation={id:'result',status:'review_required',total_marks:99,feedback:'private'};

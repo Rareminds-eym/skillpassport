@@ -44,7 +44,13 @@ export async function modelJson(prompt: string, input: unknown, apiKey: string |
 export function normalizeObjectiveAnswer(value: string) { return value.normalize('NFKC').trim().toLocaleLowerCase('en').replace(/\s+/g, ' '); }
 export interface GradingQuestion { id: string; kind: string; prompt: string; options: string[]; max_marks: number; accepted_answers: string[]; rubric: string; explanation: string; answer: string }
 export function gradeObjective(q: GradingQuestion) {
-  const correct = q.accepted_answers.some(answer => normalizeObjectiveAnswer(answer) === normalizeObjectiveAnswer(q.answer));
+  const normalize = (value: string) => {
+    const normalized = normalizeObjectiveAnswer(value);
+    if (normalized === 't') return 'true';
+    if (normalized === 'f') return 'false';
+    return normalized;
+  };
+  const correct = q.accepted_answers.some(answer => normalize(answer) === normalize(q.answer));
   return { questionId: q.id, marks: correct ? q.max_marks : 0, feedback: q.answer.trim() ? (correct ? 'Correct. ' : 'Review this answer. ') + q.explanation : 'No answer submitted.', needsReview: false };
 }
 
@@ -62,37 +68,4 @@ export async function evaluateQuestions(questions: GradingQuestion[], apiKey?: s
     }
   }
   return results;
-}
-
-
-export async function structureSavedWorksheet(variants: Array<{difficulty:string;studentContent:string;solutions:string}>, config: Record<string,unknown>, apiKey?:string) {
- const prompt='Convert the supplied worksheet and PRIVATE keys into {questions:[{kind,prompt,options,maxMarks,difficulty,skills,acceptedAnswers,rubric,explanation}]}. Preserve every question and its difficulty; never invent questions or solve missing keys. kind must be exactly multiple_choice, fill_blank, short_answer, or descriptive. difficulty must be exactly beginner, intermediate, or advanced. options and skills must be arrays of strings (use [] when absent). maxMarks must be a number greater than zero and at most 100. acceptedAnswers must be an array of strings; MCQ answers must match exact option text, not option letters. rubric must be a nonempty string derived from the supplied key, including for objective questions. explanation must be a string. For descriptive questions preserve the supplied sample answer in acceptedAnswers and derive the rubric from it. Return questions:[] if a reliable supplied key/rubric is missing.';
- let parsed: z.infer<typeof structuredWorksheetSchema> | undefined;
- const perLevel=Number(config.questionCount);
- const expected=perLevel*variants.length;
- let correction='';
- for(let attempt=0;attempt<2;attempt++) {
-   try {
-     const candidate=structuredWorksheetSchema.parse(await modelJson(prompt+correction,{variants,config},apiKey));
-     if(Number.isFinite(expected)&&expected>0) {
-       if(candidate.questions.length!==expected)throw new Error('Question count mismatch');
-       for(const difficulty of new Set(variants.map(v=>v.difficulty))) {
-         const count=variants.filter(v=>v.difficulty===difficulty).length*perLevel;
-         if(candidate.questions.filter(q=>q.difficulty===difficulty).length!==count)throw new Error('Difficulty count mismatch');
-       }
-     }
-     parsed=candidate;
-     break;
-   } catch(error) {
-     const invalid=error instanceof z.ZodError || error instanceof SyntaxError || error instanceof Error&&['Question count mismatch','Difficulty count mismatch'].includes(error.message) || error instanceof AssessmentModelError&&['incomplete','invalid_json'].includes(error.reason);
-     if(!invalid)throw error;
-     if(attempt===1)throw new Error('Worksheet conversion failed validation');
-     // Retry conversion only, with explicit coverage; never create a partial assignment.
-     correction=`\nYour previous conversion was invalid. Preserve exactly ${Number.isFinite(expected)?expected:'all supplied'} questions across ALL variants. Each variant contains ${Number.isFinite(perLevel)?perLevel:'its supplied'} questions. Do not return just the last difficulty. Follow every JSON field and validation requirement above.`;
-   }
- }
- if(!parsed)throw new Error('Worksheet conversion failed validation');
- const questions=parsed.questions.map((q,index)=>({id:crypto.randomUUID(),position:index+1,kind:q.kind,prompt:q.prompt,options:q.options,maxMarks:q.maxMarks,difficulty:q.difficulty,skills:q.skills}));
- const rules=parsed.questions.map((q,index)=>({questionId:questions[index].id,acceptedAnswers:q.acceptedAnswers,rubric:q.rubric,explanation:q.explanation}));
- return {questions,rules};
 }

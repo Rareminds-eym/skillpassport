@@ -24,6 +24,7 @@ export async function evaluateSavedSubmission(db: SupabaseClient, submissionId: 
       if (!rule) throw new Error('Grading rules unavailable');
       let answer = answers.find(a => a.questionId === q.id)!.answer.trim();
       if (q.kind === 'multiple_choice' && /^[A-H][).]?$/i.test(answer)) answer = q.options[answer.charAt(0).toUpperCase().charCodeAt(0) - 65] || answer;
+      if (q.kind === 'fill_blank' && /^(t|f)$/i.test(answer)) answer = /^t$/i.test(answer) ? 'True' : 'False';
       return { ...q, max_marks: q.maxMarks, accepted_answers: rule.acceptedAnswers, rubric: rule.rubric, explanation: rule.explanation, answer };
     });
     const results = await evaluateQuestions(inputs, apiKey);
