@@ -30,7 +30,7 @@ describe('RBAC remediation', () => {
     state.user = user(['learner']);
     const { onRequestPost } = await import('../api/college-admin/[[path]]');
     const response = await onRequestPost(post('/api/college-admin/x', { action: 'update-table', table: 'users', data: {}, filters: { eq: { id: 'v' } } }));
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(403);
     expect(state.calls.some(call => call.includes('update'))).toBe(false);
   });
   it('limits admin learner actions to the admin institution', async () => {

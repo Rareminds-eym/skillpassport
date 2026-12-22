@@ -4,6 +4,9 @@ import { apiError } from './response';
 import { ADMIN_FEATURE_POLICIES, ADMIN_TABLE_FEATURES } from './admin-gate-policies';
 import { requireSubscriptionAccess } from '../shared/lib/subscription-access';
 import type { PagesEnv } from './types';
+import { ROLE_CATEGORIES } from './roleCategories';
+import { getServiceClient } from './supabase';
+import { isTeachingStaff } from './external-teaching-access';
 
 export type AdminOrganizationType = 'college' | 'school' | 'university';
 export class AdminGateError extends Error {}
@@ -153,4 +156,56 @@ export async function requireAdminRequestFeature(
     return apiError(503, 'SUBSCRIPTION_UNAVAILABLE', 'Organization plan could not be verified. Please retry.', request);
   }
   return null;
+}
+
+const STAFF_API = /^\/api\/((college|school|university)-admin|placement|class-management|kpi-dashboard|admin-notifications)(\/|$)/;
+const INSTITUTION_TYPES = ['college', 'school', 'university'];
+const STAFF_ROLES: readonly string[] = ['college_admin', 'school_admin', 'university_admin', ...ROLE_CATEGORIES.educator, ...ROLE_CATEGORIES.system];
+// The only staff-API modules learner and recruiter screens call. '*' modules authorize their own
+// records; the listed classes actions are re-checked against the caller's own learner row below.
+const NON_STAFF_MODULES: Record<string, '*' | readonly string[]> = {
+  'college-admin/classes': ['get-classmates', 'get-learner-class-info', 'get-learner-type-info', 'is-college-learner'],
+  'college-admin/clubs': '*', 'college-admin/competitions': '*', 'college-admin/digital-portfolio': '*',
+  'college-admin/events': '*', 'college-admin/academic': '*', 'college-admin/recruiter-pipeline': '*',
+};
+
+async function requestParams(request: Request): Promise<Record<string, any>> {
+  const url = new URL(request.url);
+  if (['GET', 'HEAD'].includes(request.method)) return Object.fromEntries(url.searchParams);
+  const body = await request.clone().json().catch(() => null);
+  return body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+}
+
+/** Institution, placement and KPI APIs are for institution staff; others reach only the modules their screens use. */
+export async function requireInstitutionStaff(
+  env: PagesEnv, request: Request,
+  user: { sub: string; org_id?: string; roles?: readonly string[]; user_metadata?: Record<string, unknown> | null },
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (!STAFF_API.test(url.pathname)) return null;
+  const roles = user.roles ?? [];
+  if (roles.some(role => STAFF_ROLES.includes(role)) || isTeachingStaff(user as any)) return null;
+  const db = getServiceClient(env);
+  // Generic owner/admin roles count only inside a school, college or university organization.
+  if (user.org_id && roles.some(role => role === 'owner' || role === 'admin')) {
+    const { data, error } = await db.from('organizations').select('organization_type').eq('id', user.org_id).maybeSingle();
+    if (error) return apiError(503, 'SERVICE_UNAVAILABLE', 'Unable to verify organization access. Please retry.', request);
+    if (INSTITUTION_TYPES.includes(data?.organization_type)) return null;
+  }
+  const segments = url.pathname.split('/').filter(Boolean);
+  const allowed = NON_STAFF_MODULES[`${segments[1]}/${segments[2] ?? ''}`];
+  if (allowed === '*') return null;
+  if (allowed) {
+    const params = await requestParams(request);
+    if (allowed.includes(params.action)) {
+      const { data: own, error } = await db.from('learners').select('id, program_id').eq('user_id', user.sub);
+      if (error) return apiError(503, 'SERVICE_UNAVAILABLE', 'Unable to verify learner access. Please retry.', request);
+      const ownRows = own ?? [];
+      const requested = [params.learnerId, params.current_learner_id, params.currentLearnerId].filter(Boolean);
+      const classmatesProgram = params.program_id ?? params.programId;
+      if (requested.every(id => ownRows.some(row => row.id === id))
+        && (params.action !== 'get-classmates' || ownRows.some(row => row.program_id === classmatesProgram))) return null;
+    }
+  }
+  return apiError(403, 'FORBIDDEN', 'Institution staff access required', request);
 }

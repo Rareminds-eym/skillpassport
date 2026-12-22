@@ -66,6 +66,8 @@ export function filterProfileByPrivacy(
     filtered.guardianName = undefined;
     filtered.guardianPhone = undefined;
     filtered.guardianEmail = undefined;
+  }
+  if (viewerType === 'public') {
     filtered.workExperience = undefined;
     filtered.work_experience = undefined;
   }
