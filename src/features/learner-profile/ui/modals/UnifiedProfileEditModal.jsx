@@ -6,6 +6,7 @@ import {
   CheckCircle,
   Clock,
   Eye, EyeOff,
+  Globe,
   Loader2,
   PenSquare,
   Plus,
@@ -44,6 +45,7 @@ const UnifiedProfileEditModal = ({
   type,
   data,
   onSave,
+  onRefresh,
   singleEditMode = false
 }) => {
   const config = FIELD_CONFIGS[type];
@@ -53,6 +55,7 @@ const UnifiedProfileEditModal = ({
   const [editingIndex, setEditingIndex] = useState(singleEditMode ? 0 : null);
   const [isFormOpen, setIsFormOpen] = useState(singleEditMode);
   const [isSaving, setIsSaving] = useState(false);
+  const [togglingGalleryId, setTogglingGalleryId] = useState(null);
 
   // State for separate item modal
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
@@ -661,6 +664,50 @@ const UnifiedProfileEditModal = ({
     }
   };
 
+  const toggleGalleryPublication = async (item) => {
+    if (!item?.id || togglingGalleryId === item.id) return;
+
+    const isCurrentlyEnabled = item.enable_gallery !== false && item.gallery_status !== 'withdrawn';
+    const nextEnable = !isCurrentlyEnabled;
+    const contentType = type === 'certificates' ? 'certificate' : 'project';
+
+    setTogglingGalleryId(item.id);
+    try {
+      const result = await apiPost('/learner-profile/actions', {
+        action: 'toggle-gallery-publication',
+        contentType,
+        itemId: item.id,
+        enable: nextEnable,
+      });
+
+      const updatedStatus = result?.data?.gallery_status ?? (nextEnable ? 'pending' : 'withdrawn');
+      const updatedEnable = result?.data?.enable_gallery ?? nextEnable;
+
+      setItems(prev => prev.map(entry =>
+        entry.id === item.id
+          ? { ...entry, enable_gallery: updatedEnable, gallery_status: updatedStatus }
+          : entry
+      ));
+
+      if (typeof onRefresh === 'function') {
+        await onRefresh();
+      }
+
+      toast.success(
+        nextEnable
+          ? updatedStatus === 'pending'
+            ? 'Published to Gallery (sent for SP Admin approval).'
+            : 'Gallery enabled — waiting for institution verification.'
+          : 'Unpublished from Gallery.'
+      );
+    } catch (error) {
+      logger.error('Error toggling gallery publication', error);
+      toast.error(error?.message || 'Failed to update gallery status.');
+    } finally {
+      setTogglingGalleryId(null);
+    }
+  };
+
   // Handlers for separate item modal
   const handleAddItem = () => {
     setEditingItem(null);
@@ -1055,7 +1102,7 @@ const UnifiedProfileEditModal = ({
     >
       <div className="flex justify-between items-start gap-4">
         <div className="flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h4 className="font-semibold text-gray-900">{config.getDisplayTitle(item)}</h4>
             {/* Show only ONE badge in priority order */}
             {item._hasLocalChanges ? (
@@ -1079,6 +1126,29 @@ const UnifiedProfileEditModal = ({
                 {item.status}
               </Badge>
             ) : null}
+            {(type === 'projects' || type === 'certificates') &&
+              (item.gallery_publication_id || item.galleryCoverImage || item.galleryDescription || (Array.isArray(item.galleryImages) && item.galleryImages.length > 0) || item.galleryVideoUrl) && (
+                <Badge
+                  className={
+                    item.enable_gallery === false || item.gallery_status === 'withdrawn'
+                      ? "bg-gray-100 text-gray-600"
+                      : item.gallery_status === 'approved' || item.gallery_status === 'published'
+                        ? "bg-purple-100 text-purple-700"
+                        : "bg-blue-100 text-blue-700"
+                  }
+                >
+                  <Globe className="w-3 h-3 mr-1" />
+                  {item.enable_gallery === false || item.gallery_status === 'withdrawn'
+                    ? 'Gallery Unpublished'
+                    : item.gallery_status === 'approved'
+                      ? 'Gallery Approved'
+                      : item.gallery_status === 'published'
+                        ? 'Gallery Published'
+                        : item.gallery_status === 'pending'
+                          ? 'Gallery Pending'
+                          : 'Gallery Enabled'}
+                </Badge>
+              )}
           </div>
           <p className="text-sm text-gray-600">{config.getDisplaySubtitle(item)}</p>
           {item._hasLocalChanges && (
@@ -1159,6 +1229,23 @@ const UnifiedProfileEditModal = ({
           <Button variant="ghost" size="sm" onClick={() => deleteItem(index)} className="text-red-500 hover:bg-red-50">
             <Trash2 className="w-4 h-4" />
           </Button>
+          {(type === 'projects' || type === 'certificates') &&
+            (item.gallery_publication_id || item.galleryCoverImage || item.galleryDescription || (Array.isArray(item.galleryImages) && item.galleryImages.length > 0) || item.galleryVideoUrl) && (() => {
+              const isPublished = item.enable_gallery !== false && item.gallery_status !== 'withdrawn';
+              const isToggling = togglingGalleryId === item.id;
+              return (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={isToggling}
+                  onClick={() => toggleGalleryPublication(item)}
+                  title={isPublished ? 'Published to Gallery (click to unpublish)' : 'Unpublished from Gallery (click to publish)'}
+                  className={isPublished ? 'text-purple-600 hover:bg-purple-50' : 'text-gray-400 hover:bg-gray-100'}
+                >
+                  {isToggling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+                </Button>
+              );
+            })()}
           {/* Only show hide/show button for verified certificates (not pending approval) */}
           {!(item.approval_status === 'pending' || item._hasPendingEdit) && (
             <Button variant="ghost" size="sm" onClick={() => toggleEnabled(index)} className={item.enabled === false ? "text-gray-500" : "text-green-600"}>

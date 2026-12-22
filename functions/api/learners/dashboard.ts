@@ -178,16 +178,82 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     const allSkills = skillsResult.data || [];
-    const technicalSkills = allSkills.filter(s => s.type === 'technical');
-    const softSkills = allSkills.filter(s => s.type === 'soft');
+    const technicalSkills = allSkills.filter((s: any) => s.type === 'technical');
+    const softSkills = allSkills.filter((s: any) => s.type === 'soft');
+
+    // TSD-1: Merge gallery_publications into projects and certificates
+    const rawProjects = projectsResult.data || [];
+    const rawCertificates = certificatesResult.data || [];
+
+    let mergedProjects = rawProjects;
+    let mergedCertificates = rawCertificates;
+
+    if (rawProjects.length > 0 || rawCertificates.length > 0) {
+      const projectIds = rawProjects.map((p: any) => p.id);
+      const certIds = rawCertificates.map((c: any) => c.id);
+
+      const [projectGalleryResult, certGalleryResult] = await Promise.all([
+        projectIds.length > 0
+          ? supabase.from('gallery_publications')
+              .select('project_id, gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id')
+              .eq('content_type', 'project')
+              .in('project_id', projectIds)
+          : Promise.resolve({ data: [] }),
+        certIds.length > 0
+          ? supabase.from('gallery_publications')
+              .select('certificate_id, gallery_cover_image, gallery_images, gallery_description, gallery_status, enable_gallery, id')
+              .eq('content_type', 'certificate')
+              .in('certificate_id', certIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      // Merge project gallery data
+      if (projectGalleryResult.data && projectGalleryResult.data.length > 0) {
+        const galleryMap: Record<string, any> = {};
+        projectGalleryResult.data.forEach((g: any) => { galleryMap[g.project_id] = g; });
+        mergedProjects = rawProjects.map((p: any) => {
+          const g = galleryMap[p.id];
+          if (!g) return p;
+          return {
+            ...p,
+            galleryCoverImage: g.gallery_cover_image || null,
+            galleryImages: g.gallery_images || [],
+            galleryDescription: g.gallery_description || null,
+            galleryVideoUrl: g.gallery_video_url || null,
+            gallery_status: g.gallery_status || null,
+            enable_gallery: g.enable_gallery ?? true,
+            gallery_publication_id: g.id || null,
+          };
+        });
+      }
+
+      // Merge certificate gallery data
+      if (certGalleryResult.data && certGalleryResult.data.length > 0) {
+        const galleryMap: Record<string, any> = {};
+        certGalleryResult.data.forEach((g: any) => { galleryMap[g.certificate_id] = g; });
+        mergedCertificates = rawCertificates.map((c: any) => {
+          const g = galleryMap[c.id];
+          if (!g) return c;
+          return {
+            ...c,
+            galleryCoverImage: g.gallery_cover_image || null,
+            galleryImages: g.gallery_images || [],
+            galleryDescription: g.gallery_description || null,
+            gallery_status: g.gallery_status || null,
+            enable_gallery: g.enable_gallery ?? true,
+            gallery_publication_id: g.id || null,
+          };
+        });
+      }
+    }
 
     const dashboardData = {
       profile: learnerData,
       education: educationResult.data || [],
       experience: experienceResult.data || [],
       skills: { technical: technicalSkills, soft: softSkills, all: allSkills },
-      projects: projectsResult.data || [],
-      certificates: certificatesResult.data || [],
+      projects: mergedProjects,
+      certificates: mergedCertificates,
       training: trainingResult.data || [],
       opportunities: opportunitiesResult.data || [],
     };

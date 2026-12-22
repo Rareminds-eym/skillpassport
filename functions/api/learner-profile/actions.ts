@@ -13,6 +13,147 @@ const logger = createLogger('learner-profile-actions');
 const REPORT_TYPE_SKILL_ASSESSMENT = 'skill_assessment';
 const REPORT_TITLE_CAREER_ASSESSMENT = 'Career Assessment Report';
 
+type GalleryContentType = 'project' | 'certificate';
+
+function normalizeNullableText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function normalizeImageList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter(Boolean);
+}
+
+function arraysEqual(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((val, idx) => val === b[idx]);
+}
+
+/**
+ * Sync gallery_publications for a project or certificate without resetting
+ * existing approval/withdrawal status when its gallery fields are unchanged.
+ */
+async function upsertGalleryPublicationRecord(params: {
+  database: ReturnType<typeof getServiceClient>;
+  contentType: GalleryContentType;
+  itemId: string;
+  userId: string;
+  isB2C: boolean;
+  galleryData?: Record<string, any>;
+}): Promise<{ galleryPublicationId: string | null; galleryStatus: string; error: any }> {
+  const { database, contentType, itemId, userId, isB2C, galleryData } = params;
+  const fkColumn = contentType === 'project' ? 'project_id' : 'certificate_id';
+
+  const nextCover = normalizeNullableText(galleryData?.galleryCoverImage);
+  const nextImages = normalizeImageList(galleryData?.galleryImages);
+  const nextDescription = normalizeNullableText(galleryData?.galleryDescription);
+  const nextVideo =
+    contentType === 'project' ? normalizeNullableText(galleryData?.galleryVideoUrl) : null;
+
+  const hasGalleryContent = Boolean(
+    nextCover || nextDescription || nextImages.length > 0 || nextVideo,
+  );
+
+  if (!hasGalleryContent) {
+    return { galleryPublicationId: null, galleryStatus: 'none', error: null };
+  }
+
+  const { data: existingGallery, error: lookupErr } = await database
+    .from('gallery_publications')
+    .select(
+      'id, gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status',
+    )
+    .eq('content_type', contentType)
+    .eq(fkColumn, itemId)
+    .maybeSingle();
+
+  if (lookupErr) {
+    return { galleryPublicationId: null, galleryStatus: 'none', error: lookupErr };
+  }
+
+  if (existingGallery) {
+    const prevCover = normalizeNullableText(existingGallery.gallery_cover_image);
+    const prevImages = normalizeImageList(existingGallery.gallery_images);
+    const prevDescription = normalizeNullableText(existingGallery.gallery_description);
+    const prevVideo =
+      contentType === 'project' ? normalizeNullableText(existingGallery.gallery_video_url) : null;
+
+    const unchanged =
+      prevCover === nextCover &&
+      prevDescription === nextDescription &&
+      prevVideo === nextVideo &&
+      arraysEqual(prevImages, nextImages);
+
+    if (unchanged) {
+      return {
+        galleryPublicationId: existingGallery.id,
+        galleryStatus: existingGallery.gallery_status || 'none',
+        error: null,
+      };
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextStatus = isB2C ? 'pending' : 'none';
+
+  const galleryPayload: Record<string, any> = {
+    content_type: contentType,
+    [fkColumn]: itemId,
+    user_id: userId,
+    gallery_cover_image: nextCover,
+    gallery_images: nextImages,
+    gallery_description: nextDescription,
+    gallery_video_url: nextVideo,
+    enable_gallery: true,
+    gallery_status: nextStatus,
+    gallery_approved_at: null,
+    gallery_approved_by: null,
+    gallery_rejection_reason: null,
+    updated_at: nowIso,
+  };
+
+  if (isB2C) {
+    galleryPayload.gallery_consent_at = nowIso;
+    galleryPayload.gallery_consent_by = userId;
+  } else {
+    galleryPayload.gallery_consent_at = null;
+    galleryPayload.gallery_consent_by = null;
+  }
+
+  if (existingGallery) {
+    const { error: galleryErr } = await database
+      .from('gallery_publications')
+      .update(galleryPayload)
+      .eq('id', existingGallery.id);
+    if (galleryErr) {
+      return { galleryPublicationId: null, galleryStatus: 'none', error: galleryErr };
+    }
+    return {
+      galleryPublicationId: existingGallery.id,
+      galleryStatus: nextStatus,
+      error: null,
+    };
+  }
+
+  galleryPayload.created_at = nowIso;
+  const { data: newGallery, error: galleryErr } = await database
+    .from('gallery_publications')
+    .insert(galleryPayload)
+    .select('id')
+    .single();
+  if (galleryErr) {
+    return { galleryPublicationId: null, galleryStatus: 'none', error: galleryErr };
+  }
+  return {
+    galleryPublicationId: newGallery.id,
+    galleryStatus: nextStatus,
+    error: null,
+  };
+}
+
 const handleProfileAction = async (context: AuthenticatedPagesContext) => {
   const env = context.env as Record<string, string>;
   const database = getServiceClient(env as any);
@@ -176,7 +317,39 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
         const { data, error } = await supabase.from('certificates').select('*').eq('learner_id', learnerId).is('training_id', null).order('issued_on', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+
+        // TSD-1: Merge gallery_publications data into each certificate
+        const certs = data || [];
+        if (certs.length > 0) {
+          const certIds = certs.map((c: any) => c.id);
+          const { data: galleryData } = await database
+            .from('gallery_publications')
+            .select('certificate_id, gallery_cover_image, gallery_images, gallery_description, gallery_status, enable_gallery, id')
+            .eq('content_type', 'certificate')
+            .in('certificate_id', certIds);
+
+          if (galleryData && galleryData.length > 0) {
+            const galleryMap: Record<string, any> = {};
+            galleryData.forEach((g: any) => { galleryMap[g.certificate_id] = g; });
+
+            const merged = certs.map((c: any) => {
+              const g = galleryMap[c.id];
+              if (!g) return c;
+              return {
+                ...c,
+                galleryCoverImage: g.gallery_cover_image || null,
+                galleryImages: g.gallery_images || [],
+                galleryDescription: g.gallery_description || null,
+                gallery_status: g.gallery_status || null,
+                enable_gallery: g.enable_gallery ?? true,
+                gallery_publication_id: g.id || null,
+              };
+            });
+            return apiSuccess(merged, context.request, { startTime });
+          }
+        }
+
+        return apiSuccess(certs, context.request, { startTime });
       }
 
       case 'fetch-skills-by-training': {
@@ -202,7 +375,40 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
         const { data, error } = await supabase.from('projects').select('*').eq('learner_id', learnerId).order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
-        return apiSuccess(data || [], context.request, { startTime });
+
+        // TSD-1: Merge gallery_publications data into each project
+        const projects = data || [];
+        if (projects.length > 0) {
+          const projectIds = projects.map((p: any) => p.id);
+          const { data: galleryData } = await database
+            .from('gallery_publications')
+            .select('project_id, gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id')
+            .eq('content_type', 'project')
+            .in('project_id', projectIds);
+
+          if (galleryData && galleryData.length > 0) {
+            const galleryMap: Record<string, any> = {};
+            galleryData.forEach((g: any) => { galleryMap[g.project_id] = g; });
+
+            const merged = projects.map((p: any) => {
+              const g = galleryMap[p.id];
+              if (!g) return p;
+              return {
+                ...p,
+                galleryCoverImage: g.gallery_cover_image || null,
+                galleryImages: g.gallery_images || [],
+                galleryDescription: g.gallery_description || null,
+                galleryVideoUrl: g.gallery_video_url || null,
+                gallery_status: g.gallery_status || null,
+                enable_gallery: g.enable_gallery ?? true,
+                gallery_publication_id: g.id || null,
+              };
+            });
+            return apiSuccess(merged, context.request, { startTime });
+          }
+        }
+
+        return apiSuccess(projects, context.request, { startTime });
       }
 
       case 'fetch-learner-projects': {
@@ -1452,6 +1658,252 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         }
 
         return apiSuccess({ tracked: !insertError }, context.request, { startTime });
+      }
+
+      // ──────────────────────────────────────────────
+      // GALLERY PUBLICATIONS (TSD-1)
+      // Create/update gallery_publications record when
+      // learner saves a project or certificate with
+      // gallery fields enabled.
+      // ──────────────────────────────────────────────
+
+      case 'save-project-with-gallery': {
+        const authUser = getContextUser(context);
+        const {
+          projectData,
+          galleryData,       // { enableGallery, galleryCoverImage, galleryImages, galleryDescription, galleryVideoUrl }
+        } = params;
+
+        if (!projectData) return apiError(400, 'VALIDATION_ERROR', 'Missing projectData', context.request, { startTime });
+
+        // Resolve learner row to get school_id / college_id for B2B vs B2C check
+        // NOTE: use database (raw service client) — supabase proxy blocks unscoped learner queries
+        const { data: learnerRow, error: learnerErr } = await database
+          .from('learners')
+          .select('id, school_id, college_id')
+          .eq('user_id', authUser.id)
+          .maybeSingle();
+
+        if (learnerErr) return apiDbError(learnerErr, context.request, { startTime });
+        if (!learnerRow) return apiError(400, 'VALIDATION_ERROR', 'Learner not found', context.request, { startTime });
+
+        const isB2C =
+          !learnerRow.school_id &&
+          !learnerRow.college_id;
+
+        // 1. Upsert the project record
+        const projectPayload: Record<string, any> = {
+          ...projectData,
+          learner_id: learnerRow.id,
+          updated_at: new Date().toISOString(),
+        };
+
+        let projectId = projectData.id;
+
+        if (projectId) {
+          // Update existing project
+          const { error: projErr } = await supabase
+            .from('projects')
+            .update(projectPayload)
+            .eq('id', projectId)
+            .eq('learner_id', learnerRow.id);
+          if (projErr) return apiDbError(projErr, context.request, { startTime });
+        } else {
+          // Insert new project
+          projectPayload.created_at = new Date().toISOString();
+          projectPayload.approval_status = 'pending';
+          projectPayload.enabled = true;
+          const { data: newProj, error: projErr } = await supabase
+            .from('projects')
+            .insert(projectPayload)
+            .select('id')
+            .single();
+          if (projErr) return apiDbError(projErr, context.request, { startTime });
+          projectId = newProj.id;
+        }
+
+        // 2. Handle gallery_publications record without resetting untouched items
+        const {
+          galleryPublicationId,
+          galleryStatus,
+          error: galleryErr,
+        } = await upsertGalleryPublicationRecord({
+          database,
+          contentType: 'project',
+          itemId: projectId,
+          userId: authUser.id,
+          isB2C,
+          galleryData,
+        });
+        if (galleryErr) return apiDbError(galleryErr, context.request, { startTime });
+
+        return apiSuccess({
+          success: true,
+          projectId,
+          galleryPublicationId,
+          galleryStatus,
+          isB2C,
+          message: galleryData?.enableGallery
+            ? isB2C
+              ? 'Project saved. Sent to gallery approval queue.'
+              : 'Project saved. Pending institution verification.'
+            : 'Project saved.',
+        }, context.request, { startTime });
+      }
+
+      case 'save-certificate-with-gallery': {
+        const authUser = getContextUser(context);
+        const {
+          certificateData,
+          galleryData,   // { enableGallery, galleryCoverImage, galleryImages, galleryDescription }
+        } = params;
+
+        if (!certificateData) return apiError(400, 'VALIDATION_ERROR', 'Missing certificateData', context.request, { startTime });
+
+        // Resolve learner row
+        // NOTE: use database (raw service client) — supabase proxy blocks unscoped learner queries
+        const { data: learnerRow, error: learnerErr } = await database
+          .from('learners')
+          .select('id, school_id, college_id')
+          .eq('user_id', authUser.id)
+          .maybeSingle();
+
+        if (learnerErr) return apiDbError(learnerErr, context.request, { startTime });
+        if (!learnerRow) return apiError(400, 'VALIDATION_ERROR', 'Learner not found', context.request, { startTime });
+
+        const isB2C =
+          !learnerRow.school_id &&
+          !learnerRow.college_id;
+
+        // 1. Upsert the certificate record
+        const certPayload: Record<string, any> = {
+          ...certificateData,
+          learner_id: learnerRow.id,
+          updated_at: new Date().toISOString(),
+        };
+
+        let certificateId = certificateData.id;
+
+        if (certificateId) {
+          const { error: certErr } = await supabase
+            .from('certificates')
+            .update(certPayload)
+            .eq('id', certificateId)
+            .eq('learner_id', learnerRow.id);
+          if (certErr) return apiDbError(certErr, context.request, { startTime });
+        } else {
+          certPayload.created_at = new Date().toISOString();
+          certPayload.approval_status = 'pending';
+          certPayload.enabled = true;
+          const { data: newCert, error: certErr } = await supabase
+            .from('certificates')
+            .insert(certPayload)
+            .select('id')
+            .single();
+          if (certErr) return apiDbError(certErr, context.request, { startTime });
+          certificateId = newCert.id;
+        }
+
+        // 2. Handle gallery_publications record without resetting untouched items
+        const {
+          galleryPublicationId,
+          galleryStatus,
+          error: galleryErr,
+        } = await upsertGalleryPublicationRecord({
+          database,
+          contentType: 'certificate',
+          itemId: certificateId,
+          userId: authUser.id,
+          isB2C,
+          galleryData,
+        });
+        if (galleryErr) return apiDbError(galleryErr, context.request, { startTime });
+
+        return apiSuccess({
+          success: true,
+          certificateId,
+          galleryPublicationId,
+          galleryStatus,
+          isB2C,
+          message: galleryData?.enableGallery
+            ? isB2C
+              ? 'Certificate saved. Sent to gallery approval queue.'
+              : 'Certificate saved. Pending institution verification.'
+            : 'Certificate saved.',
+        }, context.request, { startTime });
+      }
+
+      case 'toggle-gallery-publication': {
+        const authUser = getContextUser(context);
+        const { contentType, itemId, enable } = params;
+
+        if (!['project', 'certificate'].includes(contentType) || !itemId || typeof enable !== 'boolean') {
+          return apiError(400, 'VALIDATION_ERROR', 'contentType, itemId, and boolean enable are required', context.request, { startTime });
+        }
+
+        const { data: learnerRow, error: learnerErr } = await database
+          .from('learners')
+          .select('id, school_id, college_id')
+          .eq('user_id', authUser.id)
+          .maybeSingle();
+
+        if (learnerErr) return apiDbError(learnerErr, context.request, { startTime });
+        if (!learnerRow) return apiError(400, 'VALIDATION_ERROR', 'Learner not found', context.request, { startTime });
+
+        const itemTable = contentType === 'project' ? 'projects' : 'certificates';
+        const fkCol = contentType === 'project' ? 'project_id' : 'certificate_id';
+
+        const { data: itemRow, error: itemErr } = await database
+          .from(itemTable)
+          .select('id, approval_status')
+          .eq('id', itemId)
+          .eq('learner_id', learnerRow.id)
+          .maybeSingle();
+
+        if (itemErr) return apiDbError(itemErr, context.request, { startTime });
+        if (!itemRow) return apiError(404, 'NOT_FOUND', `${contentType} not found`, context.request, { startTime });
+
+        const { data: existingGallery, error: galleryFetchErr } = await database
+          .from('gallery_publications')
+          .select('id, gallery_status')
+          .eq('content_type', contentType)
+          .eq(fkCol, itemId)
+          .eq('user_id', authUser.id)
+          .maybeSingle();
+
+        if (galleryFetchErr) return apiDbError(galleryFetchErr, context.request, { startTime });
+        if (!existingGallery) {
+          return apiError(404, 'NOT_FOUND', 'No gallery publication found for this item', context.request, { startTime });
+        }
+
+        const nowIso = new Date().toISOString();
+        const isB2C = !learnerRow.school_id && !learnerRow.college_id;
+        const isOrgVerified = ['approved', 'verified'].includes((itemRow.approval_status || '').toLowerCase());
+        const nextStatus = enable ? ((isB2C || isOrgVerified) ? 'pending' : 'none') : 'withdrawn';
+
+        const updatePayload: Record<string, any> = {
+          enable_gallery: enable,
+          gallery_status: nextStatus,
+          updated_at: nowIso,
+          ...(enable ? { gallery_rejection_reason: null } : {}),
+          ...(enable && nextStatus === 'pending'
+            ? { gallery_consent_at: nowIso, gallery_consent_by: authUser.id }
+            : {}),
+        };
+
+        const { error: updateErr } = await database
+          .from('gallery_publications')
+          .update(updatePayload)
+          .eq('id', existingGallery.id);
+
+        if (updateErr) return apiDbError(updateErr, context.request, { startTime });
+
+        return apiSuccess({
+          success: true,
+          galleryPublicationId: existingGallery.id,
+          enable_gallery: enable,
+          gallery_status: nextStatus,
+        }, context.request, { startTime });
       }
 
       default:

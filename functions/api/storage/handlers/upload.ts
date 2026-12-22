@@ -252,11 +252,24 @@ function validateFileType(type: string): { valid: boolean; error?: string } {
 
 /**
  * Generate unique file key.
+ *
+ * Gallery contexts (TSD-1) use a differentiated path:
+ *   gallery_cover / gallery_image → uploads/{userId}/gallery/projects/{timestamp}-{random}{.ext}
+ *                                    or uploads/{userId}/gallery/certificates/{timestamp}-{random}{.ext}
+ *   gallery_video                 → same path, MP4/WebM/MOV extension
+ *
+ * The caller passes contentType ('project' | 'certificate') via options.galleryContentType
+ * to differentiate the folder.
  */
 function generateUniqueKey(
   filename: string,
   userId: string,
-  options?: { courseId?: string; lessonId?: string }
+  options?: {
+    courseId?: string;
+    lessonId?: string;
+    uploadContext?: string;
+    galleryContentType?: 'project' | 'certificate';
+  }
 ): string {
   const timestamp = Date.now();
   const randomString = crypto.randomUUID().replace(/-/g, '').substring(0, 16);
@@ -264,6 +277,13 @@ function generateUniqueKey(
 
   if (options?.courseId && options?.lessonId) {
     return `courses/${options.courseId}/lessons/${options.lessonId}/${userId}/${timestamp}-${randomString}${extension}`;
+  }
+
+  // Gallery contexts — differentiate project vs certificate folder
+  const galleryContexts = ['gallery_cover', 'gallery_image', 'gallery_video'];
+  if (options?.uploadContext && galleryContexts.includes(options.uploadContext)) {
+    const folder = options.galleryContentType === 'certificate' ? 'certificates' : 'projects';
+    return `uploads/${userId}/gallery/${folder}/${timestamp}-${randomString}${extension}`;
   }
 
   return `uploads/${userId}/${timestamp}-${randomString}${extension}`;
@@ -284,6 +304,8 @@ export const handleUpload: PagesFunction = async (context) => {
     const uploadContext = (formData.get('context') as string) || 'default';
     const courseId = (formData.get('courseId') as string | null)?.trim();
     const lessonId = (formData.get('lessonId') as string | null)?.trim();
+    // For gallery uploads: 'project' or 'certificate' — determines folder path
+    const galleryContentType = (formData.get('galleryContentType') as 'project' | 'certificate' | null) ?? undefined;
 
     // Validate upload context using centralized configuration
     if (!VALID_UPLOAD_CONTEXTS.includes(uploadContext)) {
@@ -441,6 +463,8 @@ export const handleUpload: PagesFunction = async (context) => {
     const fileKey = generateUniqueKey(filename, userId, {
       courseId: courseId || undefined,
       lessonId: lessonId || undefined,
+      uploadContext,
+      galleryContentType,
     });
 
     // Use validated actualType from signature validation for R2 upload

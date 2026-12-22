@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   X, 
   CheckCircle, 
@@ -12,11 +12,35 @@ import {
   FileText,
   Video,
   Presentation,
-  Code
+  Code,
+  Image,
+  Globe,
+  Upload,
+  Eye,
+  Check,
 } from 'lucide-react';
 import { SchoolAdminNotificationService } from '@/features/school-admin';
+import { getDocumentUrl } from '@/shared/api/fileUploadService';
+import { ssoClient } from '@/shared/api/ssoClient';
+import { openFile } from '@/shared/lib/openFile';
 import { toast } from 'react-hot-toast';
 import type { ProjectDetailsModalProps } from '../model/types';
+
+const isStorageMediaUrl = (url: unknown): url is string => {
+  if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('blob:') || url.startsWith('data:')) return false;
+  if (url.includes('/api/storage/document-access')) return true;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return (
+      parsed.hostname === window.location.hostname ||
+      parsed.hostname === 'storage-sp.rareminds.in' ||
+      parsed.hostname.endsWith('.r2.dev')
+    );
+  } catch {
+    return !url.includes('://');
+  }
+};
 
 const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({ 
   project, 
@@ -29,6 +53,69 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
   const [notes, setNotes] = useState('');
   const [showNotesInput, setShowNotesInput] = useState(false);
   const [actionType, setActionType] = useState<'approve' | 'reject' | ''>('');
+  const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!isOpen || !project) {
+      setResolvedUrls({});
+      setFailedUrls({});
+      return;
+    }
+
+    const candidates = [
+      project.gallery_cover_image,
+      ...(Array.isArray(project.gallery_images) ? project.gallery_images : []),
+    ].filter(isStorageMediaUrl);
+
+    const uniqueUrls = [...new Set(candidates)];
+    if (uniqueUrls.length === 0) return;
+
+    let cancelled = false;
+    const createdBlobUrls: string[] = [];
+
+    Promise.all(
+      uniqueUrls.map(async (url) => {
+        try {
+          const proxyUrl = url.includes('/api/storage/document-access')
+            ? url
+            : getDocumentUrl(url, 'inline');
+          const res = await ssoClient.fetch(proxyUrl);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          if (cancelled) {
+            URL.revokeObjectURL(blobUrl);
+            return null;
+          }
+          createdBlobUrls.push(blobUrl);
+          return { url, blobUrl };
+        } catch {
+          return { url, error: true };
+        }
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const nextResolved: Record<string, string> = {};
+      const nextFailed: Record<string, boolean> = {};
+      results.forEach((entry) => {
+        if (!entry) return;
+        if ('blobUrl' in entry && entry.blobUrl) nextResolved[entry.url] = entry.blobUrl;
+        if ('error' in entry && entry.error) nextFailed[entry.url] = true;
+      });
+      if (Object.keys(nextResolved).length > 0) {
+        setResolvedUrls((prev) => ({ ...prev, ...nextResolved }));
+      }
+      if (Object.keys(nextFailed).length > 0) {
+        setFailedUrls((prev) => ({ ...prev, ...nextFailed }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      createdBlobUrls.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
+    };
+  }, [isOpen, project?.id, project?.gallery_cover_image, project?.gallery_images]);
 
   if (!isOpen || !project) return null;
 
@@ -294,6 +381,122 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* Gallery Publication Section (TSD-1) */}
+          {project.gallery_cover_image || project.gallery_description || (project.gallery_images && project.gallery_images.length > 0) || project.gallery_video_url ? (
+            <div className="bg-purple-50 border border-purple-100 rounded-xl p-5">
+              <div className="flex items-center gap-2 mb-4">
+                <Globe className="h-5 w-5 text-purple-600" />
+                <h4 className="font-semibold text-purple-900">Gallery Publication</h4>
+                {project.gallery_status && (
+                  <span className={`ml-auto inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                    project.gallery_status === 'approved'
+                      ? 'bg-purple-100 text-purple-800'
+                      : project.gallery_status === 'pending'
+                      ? 'bg-blue-100 text-blue-800'
+                      : 'bg-gray-100 text-gray-700'
+                  }`}>
+                    {project.gallery_status === 'approved' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Gallery Approved
+                      </>
+                    ) : project.gallery_status === 'pending' ? (
+                      <>
+                        <Upload className="h-3.5 w-3.5" /> Gallery Pending
+                      </>
+                    ) : project.gallery_status === 'published' ? (
+                      <>
+                        <Eye className="h-3.5 w-3.5" /> Gallery Published
+                      </>
+                    ) : (
+                      project.gallery_status
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {/* Cover Image */}
+              {project.gallery_cover_image && (() => {
+                const coverUrl = project.gallery_cover_image;
+                const resolvedCover = resolvedUrls[coverUrl] || (!isStorageMediaUrl(coverUrl) || failedUrls[coverUrl] ? coverUrl : null);
+                return (
+                  <div className="mb-4">
+                    <p className="text-xs font-medium text-purple-700 mb-2 flex items-center gap-1">
+                      <Image className="h-3 w-3" /> Cover Image
+                    </p>
+                    {resolvedCover ? (
+                      <img
+                        src={resolvedCover}
+                        alt="Gallery cover"
+                        className="w-full max-h-48 object-cover rounded-lg border border-purple-200"
+                      />
+                    ) : (
+                      <div className="w-full h-48 bg-gray-100 animate-pulse rounded-lg border border-purple-200" />
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Gallery Description */}
+              {project.gallery_description && (
+                <div className="mb-4">
+                  <p className="text-xs font-medium text-purple-700 mb-1">Gallery Description</p>
+                  <p className="text-sm text-gray-700 leading-relaxed">{project.gallery_description}</p>
+                </div>
+              )}
+
+              {/* Gallery Images */}
+              {project.gallery_images && project.gallery_images.length > 0 && (
+                <div className="mb-4">
+                  <p className="text-xs font-medium text-purple-700 mb-2 flex items-center gap-1">
+                    <Image className="h-3 w-3" /> Screenshots ({project.gallery_images.length})
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {project.gallery_images.map((url: string, idx: number) => {
+                      const resolvedShot = resolvedUrls[url] || (!isStorageMediaUrl(url) || failedUrls[url] ? url : null);
+                      return (
+                        <a
+                          key={idx}
+                          href={resolvedShot || url}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            openFile(url, `screenshot-${idx + 1}`, (msg) => toast.error(msg));
+                          }}
+                        >
+                          {resolvedShot ? (
+                            <img
+                              src={resolvedShot}
+                              alt={`Screenshot ${idx + 1}`}
+                              className="w-full h-20 object-cover rounded-lg border border-purple-200 hover:opacity-80 transition-opacity"
+                            />
+                          ) : (
+                            <div className="w-full h-20 bg-gray-100 animate-pulse rounded-lg border border-purple-200" />
+                          )}
+                        </a>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Gallery Video */}
+              {project.gallery_video_url && (
+                <div>
+                  <a
+                    href={project.gallery_video_url}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      openFile(project.gallery_video_url!, 'project-demo-video', (msg) => toast.error(msg));
+                    }}
+                    className="flex items-center gap-2 px-4 py-2 bg-purple-100 text-purple-700 rounded-lg hover:bg-purple-200 transition-colors text-sm w-fit"
+                  >
+                    <Video className="h-4 w-4" />
+                    Watch Demo Video
+                  </a>
+                </div>
+              )}
+            </div>
+          ) : null}
 
           {/* Submission Details */}
           <div className="bg-yellow-50 rounded-xl p-4">

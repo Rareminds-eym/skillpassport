@@ -1,8 +1,27 @@
-import React, { useState } from 'react';
-import { X, User, Calendar, Building, CheckCircle, XCircle, Award, Link as LinkIcon } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, User, Calendar, Building, CheckCircle, XCircle, Award, Link as LinkIcon, Globe, Image, Video, Upload, Eye, Check } from 'lucide-react';
+import { getDocumentUrl } from '@/shared/api/fileUploadService';
+import { ssoClient } from '@/shared/api/ssoClient';
 import { approveCertificate, rejectCertificate } from '@/shared/api/verificationService';
+import { openFile } from '@/shared/lib/openFile';
 import { toast } from 'react-hot-toast';
 import type { CertificateDetailsModalProps } from '../model/types';
+
+const isStorageMediaUrl = (url: unknown): url is string => {
+  if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('blob:') || url.startsWith('data:')) return false;
+  if (url.includes('/api/storage/document-access')) return true;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return (
+      parsed.hostname === window.location.hostname ||
+      parsed.hostname === 'storage-sp.rareminds.in' ||
+      parsed.hostname.endsWith('.r2.dev')
+    );
+  } catch {
+    return !url.includes('://');
+  }
+};
 
 const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({ 
   certificate, 
@@ -14,6 +33,69 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
   const [actionLoading, setActionLoading] = useState<'approving' | 'rejecting' | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [showRejectForm, setShowRejectForm] = useState(false);
+  const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!isOpen || !certificate) {
+      setResolvedUrls({});
+      setFailedUrls({});
+      return;
+    }
+
+    const candidates = [
+      certificate.gallery_cover_image,
+      ...(Array.isArray(certificate.gallery_images) ? certificate.gallery_images : []),
+    ].filter(isStorageMediaUrl);
+
+    const uniqueUrls = [...new Set(candidates)];
+    if (uniqueUrls.length === 0) return;
+
+    let cancelled = false;
+    const createdBlobUrls: string[] = [];
+
+    Promise.all(
+      uniqueUrls.map(async (url) => {
+        try {
+          const proxyUrl = url.includes('/api/storage/document-access')
+            ? url
+            : getDocumentUrl(url, 'inline');
+          const res = await ssoClient.fetch(proxyUrl);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          if (cancelled) {
+            URL.revokeObjectURL(blobUrl);
+            return null;
+          }
+          createdBlobUrls.push(blobUrl);
+          return { url, blobUrl };
+        } catch {
+          return { url, error: true };
+        }
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const nextResolved: Record<string, string> = {};
+      const nextFailed: Record<string, boolean> = {};
+      results.forEach((entry) => {
+        if (!entry) return;
+        if ('blobUrl' in entry && entry.blobUrl) nextResolved[entry.url] = entry.blobUrl;
+        if ('error' in entry && entry.error) nextFailed[entry.url] = true;
+      });
+      if (Object.keys(nextResolved).length > 0) {
+        setResolvedUrls((prev) => ({ ...prev, ...nextResolved }));
+      }
+      if (Object.keys(nextFailed).length > 0) {
+        setFailedUrls((prev) => ({ ...prev, ...nextFailed }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      createdBlobUrls.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
+    };
+  }, [isOpen, certificate?.id, certificate?.gallery_cover_image, certificate?.gallery_images]);
 
   if (!isOpen || !certificate) return null;
 
@@ -247,6 +329,105 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* Gallery Publication Section (TSD-1) */}
+          {certificate.gallery_cover_image || certificate.gallery_description || (certificate.gallery_images && certificate.gallery_images.length > 0) ? (
+            <div className="bg-purple-50 border border-purple-100 rounded-xl p-5">
+              <div className="flex items-center gap-2 mb-4">
+                <Globe className="h-5 w-5 text-purple-600" />
+                <h4 className="font-semibold text-purple-900">Gallery Publication</h4>
+                {certificate.gallery_status && (
+                  <span className={`ml-auto inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                    certificate.gallery_status === 'approved'
+                      ? 'bg-purple-100 text-purple-800'
+                      : certificate.gallery_status === 'pending'
+                      ? 'bg-blue-100 text-blue-800'
+                      : 'bg-gray-100 text-gray-700'
+                  }`}>
+                    {certificate.gallery_status === 'approved' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Gallery Approved
+                      </>
+                    ) : certificate.gallery_status === 'pending' ? (
+                      <>
+                        <Upload className="h-3.5 w-3.5" /> Gallery Pending
+                      </>
+                    ) : certificate.gallery_status === 'published' ? (
+                      <>
+                        <Eye className="h-3.5 w-3.5" /> Gallery Published
+                      </>
+                    ) : (
+                      certificate.gallery_status
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {/* Cover Image */}
+              {certificate.gallery_cover_image && (() => {
+                const coverUrl = certificate.gallery_cover_image;
+                const resolvedCover = resolvedUrls[coverUrl] || (!isStorageMediaUrl(coverUrl) || failedUrls[coverUrl] ? coverUrl : null);
+                return (
+                  <div className="mb-4">
+                    <p className="text-xs font-medium text-purple-700 mb-2 flex items-center gap-1">
+                      <Image className="h-3 w-3" /> Cover Image
+                    </p>
+                    {resolvedCover ? (
+                      <img
+                        src={resolvedCover}
+                        alt="Gallery cover"
+                        className="w-full max-h-48 object-cover rounded-lg border border-purple-200"
+                      />
+                    ) : (
+                      <div className="w-full h-48 bg-gray-100 animate-pulse rounded-lg border border-purple-200" />
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Gallery Description */}
+              {certificate.gallery_description && (
+                <div className="mb-4">
+                  <p className="text-xs font-medium text-purple-700 mb-1">Gallery Description</p>
+                  <p className="text-sm text-gray-700 leading-relaxed">{certificate.gallery_description}</p>
+                </div>
+              )}
+
+              {/* Gallery Images */}
+              {certificate.gallery_images && certificate.gallery_images.length > 0 && (
+                <div>
+                  <p className="text-xs font-medium text-purple-700 mb-2 flex items-center gap-1">
+                    <Image className="h-3 w-3" /> Screenshots ({certificate.gallery_images.length})
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {certificate.gallery_images.map((url: string, idx: number) => {
+                      const resolvedShot = resolvedUrls[url] || (!isStorageMediaUrl(url) || failedUrls[url] ? url : null);
+                      return (
+                        <a
+                          key={idx}
+                          href={resolvedShot || url}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            openFile(url, `screenshot-${idx + 1}`, (msg) => toast.error(msg));
+                          }}
+                        >
+                          {resolvedShot ? (
+                            <img
+                              src={resolvedShot}
+                              alt={`Screenshot ${idx + 1}`}
+                              className="w-full h-20 object-cover rounded-lg border border-purple-200 hover:opacity-80 transition-opacity"
+                            />
+                          ) : (
+                            <div className="w-full h-20 bg-gray-100 animate-pulse rounded-lg border border-purple-200" />
+                          )}
+                        </a>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
 
           {/* Submission Details */}
           <div className="bg-yellow-50 rounded-xl p-4">

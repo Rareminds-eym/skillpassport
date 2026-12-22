@@ -7,7 +7,11 @@ export type UploadContext =
   | 'certificate'
   | 'resume'
   | 'message_attachment'
-  | 'profile_photo';
+  | 'profile_photo'
+  // Gallery Publication contexts (TSD-1)
+  | 'gallery_cover'
+  | 'gallery_image'
+  | 'gallery_video';
 
 // Configuration structure
 export interface FileSizeConfig {
@@ -62,6 +66,22 @@ export const FILE_SIZE_LIMITS: FileSizeLimits = {
     maxSize: 5 * 1024 * 1024,  // 5MB
     displaySize: '5 MB',
     description: 'Profile photos'
+  },
+  // Gallery Publication contexts (TSD-1)
+  gallery_cover: {
+    maxSize: 5 * 1024 * 1024,  // 5MB
+    displaySize: '5 MB',
+    description: 'Gallery cover image (JPG/PNG/WebP)'
+  },
+  gallery_image: {
+    maxSize: 5 * 1024 * 1024,  // 5MB
+    displaySize: '5 MB',
+    description: 'Gallery screenshot images (JPG/PNG/WebP)'
+  },
+  gallery_video: {
+    maxSize: 100 * 1024 * 1024,  // 100MB
+    displaySize: '100 MB',
+    description: 'Gallery demo video (MP4/WebM/MOV)'
   },
   default: {
     maxSize: 10 * 1024 * 1024,  // 10MB
