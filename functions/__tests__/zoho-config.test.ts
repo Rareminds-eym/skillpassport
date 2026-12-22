@@ -14,8 +14,8 @@ it('normal Pages development commands select the local profile without changing 
  }
  expect(readZohoProjectionConfig({ENVIRONMENT:'production',SUPABASE_URL:'http://127.0.0.1:54321'}).projectionDelivery).toBe(false);
 });
-it('uses the same local fallback URL as the application database client',async()=>{
- const env:PagesEnv={ENVIRONMENT:'development',VITE_SUPABASE_URL:'http://127.0.0.1:54321',SUPABASE_SECRET_KEY:'synthetic'};
+it('uses the same local URL as the application database client',async()=>{
+ const env:PagesEnv={ENVIRONMENT:'development',SUPABASE_URL:'http://127.0.0.1:54321',SUPABASE_SECRET_KEY:'synthetic'};
  const fetcher=vi.fn(async(_input:unknown,_init?:unknown)=>Response.json(true));
  vi.stubGlobal('fetch',fetcher);
  try {
@@ -24,18 +24,17 @@ it('uses the same local fallback URL as the application database client',async()
   expect(readZohoProjectionConfig(env)).toBe(ZOHO_PROFILES.local);
  } finally {vi.unstubAllGlobals();}
 });
-it('honors primary URL precedence and keeps deployment gates with the fallback',()=>{
- const fallback={ENVIRONMENT:'development',VITE_SUPABASE_URL:'http://127.0.0.1:54321'};
- for(const SUPABASE_URL of ['https://remote.invalid','invalid'])
-  expect(readZohoProjectionConfig({...fallback,SUPABASE_URL}).projectionDelivery).toBe(false);
- expect(readZohoProjectionConfig({...fallback,SUPABASE_URL:''})).toBe(ZOHO_PROFILES.local);
- expect(readZohoProjectionConfig({...fallback,SUPABASE_URL:'http://localhost:54321',VITE_SUPABASE_URL:'https://unused.invalid'})).toBe(ZOHO_PROFILES.local);
+it('reads only SUPABASE_URL and keeps deployment gates',()=>{
+ const local={ENVIRONMENT:'development',SUPABASE_URL:'http://127.0.0.1:54321'};
+ for(const SUPABASE_URL of ['https://remote.invalid','invalid',''])
+  expect(readZohoProjectionConfig({...local,SUPABASE_URL}).projectionDelivery).toBe(false);
+ expect(readZohoProjectionConfig({ENVIRONMENT:'development',VITE_SUPABASE_URL:'http://127.0.0.1:54321'} as never).projectionDelivery).toBe(false);
  for(const ENVIRONMENT of ['production','preview','local-review','unknown'])
-  expect(readZohoProjectionConfig({...fallback,ENVIRONMENT}).projectionDelivery).toBe(false);
+  expect(readZohoProjectionConfig({...local,ENVIRONMENT}).projectionDelivery).toBe(false);
 });
-it('rejects unsafe fallback URLs without enabling projection',()=>{
- for(const VITE_SUPABASE_URL of ['http://localhost.evil.invalid','http://user:pass@localhost:54321','http://localhost:54321/path','http://localhost:54321/?q=1','file:///tmp/db','invalid'])
-  expect(readZohoProjectionConfig({ENVIRONMENT:'development',VITE_SUPABASE_URL}).projectionDelivery).toBe(false);
+it('rejects unsafe local URLs without enabling projection',()=>{
+ for(const SUPABASE_URL of ['http://localhost.evil.invalid','http://user:pass@localhost:54321','http://localhost:54321/path','http://localhost:54321/?q=1','file:///tmp/db','invalid'])
+  expect(readZohoProjectionConfig({ENVIRONMENT:'development',SUPABASE_URL}).projectionDelivery).toBe(false);
 });
 it('uses code profiles and ignores obsolete feature variables',()=>{
  const old={ENVIRONMENT:'production',ZOHO_CANDIDATE_PROVISIONING_ENABLED:'true',ZOHO_PROJECTION_DELIVERY_ENABLED:'true'};

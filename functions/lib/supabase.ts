@@ -6,10 +6,11 @@ import type { PagesEnv } from './types';
  * secret API key (`sb_secret_...`). It runs as `service_role` and bypasses
  * Row Level Security, so every caller must authorize the request first.
  */
-type SupabaseKeyEnv = Pick<PagesEnv, 'SUPABASE_URL' | 'VITE_SUPABASE_URL' | 'SUPABASE_SECRET_KEY'>;
+type SupabaseKeyEnv = Pick<PagesEnv, 'SUPABASE_URL' | 'SUPABASE_SECRET_KEY'>;
 type SupabaseConfig = { url: string; key: string };
 
-function requireSecretConfig(url: string | undefined, env: SupabaseKeyEnv): SupabaseConfig {
+function requireSecretConfig(env: SupabaseKeyEnv): SupabaseConfig {
+  const url = env.SUPABASE_URL;
   const key = env.SUPABASE_SECRET_KEY;
   if (!url || !key) {
     throw new Error('Missing required Supabase environment variables (SUPABASE_URL, SUPABASE_SECRET_KEY)');
@@ -24,21 +25,19 @@ function createSecretClient({ url, key }: SupabaseConfig): SupabaseClient {
 }
 
 /** Secret-key client. Use only after the request has been authorized. */
-export function createSupabaseAdminClient(env: SupabaseKeyEnv): SupabaseClient {
-  return createSecretClient(requireSecretConfig(env.SUPABASE_URL || env.VITE_SUPABASE_URL, env));
+export function getServiceClient(env: SupabaseKeyEnv): SupabaseClient {
+  return createSecretClient(requireSecretConfig(env));
 }
 
-/** Secret-key client reading SUPABASE_URL only; otherwise as {@link createSupabaseAdminClient}. */
-export function getServiceClient(env: SupabaseKeyEnv): SupabaseClient {
-  return createSecretClient(requireSecretConfig(env.SUPABASE_URL, env));
-}
+/** Same client as {@link getServiceClient}; both names are used across Functions. */
+export const createSupabaseAdminClient = getServiceClient;
 
 /**
  * Base URL and headers for direct PostgREST calls with the secret key.
  * API keys are not JWTs, so they travel only in the `apikey` header.
  */
 export function supabaseSecretRest(env: SupabaseKeyEnv): { restUrl: string; headers: { apikey: string } } {
-  const { url, key } = requireSecretConfig(env.SUPABASE_URL, env);
+  const { url, key } = requireSecretConfig(env);
   return { restUrl: `${url}/rest/v1`, headers: { apikey: key } };
 }
 
