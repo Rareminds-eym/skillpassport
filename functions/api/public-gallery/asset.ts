@@ -192,12 +192,30 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     }
 
     const rawName = (key.split('/').pop() || 'gallery-asset').replace(/["\r\n]/g, '');
-    const contentType = obj.httpMetadata?.contentType || 'application/octet-stream';
+    const storedContentType = obj.httpMetadata?.contentType || 'application/octet-stream';
+    
+    // Only allow safe content types for inline display. Everything else is served as attachment.
+    const ALLOWED_INLINE_TYPES = new Set([
+      'image/jpeg',
+      'image/png',
+      'image/gif',
+      'image/webp',
+      'image/svg+xml',
+      'video/mp4',
+      'video/webm',
+      'video/ogg',
+      'audio/mpeg',
+      'audio/wav',
+      'audio/ogg',
+    ]);
+    
+    const isInlineSafe = ALLOWED_INLINE_TYPES.has(storedContentType.toLowerCase());
+    const contentType = isInlineSafe ? storedContentType : 'application/octet-stream';
     const isSvg = key.toLowerCase().endsWith('.svg') || contentType === 'image/svg+xml';
 
     const headers = new Headers({
       'Content-Type': isSvg ? 'image/svg+xml' : contentType,
-      'Content-Disposition': `${isSvg ? 'attachment' : 'inline'}; filename="${rawName}"`,
+      'Content-Disposition': `${isInlineSafe && !isSvg ? 'inline' : 'attachment'}; filename="${rawName}"`,
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Accept-Ranges': 'bytes',

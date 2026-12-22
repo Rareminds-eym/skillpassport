@@ -207,6 +207,20 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       const org = learner?.orgId ? orgById.get(learner.orgId) : undefined;
       const organizationName = org?.name || learner?.fallbackOrgName || null;
       const location = learner?.state || org?.state || null;
+      
+      // Sanitize projects: only include display fields, not storage keys or internal URLs
+      const sanitizedProject = row.projects ? {
+        title: row.projects.title || null,
+        description: row.projects.description || null,
+      } : null;
+      
+      // Sanitize certificates: only include display fields, not storage keys or internal URLs
+      const sanitizedCertificate = row.certificates ? {
+        title: row.certificates.title || null,
+        issuer: row.certificates.issuer || null,
+        description: row.certificates.description || null,
+      } : null;
+      
       return {
         id: row.id,
         content_type: row.content_type,
@@ -215,8 +229,8 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
         gallery_description: row.gallery_description,
         gallery_video_url: row.gallery_video_url,
         gallery_approved_at: row.gallery_approved_at,
-        projects: row.projects,
-        certificates: row.certificates,
+        projects: sanitizedProject,
+        certificates: sanitizedCertificate,
         learnerName: formatLearnerShortName(learner?.name),
         learnerInitials: getLearnerInitials(learner?.name),
         learnerAvatar: resolveAvatarUrl(learner?.profilePicture, url.origin),

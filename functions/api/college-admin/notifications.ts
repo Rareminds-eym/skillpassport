@@ -474,8 +474,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .single();
         if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
 
-        // TSD-1: When institution admin approves, update gallery_publications
-        await supabase.from('gallery_publications')
+        // TSD-1: When institution admin approves, update gallery_publications (must succeed for data consistency)
+        const { error: galleryError } = await supabase.from('gallery_publications')
           .update({
             gallery_status: 'pending',
             enable_gallery: true,
@@ -486,6 +486,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('content_type', 'project')
           .eq('project_id', project_id)
           .eq('gallery_status', 'none');
+        if (galleryError) {
+          console.error(`Gallery promotion failed for project ${project_id}: ${galleryError.message}`);
+          return apiError(500, 'INTERNAL_ERROR', `Project approved but gallery promotion failed: ${galleryError.message}. Please retry the approval.`, context.request, { startTime });
+        }
 
         return apiSuccess({ success: true, message: 'Project approved', project_id }, context.request, { startTime });
       }
@@ -595,7 +599,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
 
         // TSD-1: Promote gallery on approval (must succeed for data consistency)
-        await supabase.from('gallery_publications')
+        const { error: galleryError } = await supabase.from('gallery_publications')
           .update({
             gallery_status: 'pending',
             enable_gallery: true,
@@ -606,6 +610,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('content_type', 'certificate')
           .eq('certificate_id', certificate_id)
           .eq('gallery_status', 'none');
+        if (galleryError) {
+          console.error(`Gallery promotion failed for certificate ${certificate_id}: ${galleryError.message}`);
+          return apiError(500, 'INTERNAL_ERROR', `Certificate approved but gallery promotion failed: ${galleryError.message}. Please retry the approval.`, context.request, { startTime });
+        }
 
         return apiSuccess({ success: true, message: 'Certificate approved', certificate_id }, context.request, { startTime });
       }
