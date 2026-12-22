@@ -21,7 +21,7 @@ import {
 const logger = createLogger('organization-handler');
 
 function getSupabase(context: AuthenticatedContext) {
-  const env = context.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
   return getServiceClient(env);
 }
 
@@ -605,7 +605,9 @@ async function getInvitationByToken(context: AuthenticatedContext) {
 
   const { data, error } = await supabase.from('organization_invitations').select('*').eq('invitation_token', token).single();
   if (error) return apiSuccess(null, context.request);
-  return apiSuccess(data, context.request);
+  const organization = await supabase.from('organizations').select('name').eq('id', data.organization_id).maybeSingle();
+  if (organization.error) throw organization.error;
+  return apiSuccess({ ...data, organization_name: organization.data?.name ?? null }, context.request);
 }
 
 async function getInvitationStats(context: AuthenticatedContext) {

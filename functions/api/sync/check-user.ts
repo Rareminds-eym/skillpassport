@@ -9,13 +9,12 @@
  */
 
 import type { PagesFunction } from '@cloudflare/workers-types';
-import { createClient } from '@supabase/supabase-js';
-
+import { getServiceClient } from '../../lib/supabase';
 import { verifyWebhookSecret } from '../../lib/sync-auth';
 
 interface Env {
   SUPABASE_URL: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
+  SUPABASE_SECRET_KEY: string;
   INTERNAL_WEBHOOK_SECRET?: string;
 }
 
@@ -49,13 +48,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       });
     }
 
-    const supabase = createClient(
-      env.SUPABASE_URL,
-      env.SUPABASE_SERVICE_ROLE_KEY,
-      {
-        accessToken: async () => env.SUPABASE_SERVICE_ROLE_KEY,
-      }
-    );
+    const supabase = getServiceClient(env);
 
     const { data, error } = await supabase
       .from('users')

@@ -2,7 +2,6 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({rpc: vi.fn(), fetch: vi.fn(), from: vi.fn()}));
 vi.mock('@/shared/api/ssoClient', () => ({ssoClient: {fetch: mocks.fetch}}));
-vi.mock('@/shared/api/supabaseClient', () => ({supabase: {from: mocks.from}}));
 vi.mock('../assessmentApiService', () => ({retryClusterGeneration: vi.fn()}));
 vi.mock('../../../../../functions/lib/supabase', () => ({getServiceClient: () => ({rpc: mocks.rpc})}));
 import {handleAssessmentProgress} from '../../../../../functions/lib/assessment-progress';

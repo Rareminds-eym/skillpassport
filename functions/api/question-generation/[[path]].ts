@@ -72,11 +72,6 @@ async function validateStreamGrade(
 export const onRequest: PagesFunction<PagesEnv> = async (context) => {
   let { request, env }: { request: Request; env: Record<string, string> } = context as any;
 
-  // Validate critical environment variables
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
-    // Silent check - errors will be thrown by handlers if actually needed and missing
-  }
-
   // Handle CORS preflight
   if (request.method === 'OPTIONS') {
     return handleCorsPreflightRequest(request);
@@ -94,7 +89,7 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
         timestamp: new Date().toISOString(),
         env: {
           hasSupabaseUrl: !!env.SUPABASE_URL,
-          hasSupabaseKey: !!env.SUPABASE_ANON_KEY,
+          hasSupabaseKey: !!env.SUPABASE_SECRET_KEY,
           hasOpenRouter: !!env.OPENROUTER_API_KEY
         }
       }, request);

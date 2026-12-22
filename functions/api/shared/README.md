@@ -147,7 +147,7 @@ const data = repairAndParseJSON(jsonText);
 - Rewrite AI calling logic - use `callOpenRouterWithRetry`
 - Rewrite JSON parsing - use `repairAndParseJSON`
 - Rewrite authentication - use `authenticateUser`
-- Create new Supabase client patterns - use `createSupabaseClient` from `lib`
+- Create new Supabase client patterns - use `getServiceClient` from `lib`
 - Hardcode model names - use MODEL_PROFILES from ai-config
 - Implement custom retry logic - it's already in ai-config
 
@@ -183,8 +183,7 @@ All shared utilities expect these environment variables:
 
 **Required for Auth:**
 - `SUPABASE_URL`
-- `SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_SECRET_KEY`
 
 ## Testing
 

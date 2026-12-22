@@ -20,11 +20,11 @@ if (fs.existsSync(devVarsPath)) {
 
 describe('RAG System - Comprehensive Test Suite', () => {
   const supabaseUrl = process.env.SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_ANON_KEY;
+  const supabaseKey = process.env.SUPABASE_SECRET_KEY;
   const apiKey = process.env.EMBEDDING_API_KEY;
 
   if (!supabaseUrl || !supabaseKey || !apiKey) {
-    throw new Error('Missing required environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, EMBEDDING_API_KEY');
+    throw new Error('Missing required environment variables: SUPABASE_URL, SUPABASE_SECRET_KEY, EMBEDDING_API_KEY');
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey);

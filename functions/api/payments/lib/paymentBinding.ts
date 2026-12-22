@@ -106,7 +106,7 @@ export interface PaymentWorkerEnv {
   
   /** Supabase connection */
   SUPABASE_URL: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
+  SUPABASE_SECRET_KEY: string;
 
   /** Allow additional env vars */
   [key: string]: unknown;

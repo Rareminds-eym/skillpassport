@@ -12,7 +12,7 @@ const SECRET = 'test-internal-secret';
 const ENV = {
   INTERNAL_WEBHOOK_SECRET: SECRET,
   SUPABASE_URL: 'http://localhost:54321',
-  SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+  SUPABASE_SECRET_KEY: 'test-service-role-key',
 } as never;
 
 function call(handler: () => Promise<SyncResult>): Promise<Response> {

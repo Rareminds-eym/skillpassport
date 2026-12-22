@@ -20,33 +20,12 @@ export function pagesBuildSettings(target, env = process.env) {
     throw new Error(`The ${target} build requires branch ${selected.branch}.`);
   }
   const { rawConfig } = experimental_readRawConfig({ config: join(root, selected.file) });
-  const publicKey = env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
-  if (!publicKey) throw new Error('Set VITE_SUPABASE_ANON_KEY or SUPABASE_ANON_KEY for this Pages project.');
-  const payload = validateFrontendEnvironment({
-    ...env,
-    VITE_SUPABASE_ANON_KEY: publicKey,
-    VITE_SUPABASE_URL: rawConfig.vars.SUPABASE_URL,
-  });
-  if (env.VITE_SUPABASE_URL && env.VITE_SUPABASE_URL !== rawConfig.vars.SUPABASE_URL) {
-    throw new Error('VITE_SUPABASE_URL does not match the selected deployment database.');
-  }
-  if (payload) {
-    const hostname = new URL(rawConfig.vars.SUPABASE_URL).hostname;
-    // Only hosted Supabase URLs encode a project ref in the hostname.
-    // Custom domains may declare the ref explicitly in their configuration.
-    const project = rawConfig.vars.SUPABASE_PROJECT_REF
-      || /^([^.]+)\.supabase\.co$/.exec(hostname)?.[1];
-    if (project && payload.ref && payload.ref !== project) {
-      throw new Error('Use the selected Supabase project’s public anon key.');
-    }
-  }
+  validateFrontendEnvironment(env);
   return {
     ...selected,
     env: {
       ...env,
       ENVIRONMENT: rawConfig.vars.ENVIRONMENT,
-      VITE_SUPABASE_URL: rawConfig.vars.SUPABASE_URL,
-      VITE_SUPABASE_ANON_KEY: publicKey,
     },
   };
 }

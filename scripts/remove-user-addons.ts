@@ -17,8 +17,9 @@ import { stdin as input, stdout as output } from 'node:process';
 
 // ─── Local-only config (never points to production) ──────────────
 
-const LOCAL_SERVICE_ROLE_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU';
+// Supabase CLI's default local secret key; both local stacks share it.
+const LOCAL_SECRET_KEY =
+  'sb_secret_N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz';
 
 const APP_DB = {
   name: 'App DB (skillpassport)',
@@ -100,7 +101,7 @@ async function cleanDatabase(
 ): Promise<number> {
   console.log(`\n${db.name} (${db.url})`);
 
-  const supabase = createClient(db.url, LOCAL_SERVICE_ROLE_KEY, {
+  const supabase = createClient(db.url, LOCAL_SECRET_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
@@ -132,7 +133,7 @@ async function main() {
   }
 
   // Look up user on Auth DB (SSO Worker manages users here)
-  const authClient = createClient(AUTH_DB.url, LOCAL_SERVICE_ROLE_KEY, {
+  const authClient = createClient(AUTH_DB.url, LOCAL_SECRET_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 

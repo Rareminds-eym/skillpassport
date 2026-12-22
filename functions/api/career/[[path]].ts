@@ -59,7 +59,7 @@ export const onRequest: PagesFunction = async (context) => {
   const path = '/' + (Array.isArray(pathSegments) ? pathSegments.join('/') : '');
 
   // Validate environment
-  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !env.SUPABASE_SERVICE_ROLE_KEY) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
     return apiError(500, 'INTERNAL_ERROR', 'Server configuration error', request);
   }
 

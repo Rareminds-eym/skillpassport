@@ -11,7 +11,7 @@ if (!binding && !embeddingUrl || binding && embeddingUrl) throw new Error('Choos
 const model = process.env.MATCHING_EMBEDDING_MODEL;
 for (const key of [
   'SUPABASE_URL',
-  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_SECRET_KEY',
   'MATCHING_EMBEDDING_MODEL',
 ])
   if (!process.env[key]) throw new Error(`${key} is required`);
@@ -19,8 +19,7 @@ const rpc = async (name, args) => {
   const r = await fetch(`${process.env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: 'POST',
     headers: {
-      apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+      apikey: process.env.SUPABASE_SECRET_KEY,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(args),

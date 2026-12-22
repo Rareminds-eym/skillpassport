@@ -55,12 +55,8 @@ export type PagesEnv = {
 
   // Supabase configuration
   SUPABASE_URL?: string;
-  /** Existing database URL fallback; SUPABASE_URL takes precedence. */
-  VITE_SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
-  /** Existing shared client's configuration alias, declared for its established use. */
-  VITE_SUPABASE_ANON_KEY?: string;
-  SUPABASE_SERVICE_ROLE_KEY?: string;
+  /** Secret API key (`sb_secret_...`); runs as `service_role`, bypasses RLS. Server-only. */
+  SUPABASE_SECRET_KEY?: string;
 
   // Payment Worker configuration
   INTERNAL_WEBHOOK_SECRET?: string;

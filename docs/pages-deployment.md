@@ -24,23 +24,18 @@ primary deployment its “production” environment.
 Configure these in each project's **Settings → Variables and Secrets**. Secrets
 are not inherited between projects and must never be committed:
 
-- `SUPABASE_ANON_KEY` or `VITE_SUPABASE_ANON_KEY`: the selected database's public key.
-- `SUPABASE_SERVICE_ROLE_KEY`: server-only database access.
+- `SUPABASE_SECRET_KEY`: the selected database's server-only `sb_secret_` key, the only
+  database credential. Only Pages Functions reach the database.
 - `SIGNING_SECRET`, `LTE_INTERNAL_SECRET`, `INTERNAL_WEBHOOK_SECRET`:
   the corresponding media, LTE, and internal callback secrets.
 - `GOOGLE_CLIENT_SECRET` when Google OAuth is enabled; optionally `OAUTH_STATE_SECRET`.
 - `OPENROUTER_API_KEY` when the app's AI features are enabled.
 - `NPM_TOKEN`: a valid GitHub Packages read token for private dependencies.
 
-The build sets `VITE_SUPABASE_URL` from the selected runtime database and rejects
-a conflicting supplied URL. Never configure `VITE_SUPABASE_SERVICE_ROLE_KEY`;
-remove that variable from existing project settings. Only public keys belong in
-frontend variables. Build-time credentials and runtime credentials are distinct.
-
-Hosted `*.supabase.co` URLs also check the legacy anon key's project ref against
-the hostname. Custom database domains do not encode a project ref; optionally set
-`SUPABASE_PROJECT_REF` in the selected Wrangler file's `[vars]` to enforce this
-check for a custom domain. Always configure the public key belonging to that database.
+The frontend never connects to Supabase. The build fails on any `VITE_SUPABASE_*`
+variable or `sb_secret_` value in a `VITE_*` variable; remove such variables
+(including legacy `VITE_SUPABASE_ANON_KEY` / `VITE_SUPABASE_SERVICE_ROLE_KEY`)
+from existing project settings.
 
 ### Subscription identities and integration settings
 
@@ -108,8 +103,7 @@ controls; this configuration update does not change their behavior.
 `GOOGLE_OAUTH_ENABLED`, `CLOUDFLARE_R2_PUBLIC_URL`, and `REALTIME_PARTITIONS` are
 already specified in each TOML. `COOKIE_DOMAIN` is set only for production;
 pages.dev projects require host-only cookies. `NODE_ENV` belongs to the toolchain.
-`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are existing public configuration
-aliases; they do not authorize exposing a service-role key.
+No Supabase value is exposed to the frontend bundle.
 
 The Pages Functions use the R2 binding and email RPC, so
 `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `EMAIL_API_KEY`,

@@ -9,28 +9,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Mock Supabase
-vi.mock('@/shared/api/supabaseClient', () => ({
-  supabase: {
-    from: vi.fn(() => ({
-      select: vi.fn().mockReturnThis(),
-      insert: vi.fn().mockReturnThis(),
-      update: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      single: vi.fn().mockResolvedValue({ data: null, error: null })
-    })),
-    auth: {
-      getUser: vi.fn().mockResolvedValue({ 
-        data: { user: { id: 'test-user-id' } }, 
-        error: null 
-      }),
-      getSession: vi.fn().mockResolvedValue({
-        data: { session: { access_token: 'test-token' } },
-        error: null
-      })
-    }
-  }
-}));
 
 // Mock services
 vi.mock('../../services/addOnCatalogService', () => ({

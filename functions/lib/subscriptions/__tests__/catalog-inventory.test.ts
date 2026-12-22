@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogInventoryDatabase, loadSubscriptionCatalogInventory } from '../catalog-inventory';
 
-const env = { SUPABASE_URL: 'https://application.example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-test-key' };
+const env = { SUPABASE_URL: 'https://application.example.invalid', SUPABASE_SECRET_KEY: 'synthetic-test-key' };
 const id = (value: number) => `a0000000-0000-4000-8000-${value.toString(16).padStart(12, '0')}`;
 const item = (value = 1) => ({ id: id(value), feature_key: `feature_${value}`, display_name: `Feature ${value}`, feature_type: 'boolean', value_options: null, category: 'learning' });
 const catalog = () => ({ schemaVersion: 1, plans: [{ id: id(1), code: 'hybrid', productId: null, name: 'Existing name', isActive: true, applicableEntities: ['college'] }] });
@@ -63,9 +63,9 @@ describe('owner-backed subscription catalog inventory', () => {
   });
 
   it.each([
-    {}, { VITE_SUPABASE_URL: env.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: 'another-target-key' },
-    { ...env, SUPABASE_SERVICE_ROLE_KEY: '' }, { ...env, SUPABASE_URL: 'ftp://application.invalid' },
-    { ...env, SUPABASE_SERVICE_ROLE_KEY: ' ' }, { ...env, SUPABASE_URL: ` ${env.SUPABASE_URL}` },
+    {}, { VITE_SUPABASE_URL: env.SUPABASE_URL, SUPABASE_SECRET_KEY: 'another-target-key' },
+    { ...env, SUPABASE_SECRET_KEY: '' }, { ...env, SUPABASE_URL: 'ftp://application.invalid' },
+    { ...env, SUPABASE_SECRET_KEY: ' ' }, { ...env, SUPABASE_URL: ` ${env.SUPABASE_URL}` },
     { ...env, SUPABASE_URL: 'https://user:synthetic@example.invalid' },
   ])('rejects missing or ambiguous owner configuration without substituting another target %j', configuration => {
     expect(() => catalogInventoryDatabase(configuration)).toThrow();

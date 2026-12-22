@@ -12,7 +12,7 @@ vi.mock('../lib/auth', () => ({
 }));
 vi.mock('../lib/email-service', () => ({ sendEmail: f.sendEmail }));
 vi.mock('../api/email/services/database', () => ({ getPreRegistrationByOrderId: f.lookup }));
-vi.mock('../lib/supabase', () => ({ createSupabaseClient: () => ({}) }));
+vi.mock('../lib/supabase', () => ({ getServiceClient: () => ({}) }));
 
 import { onRequest as emailMiddleware } from '../api/email/_middleware';
 import { onRequestPost as eventConfirmationPost } from '../api/email/event/confirmation';

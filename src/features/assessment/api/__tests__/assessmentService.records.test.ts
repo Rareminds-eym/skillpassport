@@ -1,7 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({fetch: vi.fn(), from: vi.fn()}));
 vi.mock('@/shared/api/ssoClient', () => ({ssoClient: {fetch: mocks.fetch}}));
-vi.mock('@/shared/api/supabaseClient', () => ({supabase: {from: mocks.from}}));
 vi.mock('../assessmentApiService', () => ({retryClusterGeneration: vi.fn()}));
 import {getlearnerAttempts, getAttemptWithResults, getAttemptResponses,
   getLatestResult, canTakeAssessment, updateAttemptProgress, saveAllResponses,
