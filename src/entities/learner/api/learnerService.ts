@@ -1403,6 +1403,13 @@ export async function updateProjectsByEmail(email: string, projectsData: Project
     const formatted = (projectsData || [])
       .filter((project: ProjectUpdateData) => project && project.title && typeof project.title === 'string' && project.title.trim().length > 0)
       .map((project: ProjectUpdateData) => {
+        const rawTech = project.technologies ?? project.tech_stack ?? project.tech ?? [];
+        const techStack = Array.isArray(rawTech)
+          ? rawTech.map((t: unknown) => String(t).trim()).filter(Boolean)
+          : typeof rawTech === 'string'
+            ? rawTech.split(',').map((t) => t.trim()).filter(Boolean)
+            : [];
+
         const record: any = {
           learner_id: learnerId,
           title: project.title?.trim() || '',
@@ -1413,9 +1420,9 @@ export async function updateProjectsByEmail(email: string, projectsData: Project
           end_date: project.end_date || project.endDate || null,
           duration: project.duration?.trim() || '',
           organization: project.organization?.trim() || '',
-          tech_stack: project.tech_stack || project.tech || project.technologies || [],
-          demo_link: project.demo_link || project.link || project.demoUrl || '',
-          github_link: project.github_link || project.github || project.githubUrl || '',
+          tech_stack: techStack,
+          demo_link: project.demoUrl ?? project.demo_link ?? project.link ?? '',
+          github_link: project.githubUrl ?? project.github_link ?? project.github ?? '',
           certificate_url: project.certificate_url || '',
           video_url: project.video_url || '',
           ppt_url: project.ppt_url || '',

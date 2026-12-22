@@ -2,12 +2,18 @@ import toast from 'react-hot-toast';
 import { getLogger } from '@/shared/config/logging';
 import {
   Briefcase,
+  Image,
   Loader2,
   Plus,
   Save,
-  Trash2
+  Trash2,
+  Upload,
+  Video,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { getDocumentUrl } from '@/shared/api/fileUploadService';
+import { ssoClient } from '@/shared/api/ssoClient';
 import { Button } from '@/shared/ui/ButtonNew';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/shared/ui/DialogNew';
 import { Input } from '@/shared/ui/Input';
@@ -18,6 +24,32 @@ import { FIELD_CONFIGS } from "./fieldConfigs";
 import { calculateDuration, calculateProgress, generateUuid, isValidUrl, parsePositiveNumber, parseSkills } from "./utils";
 
 const logger = getLogger('ProfileItemModal');
+
+const isStorageMediaUrl = (url) => {
+  if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('blob:') || url.startsWith('data:')) return false;
+  if (url.includes('/api/storage/document-access')) return true;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return (
+      parsed.hostname === window.location.hostname ||
+      parsed.hostname === 'storage-sp.rareminds.in' ||
+      parsed.hostname.endsWith('.r2.dev')
+    );
+  } catch {
+    return !url.includes('://');
+  }
+};
+
+const fetchGalleryBlobUrl = async (url) => {
+  const proxyUrl = url.includes('/api/storage/document-access')
+    ? url
+    : getDocumentUrl(url, 'inline');
+  const res = await ssoClient.fetch(proxyUrl);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+};
 
 const ProfileItemModal = ({
   isOpen,
@@ -37,6 +69,9 @@ const ProfileItemModal = ({
     return defaults;
   });
   const [isSaving, setIsSaving] = useState(false);
+  const [resolvedGalleryUrls, setResolvedGalleryUrls] = useState({});
+  const [failedGalleryUrls, setFailedGalleryUrls] = useState({});
+  const [previewMedia, setPreviewMedia] = useState(null);
 
   useEffect(() => {
     if (item) {
@@ -84,7 +119,9 @@ const ProfileItemModal = ({
               };
             });
           } else {
-            editData[key] = Array.isArray(sourceData[key])
+            // Only join arrays for configured "tags" fields (keep galleryImages, tech_stack, etc. as arrays)
+            const isTagsField = config.fields.some(f => f.name === key && f.type === 'tags');
+            editData[key] = isTagsField && Array.isArray(sourceData[key])
               ? sourceData[key].join(", ")
               : sourceData[key];
           }
@@ -156,6 +193,66 @@ const ProfileItemModal = ({
       setFormData(defaults);
     }
   }, [item, isOpen, config, type]);
+
+  // Resolve stored R2 gallery media URLs through /api/storage/document-access with auth
+  // so <img> and <video> previews work for both local Miniflare R2 and private R2 objects.
+  useEffect(() => {
+    if (!isOpen) {
+      setResolvedGalleryUrls({});
+      setFailedGalleryUrls({});
+      setPreviewMedia(null);
+      return;
+    }
+
+    const candidates = [
+      formData.galleryCoverImage,
+      formData.galleryVideoUrl,
+      ...(Array.isArray(formData.galleryImages) ? formData.galleryImages : []),
+    ].filter((u) => isStorageMediaUrl(u));
+
+    const uniqueUrls = [...new Set(candidates)];
+    if (uniqueUrls.length === 0) return;
+
+    let cancelled = false;
+    const createdBlobUrls = [];
+
+    Promise.all(
+      uniqueUrls.map(async (url) => {
+        try {
+          const blobUrl = await fetchGalleryBlobUrl(url);
+          if (cancelled) {
+            URL.revokeObjectURL(blobUrl);
+            return null;
+          }
+          createdBlobUrls.push(blobUrl);
+          return { url, blobUrl };
+        } catch (err) {
+          logger.warn('Failed to resolve gallery image URL', { url, error: err?.message });
+          return { url, error: true };
+        }
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const nextResolved = {};
+      const nextFailed = {};
+      results.forEach((entry) => {
+        if (!entry) return;
+        if (entry.blobUrl) nextResolved[entry.url] = entry.blobUrl;
+        if (entry.error) nextFailed[entry.url] = true;
+      });
+      if (Object.keys(nextResolved).length > 0) {
+        setResolvedGalleryUrls((prev) => ({ ...prev, ...nextResolved }));
+      }
+      if (Object.keys(nextFailed).length > 0) {
+        setFailedGalleryUrls((prev) => ({ ...prev, ...nextFailed }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      createdBlobUrls.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
+    };
+  }, [isOpen, formData.galleryCoverImage, formData.galleryVideoUrl, formData.galleryImages]);
 
   if (!config) {
     logger.error('Unknown profile type', { type });
@@ -307,6 +404,15 @@ const ProfileItemModal = ({
       if (field.type === "number") {
         processedData[field.name] = parsePositiveNumber(processedData[field.name]);
       }
+      // Gallery fields — keep arrays as arrays, booleans as booleans
+      if (field.type === "multi_image_upload") {
+        if (!Array.isArray(processedData[field.name])) {
+          processedData[field.name] = [];
+        }
+      }
+      if (field.type === "checkbox") {
+        processedData[field.name] = !!processedData[field.name];
+      }
     });
 
     // Special processing for skills: map fields correctly to database
@@ -344,6 +450,20 @@ const ProfileItemModal = ({
         processedData.status = "completed";
         processedData.progress = 100;
       }
+    }
+
+    // Keep project alias fields in sync with edited form fields before saving
+    if (type === 'projects') {
+      const techArray = Array.isArray(processedData.technologies) ? processedData.technologies : [];
+      processedData.tech_stack = techArray;
+      processedData.tech = techArray;
+      processedData.techStack = techArray;
+      processedData.demo_link = processedData.demoUrl || '';
+      processedData.demoLink = processedData.demoUrl || '';
+      processedData.link = processedData.demoUrl || '';
+      processedData.github_link = processedData.githubUrl || '';
+      processedData.githubLink = processedData.githubUrl || '';
+      processedData.github = processedData.githubUrl || '';
     }
 
     return processedData;
@@ -405,6 +525,98 @@ const ProfileItemModal = ({
       setIsSaving(false);
     }
   };
+
+  // ── Gallery Upload Helper ────────────────────────────────────────
+  // Uploads a file to R2 via existing /api/storage/upload endpoint
+  const uploadGalleryFile = async (file, uploadContext, galleryContentType) => {
+    const formPayload = new FormData();
+    formPayload.append('file', file);
+    formPayload.append('filename', file.name);
+    formPayload.append('context', uploadContext);
+    formPayload.append('galleryContentType', galleryContentType);
+
+    // Use ssoClient.fetch — automatically attaches JWT auth token
+    const res = await ssoClient.fetch('/api/storage/upload', {
+      method: 'POST',
+      body: formPayload,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Upload failed');
+    }
+    const json = await res.json();
+    return json.url;
+  };
+
+  const handleGalleryCoverUpload = async (field, file) => {
+    if (!file) return;
+    try {
+      toast.loading('Uploading cover image...', { id: 'cover-upload' });
+      const url = await uploadGalleryFile(file, field.uploadContext, field.galleryContentType);
+      // Store R2 URL for saving, use local blob URL for preview
+      const previewUrl = URL.createObjectURL(file);
+      setFormData(prev => ({
+        ...prev,
+        [field.name]: url,                          // R2 URL — saved to DB
+        [`${field.name}_preview`]: previewUrl,       // blob URL — for <img> preview only
+      }));
+      toast.success('Cover image uploaded!', { id: 'cover-upload' });
+    } catch (err) {
+      toast.error(err.message || 'Cover image upload failed', { id: 'cover-upload' });
+    }
+  };
+
+  const handleGalleryImagesUpload = async (field, files) => {
+    const fileArray = Array.from(files);
+    const existing = Array.isArray(formData[field.name]) ? formData[field.name] : [];
+    const existingPreviews = Array.isArray(formData[`${field.name}_previews`]) ? formData[`${field.name}_previews`] : [];
+    const remaining = (field.maxFiles || 10) - existing.length;
+    if (fileArray.length > remaining) {
+      toast.error(`You can only add ${remaining} more image(s). Max ${field.maxFiles || 10} total.`);
+      return;
+    }
+    try {
+      toast.loading('Uploading images...', { id: 'images-upload' });
+      const urls = await Promise.all(
+        fileArray.map(f => uploadGalleryFile(f, field.uploadContext, field.galleryContentType))
+      );
+      const previewUrls = fileArray.map(f => URL.createObjectURL(f));
+      setFormData(prev => ({
+        ...prev,
+        [field.name]: [...existing, ...urls],
+        [`${field.name}_previews`]: [...existingPreviews, ...previewUrls],
+      }));
+      toast.success(`${urls.length} image(s) uploaded!`, { id: 'images-upload' });
+    } catch (err) {
+      toast.error(err.message || 'Image upload failed', { id: 'images-upload' });
+    }
+  };
+
+  const handleGalleryVideoUpload = async (field, file) => {
+    if (!file) return;
+    try {
+      toast.loading('Uploading video...', { id: 'video-upload' });
+      const url = await uploadGalleryFile(file, field.uploadContext, field.galleryContentType);
+      const previewUrl = URL.createObjectURL(file);
+      setFormData(prev => ({
+        ...prev,
+        [field.name]: url,
+        [`${field.name}_preview`]: previewUrl,
+      }));
+      toast.success('Video uploaded!', { id: 'video-upload' });
+    } catch (err) {
+      toast.error(err.message || 'Video upload failed', { id: 'video-upload' });
+    }
+  };
+
+  const removeGalleryImage = (fieldName, index) => {
+    setFormData(prev => ({
+      ...prev,
+      [fieldName]: (prev[fieldName] || []).filter((_, i) => i !== index),
+      [`${fieldName}_previews`]: (prev[`${fieldName}_previews`] || []).filter((_, i) => i !== index),
+    }));
+  };
+  // ─────────────────────────────────────────────────────────────────
 
   const renderField = (field) => {
     // Check if field should be disabled based on dependency
@@ -474,6 +686,169 @@ const ProfileItemModal = ({
         return <Input {...commonProps} type="url" />;
       case "tags":
         return <Textarea {...commonProps} rows={2} />;
+      case "checkbox":
+        return (
+          <div className="flex items-center gap-3 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+            <input
+              type="checkbox"
+              id={field.name}
+              checked={!!formData[field.name]}
+              onChange={(e) => setFormData(prev => ({ ...prev, [field.name]: e.target.checked }))}
+              className="w-4 h-4 accent-purple-600 cursor-pointer"
+            />
+            <div>
+              <label htmlFor={field.name} className="text-sm font-medium text-purple-800 cursor-pointer">
+                {field.label}
+              </label>
+              {field.helpText && (
+                <p className="text-xs text-purple-600 mt-0.5">{field.helpText}</p>
+              )}
+            </div>
+          </div>
+        );
+      case "image_upload": {
+        const storedUrl = formData[field.name];
+        const previewUrl = formData[`${field.name}_preview`];
+        const resolvedUrl = previewUrl || resolvedGalleryUrls[storedUrl] || (!isStorageMediaUrl(storedUrl) || failedGalleryUrls[storedUrl] ? storedUrl : null);
+        return (
+          <div className="space-y-2">
+            {storedUrl && storedUrl !== '' ? (
+              <div className="relative group w-full h-32 rounded-lg overflow-hidden border border-gray-200">
+                {resolvedUrl ? (
+                  <img
+                    src={resolvedUrl}
+                    alt="Cover"
+                    onClick={() => setPreviewMedia({ type: 'image', url: resolvedUrl, title: field.label || 'Cover Image' })}
+                    className="w-full h-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gray-100 animate-pulse" />
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFormData(prev => ({ ...prev, [field.name]: '', [`${field.name}_preview`]: '' }));
+                  }}
+                  className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ) : (
+              <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-purple-200 rounded-lg cursor-pointer bg-purple-50 hover:bg-purple-100 transition-colors">
+                <Image className="w-6 h-6 text-purple-400 mb-1" />
+                <span className="text-xs text-purple-600 font-medium">Click to upload cover image</span>
+                <span className="text-xs text-gray-400 mt-0.5">{field.helpText}</span>
+                <input
+                  type="file"
+                  accept={field.accept}
+                  className="hidden"
+                  onChange={(e) => handleGalleryCoverUpload(field, e.target.files?.[0])}
+                />
+              </label>
+            )}
+          </div>
+        );
+      }
+      case "multi_image_upload":
+        return (
+          <div className="space-y-2">
+            {/* Uploaded images grid */}
+            {Array.isArray(formData[field.name]) && formData[field.name].length > 0 && (
+              <div className="grid grid-cols-4 gap-2">
+                {formData[field.name].map((url, idx) => {
+                  const previewUrl = (formData[`${field.name}_previews`] || [])[idx];
+                  const resolvedUrl = previewUrl || resolvedGalleryUrls[url] || (!isStorageMediaUrl(url) || failedGalleryUrls[url] ? url : null);
+                  return (
+                    <div key={idx} className="relative group h-16 rounded-lg overflow-hidden border border-gray-200">
+                      {resolvedUrl ? (
+                        <img
+                          src={resolvedUrl}
+                          alt={`gallery-${idx}`}
+                          onClick={() => setPreviewMedia({ type: 'image', url: resolvedUrl, title: `Screenshot ${idx + 1}` })}
+                          className="w-full h-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gray-100 animate-pulse" />
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeGalleryImage(field.name, idx);
+                        }}
+                        className="absolute top-0.5 right-0.5 bg-red-500 text-white rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {/* Upload more */}
+            {(!Array.isArray(formData[field.name]) || formData[field.name].length < (field.maxFiles || 10)) && (
+              <label className="flex flex-col items-center justify-center w-full h-16 border-2 border-dashed border-purple-200 rounded-lg cursor-pointer bg-purple-50 hover:bg-purple-100 transition-colors">
+                <Upload className="w-5 h-5 text-purple-400 mb-0.5" />
+                <span className="text-xs text-purple-600 font-medium">
+                  Add screenshots ({(Array.isArray(formData[field.name]) ? formData[field.name].length : 0)}/{field.maxFiles || 10})
+                </span>
+                <input
+                  type="file"
+                  accept={field.accept}
+                  multiple
+                  className="hidden"
+                  onChange={(e) => handleGalleryImagesUpload(field, e.target.files)}
+                />
+              </label>
+            )}
+            {field.helpText && <p className="text-xs text-gray-400">{field.helpText}</p>}
+          </div>
+        );
+      case "video_upload": {
+        const storedVideoUrl = formData[field.name];
+        const previewVideoUrl = formData[`${field.name}_preview`];
+        const resolvedVideoUrl = previewVideoUrl || resolvedGalleryUrls[storedVideoUrl] || (!isStorageMediaUrl(storedVideoUrl) || failedGalleryUrls[storedVideoUrl] ? storedVideoUrl : null);
+        return (
+          <div className="space-y-2">
+            {storedVideoUrl ? (
+              <div className="flex items-center gap-3 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+                <button
+                  type="button"
+                  disabled={!resolvedVideoUrl}
+                  onClick={() => resolvedVideoUrl && setPreviewMedia({ type: 'video', url: resolvedVideoUrl, title: field.label || 'Demo Video' })}
+                  className="flex items-center gap-3 flex-1 min-w-0 text-left disabled:opacity-60 cursor-pointer"
+                >
+                  <Video className="w-5 h-5 text-purple-500 flex-shrink-0" />
+                  <span className="text-xs text-purple-700 truncate flex-1">
+                    {resolvedVideoUrl ? 'Video uploaded ✓ (Click to preview)' : 'Loading video preview...'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({ ...prev, [field.name]: '', [`${field.name}_preview`]: '' }))}
+                  className="text-red-400 hover:text-red-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <label className="flex flex-col items-center justify-center w-full h-20 border-2 border-dashed border-purple-200 rounded-lg cursor-pointer bg-purple-50 hover:bg-purple-100 transition-colors">
+                <Video className="w-6 h-6 text-purple-400 mb-1" />
+                <span className="text-xs text-purple-600 font-medium">Click to upload demo video</span>
+                <span className="text-xs text-gray-400 mt-0.5">{field.helpText}</span>
+                <input
+                  type="file"
+                  accept={field.accept}
+                  className="hidden"
+                  onChange={(e) => handleGalleryVideoUpload(field, e.target.files?.[0])}
+                />
+              </label>
+            )}
+          </div>
+        );
+      }
       case "skills_manager":
         return (
           <div className="space-y-4 pb-2">
@@ -627,6 +1002,14 @@ const ProfileItemModal = ({
     }
   };
 
+  // ── Gallery Section Separator ─────────────────────────────────────
+  // Renders a visual separator before the first gallery field
+  const renderGallerySeparator = () => (
+    <div className="md:col-span-2 mt-2 mb-1">
+      <div className="flex-1 h-px bg-purple-200" />
+    </div>
+  );
+
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl w-full h-screen sm:h-4/6 flex flex-col p-0 gap-0 overflow-hidden">
@@ -649,15 +1032,35 @@ const ProfileItemModal = ({
 
             {/* Form Fields */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {config.fields.map(field => {
+              {config.fields.map((field, fieldIndex) => {
                 const renderedField = renderField(field);
                 if (!renderedField) return null;
 
+                // Show gallery separator before first gallery field
+                const isFirstGalleryField = field.galleryField &&
+                  !config.fields.slice(0, fieldIndex).some(f => f.galleryField);
+
                 return (
-                  <div key={field.name} className={field.type === "textarea" || field.type === "tags" || field.type === "skills_manager" ? "md:col-span-2" : ""}>
-                    <Label htmlFor={field.name} className="text-sm font-medium text-gray-700 mb-1.5 block">
-                      {field.label}
-                    </Label>
+                  <div key={field.name} className={
+                    field.type === "textarea" ||
+                    field.type === "tags" ||
+                    field.type === "skills_manager" ||
+                    field.type === "checkbox" ||
+                    field.type === "image_upload" ||
+                    field.type === "multi_image_upload" ||
+                    field.type === "video_upload"
+                      ? "md:col-span-2"
+                      : ""
+                  }>
+                    {isFirstGalleryField && renderGallerySeparator()}
+                    {field.type !== 'checkbox' && (
+                      <Label htmlFor={field.name} className="text-sm font-medium text-gray-700 mb-1.5 block">
+                        {field.label}
+                        {field.helpText && field.type !== 'image_upload' && field.type !== 'multi_image_upload' && field.type !== 'video_upload' && (
+                          <span className="text-xs text-gray-400 font-normal ml-2">{field.helpText}</span>
+                        )}
+                      </Label>
+                    )}
                     {renderedField}
                   </div>
                 );
@@ -714,6 +1117,40 @@ const ProfileItemModal = ({
             Cancel
           </Button>
         </div>
+
+        {/* Centered Image / Video Preview Lightbox */}
+        <Dialog open={!!previewMedia} onOpenChange={(open) => !open && setPreviewMedia(null)}>
+          <DialogContent className="max-w-3xl w-full p-0 overflow-hidden bg-black/95 border-gray-800">
+            <DialogHeader className="flex flex-row items-center justify-between px-4 py-3 border-b border-gray-800">
+              <DialogTitle className="text-sm font-medium text-white">
+                {previewMedia?.title || 'Preview'}
+              </DialogTitle>
+              <button
+                type="button"
+                onClick={() => setPreviewMedia(null)}
+                className="text-gray-300 hover:text-white p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </DialogHeader>
+            <div className="flex items-center justify-center p-4 max-h-[80vh] bg-black">
+              {previewMedia?.type === 'video' ? (
+                <video
+                  src={previewMedia.url}
+                  controls
+                  autoPlay
+                  className="max-h-[72vh] max-w-full rounded"
+                />
+              ) : previewMedia?.type === 'image' ? (
+                <img
+                  src={previewMedia.url}
+                  alt={previewMedia.title || 'Preview'}
+                  className="max-h-[72vh] max-w-full object-contain rounded"
+                />
+              ) : null}
+            </div>
+          </DialogContent>
+        </Dialog>
       </DialogContent>
     </Dialog>
   );

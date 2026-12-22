@@ -1431,6 +1431,22 @@ const LearnerDashboard = () => {
   // Projects save handler
   const handleProjectsSave = async (projectsList) => {
     try {
+      // TSD-1: Capture gallery data BEFORE updateProjects strips unknown fields
+      const galleryMap = {};
+      (projectsList || []).forEach(p => {
+        if (p.id && (p.galleryCoverImage || p.galleryDescription ||
+          (p.galleryImages && p.galleryImages.length > 0) || p.galleryVideoUrl)) {
+          galleryMap[p.id] = {
+            id: p.id,
+            title: p.title,
+            galleryCoverImage: p.galleryCoverImage || null,
+            galleryImages: Array.isArray(p.galleryImages) ? p.galleryImages : [],
+            galleryDescription: p.galleryDescription || null,
+            galleryVideoUrl: p.galleryVideoUrl || null,
+          };
+        }
+      });
+
       const result = await updateProjects(projectsList);
 
       if (!result) {
@@ -1438,6 +1454,29 @@ const LearnerDashboard = () => {
       }
 
       if (result.success) {
+        // TSD-1: Save gallery_publications for projects that had gallery data
+        const galleryItems = Object.values(galleryMap);
+        if (galleryItems.length > 0) {
+          await Promise.allSettled(
+            galleryItems.map(async (p) => {
+              try {
+                const galleryResult = await apiPost('/learner-profile/actions', {
+                  action: 'save-project-with-gallery',
+                  projectData: { id: p.id, title: p.title },
+                  galleryData: {
+                    galleryCoverImage: p.galleryCoverImage,
+                    galleryImages: p.galleryImages,
+                    galleryDescription: p.galleryDescription,
+                    galleryVideoUrl: p.galleryVideoUrl,
+                  },
+                });
+              } catch (galleryErr) {
+                console.warn('Gallery save failed for project', p.id, galleryErr);
+              }
+            })
+          );
+        }
+
         // Refresh projects from table
         if (refreshProjects) {
           await refreshProjects();
@@ -1458,6 +1497,21 @@ const LearnerDashboard = () => {
   // Certificates save handler
   const handleCertificatesSave = async (certificatesList) => {
     try {
+      // TSD-1: Capture gallery data BEFORE updateCertificates strips unknown fields
+      const galleryMap = {};
+      (certificatesList || []).forEach(c => {
+        if (c.id && (c.galleryCoverImage || c.galleryDescription ||
+          (c.galleryImages && c.galleryImages.length > 0))) {
+          galleryMap[c.id] = {
+            id: c.id,
+            title: c.title,
+            galleryCoverImage: c.galleryCoverImage || null,
+            galleryImages: Array.isArray(c.galleryImages) ? c.galleryImages : [],
+            galleryDescription: c.galleryDescription || null,
+          };
+        }
+      });
+
       const result = await updateCertificates(certificatesList);
 
       if (!result) {
@@ -1465,6 +1519,28 @@ const LearnerDashboard = () => {
       }
 
       if (result.success) {
+        // TSD-1: Save gallery_publications for certificates that had gallery data
+        const galleryItems = Object.values(galleryMap);
+        if (galleryItems.length > 0) {
+          await Promise.allSettled(
+            galleryItems.map(async (c) => {
+              try {
+                await apiPost('/learner-profile/actions', {
+                  action: 'save-certificate-with-gallery',
+                  certificateData: { id: c.id, title: c.title },
+                  galleryData: {
+                    galleryCoverImage: c.galleryCoverImage,
+                    galleryImages: c.galleryImages,
+                    galleryDescription: c.galleryDescription,
+                  },
+                });
+              } catch (galleryErr) {
+                console.warn('Gallery save failed for certificate', c.id, galleryErr);
+              }
+            })
+          );
+        }
+
         // Refresh certificates from table
         if (refreshCertificates) {
           await refreshCertificates();
