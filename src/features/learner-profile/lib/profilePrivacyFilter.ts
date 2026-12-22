@@ -56,8 +56,9 @@ export function filterProfileByPrivacy(
     filtered.address = undefined;
   }
 
-  // For public viewers, hide sensitive information even if toggles are on
-  if (viewerType === 'public') {
+  // Identity and guardian data is never shown to anyone but the owner, even if toggles are on
+  {
+    filtered.documents = undefined;
     filtered.aadhar_number = undefined;
     filtered.aadharNumber = undefined;
     filtered.dateOfBirth = undefined;

@@ -97,6 +97,10 @@ export function withAuth(handler: (context: any) => Response | Promise<Response>
 
       const blocked = requireVerifiedEmail(authedContext.user);
       if (blocked) return blocked;
+      // Suspended, inactive or expired members keep their roles in refreshed tokens; deny them here.
+      if (authedContext.user.membership_status !== 'active') {
+        return Response.json({ error: 'Organization membership is not active', code: 'INACTIVE_MEMBERSHIP' }, { status: 403 });
+      }
       if (authedContext.user.user_metadata?.must_change_password === true) {
         return Response.json({ error: 'Change your temporary password before accessing teaching data',
           code: 'PASSWORD_CHANGE_REQUIRED' }, { status: 403 });
