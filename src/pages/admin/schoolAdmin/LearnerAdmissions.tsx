@@ -804,6 +804,7 @@ const LearnerAdmissions = () => {
 
       {/* Add Learner Modal */}
       <AddLearnerModal
+        showSchoolClass
         isOpen={showAddlearnerModal}
         onClose={() => {
           setShowAddlearnerModal(false);

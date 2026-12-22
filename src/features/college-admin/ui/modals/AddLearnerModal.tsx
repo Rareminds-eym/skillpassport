@@ -10,7 +10,7 @@ import { getFileSizeLimit } from '@/shared/config/fileSizeLimits'
 import { getLogger } from '@/shared/config/logging'
 import { useAuthStore } from '@/shared/model/authStore'
 import { learnerAdmissionService, type BulkUploadError } from '@/features/college-admin/api/learnerAdmissionService';
-import { matchSchoolClass, placeLearnersInSchoolClasses, type SchoolClassSeats } from '@/shared/lib/schoolClassPlacement'
+import { matchSchoolClass, normalizeAcademicYear, placeLearnersInSchoolClasses, type SchoolClassSeats } from '@/shared/lib/schoolClassPlacement'
 
 
 interface DocumentUploadProgress {
@@ -69,6 +69,8 @@ interface Props {
   // Resolving to false means they did not all appear in time, so the modal does not report success.
   onSuccess?: (result?: { bulk?: boolean; emails?: string[]; expected?: number; partial?: boolean }) => void | boolean | Promise<void | boolean>
   seatAvailability?: SeatAvailability | null
+  /** School Admin only: show and require the learner's class, and offer a profile picture, in Manual Entry. */
+  showSchoolClass?: boolean
 }
 
 interface LearnerFormData {
@@ -79,6 +81,9 @@ interface LearnerFormData {
   gender: string
   enrollmentNumber: string
   rollNumber: string
+  academicYear: string
+  grade: string
+  section: string
   category: string
   quota: string
   guardianName: string
@@ -97,7 +102,28 @@ interface LearnerFormData {
 
 const logger = getLogger('add-learner-modal')
 
-const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvailability: initialSeatAvailability = null }) => {
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+
+const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+const classHasNoSeat = (cls: SchoolClassSeats) => cls.max_learners != null && (cls.current_learners ?? 0) >= cls.max_learners
+
+const matchesClass = (classes: SchoolClassSeats[], chosen: { academicYear: string; grade: string; section: string }) =>
+  classes.some(cls => normalizeAcademicYear(cls.academic_year) === chosen.academicYear &&
+    sameText(cls.grade, chosen.grade) && sameText(cls.section ?? '', chosen.section))
+
+/** Dropdown choices without duplicates. A choice is full only when every class behind it is full. */
+function classOptions(classes: SchoolClassSeats[], field: 'grade' | 'section') {
+  const options: { name: string; full: boolean }[] = []
+  for (const cls of classes) {
+    const name = (cls[field] ?? '').trim()
+    const existing = options.find(option => sameText(option.name, name))
+    if (existing) existing.full = existing.full && classHasNoSeat(cls)
+    else options.push({ name, full: classHasNoSeat(cls) })
+  }
+  return options.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+}
+
+const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvailability: initialSeatAvailability = null, showSchoolClass = false }) => {
   const [loading, setLoading] = useState(false)
   const [seatAvailability, setSeatAvailability] = useState<SeatAvailability | null>(initialSeatAvailability)
   useEffect(() => {
@@ -141,6 +167,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
     gender: '',
     enrollmentNumber: '',
     rollNumber: '',
+    academicYear: '',
+    grade: '',
+    section: '',
     category: '',
     quota: '',
     guardianName: '',
@@ -170,6 +199,9 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
         gender: '',
         enrollmentNumber: '',
         rollNumber: '',
+        academicYear: '',
+        grade: '',
+        section: '',
         category: '',
         quota: '',
         guardianName: '',
@@ -194,8 +226,82 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
       setShowEnhancedPreview(false)
       setDocumentUploadProgress([])
       setIsUploadingDocuments(false)
+      setPhoto(null)
+      setPhotoError(null)
+      uploadedPhoto.current = null
     }
   }, [isOpen])
+
+  const [photo, setPhoto] = useState<File | null>(null)
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null)
+  const [photoError, setPhotoError] = useState<string | null>(null)
+  // Kept so that a retry after a failed submit does not upload the same picture again.
+  const uploadedPhoto = useRef<{ file: File; url: string } | null>(null)
+  useEffect(() => {
+    if (!photo) return
+    const url = URL.createObjectURL(photo)
+    setPhotoPreview(url)
+    return () => { URL.revokeObjectURL(url); setPhotoPreview(null) }
+  }, [photo])
+
+  const handlePhotoSelection = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = '' // so the same file can be chosen again after removing it
+    if (!file) return
+    const size = validateFileSize(file, { context: 'profile_photo' })
+    const problem = PHOTO_TYPES.includes(file.type) ? size.error : 'The profile picture must be a JPG, PNG or WebP image.'
+    setPhotoError(problem ?? null)
+    if (!problem) setPhoto(file)
+  }
+
+  const uploadPhoto = async (file: File): Promise<string> => {
+    if (uploadedPhoto.current?.file === file) return uploadedPhoto.current.url
+    try {
+      const result = await uploadFile(file, { filename: file.name, context: 'profile_photo' })
+      if (!result?.success || !result.url) throw new Error(result?.error || 'Upload failed')
+      uploadedPhoto.current = { file, url: result.url }
+      return result.url
+    } catch (failure: unknown) {
+      logger.error('Could not upload the profile picture', failure instanceof Error ? failure : new Error(String(failure)))
+      throw new Error('The profile picture could not be uploaded, so the learner was not added. Try again, or remove the picture.')
+    }
+  }
+
+  const [classLoad, setClassLoad] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [classReload, setClassReload] = useState(0)
+  const [classChoices, setClassChoices] = useState<SchoolClassSeats[]>([])
+
+  useEffect(() => {
+    if (!isOpen || !showSchoolClass || mode !== 'manual') return
+    let active = true
+    setClassLoad('loading')
+    apiPost<{ data: SchoolClassSeats[] }>('/college-admin/admissions', { action: 'get-admission-classes' }).then((result) => {
+      if (!active) return
+      // The sync cannot match a class without a section or with an unreadable year.
+      const usable = (result?.data ?? []).filter(cls => cls.section?.trim() && normalizeAcademicYear(cls.academic_year))
+      setClassChoices(usable)
+      // Clear a chosen class that no longer exists, so the form never submits a hidden value.
+      setFormData(prev => !prev.section || matchesClass(usable, prev) ? prev : { ...prev, academicYear: '', grade: '', section: '' })
+      setClassLoad('ready')
+    }).catch((failure: unknown) => {
+      if (!active) return
+      logger.error('Could not load school classes', failure instanceof Error ? failure : new Error(String(failure)))
+      setClassLoad('error')
+    })
+    return () => { active = false }
+  }, [isOpen, showSchoolClass, mode, classReload])
+
+  const academicYears = [...new Set(classChoices.map(cls => normalizeAcademicYear(cls.academic_year)!))].sort().reverse()
+  const yearClasses = classChoices.filter(cls => normalizeAcademicYear(cls.academic_year) === formData.academicYear)
+  const grades = classOptions(yearClasses, 'grade')
+  const sections = classOptions(yearClasses.filter(cls => sameText(cls.grade, formData.grade)), 'section')
+
+  // A new year or grade has its own sections, so the later choices are cleared.
+  const handleClassChange = (field: 'academicYear' | 'grade' | 'section', value: string) => {
+    if (field === 'academicYear') handleInputChange('grade', '')
+    if (field !== 'section') handleInputChange('section', '')
+    handleInputChange(field, value)
+  }
 
   // Download sample CSV template
   const downloadSampleCSV = () => {
@@ -294,6 +400,22 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
     if (!validateRollNumber(formData.rollNumber)) {
       setError('Roll number must be 3-20 characters long and contain only letters, numbers, and hyphens')
       return false
+    }
+
+    // Class - Required fields (School Admin)
+    if (showSchoolClass) {
+      if (!formData.academicYear) {
+        setError('Academic Year is required')
+        return false
+      }
+      if (!formData.grade) {
+        setError('Grade is required')
+        return false
+      }
+      if (!formData.section) {
+        setError('Section is required')
+        return false
+      }
     }
 
     // Category & Quota Information - Required fields
@@ -415,6 +537,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
         throw new Error('Enrollment incomplete: sign in to the original administrator and institution before retrying documents.')
       }
       if (!pending) {
+        const profilePicture = showSchoolClass && photo ? await uploadPhoto(photo) : null
+
         // Call Cloudflare Worker via userApiService
 
         const data = await userApiService.createLearner({
@@ -429,6 +553,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
             gender: formData.gender || null,
             enrollmentNumber: formData.enrollmentNumber.trim() || null,
             rollNumber: formData.rollNumber.trim() || null,
+            ...(showSchoolClass ? { grade: formData.grade, section: formData.section, academicYear: formData.academicYear } : {}),
+            ...(profilePicture ? { profilePicture } : {}),
             category: formData.category || null,
             quota: formData.quota || null,
             guardianName: formData.guardianName.trim() || null,
@@ -487,6 +613,8 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create learner. Please try again.')
       setSuccess(null)
+      // No account was created: the class may have filled up, so refresh the "Full" labels.
+      if (showSchoolClass && !enrollmentRef.current) setClassReload(n => n + 1)
     } finally {
       submitting.current = false
       setLoading(false)
@@ -1214,6 +1342,95 @@ const AddLearnerModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, seatAvai
                     </p>
                   )}
                 </div>
+
+                {showSchoolClass && (
+                  <>
+                    <div>
+                      <label htmlFor="learner-academic-year" className="block text-sm font-medium text-gray-700 mb-1">
+                        Academic Year <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        id="learner-academic-year"
+                        value={formData.academicYear}
+                        onChange={(e) => handleClassChange('academicYear', e.target.value)}
+                        disabled={classLoad !== 'ready'}
+                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+                      >
+                        <option value="">{classLoad === 'loading' ? 'Loading classes...' : 'Select Academic Year'}</option>
+                        {academicYears.map(year => <option key={year} value={year}>{year}</option>)}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="learner-grade" className="block text-sm font-medium text-gray-700 mb-1">
+                        Grade <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        id="learner-grade"
+                        value={formData.grade}
+                        onChange={(e) => handleClassChange('grade', e.target.value)}
+                        disabled={classLoad !== 'ready' || !formData.academicYear}
+                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+                      >
+                        <option value="">{classLoad === 'loading' ? 'Loading classes...' : 'Select Grade'}</option>
+                        {grades.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="learner-section" className="block text-sm font-medium text-gray-700 mb-1">
+                        Section <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        id="learner-section"
+                        value={formData.section}
+                        onChange={(e) => handleClassChange('section', e.target.value)}
+                        disabled={classLoad !== 'ready' || !formData.grade}
+                        className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100"
+                      >
+                        <option value="">{classLoad === 'loading' ? 'Loading classes...' : 'Select Section'}</option>
+                        {sections.map(({ name, full }) => (
+                          <option key={name} value={name} disabled={full}>{full ? `${name} (Full)` : name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {classLoad === 'error' && (
+                      <p role="alert" className="md:col-span-2 text-sm text-red-600">
+                        Could not load the classes.{' '}
+                        <button type="button" onClick={() => setClassReload(n => n + 1)} className="font-medium underline">Retry</button>
+                      </p>
+                    )}
+                    {classLoad === 'ready' && academicYears.length === 0 && (
+                      <p className="md:col-span-2 text-sm text-amber-700">
+                        No classes found. Please create a class first, with an academic year like 2026-2027.
+                      </p>
+                    )}
+
+                    <div className="md:col-span-2">
+                      <label htmlFor="learner-photo" className="block text-sm font-medium text-gray-700 mb-1">
+                        Profile Picture
+                        <span className="text-xs text-gray-500 ml-1">(Optional. JPG, PNG or WebP, max {getFileSizeLimit('profile_photo').displaySize})</span>
+                      </label>
+                      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                        {photoPreview && <img src={photoPreview} alt="Selected profile picture" className="h-16 w-16 rounded-full border border-gray-200 object-cover" />}
+                        <input
+                          id="learner-photo"
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp"
+                          onChange={handlePhotoSelection}
+                          className="w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2 file:text-sm file:font-medium sm:w-auto"
+                        />
+                        {photo && (
+                          <button type="button" onClick={() => { setPhoto(null); setPhotoError(null) }} className="text-sm font-medium text-red-600 underline">
+                            Remove picture
+                          </button>
+                        )}
+                      </div>
+                      {photoError && <p role="alert" className="mt-1 text-xs text-red-600">{photoError}</p>}
+                    </div>
+                  </>
+                )}
 
                 {/* Category & Quota Information */}
                 <div className="md:col-span-2 mt-4">
