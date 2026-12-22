@@ -9,7 +9,7 @@ import { build, resolveConfig } from 'vite';
 import { pagesBuildSettings, selectPagesConfiguration, resetPagesConfiguration } from '../build-pages.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const database = 'https://qidmndjtlbajwswufghf.supabase.co';
+const database = 'https://sp-qa.db.rareminds.in';
 const read = file => experimental_readRawConfig({ config: join(root, file) }).rawConfig;
 
 for (const [target, suffix, environment, branch] of [
@@ -24,7 +24,8 @@ for (const [target, suffix, environment, branch] of [
     assert.equal(config.pages_build_output_dir, 'dist');
     assert.equal(config.vars.ENVIRONMENT, environment);
     assert.equal(config.vars.SUPABASE_URL, target === 'production'
-      ? 'https://dpooleduinyyzxgrcwko.supabase.co' : database);
+      ? 'https://dpooleduinyyzxgrcwko.supabase.co'
+      : target === 'dev' ? 'https://sp-dev.db.rareminds.in' : database);
     assert.equal(settings.env.VITE_SUPABASE_URL, undefined);
     assert.equal(settings.env.VITE_SUPABASE_PUBLISHABLE_KEY, undefined);
     const services = Object.fromEntries(config.services.map(binding => [binding.binding, binding]));
@@ -39,7 +40,8 @@ for (const [target, suffix, environment, branch] of [
       assert.equal(services[binding].entrypoint, entrypoint);
       assert.equal(services[binding].environment, undefined);
     }
-    assert.equal(services.JOB_INDEX_SERVICE.service, target === 'qa' ? 'sp-dash-2-qa' : 'sp-dash-2');
+    assert.equal(services.JOB_INDEX_SERVICE.service,
+      { qa: 'sp-dash-2-qa', dev: 'sp-dash-dev', production: 'sp-dash-2' }[target]);
     assert.equal(services.JOB_INDEX_SERVICE.entrypoint, 'JobIndexService');
     assert.equal(config.durable_objects.bindings[0].script_name, `realtime-worker${suffix}`);
     assert.deepEqual(config.queues.producers.map(p => p.queue), [

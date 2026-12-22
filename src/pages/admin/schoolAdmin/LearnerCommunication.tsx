@@ -28,7 +28,6 @@ import {
 import type { FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { useNotificationBroadcast } from '@/features/broadcast';
 import type { Conversation } from '@/features/messaging';
 import { 
   DeleteConversationModal,
@@ -37,6 +36,7 @@ import {
   useAdminMessages,
 } from '@/features/messaging';
 import { apiPost } from '@/shared/api/apiClient';
+import { useNotificationConversation } from '@/shared/chat-ui/useNotificationConversation';
 import MessageService from '@/shared/api/messageService';
 import { getLogger } from '@/shared/config/logging';
 import { useRealtimePresence, useTypingIndicator } from '@/shared/lib/hooks';
@@ -249,6 +249,8 @@ const LearnerCommunication = () => {
     ? (showArchived ? loadingArchivedlearners : loadingActivelearners)
     : (showArchived ? loadingArchivedEducators : loadingActiveEducators);
 
+  useNotificationConversation(searchParams.get('conversation'), conversations, setSelectedConversationId);
+
   const hasConversationError = activeTab === 'learners'
     ? (showArchived ? errorArchivedlearners : errorActivelearners)
     : (showArchived ? errorArchivedEducators : errorActiveEducators);
@@ -344,12 +346,6 @@ const LearnerCommunication = () => {
     enabled: !!selectedConversationId && !!schoolAdminId
   });
 
-  // Notification broadcasts
-  const { sendNotification } = useNotificationBroadcast({
-    userId: schoolAdminId || '',
-    showToast: true,
-    enabled: !!schoolAdminId
-  });
 
   // Close dropdown when clicking outside
   const handleClickOutside = useCallback((event: MouseEvent) => {
@@ -946,17 +942,6 @@ const LearnerCommunication = () => {
           }
         });
 
-        // Send notification to learner
-        try {
-          await sendNotification(currentChat.learnerId, {
-            title: 'New Message from School Admin',
-            message: messageInput.length > 50 ? `${messageInput.substring(0, 50)}...` : messageInput,
-            type: 'message',
-            link: `/learner/messages?tab=admin&conversation=${selectedConversationId}`
-          });
-        } catch (notifError) {
-          logger.warn('Failed to send notification to learner', { error: notifError instanceof Error ? notifError.message : String(notifError) });
-        }
       } else {
         // Send message to educator
         // Find educator user ID via API
@@ -988,17 +973,6 @@ const LearnerCommunication = () => {
             }
           });
 
-          // Send notification to educator
-          try {
-            await sendNotification(educatorResponse.data.user_id, {
-              title: 'New Message from School Admin',
-              message: messageInput.length > 50 ? `${messageInput.substring(0, 50)}...` : messageInput,
-              type: 'message',
-              link: `/educator/communication?tab=admin&conversation=${selectedConversationId}`
-            });
-          } catch (notifError) {
-            logger.warn('Failed to send notification to educator', { error: notifError instanceof Error ? notifError.message : String(notifError) });
-          }
         } catch (error) {
           logger.error('Error getting educator user ID', error);
           toast.error('Failed to send message');
@@ -1011,7 +985,7 @@ const LearnerCommunication = () => {
     } catch (error) {
       logger.error('Error sending message', error as Error);
     }
-  }, [messageInput, currentChat, schoolAdminId, sendMessage, sendNotification, selectedConversationId, setTyping, activeTab]);
+  }, [messageInput, currentChat, schoolAdminId, sendMessage, selectedConversationId, setTyping, activeTab]);
 
   const handleSendMessage = useCallback((e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

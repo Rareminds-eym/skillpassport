@@ -110,7 +110,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
       case "message_reply":
         // Extract conversation ID if available in metadata, or just go to messages
         // For now, just go to messages page
-        navigate("/learner/messages");
+        navigate(notification.action_url?.startsWith('/learner/messages?') ? notification.action_url : '/learner/messages');
         break;
 
       case "course_added":

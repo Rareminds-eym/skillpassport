@@ -13,7 +13,6 @@ import { apiPost } from '@/shared/api/apiClient';
 
 import { useRealtimePresence } from '@/shared/lib/hooks';
 import { useTypingIndicator } from '@/shared/lib/hooks';
-import { useNotificationBroadcast } from '@/features/broadcast';
 import { DeleteConversationModal } from '@/features/messaging';
 import { getLogger } from '@/shared/config/logging';
 
@@ -159,12 +158,6 @@ const EducatorCommunication = () => {
     enabled: !!selectedConversationId && !!schoolAdminId
   });
 
-  // Notification broadcasts
-  const { sendNotification } = useNotificationBroadcast({
-    userId: schoolAdminId || '',
-    showToast: true,
-    enabled: !!schoolAdminId
-  });
 
   // Subscribe to conversation updates
   useEffect(() => {
@@ -479,12 +472,12 @@ const EducatorCommunication = () => {
     try {
       // Find educator user ID via API
       try {
-        const educatorResponse = await apiPost<{ user_id: string | null }>('/school-admin/actions', {
+        const educatorResponse = await apiPost<{ data: { user_id: string | null } }>('/school-admin/actions', {
           action: 'getEducatorUserId',
           educatorId: currentChat.educatorId
         });
 
-        if (!educatorResponse?.user_id) {
+        if (!educatorResponse?.data?.user_id) {
           toast.error('Could not find educator');
           return;
         }
@@ -492,23 +485,12 @@ const EducatorCommunication = () => {
         await sendMessage({
           senderId: schoolAdminId,
           senderType: 'school_admin',
-          receiverId: educatorResponse.user_id,
+          receiverId: educatorResponse.data.user_id,
           receiverType: 'educator',
           messageText: messageInput,
           subject: currentChat.subject
         });
 
-        // Send notification to educator
-        try {
-          await sendNotification(educatorResponse.user_id, {
-            title: 'New Message from School Admin',
-            message: messageInput.length > 50 ? messageInput.substring(0, 50) + '...' : messageInput,
-            type: 'message',
-            link: `/educator/admin-communication?conversation=${selectedConversationId}`
-          });
-        } catch (notifError) {
-          // Silent fail
-        }
 
         setMessageInput('');
         setTyping(false);
@@ -520,7 +502,7 @@ const EducatorCommunication = () => {
     } catch (error) {
       logger.error('Error sending message', error as Error, { conversationId: selectedConversationId });
     }
-  }, [messageInput, currentChat, schoolAdminId, sendMessage, sendNotification, selectedConversationId, setTyping]);
+  }, [messageInput, currentChat, schoolAdminId, sendMessage, selectedConversationId, setTyping]);
 
   // Handle typing in input
   const handleInputChange = useCallback((value: string) => {
