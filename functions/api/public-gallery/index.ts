@@ -82,10 +82,18 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
     const supabaseAdmin = createSupabaseAdminClient(env);
 
-    const { data: rows, error } = await supabaseAdmin
-      .from('gallery_publications')
-      .select(
-        `
+    const activeRows: any[] = [];
+    const batchSize = Math.min(200, limit * 2);
+    const maxPages = 5;
+
+    for (let page = 0; page < maxPages && activeRows.length < limit; page += 1) {
+      const from = page * batchSize;
+      const to = from + batchSize - 1;
+
+      const { data: rows, error } = await supabaseAdmin
+        .from('gallery_publications')
+        .select(
+          `
         id,
         content_type,
         user_id,
@@ -116,23 +124,31 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
           enabled
         )
       `,
-      )
-      .eq('gallery_status', 'approved')
-      .eq('enable_gallery', true)
-      .order('gallery_approved_at', { ascending: false, nullsFirst: false })
-      .limit(limit);
+        )
+        .eq('gallery_status', 'approved')
+        .eq('enable_gallery', true)
+        .order('gallery_approved_at', { ascending: false, nullsFirst: false })
+        .range(from, to);
 
-    if (error) {
-      console.error('[PublicGallery] Query error:', error.message);
-      return apiError(500, 'INTERNAL_ERROR', 'Failed to load public gallery', request);
-    }
-
-    const activeRows = (rows || []).filter((row: any) => {
-      if (row.content_type === 'project') {
-        return Boolean(row.projects && row.projects.enabled !== false);
+      if (error) {
+        console.error('[PublicGallery] Query error:', error.message);
+        return apiError(500, 'INTERNAL_ERROR', 'Failed to load public gallery', request);
       }
-      return Boolean(row.certificates && row.certificates.enabled !== false);
-    });
+
+      const batch = (rows || []) as any[];
+      for (const row of batch) {
+        const isActive =
+          row.content_type === 'project'
+            ? Boolean(row.projects && row.projects.enabled !== false)
+            : Boolean(row.certificates && row.certificates.enabled !== false);
+        if (isActive) {
+          activeRows.push(row);
+          if (activeRows.length >= limit) break;
+        }
+      }
+
+      if (batch.length < batchSize) break;
+    }
 
     const userIds = Array.from(new Set(activeRows.map((r: any) => r.user_id).filter(Boolean)));
     const learnerByUserId = new Map<

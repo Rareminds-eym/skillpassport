@@ -459,20 +459,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(403, 'FORBIDDEN', 'Project does not belong to your college', context.request, { startTime });
         }
 
-        const { data, error } = await supabase
-          .from('projects')
-          .update({
-            approval_status: 'approved',
-            approved_by: user.id,
-            approved_at: new Date().toISOString(),
-            approval_notes: notes || null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', project_id)
-          .eq('approval_status', 'pending')
-          .select()
-          .single();
-        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
+        // If not already approved, update approval status
+        if ((existing as any).approval_status !== 'approved') {
+          const { error } = await supabase
+            .from('projects')
+            .update({
+              approval_status: 'approved',
+              approved_by: user.id,
+              approved_at: new Date().toISOString(),
+              approval_notes: notes || null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', project_id)
+            .eq('approval_status', 'pending')
+            .select()
+            .single();
+          if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
+        }
 
         // TSD-1: When institution admin approves, update gallery_publications (must succeed for data consistency)
         const { error: galleryError } = await supabase.from('gallery_publications')
@@ -583,20 +586,23 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(403, 'FORBIDDEN', 'Certificate does not belong to your college', context.request, { startTime });
         }
 
-        const { error } = await supabase
-          .from('certificates')
-          .update({
-            approval_status: 'approved',
-            approved_by: user.id,
-            approved_at: new Date().toISOString(),
-            approval_notes: notes || null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', certificate_id)
-          .eq('approval_status', 'pending')
-          .select()
-          .single();
-        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
+        // If not already approved, update approval status
+        if ((existing as any).approval_status !== 'approved') {
+          const { error } = await supabase
+            .from('certificates')
+            .update({
+              approval_status: 'approved',
+              approved_by: user.id,
+              approved_at: new Date().toISOString(),
+              approval_notes: notes || null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', certificate_id)
+            .eq('approval_status', 'pending')
+            .select()
+            .single();
+          if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
+        }
 
         // TSD-1: Promote gallery on approval (must succeed for data consistency)
         const { error: galleryError } = await supabase.from('gallery_publications')

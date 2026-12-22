@@ -163,36 +163,40 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       return apiError(404, 'NOT_FOUND', 'Gallery asset not found', request);
     }
 
-    const headObj = await env.R2_BUCKET.head(key);
-    if (!headObj) {
+    // Get the full file metadata and body in a single atomic call. This avoids a race condition
+    // where the file could be deleted or replaced between head() and get() calls.
+    const obj = await env.R2_BUCKET.get(key);
+    if (!obj || !obj.body) {
       return apiError(404, 'NOT_FOUND', 'Gallery asset file not found', request);
     }
 
+    const size = obj.size;
     const rangeHeader = request.headers.get('Range');
-    const parsedRange = parseRangeHeader(rangeHeader, headObj.size);
+    const parsedRange = parseRangeHeader(rangeHeader, size);
 
     if (rangeHeader && !parsedRange) {
       return new Response(null, {
         status: 416,
         headers: {
-          'Content-Range': `bytes */${headObj.size}`,
+          'Content-Range': `bytes */${size}`,
           'Cache-Control': 'no-store',
         },
       });
     }
 
-    const obj = parsedRange
-      ? await env.R2_BUCKET.get(key, {
-          range: { offset: parsedRange.offset, length: parsedRange.length },
-        })
-      : await env.R2_BUCKET.get(key);
-
-    if (!obj || !obj.body) {
-      return apiError(404, 'NOT_FOUND', 'Gallery asset file not found', request);
+    // If a range was requested, we need to re-fetch with the range parameter
+    let responseObj = obj;
+    if (parsedRange) {
+      responseObj = await env.R2_BUCKET.get(key, {
+        range: { offset: parsedRange.offset, length: parsedRange.length },
+      }) as typeof obj;
+      if (!responseObj || !responseObj.body) {
+        return apiError(404, 'NOT_FOUND', 'Gallery asset file not found', request);
+      }
     }
 
     const rawName = (key.split('/').pop() || 'gallery-asset').replace(/["\r\n]/g, '');
-    const storedContentType = obj.httpMetadata?.contentType || 'application/octet-stream';
+    const storedContentType = responseObj.httpMetadata?.contentType || 'application/octet-stream';
     
     // Only allow safe content types for inline display. Everything else is served as attachment.
     const ALLOWED_INLINE_TYPES = new Set([
@@ -219,17 +223,17 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Accept-Ranges': 'bytes',
-      ETag: obj.httpEtag,
+      ETag: responseObj.httpEtag,
     });
 
     if (parsedRange) {
       headers.set('Content-Length', String(parsedRange.length));
-      headers.set('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${headObj.size}`);
-      return new Response(obj.body as unknown as BodyInit, { status: 206, headers });
+      headers.set('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${size}`);
+      return new Response(responseObj.body as unknown as BodyInit, { status: 206, headers });
     }
 
-    headers.set('Content-Length', String(headObj.size));
-    return new Response(obj.body as unknown as BodyInit, { status: 200, headers });
+    headers.set('Content-Length', String(size));
+    return new Response(responseObj.body as unknown as BodyInit, { status: 200, headers });
   } catch (err: any) {
     console.error('[PublicGalleryAsset] Error:', err?.message || err);
     return apiError(500, 'INTERNAL_ERROR', 'Failed to serve gallery asset', request);
