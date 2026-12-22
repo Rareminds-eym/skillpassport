@@ -4,7 +4,7 @@ import { createAuth } from "@rareminds-eym/auth-core";
 import { can, type PermissionContextLike } from "@rareminds-eym/entitlements";
 import { createSsoGateway } from "@rareminds-eym/sso-gateway";
 import { APPROVED_ORIGINS } from "./app-origins";
-import { requireAdminRequestFeature, requireInstitutionStaff } from './admin-gate';
+import { requireAdminRequestFeature, requireInstitutionStaff, requireOwnInstitution } from './admin-gate';
 import { ADMIN_ROLES } from "./roleCategories";
 import { getServiceClient } from "./supabase";
 import type { PagesEnv } from "./types";
@@ -156,6 +156,8 @@ export function withAuth(handler: (context: any) => Response | Promise<Response>
 
       const staffDenied = await requireInstitutionStaff(env as unknown as PagesEnv, context.request, authedContext.user);
       if (staffDenied) return staffDenied;
+      const tenantDenied = await requireOwnInstitution(env as unknown as PagesEnv, context.request, authedContext.user);
+      if (tenantDenied) return tenantDenied;
 
       if (/^\/api\/(college-admin|school-admin|university-admin)(\/|$)/.test(new URL(context.request.url).pathname)) {
         const featureDenied = await requireAdminRequestFeature(env as unknown as PagesEnv, context.request, authedContext.user);

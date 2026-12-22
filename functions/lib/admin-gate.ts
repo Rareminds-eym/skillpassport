@@ -209,3 +209,37 @@ export async function requireInstitutionStaff(
   }
   return apiError(403, 'FORBIDDEN', 'Institution staff access required', request);
 }
+
+const ADMIN_TIER: readonly string[] = ['college_admin', 'school_admin', 'university_admin'];
+const TENANT_KEYS = ['college_id', 'collegeId', 'school_id', 'schoolId', 'org_id', 'orgId', 'organization_id', 'organizationId',
+  'university_id', 'universityId', 'university_college_id'];
+
+/** Institution admins may only name their own institution (a university also its affiliated colleges). */
+export async function requireOwnInstitution(
+  env: PagesEnv, request: Request, user: { sub: string; org_id?: string; roles?: readonly string[] },
+): Promise<Response | null> {
+  if (!STAFF_API.test(new URL(request.url).pathname)) return null;
+  const roles = user.roles ?? [];
+  if (!roles.some(role => ADMIN_TIER.includes(role)) || roles.some(role => (ROLE_CATEGORIES.system as readonly string[]).includes(role))) return null;
+  const params = await requestParams(request);
+  const sources = [params, params.data && typeof params.data === 'object' && !Array.isArray(params.data) ? params.data : {}];
+  const named = [...new Set(sources.flatMap(source => TENANT_KEYS.map(key => source[key])).filter(
+    (value): value is string => typeof value === 'string' && value.length > 0 && value !== user.org_id))];
+  if (!named.length) return null;
+  // Own institutions: token org, orgs the caller administers or is an active member of, and their affiliated colleges.
+  const db = getServiceClient(env);
+  const [owned, member] = await Promise.all([
+    db.from('organizations').select('id').eq('admin_id', user.sub),
+    db.from('organization_members').select('organization_id').eq('user_id', user.sub).eq('status', 'active'),
+  ]);
+  if (owned.error || member.error) return apiError(503, 'SERVICE_UNAVAILABLE', 'Unable to verify organization access. Please retry.', request);
+  const own = new Set<string>([user.org_id, ...(owned.data ?? []).map(row => row.id), ...(member.data ?? []).map(row => row.organization_id)]
+    .filter((id): id is string => !!id));
+  if (roles.includes('university_admin')) {
+    const colleges = await db.from('university_colleges').select('id, college_id').in('university_id', [...own]);
+    if (colleges.error) return apiError(503, 'SERVICE_UNAVAILABLE', 'Unable to verify organization access. Please retry.', request);
+    for (const row of colleges.data ?? []) { own.add(row.id); if (row.college_id) own.add(row.college_id); }
+  }
+  return named.every(id => own.has(id)) ? null
+    : apiError(403, 'FORBIDDEN', 'This organization is outside your access', request);
+}
