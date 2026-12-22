@@ -13,7 +13,6 @@ import { describe, it, expect } from 'vitest';
 // Mock environment for testing
 interface TestEnv {
   SUPABASE_URL?: string;
-  SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_SECRET_KEY?: string;
   OPENROUTER_API_KEY?: string;
   CLAUDE_API_KEY?: string;
@@ -26,19 +25,19 @@ interface TestEnv {
 
 // API-specific environment variable requirements
 const API_ENV_REQUIREMENTS: Record<string, string[]> = {
-  'adaptive-session': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY'],
-  'analyze-assessment': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'OPENROUTER_API_KEY', 'CLAUDE_API_KEY'],
-  'career': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'],
-  'course': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'R2_BUCKET'],
-  'fetch-certificate': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY'],
-  'otp': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION'],
-  'storage': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'R2_BUCKET'],
-  'streak': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY'],
-  'user': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY'],
-  'adaptive-aptitude': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'OPENROUTER_API_KEY', 'CLAUDE_API_KEY'],
-  'analyze-assessment': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'],
-  'question-generation': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'OPENROUTER_API_KEY', 'CLAUDE_API_KEY', 'GEMINI_API_KEY'],
-  'role-overview': ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'],
+  'adaptive-session': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY'],
+  'analyze-assessment': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY', 'CLAUDE_API_KEY'],
+  'career': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'],
+  'course': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'R2_BUCKET'],
+  'fetch-certificate': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY'],
+  'otp': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION'],
+  'storage': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'R2_BUCKET'],
+  'streak': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY'],
+  'user': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY'],
+  'adaptive-aptitude': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY', 'CLAUDE_API_KEY'],
+  'analyze-assessment': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'],
+  'question-generation': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY', 'CLAUDE_API_KEY', 'GEMINI_API_KEY'],
+  'role-overview': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY'],
 };
 
 /**
@@ -60,7 +59,6 @@ function validateEnvironment(apiName: string, env: TestEnv): { valid: boolean; m
 function createCompleteEnv(): TestEnv {
   return {
     SUPABASE_URL: 'https://test.supabase.co',
-    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_fixture',
     SUPABASE_SECRET_KEY: 'test-service-role-key',
     OPENROUTER_API_KEY: 'test-openrouter-key',
     CLAUDE_API_KEY: 'test-claude-key',
@@ -99,7 +97,7 @@ describe('Property 2: Environment Variable Accessibility', () => {
       const env = createCompleteEnv();
       
       expect(env.SUPABASE_URL).toBeDefined();
-      expect(env.SUPABASE_PUBLISHABLE_KEY).toBeDefined();
+      expect(env.SUPABASE_SECRET_KEY).toBeDefined();
       expect(env.SUPABASE_URL).toMatch(/^https:\/\//);
     });
 
@@ -216,7 +214,7 @@ describe('Property 2: Environment Variable Accessibility', () => {
       simpleApis.forEach(apiName => {
         const required = API_ENV_REQUIREMENTS[apiName];
         expect(required).toContain('SUPABASE_URL');
-        expect(required).toContain('SUPABASE_PUBLISHABLE_KEY');
+        expect(required).toContain('SUPABASE_SECRET_KEY');
         expect(required.length).toBe(2);
       });
     });

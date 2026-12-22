@@ -40,7 +40,5 @@ Due to the complexity of the original worker (multiple AI modules, context build
 
 ## Environment Variables
 
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_PUBLISHABLE_KEY`
 - `SUPABASE_SECRET_KEY`
 - `OPENROUTER_API_KEY` or `OPENROUTER_API_KEY`

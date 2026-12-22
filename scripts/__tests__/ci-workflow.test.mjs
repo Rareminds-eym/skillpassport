@@ -66,8 +66,8 @@ test('compile fixtures strip ambient browser/database values while retaining the
   const env = compileEnvironment({ PATH: 'synthetic-path', VITE_OPENAI_API_KEY: 'synthetic-private', VITE_SUPABASE_URL: 'https://foreign.invalid', SUPABASE_SECRET_KEY: 'synthetic-private' });
   assert.equal(env.PATH, 'synthetic-path');
   assert.equal(env.VITE_OPENAI_API_KEY, undefined); assert.equal(env.SUPABASE_SECRET_KEY, undefined);
-  assert.equal(env.VITE_SUPABASE_URL, 'https://compile-fixture.invalid');
-  assert.equal(env.VITE_SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_compile_fixture');
+  assert.equal(env.VITE_SUPABASE_URL, undefined);
+  assert.equal(Object.keys(env).some(key => key.startsWith('VITE_')), false);
 });
 test('real verification compiler excludes synthetic env files and ambient process values in every mode', () => {
   const directory = mkdtempSync(join(tmpdir(), 'skillpassport-compile-isolation-'));
@@ -87,7 +87,6 @@ test('real verification compiler excludes synthetic env files and ambient proces
         assert.ok(contaminated.output.some(item => item.type === 'chunk' && item.code.includes('synthetic-file-contamination')));
         const output = await compileFrontend({root,mode,outDir:root + '/dist-' + mode});
         const source = output.output.filter(item => item.type === 'chunk').map(item => item.code).join('');
-        assert.ok(source.includes('https://compile-fixture.invalid'));
         assert.ok(!source.includes('synthetic-file-contamination'));
         assert.ok(!source.includes('synthetic-process-contamination'));
         assert.ok(!source.includes('synthetic-file.invalid'));
@@ -106,7 +105,7 @@ test('CI runner invokes local verified owners and passes isolated compile inputs
   const calls = [];
   verifyCiBuild({ environment: { PATH: 'synthetic-path', VITE_PROVIDER_KEY: 'synthetic-private' }, run: (command, args, options) => {
     calls.push({ command, args }); assert.equal(command, process.execPath); assert.equal(options.cwd, root);
-    assert.equal(options.env.VITE_PROVIDER_KEY, undefined); assert.equal(options.env.VITE_SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_compile_fixture');
+    assert.equal(options.env.VITE_PROVIDER_KEY, undefined); assert.equal(Object.keys(options.env).some(key => key.startsWith('VITE_')), false);
     return { status: 0 };
   } });
   assert.equal(calls.at(-1).args[0], 'scripts/checks/verify-build-exports.mjs');

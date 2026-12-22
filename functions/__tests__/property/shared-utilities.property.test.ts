@@ -21,7 +21,6 @@ import {
   apiValidationError,
   apiMethodNotAllowed,
   apiNotFound,
-  createSupabaseClient,
   createSupabaseAdminClient,
   PagesEnv,
 } from '../../lib';
@@ -314,20 +313,13 @@ describe('Property 3: Shared Module Consistency', () => {
       fc.property(
         fc.record({
           hasUrl: fc.boolean(),
-          hasPublishableKey: fc.boolean(),
           hasServiceKey: fc.boolean(),
         }),
-        ({ hasUrl, hasPublishableKey, hasServiceKey }) => {
+        ({ hasUrl, hasServiceKey }) => {
           const env: Partial<PagesEnv> = {
             SUPABASE_URL: hasUrl ? 'https://test.supabase.co' : undefined,
-            SUPABASE_PUBLISHABLE_KEY: hasPublishableKey ? 'sb_publishable_test_fixture' : undefined,
             SUPABASE_SECRET_KEY: hasServiceKey ? 'sb_secret_test_fixture' : undefined,
           };
-          if (hasUrl && hasPublishableKey) {
-            expect(() => createSupabaseClient(env as PagesEnv)).not.toThrow();
-          } else {
-            expect(() => createSupabaseClient(env as PagesEnv)).toThrow();
-          }
 
           if (hasUrl && hasServiceKey) {
             expect(() => createSupabaseAdminClient(env as PagesEnv)).not.toThrow();

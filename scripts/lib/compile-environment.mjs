@@ -2,8 +2,6 @@
 export function compileEnvironment(environment) {
   return {
     ...Object.fromEntries(Object.entries(environment).filter(([key]) => !key.startsWith('VITE_') && !key.startsWith('SUPABASE_'))),
-    VITE_SUPABASE_URL: 'https://compile-fixture.invalid',
-    VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_compile_fixture',
   };
 }
 

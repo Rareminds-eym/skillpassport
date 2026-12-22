@@ -13,21 +13,6 @@
 import * as fc from 'fast-check';
 import { describe, it, vi } from 'vitest';
 
-// Mock Supabase
-vi.mock('@/shared/api/supabaseClient', () => ({
-  supabase: {
-    from: vi.fn(() => ({
-      select: vi.fn().mockReturnThis(),
-      insert: vi.fn().mockReturnThis(),
-      update: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      single: vi.fn().mockResolvedValue({ data: null, error: null })
-    })),
-    auth: {
-      getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'test-user' } }, error: null })
-    }
-  }
-}));
 
 /**
  * Arbitraries for generating test data

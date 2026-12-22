@@ -20,24 +20,12 @@ export function pagesBuildSettings(target, env = process.env) {
     throw new Error(`The ${target} build requires branch ${selected.branch}.`);
   }
   const { rawConfig } = experimental_readRawConfig({ config: join(root, selected.file) });
-  // The Pages project's SUPABASE_PUBLISHABLE_KEY serves both Functions and the frontend bundle.
-  const publicKey = env.SUPABASE_PUBLISHABLE_KEY;
-  if (!publicKey) throw new Error('Set SUPABASE_PUBLISHABLE_KEY for this Pages project.');
-  validateFrontendEnvironment({
-    ...env,
-    VITE_SUPABASE_PUBLISHABLE_KEY: env.VITE_SUPABASE_PUBLISHABLE_KEY ?? publicKey,
-    VITE_SUPABASE_URL: rawConfig.vars.SUPABASE_URL,
-  });
-  if (env.VITE_SUPABASE_URL && env.VITE_SUPABASE_URL !== rawConfig.vars.SUPABASE_URL) {
-    throw new Error('VITE_SUPABASE_URL does not match the selected deployment database.');
-  }
+  validateFrontendEnvironment(env);
   return {
     ...selected,
     env: {
       ...env,
       ENVIRONMENT: rawConfig.vars.ENVIRONMENT,
-      VITE_SUPABASE_URL: rawConfig.vars.SUPABASE_URL,
-      VITE_SUPABASE_PUBLISHABLE_KEY: publicKey,
     },
   };
 }

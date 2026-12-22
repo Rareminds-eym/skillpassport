@@ -106,8 +106,7 @@ HEAL_MODE = "enabled"
 # inherit each other's secrets. Select the exact project and deployment environment.
 #
 # Core server secrets:
-# - SUPABASE_PUBLISHABLE_KEY (public sb_publishable_ key, also used by the frontend build)
-# - SUPABASE_SECRET_KEY (server-only sb_secret_ key)
+# - SUPABASE_SECRET_KEY (server-only sb_secret_ key; the only database credential)
 # - INTERNAL_WEBHOOK_SECRET (authenticated sync and payment callbacks)
 # - LTE_INTERNAL_SECRET (LTE gateway and catalogue HMAC, at least 32 characters)
 # - SIGNING_SECRET (protected media)
@@ -138,8 +137,7 @@ HEAL_MODE = "enabled"
 # - COOKIE_DOMAIN (production only; leave unset for pages.dev)
 #
 # Build-only secret: NPM_TOKEN (private package access; never VITE-prefixed).
-# VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY are derived by the Pages build.
-# Never expose server-only secrets through VITE_*.
+# The frontend never connects to Supabase; the build rejects VITE_SUPABASE_* variables.
 # R2_BUCKET and EMAIL_SERVICE own storage/email access. R2 access keys, EMAIL_API_KEY,
 # SMTP_*, FROM_EMAIL, FROM_NAME and CLAUDE_API_KEY are not consumed by these Functions.
 # Provider credentials belong to the owning workers rather than this Pages app.

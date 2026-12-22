@@ -5,15 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   maybeSingle: vi.fn(),
   inQuery: vi.fn(),
-  anonFrom: vi.fn(),
-  serviceFrom: vi.fn(),
+  from: vi.fn(),
   cacheMatch: vi.fn(),
   cachePut: vi.fn(),
 }));
 
 vi.mock('../../../lib/supabase', () => ({
-  createSupabaseClient: () => ({ from: mocks.anonFrom }),
-  getServiceClient: () => ({ from: mocks.serviceFrom }),
+  getServiceClient: () => ({ from: mocks.from }),
 }));
 
 import { onRequestGet } from '../state';
@@ -44,8 +42,7 @@ beforeEach(() => {
   }
   mocks.cacheMatch.mockResolvedValue(undefined);
   mocks.cachePut.mockResolvedValue(undefined);
-  mocks.anonFrom.mockReturnValue({ select: () => ({ eq: () => ({ maybeSingle: mocks.maybeSingle }) }) });
-  mocks.serviceFrom.mockReturnValue({ select: () => ({ in: mocks.inQuery }) });
+  mocks.from.mockReturnValue({ select: () => ({ eq: () => ({ maybeSingle: mocks.maybeSingle }), in: mocks.inQuery }) });
   mocks.maybeSingle.mockResolvedValue({ data: { value: 'true' }, error: null });
   mocks.inQuery.mockResolvedValue({
     data: [{ key: 'maintenance_mode', value: 'true' }, { key: 'maintenance_bypass_token', value: STORED_TOKEN }],
@@ -65,8 +62,7 @@ describe('GET /api/maintenance/state', () => {
     expect(JSON.parse(text)).toEqual({ maintenance_mode: 'true' });
     expect(text).not.toContain(STORED_TOKEN);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
-    expect(mocks.serviceFrom).not.toHaveBeenCalled();
-
+    expect(mocks.inQuery).not.toHaveBeenCalled();
     const [key, cached] = mocks.cachePut.mock.calls[0];
     expect((key as Request).url).toBe(URL_BASE);
     expect((cached as Response).headers.get('Cache-Control')).toBe('max-age=30');
@@ -79,7 +75,7 @@ describe('GET /api/maintenance/state', () => {
 
     expect(await response.json()).toEqual({ maintenance_mode: 'false' });
     expect(response.headers.get('Cache-Control')).toBe('no-store');
-    expect(mocks.anonFrom).not.toHaveBeenCalled();
+    expect(mocks.from).not.toHaveBeenCalled();
   });
 
   it('confirms a correct bypass code without returning the token or touching the cache', async () => {

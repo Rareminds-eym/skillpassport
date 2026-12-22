@@ -189,7 +189,6 @@ export interface PhaseParameters {
 // Env type for Pages Functions
 export interface Env {
   SUPABASE_URL: string;
-  SUPABASE_PUBLISHABLE_KEY: string;
   SUPABASE_SECRET_KEY: string;
   OPENROUTER_API_KEY?: string;
   EMBEDDING_API_URL?: string;

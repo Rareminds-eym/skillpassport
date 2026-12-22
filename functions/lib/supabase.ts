@@ -2,46 +2,35 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from './types';
 
 /**
- * Supabase API keys: the publishable key resolves to the `anon` role (RLS applies);
- * a secret key resolves to `service_role` and bypasses RLS.
+ * The database is reached only from these server-side Functions, with the
+ * secret API key (`sb_secret_...`). It runs as `service_role` and bypasses
+ * Row Level Security, so every caller must authorize the request first.
  */
-type SupabaseKeyName = 'SUPABASE_PUBLISHABLE_KEY' | 'SUPABASE_SECRET_KEY';
-type SupabaseKeyEnv = Pick<PagesEnv, 'SUPABASE_URL' | 'VITE_SUPABASE_URL' | SupabaseKeyName>;
+type SupabaseKeyEnv = Pick<PagesEnv, 'SUPABASE_URL' | 'VITE_SUPABASE_URL' | 'SUPABASE_SECRET_KEY'>;
 type SupabaseConfig = { url: string; key: string };
-function requireSupabaseConfig(
-  url: string | undefined,
-  env: SupabaseKeyEnv,
-  keyName: SupabaseKeyName,
-): SupabaseConfig {
-  const key = env[keyName];
+
+function requireSecretConfig(url: string | undefined, env: SupabaseKeyEnv): SupabaseConfig {
+  const key = env.SUPABASE_SECRET_KEY;
   if (!url || !key) {
-    throw new Error(`Missing required Supabase environment variables (SUPABASE_URL, ${keyName})`);
+    throw new Error('Missing required Supabase environment variables (SUPABASE_URL, SUPABASE_SECRET_KEY)');
   }
   return { url, key };
 }
 
-function createKeyedClient({ url, key }: SupabaseConfig): SupabaseClient {
+function createSecretClient({ url, key }: SupabaseConfig): SupabaseClient {
   // Supplying the token disables the SDK's Supabase Auth client (SSO owns identity).
   // The gateway accepts the API key as Bearer only because it equals the apikey header.
   return createClient(url, key, { accessToken: async () => key });
 }
 
-/** Client using the publishable key. Row Level Security applies. */
-export function createSupabaseClient(env: SupabaseKeyEnv): SupabaseClient {
-  return createKeyedClient(requireSupabaseConfig(env.SUPABASE_URL || env.VITE_SUPABASE_URL, env, 'SUPABASE_PUBLISHABLE_KEY'));
-}
-
-/**
- * Client using the secret key. Bypasses Row Level Security: use only in
- * server-side Pages Functions after the request has been authorized.
- */
+/** Secret-key client. Use only after the request has been authorized. */
 export function createSupabaseAdminClient(env: SupabaseKeyEnv): SupabaseClient {
-  return createKeyedClient(requireSupabaseConfig(env.SUPABASE_URL || env.VITE_SUPABASE_URL, env, 'SUPABASE_SECRET_KEY'));
+  return createSecretClient(requireSecretConfig(env.SUPABASE_URL || env.VITE_SUPABASE_URL, env));
 }
 
 /** Secret-key client reading SUPABASE_URL only; otherwise as {@link createSupabaseAdminClient}. */
 export function getServiceClient(env: SupabaseKeyEnv): SupabaseClient {
-  return createKeyedClient(requireSupabaseConfig(env.SUPABASE_URL, env, 'SUPABASE_SECRET_KEY'));
+  return createSecretClient(requireSecretConfig(env.SUPABASE_URL, env));
 }
 
 /**
@@ -49,7 +38,7 @@ export function getServiceClient(env: SupabaseKeyEnv): SupabaseClient {
  * API keys are not JWTs, so they travel only in the `apikey` header.
  */
 export function supabaseSecretRest(env: SupabaseKeyEnv): { restUrl: string; headers: { apikey: string } } {
-  const { url, key } = requireSupabaseConfig(env.SUPABASE_URL, env, 'SUPABASE_SECRET_KEY');
+  const { url, key } = requireSecretConfig(env.SUPABASE_URL, env);
   return { restUrl: `${url}/rest/v1`, headers: { apikey: key } };
 }
 

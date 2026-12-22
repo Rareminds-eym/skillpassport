@@ -1,7 +1,7 @@
 import type { PagesFunction } from '../../lib/types';
 import { apiSuccess, apiError } from '../../lib/response';
 import { handleGenericEmail } from './handlers/generic';
-import { createSupabaseClient } from '../../lib/supabase';
+import { getServiceClient } from '../../lib/supabase';
 
 export const onRequestGet: PagesFunction = async (context) => {
   return apiSuccess({
@@ -19,6 +19,6 @@ export const onRequestGet: PagesFunction = async (context) => {
 export const onRequestPost: PagesFunction = async (context) => {
   const body: any = await context.request.json().catch(() => null);
   if (!body) return apiError(400, 'VALIDATION_ERROR', 'Invalid JSON in request body', context.request);
-  const supabase = createSupabaseClient(context.env);
+  const supabase = getServiceClient(context.env);
   return await handleGenericEmail(body, context.env, supabase);
 };

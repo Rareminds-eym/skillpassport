@@ -33,7 +33,7 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
         timestamp: new Date().toISOString(),
         env: {
           hasSupabaseUrl: !!env.SUPABASE_URL,
-          hasSupabaseKey: !!env.SUPABASE_PUBLISHABLE_KEY,
+          hasSupabaseKey: !!env.SUPABASE_SECRET_KEY,
           hasOpenRouter: !!env.OPENROUTER_API_KEY
         }
       }, request);

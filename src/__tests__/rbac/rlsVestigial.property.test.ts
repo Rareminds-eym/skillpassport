@@ -26,11 +26,11 @@
  *     `SUPABASE_SECRET_KEY`). `service_role` BYPASSES RLS entirely, so the
  *     policies gate nothing on the server (bugfix.md CC-2).
  *
- *   PREMISE 2 — the frontend client is anon AND sessionless ⇒ auth.uid() is NULL.
- *     `src/shared/api/supabaseClient.ts` builds the ONLY frontend client with the
- *     ANON key and NO auth/session options. Per the `no-supabase-auth` steering
+ *   PREMISE 2 — the frontend has no Supabase client ⇒ auth.uid() is NULL.
+ *     `src/shared/api/supabaseClient.ts` no longer exists: the browser reaches
+ *     data only through Pages Functions. Per the `no-supabase-auth` steering
  *     the app authenticates via the SSO worker and NEVER calls `supabase.auth.*`
- *     to establish a Supabase-Auth session. Therefore for that client:
+ *     to establish a Supabase-Auth session. Therefore for any anon request:
  *       • `auth.uid()` is NULL  → every `auth.uid() = …` / `… IN (users WHERE …)`
  *         / `users.id = auth.uid()` predicate is FALSE;
  *       • `auth.jwt() ->> 'role'` is the anon token's claim → never 'admin' / an
@@ -263,8 +263,7 @@ describe('RBAC FC-12: vestigial-RLS-removal invariant (P4 / backs 21.2 + 2026060
                 expect(exists(SERVICE_CLIENT_REL), `${SERVICE_CLIENT_REL} must exist`).toBe(true);
                 const env = {
                     SUPABASE_URL: 'https://database.example.test',
-                    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_fixture',
-                    SUPABASE_SECRET_KEY: 'test-service-role-key',
+                    SUPABASE_SECRET_KEY: 'sb_secret_test_fixture',
                 } as PagesEnv;
                 const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('[]', {
                     headers: { 'Content-Type': 'application/json' },
@@ -286,35 +285,13 @@ describe('RBAC FC-12: vestigial-RLS-removal invariant (P4 / backs 21.2 + 2026060
     // ──────────────────────────────────────────────────────────────────────────
     // PREMISE 2 — frontend client is anon + sessionless ⇒ auth.uid() is NULL.
     // ──────────────────────────────────────────────────────────────────────────
-    describe('Premise 2: frontend client is anon + sessionless (auth.uid() is NULL)', () => {
-        it('supabaseClient.ts builds the frontend client with the publishable (anon-role) key', () => {
-            expect(exists(FRONTEND_CLIENT_REL), `${FRONTEND_CLIENT_REL} must exist`).toBe(true);
-            const src = read(FRONTEND_CLIENT_REL);
+    describe('Premise 2: the frontend has no Supabase client (auth.uid() is NULL)', () => {
+        it('no frontend Supabase client module exists', () => {
             expect(
-                /createClient\(\s*[\w$]*[Uu]rl[\w$]*\s*,\s*[\w$]*[Pp]ublishable[\w$]*\s*[,)]/.test(src),
-                'The frontend client must be constructed with the publishable key (VITE_SUPABASE_PUBLISHABLE_KEY), not a secret key. ' +
-                'An anon client with no session is the basis for "auth.uid() is NULL on the frontend".',
-            ).toBe(true);
-            expect(
-                /VITE_SUPABASE_PUBLISHABLE_KEY/.test(src),
-                'The frontend client key must come from VITE_SUPABASE_PUBLISHABLE_KEY.',
-            ).toBe(true);
-            expect(
-                /SERVICE_ROLE|SECRET_KEY|sb_secret_/.test(src),
-                'The frontend client must NEVER reference a secret key.',
+                exists(FRONTEND_CLIENT_REL),
+                `${FRONTEND_CLIENT_REL} must not exist: data access goes through Pages Functions.`,
             ).toBe(false);
         });
-
-        it('supabaseClient.ts establishes NO Supabase-Auth session (no persistSession / auth.* session options)', () => {
-            const src = read(FRONTEND_CLIENT_REL);
-            // No session-persistence / auth-session option object on the frontend client.
-            expect(/persistSession\s*:\s*true/.test(src), 'frontend client must not persist a Supabase-Auth session.').toBe(false);
-            expect(
-                SUPABASE_AUTH_SESSION_RE.test(src),
-                'supabaseClient.ts must not call supabase.auth.* to establish a session.',
-            ).toBe(false);
-        });
-
         it('NO non-test frontend file establishes a Supabase-Auth session (no-supabase-auth steering)', () => {
             expect(
                 sessionViolations,

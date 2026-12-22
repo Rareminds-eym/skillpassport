@@ -9,8 +9,6 @@ import { build, resolveConfig } from 'vite';
 import { pagesBuildSettings, selectPagesConfiguration, resetPagesConfiguration } from '../build-pages.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const publicKey = 'sb_publishable_test_fixture';
-const fixtureDatabase = 'https://database.invalid';
 const database = 'https://qidmndjtlbajwswufghf.supabase.co';
 const read = file => experimental_readRawConfig({ config: join(root, file) }).rawConfig;
 
@@ -20,15 +18,15 @@ for (const [target, suffix, environment, branch] of [
   ['production', '', 'production', 'production'],
 ]) {
   test(`${target}: Pages configuration uses its own services, queues, storage and identity`, () => {
-    const settings = pagesBuildSettings(target, { SUPABASE_PUBLISHABLE_KEY: publicKey, CF_PAGES_BRANCH: branch });
+    const settings = pagesBuildSettings(target, { CF_PAGES_BRANCH: branch });
     const config = read(settings.file);
     assert.equal(config.name, `skillpassport${suffix}`);
     assert.equal(config.pages_build_output_dir, 'dist');
     assert.equal(config.vars.ENVIRONMENT, environment);
     assert.equal(config.vars.SUPABASE_URL, target === 'production'
       ? 'https://dpooleduinyyzxgrcwko.supabase.co' : database);
-    assert.equal(settings.env.VITE_SUPABASE_URL, config.vars.SUPABASE_URL);
-    assert.equal(settings.env.VITE_SUPABASE_PUBLISHABLE_KEY, publicKey);
+    assert.equal(settings.env.VITE_SUPABASE_URL, undefined);
+    assert.equal(settings.env.VITE_SUPABASE_PUBLISHABLE_KEY, undefined);
     const services = Object.fromEntries(config.services.map(binding => [binding.binding, binding]));
     for (const [binding, service, entrypoint] of [
       ['SSO_SERVICE', 'sso-api', 'SsoWorker'],
@@ -64,48 +62,33 @@ test('build selection rejects unknown environments and mismatched branches', () 
 
 test('QA feature-branch previews keep the QA configuration and database', () => {
   const settings = pagesBuildSettings('qa', {
-    CF_PAGES_BRANCH: 'feature/signup', SUPABASE_PUBLISHABLE_KEY: publicKey,
+    CF_PAGES_BRANCH: 'feature/signup',
   });
   assert.equal(settings.file, 'wrangler.qa.toml');
   assert.equal(settings.mode, 'qa');
   assert.equal(settings.env.ENVIRONMENT, 'qa');
-  assert.equal(settings.env.VITE_SUPABASE_URL, database);
   assert.equal(settings.env.CF_PAGES_BRANCH, 'feature/signup');
 });
 
-test('frontend builds cannot silently use a different database', () => {
-  assert.throws(() => pagesBuildSettings('qa', {
-    SUPABASE_PUBLISHABLE_KEY: publicKey, VITE_SUPABASE_URL: 'https://production.invalid',
-  }), /does not match/);
-  assert.throws(() => pagesBuildSettings('qa', {}), /Set SUPABASE_PUBLISHABLE_KEY/);
-});
-
-test('legacy JWT keys and other frontend Supabase variables are rejected', () => {
-  const jwt = payload => `header.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.signature`;
-  for (const name of ['VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_SECRET_KEY']) {
-    assert.throws(() => pagesBuildSettings('qa', {
-      SUPABASE_PUBLISHABLE_KEY: publicKey, [name]: 'fixture',
-    }), /frontend accepts only VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY/);
-  }
-  for (const role of ['anon', 'service_role']) {
-    assert.throws(() => pagesBuildSettings('qa', {
-      SUPABASE_PUBLISHABLE_KEY: jwt({ role, ref: 'qidmndjtlbajwswufghf' }),
-    }), /must be a Supabase publishable key/);
-  }
-});
-
-test('rejects secret keys in either public-key variable for every build target', () => {
-  const anonPayload = Buffer.from(JSON.stringify({ role: 'anon' })).toString('base64url');
-  const secretKeys = [
-    'sb_secret_synthetic_fixture',
-    ' sb_secret_synthetic_fixture ',
-    `sb_secret_synthetic.${anonPayload}.signature`,
-  ];
+test('frontend builds reject every Supabase variable for every build target', () => {
   for (const target of ['dev', 'qa', 'production']) {
-    for (const variable of ['SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_PUBLISHABLE_KEY']) {
-      for (const key of secretKeys) {
-        assert.throws(() => pagesBuildSettings(target, { SUPABASE_PUBLISHABLE_KEY: publicKey, [variable]: key }), error => {
-          assert.ok(error instanceof Error);
+    assert.ok(pagesBuildSettings(target, {}));
+    for (const name of ['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_PUBLISHABLE_KEY',
+      'VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_SECRET_KEY']) {
+      assert.throws(() => pagesBuildSettings(target, { [name]: 'fixture' }), error => {
+        assert.match(error.message, new RegExp(`Remove ${name}: the frontend does not connect to Supabase`));
+        assert.ok(!error.message.includes('fixture'));
+        return true;
+      });
+    }
+  }
+});
+
+test('rejects secret keys in any frontend variable without echoing them', () => {
+  for (const target of ['dev', 'qa', 'production']) {
+    for (const variable of ['VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_ANALYTICS_TOKEN']) {
+      for (const key of ['sb_secret_synthetic_fixture', ' sb_secret_synthetic_fixture ']) {
+        assert.throws(() => pagesBuildSettings(target, { [variable]: key }), error => {
           assert.match(error.message, /secret keys must never be frontend variables/);
           assert.ok(!error.message.includes(key.trim()));
           return true;
@@ -115,37 +98,10 @@ test('rejects secret keys in either public-key variable for every build target',
   }
 });
 
-test('derives the frontend key from the Pages SUPABASE_PUBLISHABLE_KEY for every build target', () => {
-  for (const target of ['dev', 'qa', 'production']) {
-    assert.equal(pagesBuildSettings(target, { SUPABASE_PUBLISHABLE_KEY: publicKey }).env.VITE_SUPABASE_PUBLISHABLE_KEY, publicKey);
-    assert.throws(() => pagesBuildSettings(target, { VITE_SUPABASE_PUBLISHABLE_KEY: publicKey }), /Set SUPABASE_PUBLISHABLE_KEY/);
-  }
-});
-
-test('public-key aliases must agree and unsupported opaque values are rejected', () => {
-  for (const target of ['dev', 'qa', 'production']) {
-    assert.throws(() => pagesBuildSettings(target, {
-      VITE_SUPABASE_PUBLISHABLE_KEY: publicKey, SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_different_fixture',
-    }), /SUPABASE_PUBLISHABLE_KEY.*conflict/);
-    assert.equal(pagesBuildSettings(target, {
-      VITE_SUPABASE_PUBLISHABLE_KEY: publicKey, SUPABASE_PUBLISHABLE_KEY: publicKey,
-    }).env.VITE_SUPABASE_PUBLISHABLE_KEY, publicKey);
-    for (const key of ['arbitrary_opaque_value', 'sb_publishable_', 'sb_publishable_space fixture',
-      ` ${publicKey} `, 'header.invalid.signature']) {
-      assert.throws(() => pagesBuildSettings(target, { SUPABASE_PUBLISHABLE_KEY: key }), error => {
-        assert.match(error.message, /must be a Supabase publishable key/);
-        assert.ok(!error.message.includes(key));
-        return true;
-      });
-    }
-  }
-});
-
-test('Vite validates effective file and process credentials before bundling in every mode', async () => {
+test('Vite validates effective file and process variables before bundling in every mode', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'frontend-env-'));
-  const variables = ['VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL'];
+  const variables = ['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_ANALYTICS_TOKEN'];
   const previous = Object.fromEntries(variables.map(name => [name, process.env[name]]));
-  const jwt = payload => `header.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.signature`;
   const resolveBuild = mode => resolveConfig({
     root: directory, envDir: directory, configFile: join(root, 'vite.config.ts'), logLevel: 'silent',
   }, 'build', mode);
@@ -153,38 +109,26 @@ test('Vite validates effective file and process credentials before bundling in e
     for (const name of variables) delete process.env[name];
     for (const mode of ['development', 'qa', 'production']) {
       const modeFile = join(directory, `.env.${mode}`);
-      writeFileSync(join(directory, '.env'), `VITE_SUPABASE_PUBLISHABLE_KEY=${publicKey}\nVITE_SUPABASE_URL=${fixtureDatabase}\n`);
+      writeFileSync(join(directory, '.env'), 'VITE_ANALYTICS_TOKEN=public_fixture\n');
       for (const [contents, reason] of [
         ['VITE_SUPABASE_PUBLISHABLE_KEY=sb_secret_synthetic_fixture\n', /secret keys must never/],
-        [`VITE_SUPABASE_PUBLISHABLE_KEY=${jwt({ role: 'anon' })}\n`, /must be a Supabase publishable key/],
-        ['VITE_SUPABASE_SERVICE_ROLE_KEY=synthetic_service_role\n', /frontend accepts only/],
-        ['VITE_SUPABASE_PUBLISHABLE_KEY=\n', /Set VITE_SUPABASE_PUBLISHABLE_KEY/],
-        ['VITE_SUPABASE_PUBLISHABLE_KEY=unsupported_opaque_fixture\n', /must be a Supabase publishable key/],
-        ['VITE_SUPABASE_URL=\n', /VITE_SUPABASE_URL/],
-        ['VITE_SUPABASE_URL=not_a_url\n', /VITE_SUPABASE_URL/],
-        ['VITE_SUPABASE_URL=ftp://database.invalid\n', /VITE_SUPABASE_URL/],
-        ['VITE_SUPABASE_URL=https://synthetic_user:synthetic_password@database.invalid\n', /VITE_SUPABASE_URL/],
+        ['VITE_ANALYTICS_TOKEN=sb_secret_synthetic_fixture\n', /secret keys must never/],
+        ['VITE_SUPABASE_URL=https://database.invalid\n', /does not connect to Supabase/],
+        ['VITE_SUPABASE_ANON_KEY=synthetic_fixture\n', /does not connect to Supabase/],
+        ['VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_synthetic_fixture\n', /does not connect to Supabase/],
       ]) {
         writeFileSync(modeFile, contents);
         await assert.rejects(() => resolveBuild(mode), error => {
           assert.match(error.message, reason);
           assert.ok(!error.message.includes('synthetic_fixture'));
-          assert.ok(!error.message.includes('synthetic_service_role'));
-          assert.ok(!error.message.includes('synthetic_password'));
           return true;
         });
       }
-      writeFileSync(modeFile, `VITE_SUPABASE_PUBLISHABLE_KEY=${publicKey}\n`);
-      assert.equal((await resolveBuild(mode)).env.VITE_SUPABASE_PUBLISHABLE_KEY, publicKey);
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'sb_secret_synthetic_process';
-      await assert.rejects(() => resolveBuild(mode), /secret keys must never/);
-      writeFileSync(modeFile, 'VITE_SUPABASE_PUBLISHABLE_KEY=sb_secret_synthetic_file\n');
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY = publicKey;
-      assert.equal((await resolveBuild(mode)).env.VITE_SUPABASE_PUBLISHABLE_KEY, publicKey);
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY = jwt({ role: 'anon' });
-      await assert.rejects(() => resolveBuild(mode), /must be a Supabase publishable key/);
-      delete process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
       rmSync(modeFile);
+      assert.equal((await resolveBuild(mode)).env.VITE_ANALYTICS_TOKEN, 'public_fixture');
+      process.env.VITE_SUPABASE_URL = 'https://database.invalid';
+      await assert.rejects(() => resolveBuild(mode), /does not connect to Supabase/);
+      delete process.env.VITE_SUPABASE_URL;
     }
   } finally {
     for (const [name, value] of Object.entries(previous)) {
@@ -195,9 +139,9 @@ test('Vite validates effective file and process credentials before bundling in e
   }
 });
 
-test('Vite emits public fixtures and leaves existing output intact when credentials are rejected', async () => {
+test('Vite emits public fixtures and leaves existing output intact when variables are rejected', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'frontend-build-'));
-  const variables = ['VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL'];
+  const variables = ['VITE_SUPABASE_URL', 'VITE_ANALYTICS_TOKEN'];
   const previous = Object.fromEntries(variables.map(name => [name, process.env[name]]));
   const output = join(directory, 'dist/index.html');
   const options = {
@@ -207,15 +151,16 @@ test('Vite emits public fixtures and leaves existing output intact when credenti
   try {
     for (const name of variables) delete process.env[name];
     writeFileSync(join(directory, 'index.html'), '<main>Public fixture</main>');
-    writeFileSync(join(directory, '.env'), `VITE_SUPABASE_PUBLISHABLE_KEY=${publicKey}\nVITE_SUPABASE_URL=${fixtureDatabase}\n`);
+    writeFileSync(join(directory, '.env'), 'VITE_ANALYTICS_TOKEN=public_fixture\n');
     await build(options);
     assert.ok(existsSync(output));
     const original = readFileSync(output, 'utf8');
-    writeFileSync(join(directory, '.env'), 'VITE_SUPABASE_PUBLISHABLE_KEY=sb_secret_rejected_fixture\n');
+    writeFileSync(join(directory, '.env'), 'VITE_ANALYTICS_TOKEN=sb_secret_rejected_fixture\n');
     await assert.rejects(() => build(options), /secret keys must never/);
     assert.equal(readFileSync(output, 'utf8'), original);
     rmSync(join(directory, 'dist'), { recursive: true });
-    await assert.rejects(() => build(options), /secret keys must never/);
+    writeFileSync(join(directory, '.env'), 'VITE_SUPABASE_URL=https://database.invalid\n');
+    await assert.rejects(() => build(options), /does not connect to Supabase/);
     assert.equal(existsSync(join(directory, 'dist')), false);
   } finally {
     for (const [name, value] of Object.entries(previous)) {

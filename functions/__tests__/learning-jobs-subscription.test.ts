@@ -58,7 +58,7 @@ it('keeps authentication wrapped and validates filters before owner reads',async
 
 const surfaces=['dashboard','recommend','recommend-opportunities'] as const;
 function recommendation(surface:typeof surfaces[number]) {
- const c={...context(),env:{...context().env,SUPABASE_URL:'https://fixture.invalid',SUPABASE_PUBLISHABLE_KEY:'synthetic-anon',SUPABASE_SECRET_KEY:'synthetic-service'},
+ const c={...context(),env:{...context().env,SUPABASE_URL:'https://fixture.invalid',SUPABASE_SECRET_KEY:'synthetic-service'},
   params:{path:[surface]},request:new Request(`https://fixture.invalid/api/${surface==='dashboard'?'learners/ai-recommendations':`career/${surface}`}`)};
  return surface==='dashboard'?dashboard(c as never):career(c as never);
 }

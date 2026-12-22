@@ -98,8 +98,7 @@ jobs:
   #       run: node node_modules/eslint/bin/eslint.js .
   #
   # Production Pages uses the GitHub production environment.
-  # Secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, NPM_TOKEN,
-  # and SUPABASE_PUBLISHABLE_KEY.
+  # Secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, NPM_TOKEN.
   deploy-production:
     needs: [lint-and-validate]
     concurrency:
@@ -152,8 +151,6 @@ jobs:
         run: npm run build
         env:
           NODE_ENV: production
-          VITE_SUPABASE_URL: https://dpooleduinyyzxgrcwko.supabase.co
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
           VITE_LTE_APP_URL: https://lte.rareminds.in
       - name: Compile Pages Functions
         run: npx --no-install wrangler pages functions build --outdir .wrangler/pages-build

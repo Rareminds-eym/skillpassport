@@ -1,5 +1,5 @@
 
-import { createSupabaseClient } from '../../../lib/supabase';
+import { getServiceClient } from '../../../lib/supabase';
 import type { PagesEnv } from '../../../lib/types';
 import { SYSTEM_PROMPT } from '../prompts';
 import {
@@ -25,7 +25,7 @@ export async function generateAssessment(
     level: string,
     questionCount: number = 10
 ) {
-    const supabase = createSupabaseClient(env);
+    const supabase = getServiceClient(env);
 
     // Check cache first
     try {

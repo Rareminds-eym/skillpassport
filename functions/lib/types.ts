@@ -57,8 +57,6 @@ export type PagesEnv = {
   SUPABASE_URL?: string;
   /** Existing database URL fallback; SUPABASE_URL takes precedence. */
   VITE_SUPABASE_URL?: string;
-  /** Publishable API key (`sb_publishable_...`); runs as `anon`, RLS applies. */
-  SUPABASE_PUBLISHABLE_KEY?: string;
   /** Secret API key (`sb_secret_...`); runs as `service_role`, bypasses RLS. Server-only. */
   SUPABASE_SECRET_KEY?: string;
 
