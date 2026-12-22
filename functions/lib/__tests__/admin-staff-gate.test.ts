@@ -4,7 +4,7 @@ const state = vi.hoisted(() => ({ orgType: null as string | null, learners: [] a
   rows: {} as Record<string, unknown[]> }));
 vi.mock('../supabase', () => ({ getServiceClient: () => ({ from: (table: string) => {
   state.reads.push(table);
-  const query: any = { select: () => query, eq: () => query, in: () => query,
+  const query: any = { select: () => query, eq: () => query, in: () => query, limit: () => query,
     maybeSingle: async () => ({ data: state.orgType ? { organization_type: state.orgType } : null, error: null }),
     then: (resolve: any) => resolve({ data: state.rows[table] ?? state.learners, error: null }) };
   return query;
@@ -75,8 +75,43 @@ describe('own institution check', () => {
     expect(await tenant(['university_admin'], { college_id: '44444444-4444-4444-8444-444444444444' })).toBe(403);
   });
   it('leaves educators, recruiters, platform staff and other APIs to their existing checks', async () => {
-    for (const roles of [['college_educator'], ['owner'], ['super_admin', 'college_admin']])
+    for (const roles of [['owner'], ['super_admin', 'college_admin']])
       expect(await tenant(roles, { college_id: OTHER })).toBe('allowed');
     expect(await tenant(['college_admin'], { college_id: OTHER }, '/api/learners/profile')).toBe('allowed');
+  });
+});
+
+describe('record ownership', () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const write = async (roles: string[], path: string, body: Record<string, unknown>) =>
+    (await requireOwnInstitution({} as never, post(path, body), user(roles)))?.status ?? 'allowed';
+  const base = { organizations: [], organization_members: [], college_lecturers: [], school_educators: [] };
+  it('allows changing a record of the own institution', async () => {
+    state.rows = { ...base, transcripts: [{ program_id: 'p1', department_id: null }], programs: [{ department_id: 'd1' }], departments: [{ college_id: ORG, school_id: null }] };
+    expect(await write(['college_admin'], '/api/college-admin/transcripts', { action: 'publish', id: 't1' })).toBe('allowed');
+  });
+  it('denies changing a record of another institution, through parent links', async () => {
+    state.rows = { ...base, programs: [{ department_id: 'd1' }], departments: [{ college_id: OTHER, school_id: null }] };
+    expect(await write(['college_admin'], '/api/college-admin/actions', { action: 'delete-program', program_id: 'p1' })).toBe(403);
+    state.rows = { ...base, mark_entries: [{ assessment_id: 'a1' }], assessments: [{ college_id: OTHER, school_id: null }] };
+    expect(await write(['college_admin'], '/api/college-admin/marks', { action: 'moderate-marks', entry_id: 'e1' })).toBe(403);
+  });
+  it('denies a record whose institution cannot be determined', async () => {
+    state.rows = { ...base, programs: [{ department_id: null }] };
+    expect(await write(['college_admin'], '/api/college-admin/actions', { action: 'delete-program', program_id: 'p1' })).toBe(403);
+  });
+  it('lets the handler report a missing record', async () => {
+    state.rows = { ...base, programs: [] };
+    expect(await write(['college_admin'], '/api/college-admin/actions', { action: 'delete-program', program_id: 'p1' })).toBe('allowed');
+  });
+  it('scopes educators to the college they teach at', async () => {
+    state.rows = { ...base, college_lecturers: [{ collegeId: OTHER }], college_timetables: [{ college_id: OTHER }] };
+    expect(await write(['college_educator'], '/api/college-admin/classes', { action: 'publish-timetable', timetableId: 'tt1' })).toBe('allowed');
+    state.rows = { ...base, college_timetables: [{ college_id: OTHER }] };
+    expect(await write(['college_educator'], '/api/college-admin/classes', { action: 'publish-timetable', timetableId: 'tt1' })).toBe(403);
+  });
+  it('skips reads and actions without a record rule', async () => {
+    expect(await write(['college_admin'], '/api/college-admin/transcripts', { action: 'get-transcripts', id: 't1' })).toBe('allowed');
+    expect(state.reads).toEqual([]);
   });
 });
