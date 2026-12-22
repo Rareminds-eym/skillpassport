@@ -28,6 +28,18 @@ import type { ProjectDetailsModalProps } from '../model/types';
 
 const DOCUMENT_ACCESS_PATH = '/api/storage/document-access';
 
+const toSafeHttpUrl = (url: unknown): string | null => {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : null;
+  } catch {
+    return null;
+  }
+};
+
 const isSameOriginDocumentAccessUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url, window.location.origin);
@@ -437,7 +449,11 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
               {/* Cover Image */}
               {project.gallery_cover_image && (() => {
                 const coverUrl = project.gallery_cover_image;
-                const resolvedCover = resolvedUrls[coverUrl] || (!isStorageMediaUrl(coverUrl) || failedUrls[coverUrl] ? coverUrl : null);
+                const safeFallbackCover = toSafeHttpUrl(coverUrl);
+                const resolvedCover =
+                  resolvedUrls[coverUrl] ||
+                  (!isStorageMediaUrl(coverUrl) || failedUrls[coverUrl] ? safeFallbackCover : null);
+                if (!resolvedCover && !isStorageMediaUrl(coverUrl)) return null;
                 return (
                   <div className="mb-4">
                     <p className="text-xs font-medium text-purple-700 mb-2 flex items-center gap-1">
@@ -472,13 +488,25 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
                   </p>
                   <div className="grid grid-cols-3 gap-2">
                     {project.gallery_images.map((url: string, idx: number) => {
-                      const resolvedShot = resolvedUrls[url] || (!isStorageMediaUrl(url) || failedUrls[url] ? url : null);
+                      const safeUrl = toSafeHttpUrl(url);
+                      const resolvedShot =
+                        resolvedUrls[url] ||
+                        (!isStorageMediaUrl(url) || failedUrls[url] ? safeUrl : null);
+                      const safeHref = resolvedUrls[url] || safeUrl;
+                      if (!safeHref && !isStorageMediaUrl(url)) {
+                        return (
+                          <span key={idx} className="text-xs text-gray-500">
+                            Invalid screenshot URL
+                          </span>
+                        );
+                      }
                       return (
                         <a
                           key={idx}
-                          href={resolvedShot || url}
+                          href={safeHref || '#'}
                           onClick={(e) => {
                             e.preventDefault();
+                            if (!safeHref) return;
                             openFile(url, `screenshot-${idx + 1}`, (msg) => toast.error(msg));
                           }}
                         >
@@ -499,21 +527,31 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
               )}
 
               {/* Gallery Video */}
-              {project.gallery_video_url && (
-                <div>
-                  <a
-                    href={project.gallery_video_url}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openFile(project.gallery_video_url!, 'project-demo-video', (msg) => toast.error(msg));
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 bg-purple-100 text-purple-700 rounded-lg hover:bg-purple-200 transition-colors text-sm w-fit"
-                  >
-                    <Video className="h-4 w-4" />
-                    Watch Demo Video
-                  </a>
-                </div>
-              )}
+              {project.gallery_video_url && (() => {
+                const safeVideoUrl = toSafeHttpUrl(project.gallery_video_url);
+                if (!safeVideoUrl) {
+                  return (
+                    <span className="text-xs text-gray-500">
+                      Invalid demo video URL
+                    </span>
+                  );
+                }
+                return (
+                  <div>
+                    <a
+                      href={safeVideoUrl}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openFile(safeVideoUrl, 'project-demo-video', (msg) => toast.error(msg));
+                      }}
+                      className="flex items-center gap-2 px-4 py-2 bg-purple-100 text-purple-700 rounded-lg hover:bg-purple-200 transition-colors text-sm w-fit"
+                    >
+                      <Video className="h-4 w-4" />
+                      Watch Demo Video
+                    </a>
+                  </div>
+                );
+              })()}
             </div>
           ) : null}
 

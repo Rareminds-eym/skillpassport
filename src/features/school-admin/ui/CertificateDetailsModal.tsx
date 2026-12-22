@@ -9,6 +9,18 @@ import type { CertificateDetailsModalProps } from '../model/types';
 
 const DOCUMENT_ACCESS_PATH = '/api/storage/document-access';
 
+const toSafeHttpUrl = (url: unknown): string | null => {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : null;
+  } catch {
+    return null;
+  }
+};
+
 const isSameOriginDocumentAccessUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url, window.location.origin);
@@ -385,7 +397,11 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
               {/* Cover Image */}
               {certificate.gallery_cover_image && (() => {
                 const coverUrl = certificate.gallery_cover_image;
-                const resolvedCover = resolvedUrls[coverUrl] || (!isStorageMediaUrl(coverUrl) || failedUrls[coverUrl] ? coverUrl : null);
+                const safeFallbackCover = toSafeHttpUrl(coverUrl);
+                const resolvedCover =
+                  resolvedUrls[coverUrl] ||
+                  (!isStorageMediaUrl(coverUrl) || failedUrls[coverUrl] ? safeFallbackCover : null);
+                if (!resolvedCover && !isStorageMediaUrl(coverUrl)) return null;
                 return (
                   <div className="mb-4">
                     <p className="text-xs font-medium text-purple-700 mb-2 flex items-center gap-1">
@@ -420,13 +436,25 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
                   </p>
                   <div className="grid grid-cols-3 gap-2">
                     {certificate.gallery_images.map((url: string, idx: number) => {
-                      const resolvedShot = resolvedUrls[url] || (!isStorageMediaUrl(url) || failedUrls[url] ? url : null);
+                      const safeUrl = toSafeHttpUrl(url);
+                      const resolvedShot =
+                        resolvedUrls[url] ||
+                        (!isStorageMediaUrl(url) || failedUrls[url] ? safeUrl : null);
+                      const safeHref = resolvedUrls[url] || safeUrl;
+                      if (!safeHref && !isStorageMediaUrl(url)) {
+                        return (
+                          <span key={idx} className="text-xs text-gray-500">
+                            Invalid screenshot URL
+                          </span>
+                        );
+                      }
                       return (
                         <a
                           key={idx}
-                          href={resolvedShot || url}
+                          href={safeHref || '#'}
                           onClick={(e) => {
                             e.preventDefault();
+                            if (!safeHref) return;
                             openFile(url, `screenshot-${idx + 1}`, (msg) => toast.error(msg));
                           }}
                         >

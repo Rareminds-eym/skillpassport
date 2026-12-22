@@ -361,21 +361,31 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Certificate Approvals ──
       case 'get-pending-certificates': {
-        const { school_id } = params;
-        if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
+        // Derive caller's school ID (not from request body)
+        const callerSchoolId = await resolveCallerSchoolId(supabase, user);
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
         const { data, error } = await supabase
           .from('certificates')
           .select('*, learner:learners!certificates_learner_id_fkey(*), gallery:gallery_publications(gallery_cover_image, gallery_images, gallery_description, gallery_status, enable_gallery, id)')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
-        const results = filterAndFlattenBySchool(validatedData, school_id, null, true);
+        const results = filterAndFlattenBySchool(validatedData, callerSchoolId, null, true);
         return apiSuccess(results, context.request, { startTime });
       }
 
       case 'approve-certificate': {
         const { certificate_id, notes } = params;
         if (!certificate_id) return apiError(400, 'VALIDATION_ERROR', 'Missing certificate_id', context.request, { startTime });
+
+        // Verify caller is a school admin
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        if (!isSchoolAdmin) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
 
         // Resolve caller's school ID (returns null if not a school admin)
         const callerSchoolId = await resolveCallerSchoolId(supabase, user);
@@ -415,9 +425,11 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .single();
         if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
 
+        // TSD-1: Promote gallery on approval (must succeed for data consistency)
         const galleryResult = await promoteGalleryOnApproval(supabase, 'certificate', certificate_id, user.id);
         if (!galleryResult.success) {
-          console.warn(`Gallery promotion failed for certificate ${certificate_id}: ${galleryResult.error}`);
+          console.error(`Gallery promotion failed for certificate ${certificate_id}: ${galleryResult.error}`);
+          return apiError(500, 'INTERNAL_ERROR', `Certificate approved but gallery promotion failed: ${galleryResult.error}. Please retry the approval.`, context.request, { startTime });
         }
 
         return apiSuccess({ success: true, message: 'Certificate approved', certificate_id }, context.request, { startTime });
@@ -579,22 +591,26 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Project Approvals ──
       case 'get-pending-projects': {
-        const { school_id } = params;
-        if (!school_id) return apiError(400, 'VALIDATION_ERROR', 'Missing school_id', context.request, { startTime });
+        // Derive caller's school ID (not from request body)
+        const callerSchoolId = await resolveCallerSchoolId(supabase, user);
+        if (!callerSchoolId) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
+
         const { data, error } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*), gallery:gallery_publications(gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id)').eq('approval_authority', 'school_admin').order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
         const validatedData = Array.isArray(data) && data.every(isRecordWithLearner) ? data : [];
-        let results = filterAndFlattenBySchool(validatedData, school_id, null, true);
+        let results = filterAndFlattenBySchool(validatedData, callerSchoolId, null, true);
 
         if (results.length === 0) {
           const { data: fb } = await supabase.from('projects').select('*, learner:learners!projects_learner_id_fkey(*), gallery:gallery_publications(gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id)').order('created_at', { ascending: false });
           if (fb) {
             const fallback = (fb as RecordWithLearner[]).filter((p) => {
               const l = Array.isArray(p.learner) ? p.learner[0] : p.learner;
-              return l?.school_id === school_id && l?.learner_type !== 'learner';
+              return l?.school_id === callerSchoolId && l?.learner_type !== 'learner';
             });
-            results = filterAndFlattenBySchool(fallback, school_id, null, true).map(r => ({ ...r, _needsApprovalAuthorityFix: true as const }));
+            results = filterAndFlattenBySchool(fallback, callerSchoolId, null, true).map(r => ({ ...r, _needsApprovalAuthorityFix: true as const }));
           }
         }
         return apiSuccess(results, context.request, { startTime });
@@ -603,6 +619,12 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       case 'approve-project': {
         const { project_id, notes } = params;
         if (!project_id) return apiError(400, 'VALIDATION_ERROR', 'Missing project_id', context.request, { startTime });
+
+        // Verify caller is a school admin
+        const isSchoolAdmin = user.roles?.includes('school_admin') || user.role === 'school_admin';
+        if (!isSchoolAdmin) {
+          return apiError(403, 'FORBIDDEN', 'School admin access required', context.request, { startTime });
+        }
 
         // Resolve caller's school ID (returns null if not a school admin)
         const callerSchoolId = await resolveCallerSchoolId(supabase, user);
@@ -642,10 +664,11 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .single();
         if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
 
-        // TSD-1: When institution admin approves, update gallery_publications
+        // TSD-1: When institution admin approves, update gallery_publications (must succeed for data consistency)
         const galleryResult = await promoteGalleryOnApproval(supabase, 'project', project_id, user.id);
         if (!galleryResult.success) {
-          console.warn(`Gallery promotion failed for project ${project_id}: ${galleryResult.error}`);
+          console.error(`Gallery promotion failed for project ${project_id}: ${galleryResult.error}`);
+          return apiError(500, 'INTERNAL_ERROR', `Project approved but gallery promotion failed: ${galleryResult.error}. Please retry the approval.`, context.request, { startTime });
         }
 
         return apiSuccess({ success: true, message: 'Project approved', project_id }, context.request, { startTime });

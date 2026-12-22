@@ -79,7 +79,16 @@ CREATE TABLE IF NOT EXISTS public.gallery_publications (
 
   -- One gallery record per project or certificate
   UNIQUE (content_type, project_id),
-  UNIQUE (content_type, certificate_id)
+  UNIQUE (content_type, certificate_id),
+
+  -- Data integrity: content_type must match exactly one FK column
+  -- Projects: content_type='project' AND project_id IS NOT NULL AND certificate_id IS NULL
+  -- Certificates: content_type='certificate' AND certificate_id IS NOT NULL AND project_id IS NULL
+  CHECK (
+    (content_type = 'project' AND project_id IS NOT NULL AND certificate_id IS NULL)
+    OR
+    (content_type = 'certificate' AND certificate_id IS NOT NULL AND project_id IS NULL)
+  )
 
 );
 

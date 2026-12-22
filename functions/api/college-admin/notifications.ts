@@ -391,8 +391,11 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Project Approvals ──
       case 'get-pending-projects': {
-        const { college_id } = params;
-        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+        // Derive caller's college ID (not from request body)
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
 
         const { data, error } = await supabase
           .from('projects')
@@ -403,7 +406,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const filtered = (data || []).filter((p: any) => {
           const l = Array.isArray(p.learner) ? p.learner[0] : p.learner;
-          return l?.university_college_id === college_id || l?.college_id === college_id;
+          return l?.university_college_id === callerCollegeId || l?.college_id === callerCollegeId;
         });
 
         const results = filtered.map((p: any) => {
@@ -451,9 +454,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!existing) return apiError(404, 'NOT_FOUND', 'Project not found', context.request, { startTime });
 
         const learner = Array.isArray(existing.learner) ? existing.learner[0] : existing.learner;
-        const learnerCollegeId = learner?.university_college_id || learner?.college_id;
         
-        if (learnerCollegeId !== callerCollegeId) {
+        if (learner?.university_college_id !== callerCollegeId && learner?.college_id !== callerCollegeId) {
           return apiError(403, 'FORBIDDEN', 'Project does not belong to your college', context.request, { startTime });
         }
 
@@ -512,8 +514,11 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Certificate Approvals ──
       case 'get-pending-certificates': {
-        const { college_id } = params;
-        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+        // Derive caller's college ID (not from request body)
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
 
         const { data, error } = await supabase
           .from('certificates')
@@ -523,7 +528,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const filtered = (data || []).filter((c: CertificateRow) => {
           const l = Array.isArray(c.learner) ? c.learner[0] : c.learner;
-          return l?.university_college_id === college_id || l?.college_id === college_id;
+          return l?.university_college_id === callerCollegeId || l?.college_id === callerCollegeId;
         });
 
         const results = filtered.map((c: CertificateRow) => {
@@ -569,9 +574,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!existing) return apiError(404, 'NOT_FOUND', 'Certificate not found', context.request, { startTime });
 
         const learner = Array.isArray(existing.learner) ? existing.learner[0] : existing.learner;
-        const learnerCollegeId = learner?.university_college_id || learner?.college_id;
         
-        if (learnerCollegeId !== callerCollegeId) {
+        if (learner?.university_college_id !== callerCollegeId && learner?.college_id !== callerCollegeId) {
           return apiError(403, 'FORBIDDEN', 'Certificate does not belong to your college', context.request, { startTime });
         }
 
@@ -590,7 +594,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .single();
         if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
 
-        // TSD-1: When institution admin approves certificate, update gallery_publications
+        // TSD-1: Promote gallery on approval (must succeed for data consistency)
         await supabase.from('gallery_publications')
           .update({
             gallery_status: 'pending',

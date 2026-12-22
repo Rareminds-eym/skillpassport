@@ -78,7 +78,7 @@ function rowContainsApprovedKey(row: any, key: string): boolean {
   });
 }
 
-async function isApprovedGalleryAsset(env: any, key: string): Promise<boolean> {
+async function isApprovedGalleryAsset(env: any, key: string): Promise<{ approved: boolean; error?: string }> {
   const supabaseAdmin = createSupabaseAdminClient(env);
   const keyUserId = key.split('/')[1] || '';
 
@@ -99,13 +99,18 @@ async function isApprovedGalleryAsset(env: any, key: string): Promise<boolean> {
     .eq('gallery_status', 'approved')
     .eq('enable_gallery', true);
 
-  if (error || !data) {
+  if (error) {
     console.error('[PublicGalleryAsset] Consent verification failed:', error?.message);
-    return false;
+    return { approved: false, error: error?.message || 'Database error' };
+  }
+
+  if (!data) {
+    console.error('[PublicGalleryAsset] Consent verification returned null data');
+    return { approved: false, error: 'Database returned null' };
   }
 
   if (GALLERY_KEY_RE.test(key)) {
-    return data.some((row) => rowContainsApprovedKey(row, key));
+    return { approved: data.some((row) => rowContainsApprovedKey(row, key)) };
   }
 
   // Also allow streaming the learner's own profilePicture ONLY if they have at least one
@@ -115,16 +120,21 @@ async function isApprovedGalleryAsset(env: any, key: string): Promise<boolean> {
     if (row.content_type === 'certificate' && row.certificates?.enabled === false) return false;
     return true;
   });
-  if (!hasApprovedGallery) return false;
+  if (!hasApprovedGallery) return { approved: false };
 
-  const { data: learner } = await supabaseAdmin
+  const { data: learner, error: learnerError } = await supabaseAdmin
     .from('learners')
     .select('profilePicture')
     .eq('user_id', keyUserId)
     .maybeSingle();
 
-  if (!learner?.profilePicture) return false;
-  return extractValidatedGalleryKey(learner.profilePicture) === key;
+  if (learnerError) {
+    console.error('[PublicGalleryAsset] Learner lookup failed:', learnerError?.message);
+    return { approved: false, error: learnerError?.message || 'Learner lookup error' };
+  }
+
+  if (!learner?.profilePicture) return { approved: false };
+  return { approved: extractValidatedGalleryKey(learner.profilePicture) === key };
 }
 
 export const onRequestGet: PagesFunction = async ({ request, env }) => {
@@ -141,8 +151,15 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       return apiError(503, 'INTERNAL_ERROR', 'Storage binding is not configured', request);
     }
 
-    const approved = await isApprovedGalleryAsset(env, key);
-    if (!approved) {
+    const result = await isApprovedGalleryAsset(env, key);
+    
+    // If there was a database error, return 503 so clients retry
+    if (result.error) {
+      return apiError(503, 'INTERNAL_ERROR', 'Gallery consent verification failed. Please try again.', request);
+    }
+    
+    // If asset is not approved, return 404 (genuine not found)
+    if (!result.approved) {
       return apiError(404, 'NOT_FOUND', 'Gallery asset not found', request);
     }
 
