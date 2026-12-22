@@ -1,6 +1,7 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
+import { isValidOrganizationPhone, normalizeOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '../../../src/shared/lib/organizationPhone';
 import { getContextUser, hasPermission } from '../../lib/auth';
 import { pickPrimaryRole } from '../../lib/user-roles';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
@@ -708,11 +709,14 @@ async function createOrganizationHandler(context: AuthenticatedContext, body: an
     for (const field of ['address', 'city', 'state', 'country', 'phone', 'email', 'website']) {
       if (orgFields[field] !== undefined) {
         if (typeof orgFields[field] !== 'string') return apiError(400, 'VALIDATION_ERROR', `${field} must be text`, context.request);
-        profile[field] = orgFields[field].trim();
+        profile[field] = field === 'phone' ? normalizeOrganizationPhone(orgFields[field]) : orgFields[field].trim();
       }
     }
     if ((profile.name as string).length < 3 || (profile.name as string).length > 200 || !profile.city || !profile.state) {
       return apiError(400, 'VALIDATION_ERROR', 'Institution name, city and state are required', context.request);
+    }
+    if (typeof profile.phone === 'string' && !isValidOrganizationPhone(profile.phone)) {
+      return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
     }
     const saveProfile = async (id: string) => {
       const { error } = await getSupabase(context).from('organizations').upsert({
@@ -808,6 +812,28 @@ async function updateOrganizationHandler(context: AuthenticatedContext, body: an
   delete safeUpdates.created_by;
   delete safeUpdates.created_at;
   delete safeUpdates.deleted_at;
+
+  if (Object.prototype.hasOwnProperty.call(safeUpdates, 'phone')) {
+    // The phone is optional; null is another way to clear it.
+    if (safeUpdates.phone === null) safeUpdates.phone = '';
+    if (typeof safeUpdates.phone !== 'string') {
+      return apiError(400, 'VALIDATION_ERROR', 'phone must be text', context.request);
+    }
+    const normalizedPhone = normalizeOrganizationPhone(safeUpdates.phone);
+    if (isValidOrganizationPhone(normalizedPhone)) {
+      safeUpdates.phone = normalizedPhone;
+    } else {
+      const { data: existingOrg, error: phoneLookupError } = await supabase.from('organizations')
+        .select('phone').eq('id', id).maybeSingle();
+      if (phoneLookupError) return apiDbError(phoneLookupError, context.request);
+      if (!existingOrg) return apiError(404, 'NOT_FOUND', 'Organization not found', context.request);
+      if (safeUpdates.phone !== existingOrg.phone) {
+        return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
+      }
+      // Preserve an unchanged legacy value without writing it back over newer data.
+      delete safeUpdates.phone;
+    }
+  }
 
   if (safeUpdates.metadata && typeof safeUpdates.metadata === 'object' && !Array.isArray(safeUpdates.metadata)) {
     const { data: existingOrg, error: existingError } = await supabase
