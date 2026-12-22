@@ -396,7 +396,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data, error } = await supabase
           .from('projects')
-          .select('*, learner:learners!projects_learner_id_fkey(*)')
+          .select('*, learner:learners!projects_learner_id_fkey(*), gallery:gallery_publications(gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id)')
           .eq('approval_authority', 'college_admin')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
@@ -408,12 +408,22 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const results = filtered.map((p: any) => {
           const l = Array.isArray(p.learner) ? p.learner[0] : p.learner;
+          const galleryRow = Array.isArray(p.gallery) ? p.gallery[0] : p.gallery;
           return {
             ...p,
             learner_name: l?.name || '',
             learner_email: l?.email || '',
             learner_school_id: l?.school_id || null,
             learner_college_id: l?.university_college_id || l?.college_id || null,
+            // Flatten gallery fields (TSD-1)
+            ...(galleryRow ? {
+              gallery_cover_image: galleryRow.gallery_cover_image ?? null,
+              gallery_images: galleryRow.gallery_images ?? [],
+              gallery_description: galleryRow.gallery_description ?? null,
+              gallery_video_url: galleryRow.gallery_video_url ?? null,
+              gallery_status: galleryRow.gallery_status ?? null,
+              gallery_publication_id: galleryRow.id ?? null,
+            } : {}),
           };
         });
 
@@ -438,6 +448,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select()
           .single();
         if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
+
+        // TSD-1: When institution admin approves, update gallery_publications
+        await supabase.from('gallery_publications')
+          .update({
+            gallery_status: 'pending',
+            enable_gallery: true,
+            gallery_consent_at: new Date().toISOString(),
+            gallery_consent_by: approver_id || user.id,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('content_type', 'project')
+          .eq('project_id', project_id)
+          .eq('gallery_status', 'none');
+
         return apiSuccess({ success: true, message: 'Project approved', project_id }, context.request, { startTime });
       }
 
@@ -470,7 +494,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const { data, error } = await supabase
           .from('certificates')
-          .select('*, learner:learners!certificates_learner_id_fkey(*)')
+          .select('*, learner:learners!certificates_learner_id_fkey(*), gallery:gallery_publications(gallery_cover_image, gallery_images, gallery_description, gallery_status, enable_gallery, id)')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
@@ -481,12 +505,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const results = filtered.map((c: CertificateRow) => {
           const l = Array.isArray(c.learner) ? c.learner[0] : c.learner;
+          const galleryRow = Array.isArray((c as any).gallery) ? (c as any).gallery[0] : (c as any).gallery;
           return {
             ...c,
             learner_name: l?.name || '',
             learner_email: l?.email || '',
             learner_school_id: l?.school_id || null,
             learner_college_id: l?.university_college_id || l?.college_id || null,
+            ...(galleryRow ? {
+              gallery_cover_image: galleryRow.gallery_cover_image ?? null,
+              gallery_images: galleryRow.gallery_images ?? [],
+              gallery_description: galleryRow.gallery_description ?? null,
+              gallery_status: galleryRow.gallery_status ?? null,
+              gallery_publication_id: galleryRow.id ?? null,
+            } : {}),
           };
         });
 
@@ -511,6 +543,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .select()
           .single();
         if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
+
+        // TSD-1: When institution admin approves certificate, update gallery_publications
+        await supabase.from('gallery_publications')
+          .update({
+            gallery_status: 'pending',
+            enable_gallery: true,
+            gallery_consent_at: new Date().toISOString(),
+            gallery_consent_by: approver_id || user.id,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('content_type', 'certificate')
+          .eq('certificate_id', certificate_id)
+          .eq('gallery_status', 'none');
+
         return apiSuccess({ success: true, message: 'Certificate approved', certificate_id }, context.request, { startTime });
       }
 

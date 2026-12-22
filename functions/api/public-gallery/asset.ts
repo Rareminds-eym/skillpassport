@@ -1,0 +1,202 @@
+/**
+ * Public Gallery Asset Proxy
+ *
+ * GET /api/public-gallery/asset?key={fileKey}
+ * GET /api/public-gallery/asset?url={encodedR2Url}
+ *
+ * Streams cover images, screenshots, and demo videos from R2_BUCKET ONLY after
+ * verifying in Supabase that the file belongs to an approved, consented
+ * gallery_publications row (gallery_status = 'approved' AND enable_gallery = true).
+ * Returns Cache-Control: no-store so withdrawn learner consent takes effect immediately.
+ */
+
+import { apiError } from '../../lib/response';
+import { createSupabaseAdminClient } from '../../lib/supabase';
+import type { PagesFunction } from '../../lib/types';
+import { R2Client } from '../storage/utils/r2-client';
+
+const GALLERY_KEY_RE =
+  /^uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/gallery\/(?:projects|certificates)\/[A-Za-z0-9._-]+$/i;
+const PROFILE_AVATAR_KEY_RE =
+  /^uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/i;
+
+function extractValidatedGalleryKey(rawValue: string): string | null {
+  if (!rawValue || typeof rawValue !== 'string') return null;
+  const extracted = R2Client.extractKeyFromUrl(rawValue);
+  if (!extracted) return null;
+  const normalized = extracted.replace(/^\/+/, '');
+  if (!normalized || normalized.includes('..') || normalized.includes('\\')) return null;
+  return GALLERY_KEY_RE.test(normalized) || PROFILE_AVATAR_KEY_RE.test(normalized)
+    ? normalized
+    : null;
+}
+
+function parseRangeHeader(
+  header: string | null,
+  size: number,
+): { offset: number; length: number; start: number; end: number } | null {
+  if (!header || !header.startsWith('bytes=') || size <= 0) return null;
+  const spec = header.slice('bytes='.length).trim().split(',')[0].trim();
+  const match = spec.match(/^(\d*)-(\d*)$/);
+  if (!match) return null;
+
+  const [, startStr, endStr] = match;
+  if (startStr === '' && endStr === '') return null;
+
+  let start: number;
+  let end: number;
+
+  if (startStr === '') {
+    const suffix = Number(endStr);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(startStr);
+    if (!Number.isSafeInteger(start) || start < 0 || start >= size) return null;
+    end = endStr === '' ? size - 1 : Math.min(size - 1, Number(endStr));
+    if (!Number.isSafeInteger(end) || end < start) return null;
+  }
+
+  return { offset: start, length: end - start + 1, start, end };
+}
+
+function rowContainsApprovedKey(row: any, key: string): boolean {
+  if (row.content_type === 'project' && row.projects?.enabled === false) return false;
+  if (row.content_type === 'certificate' && row.certificates?.enabled === false) return false;
+
+  const candidates: Array<string | null | undefined> = [
+    row.gallery_cover_image,
+    row.gallery_video_url,
+    ...(Array.isArray(row.gallery_images) ? row.gallery_images : []),
+    row.content_type === 'certificate' ? row.certificates?.document_url : null,
+  ];
+
+  return candidates.some((candidate) => {
+    if (!candidate || typeof candidate !== 'string') return false;
+    return extractValidatedGalleryKey(candidate) === key;
+  });
+}
+
+async function isApprovedGalleryAsset(env: any, key: string): Promise<boolean> {
+  const supabaseAdmin = createSupabaseAdminClient(env);
+  const keyUserId = key.split('/')[1] || '';
+
+  const { data, error } = await supabaseAdmin
+    .from('gallery_publications')
+    .select(
+      `
+      id,
+      content_type,
+      gallery_cover_image,
+      gallery_images,
+      gallery_video_url,
+      projects ( enabled ),
+      certificates ( enabled, document_url )
+    `,
+    )
+    .eq('user_id', keyUserId)
+    .eq('gallery_status', 'approved')
+    .eq('enable_gallery', true);
+
+  if (error || !data) {
+    console.error('[PublicGalleryAsset] Consent verification failed:', error?.message);
+    return false;
+  }
+
+  if (GALLERY_KEY_RE.test(key)) {
+    return data.some((row) => rowContainsApprovedKey(row, key));
+  }
+
+  // Also allow streaming the learner's own profilePicture ONLY if they have at least one
+  // active approved & consented gallery publication matching their user_id.
+  const hasApprovedGallery = data.some((row: any) => {
+    if (row.content_type === 'project' && row.projects?.enabled === false) return false;
+    if (row.content_type === 'certificate' && row.certificates?.enabled === false) return false;
+    return true;
+  });
+  if (!hasApprovedGallery) return false;
+
+  const { data: learner } = await supabaseAdmin
+    .from('learners')
+    .select('profilePicture')
+    .eq('user_id', keyUserId)
+    .maybeSingle();
+
+  if (!learner?.profilePicture) return false;
+  return extractValidatedGalleryKey(learner.profilePicture) === key;
+}
+
+export const onRequestGet: PagesFunction = async ({ request, env }) => {
+  try {
+    const url = new URL(request.url);
+    const rawParam = url.searchParams.get('key') || url.searchParams.get('url') || '';
+    const key = extractValidatedGalleryKey(rawParam);
+
+    if (!key) {
+      return apiError(400, 'VALIDATION_ERROR', 'Valid gallery asset key or URL is required', request);
+    }
+
+    if (!env.R2_BUCKET) {
+      return apiError(503, 'INTERNAL_ERROR', 'Storage binding is not configured', request);
+    }
+
+    const approved = await isApprovedGalleryAsset(env, key);
+    if (!approved) {
+      return apiError(404, 'NOT_FOUND', 'Gallery asset not found', request);
+    }
+
+    const headObj = await env.R2_BUCKET.head(key);
+    if (!headObj) {
+      return apiError(404, 'NOT_FOUND', 'Gallery asset file not found', request);
+    }
+
+    const rangeHeader = request.headers.get('Range');
+    const parsedRange = parseRangeHeader(rangeHeader, headObj.size);
+
+    if (rangeHeader && !parsedRange) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          'Content-Range': `bytes */${headObj.size}`,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    const obj = parsedRange
+      ? await env.R2_BUCKET.get(key, {
+          range: { offset: parsedRange.offset, length: parsedRange.length },
+        })
+      : await env.R2_BUCKET.get(key);
+
+    if (!obj || !obj.body) {
+      return apiError(404, 'NOT_FOUND', 'Gallery asset file not found', request);
+    }
+
+    const rawName = (key.split('/').pop() || 'gallery-asset').replace(/["\r\n]/g, '');
+    const contentType = obj.httpMetadata?.contentType || 'application/octet-stream';
+    const isSvg = key.toLowerCase().endsWith('.svg') || contentType === 'image/svg+xml';
+
+    const headers = new Headers({
+      'Content-Type': isSvg ? 'image/svg+xml' : contentType,
+      'Content-Disposition': `${isSvg ? 'attachment' : 'inline'}; filename="${rawName}"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Accept-Ranges': 'bytes',
+      ETag: obj.httpEtag,
+    });
+
+    if (parsedRange) {
+      headers.set('Content-Length', String(parsedRange.length));
+      headers.set('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${headObj.size}`);
+      return new Response(obj.body as unknown as BodyInit, { status: 206, headers });
+    }
+
+    headers.set('Content-Length', String(headObj.size));
+    return new Response(obj.body as unknown as BodyInit, { status: 200, headers });
+  } catch (err: any) {
+    console.error('[PublicGalleryAsset] Error:', err?.message || err);
+    return apiError(500, 'INTERNAL_ERROR', 'Failed to serve gallery asset', request);
+  }
+};
