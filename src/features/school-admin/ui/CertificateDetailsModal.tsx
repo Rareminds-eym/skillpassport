@@ -7,19 +7,35 @@ import { openFile } from '@/shared/lib/openFile';
 import { toast } from 'react-hot-toast';
 import type { CertificateDetailsModalProps } from '../model/types';
 
-const isStorageMediaUrl = (url: unknown): url is string => {
-  if (!url || typeof url !== 'string') return false;
-  if (url.startsWith('blob:') || url.startsWith('data:')) return false;
-  if (url.includes('/api/storage/document-access')) return true;
+const DOCUMENT_ACCESS_PATH = '/api/storage/document-access';
+
+const isSameOriginDocumentAccessUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url, window.location.origin);
     return (
-      parsed.hostname === window.location.hostname ||
+      parsed.origin === window.location.origin &&
+      parsed.pathname === DOCUMENT_ACCESS_PATH
+    );
+  } catch {
+    return false;
+  }
+};
+
+const isStorageMediaUrl = (url: unknown): url is string => {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return false;
+  if (isSameOriginDocumentAccessUrl(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return (
+      parsed.origin === window.location.origin ||
       parsed.hostname === 'storage-sp.rareminds.in' ||
       parsed.hostname.endsWith('.r2.dev')
     );
   } catch {
-    return !url.includes('://');
+    return !trimmed.includes('://') && !trimmed.startsWith('//');
   }
 };
 
@@ -35,6 +51,7 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
   const [showRejectForm, setShowRejectForm] = useState(false);
   const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const imagesKey = JSON.stringify(certificate?.gallery_images);
 
   useEffect(() => {
     if (!isOpen || !certificate) {
@@ -57,7 +74,7 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
     Promise.all(
       uniqueUrls.map(async (url) => {
         try {
-          const proxyUrl = url.includes('/api/storage/document-access')
+          const proxyUrl = isSameOriginDocumentAccessUrl(url)
             ? url
             : getDocumentUrl(url, 'inline');
           const res = await ssoClient.fetch(proxyUrl);
@@ -94,8 +111,10 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
     return () => {
       cancelled = true;
       createdBlobUrls.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
+      setResolvedUrls({});
+      setFailedUrls({});
     };
-  }, [isOpen, certificate?.id, certificate?.gallery_cover_image, certificate?.gallery_images]);
+  }, [isOpen, certificate?.id, certificate?.gallery_cover_image, imagesKey]);
 
   if (!isOpen || !certificate) return null;
 

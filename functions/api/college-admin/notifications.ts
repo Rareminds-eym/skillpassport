@@ -431,14 +431,37 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'approve-project': {
-        const { project_id, approver_id, notes } = params;
+        const { project_id, notes } = params;
         if (!project_id) return apiError(400, 'VALIDATION_ERROR', 'Missing project_id', context.request, { startTime });
+
+        // Check if user is college_admin
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
+
+        // Verify project belongs to caller's college
+        const { data: existing, error: fetchErr } = await supabase
+          .from('projects')
+          .select('id, learner_id, learner:learners!projects_learner_id_fkey(university_college_id, college_id)')
+          .eq('id', project_id)
+          .maybeSingle();
+        
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Project not found', context.request, { startTime });
+
+        const learner = Array.isArray(existing.learner) ? existing.learner[0] : existing.learner;
+        const learnerCollegeId = learner?.university_college_id || learner?.college_id;
+        
+        if (learnerCollegeId !== callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'Project does not belong to your college', context.request, { startTime });
+        }
 
         const { data, error } = await supabase
           .from('projects')
           .update({
             approval_status: 'approved',
-            approved_by: approver_id || user.id,
+            approved_by: user.id,
             approved_at: new Date().toISOString(),
             approval_notes: notes || null,
             updated_at: new Date().toISOString(),
@@ -455,7 +478,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             gallery_status: 'pending',
             enable_gallery: true,
             gallery_consent_at: new Date().toISOString(),
-            gallery_consent_by: approver_id || user.id,
+            gallery_consent_by: user.id,
             updated_at: new Date().toISOString(),
           })
           .eq('content_type', 'project')
@@ -526,14 +549,37 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'approve-certificate': {
-        const { certificate_id, approver_id, notes } = params;
+        const { certificate_id, notes } = params;
         if (!certificate_id) return apiError(400, 'VALIDATION_ERROR', 'Missing certificate_id', context.request, { startTime });
+
+        // Check if user is college_admin
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
+
+        // Verify certificate belongs to caller's college
+        const { data: existing, error: fetchErr } = await supabase
+          .from('certificates')
+          .select('id, learner_id, learner:learners!certificates_learner_id_fkey(university_college_id, college_id)')
+          .eq('id', certificate_id)
+          .maybeSingle();
+        
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Certificate not found', context.request, { startTime });
+
+        const learner = Array.isArray(existing.learner) ? existing.learner[0] : existing.learner;
+        const learnerCollegeId = learner?.university_college_id || learner?.college_id;
+        
+        if (learnerCollegeId !== callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'Certificate does not belong to your college', context.request, { startTime });
+        }
 
         const { error } = await supabase
           .from('certificates')
           .update({
             approval_status: 'approved',
-            approved_by: approver_id || user.id,
+            approved_by: user.id,
             approved_at: new Date().toISOString(),
             approval_notes: notes || null,
             updated_at: new Date().toISOString(),
@@ -550,7 +596,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             gallery_status: 'pending',
             enable_gallery: true,
             gallery_consent_at: new Date().toISOString(),
-            gallery_consent_by: approver_id || user.id,
+            gallery_consent_by: user.id,
             updated_at: new Date().toISOString(),
           })
           .eq('content_type', 'certificate')
