@@ -8,7 +8,7 @@
  * Graceful degradation for missing lesson / short results preserved exactly.
  */
 
-import { createSupabaseClient } from '../../../lib/supabase';
+import { getServiceClient } from '../../../lib/supabase';
 import { apiSuccess, apiError } from '../../../lib/response';
 import type { PagesFunction, PagesEnv } from '../../../lib/types';
 import { getAiWorker, rpcErrorToHttpStatus } from '../../ai/lib/aiBinding';
@@ -73,9 +73,10 @@ export const handleAiTutorSuggestions = async (context: Parameters<PagesFunction
   }
 
   try {
-    const supabase = p.supabase ?? createSupabaseClient(env);
-
-    let body: unknown;
+    const supabase = getServiceClient(env);
+    
+    // Parse request body
+    let body: any;
     try {
       body = await request.json();
     } catch {

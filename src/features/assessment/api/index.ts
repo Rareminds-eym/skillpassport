@@ -64,7 +64,6 @@ export * from './adaptiveAptitudeApiService';
 export * from './aptitudeScoreValidator';
 export * from './assessmentEnrichmentService';
 export * from './assessmentResultTransformer';
-export * from './certificateAssessmentService';
 export * from './examsService';
 export * from './questionGeneratorService';
 export * from './riasecScoreValidator';

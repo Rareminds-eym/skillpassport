@@ -404,7 +404,7 @@ const Courses = () => {
       // An issued certificate is always opened, never created again
       const existingCertUrl = certificateUrls[courseId];
       if (existingCertUrl) {
-        viewCertificate(existingCertUrl);
+        viewCertificate(existingCertUrl, courseName);
         return;
       }
       
@@ -671,7 +671,7 @@ const Courses = () => {
         onCancelConfirmation={certificateModal.cancelConfirmation}
         validationError={certificateModal.validationError}
         generatedCertificateUrl={certificateModal.generatedUrl}
-        onView={() => viewCertificate(certificateModal.generatedUrl)}
+        onView={() => viewCertificate(certificateModal.generatedUrl, certificateModal.pendingData?.courseName)}
         onDownload={certificateModal.downloadGeneratedCertificate}
         courseName={certificateModal.pendingData?.courseName}
       />

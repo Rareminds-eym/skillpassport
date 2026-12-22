@@ -31,7 +31,7 @@ function makeDbMock(existing: any | null, upsertResp: any = { error: null }, upd
   return { db, calls };
 }
 
-const dummyEnv = { SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_SERVICE_ROLE_KEY: 'test-key' } as any;
+const dummyEnv = { SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_SECRET_KEY: 'test-key' } as any;
 
 describe('subscription sync — retired shadow writes', () => {
   it('acknowledges created events without writing shadow state', async () => {

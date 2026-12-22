@@ -40,7 +40,7 @@
  *   Only SELECTs are issued — the generator NEVER writes to the DB. Override via
  *   env for non-local runs:
  *     ROLE_GEN_SUPABASE_URL  | SUPABASE_URL              (default http://127.0.0.1:54321)
- *     ROLE_GEN_SERVICE_KEY   | SUPABASE_SERVICE_ROLE_KEY (default local service-role key)
+ *     ROLE_GEN_SERVICE_KEY   | SUPABASE_SECRET_KEY       (default local secret key)
  *
  * USAGE
  *   npm run generate:roles
@@ -78,15 +78,15 @@ const SUPABASE_URL =
     process.env.SUPABASE_URL ??
     'http://127.0.0.1:54321';
 
-// Local Supabase service-role key (same constant used by remove-user-addons.ts).
+// Supabase CLI's default local secret key (same constant used by remove-user-addons.ts).
 // Only ever used to READ reference tables from the LOCAL instance by default.
-const LOCAL_SERVICE_ROLE_KEY =
-    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU';
+const LOCAL_SECRET_KEY =
+    'sb_secret_N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz';
 
 const SERVICE_KEY =
     process.env.ROLE_GEN_SERVICE_KEY ??
-    process.env.SUPABASE_SERVICE_ROLE_KEY ??
-    LOCAL_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_SECRET_KEY ??
+    LOCAL_SECRET_KEY;
 
 // Output path relative to the repo root (this script lives in <root>/scripts).
 const __filename = fileURLToPath(import.meta.url);

@@ -3,7 +3,7 @@ import { loadPlanAuthoringContext } from '../authoring-context';
 import { catalogInventoryDatabase } from '../catalog-inventory';
 
 const id = 'a0000000-0000-4000-8000-000000000001', productId = 'b0000000-0000-4000-8000-000000000001';
-const env = { SUPABASE_URL: 'https://application.example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-key' };
+const env = { SUPABASE_URL: 'https://application.example.invalid', SUPABASE_SECRET_KEY: 'synthetic-key' };
 const context = () => ({ schemaVersion: 1, plan: { id, productId, code: `pln_${'a'.repeat(32)}` }, audiences: ['college'], currencies: [{ code: 'INR', minorUnit: 2 }] });
 let transport = vi.fn<typeof fetch>();
 beforeEach(() => {

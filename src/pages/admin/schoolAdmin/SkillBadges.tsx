@@ -7,6 +7,7 @@ import { KPICard } from '@/features/analytics';
 import { getLogger } from '@/shared/config/logging';
 import { useAuthStore } from '@/shared/model/authStore';
 import { apiPost } from '@/shared/api/apiClient';
+import { validateCompetitionSchedule } from '../../../../shared/competitionSchedule';
 import { COMPETITION_SCORE_ERROR, isValidCompetitionScore } from '@/shared/lib/validation/competitionScore';
 
 
@@ -31,7 +32,7 @@ const CompetitionResults = () => {
     else toast(n.text, { icon: 'ℹ️', duration: 4000 });
   };
   const [currentUser, setCurrentUser] = useState(null);
-  
+
   // Search and filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -39,17 +40,18 @@ const CompetitionResults = () => {
   const [awardFilter, setAwardFilter] = useState('all');
   const [certificateCategoryFilter, setCertificateCategoryFilter] = useState('all');
   const [viewMode, setViewMode] = useState('grid'); // 'grid' or 'list'
-  
+
   // Pagination states
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(6); // 6 items per page for 3x2 grid
-  
+
   // Competition Results Modal
   const [resultsModal, setResultsModal] = useState({ open: false, competition: null });
   const [competitionResults, setCompetitionResults] = useState([]);
   const [savingResults, setSavingResults] = useState(false);
+  const [certificatesPending, setCertificatesPending] = useState(false);
   const [competitionCertificates, setCompetitionCertificates] = useState([]);
-  
+
   // Certificate Preview Modal
   const [certificatePreview, setCertificatePreview] = useState({ open: false, certificate: null });
 
@@ -180,6 +182,7 @@ const CompetitionResults = () => {
 
   const openResultsModal = async (competition) => {
     try {
+      setCertificatesPending(false);
       setResultsModal({ open: true, competition });
 
       // Load registered learners and results from API
@@ -229,6 +232,8 @@ const CompetitionResults = () => {
       });
 
       setCompetitionResults(resultsData);
+      setCertificatesPending(competition.status === 'completed' && resultsData.length > 0 &&
+        resultsData.every(result => result.result_id) && existingResults.some(result => result.certificate_issued === false));
     } catch (error) {
       logger.error('Error loading registrations', error as Error, { compId: competition?.comp_id });
       setNotice({ type: 'error', text: 'Failed to load participants' });
@@ -246,168 +251,141 @@ const CompetitionResults = () => {
   };
 
   const handleSaveResults = async () => {
+    let resultsSaved = certificatesPending;
     try {
       setSavingResults(true);
-
-      // Validate all results have scores
-      const incomplete = competitionResults.filter(r => r.score === null || r.score === '');
-      if (incomplete.length > 0) {
-        setNotice({ type: "error", text: "Please enter scores for all participants" });
-        return;
-      }
-
-      // Auto-assign ranks and awards based on scores
-      if (competitionResults.some(r => !isValidCompetitionScore(Number(r.score)))) {
-        setNotice({ type: 'error', text: COMPETITION_SCORE_ERROR });
-        return;
-      }
-
-      const sorted = [...competitionResults].sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
-      const withRanks = sorted.map((result, index) => ({
-        ...result,
-        rank: index + 1,
-        award: index === 0 ? 'Gold Medal - 1st Place' :
-               index === 1 ? 'Silver Medal - 2nd Place' :
-               index === 2 ? 'Bronze Medal - 3rd Place' :
-               parseFloat(result.score) >= 70 ? 'Certificate of Merit' :
-               'Certificate of Participation'
-      }));
-
-      // Separate new records from updates
-      const newRecords = [];
-      const updateRecords = [];
-
-      withRanks.forEach(result => {
-        const payload = {
-          comp_id: resultsModal.competition.comp_id,
-          registration_id: result.registration_id,
-          learner_email: result.learner_email,
-          rank: result.rank,
-          score: parseFloat(result.score),
-          award: result.award,
-          performance_notes: result.notes || null,
-          certificate_issued: false
-        };
-        
-        // Set recorder fields based on user type
-        if (currentUser.educator_id) {
-          payload.recorded_by_type = 'educator';
-          payload.recorded_by_educator_id = currentUser.educator_id;
-          payload.recorded_by_admin_id = null;
-        } else {
-          payload.recorded_by_type = 'admin';
-          payload.recorded_by_educator_id = null;
-          payload.recorded_by_admin_id = currentUser.id;
+      if (!certificatesPending) {
+        if (competitionResults.length === 0) {
+          setNotice({ type: 'error', text: 'There are no participant results to save.' });
+          return;
         }
-        
-        if (result.result_id) {
-          // This is an update
-          payload.result_id = result.result_id;
-          updateRecords.push(payload);
-        } else {
-          // This is a new record
-          newRecords.push(payload);
+
+        // Check completion eligibility before the first results write.
+        const scheduleError = validateCompetitionSchedule(resultsModal.competition?.competition_date, 'completed');
+        if (scheduleError) {
+          setNotice({ type: 'error', text: `Results cannot be saved: ${scheduleError}` });
+          return;
         }
-      });
 
-      // Save all results via API
-      const allResults = [...newRecords, ...updateRecords];
-      if (allResults.length > 0) {
-        await apiPost('/school-admin/actions', {
-          action: 'saveCompetitionResults',
-          schoolId: currentUser.school_id,
-          competitionId: resultsModal.competition.comp_id,
-          results: allResults
-        });
-      }
+        // Validate all results have scores
+        const incomplete = competitionResults.filter(r => r.score === null || r.score === '');
+        if (incomplete.length > 0) {
+          setNotice({ type: "error", text: "Please enter scores for all participants" });
+          return;
+        }
 
-      // Update competition status to completed if not already
-      if (resultsModal.competition.status !== 'completed') {
-        await apiPost('/school-admin/actions', {
-          action: 'updateCompetitionStatus',
-          competitionId: resultsModal.competition.comp_id,
-          schoolId: currentUser.school_id,
-          status: 'completed'
+        // Auto-assign ranks and awards based on scores
+        if (competitionResults.some(r => !isValidCompetitionScore(Number(r.score)))) {
+          setNotice({ type: 'error', text: COMPETITION_SCORE_ERROR });
+          return;
+        }
+
+        const sorted = [...competitionResults].sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
+        const withRanks = sorted.map((result, index) => ({
+          ...result,
+          rank: index + 1,
+          award: index === 0 ? 'Gold Medal - 1st Place' :
+                 index === 1 ? 'Silver Medal - 2nd Place' :
+                 index === 2 ? 'Bronze Medal - 3rd Place' :
+                 parseFloat(result.score) >= 70 ? 'Certificate of Merit' :
+                 'Certificate of Participation'
+        }));
+
+        // Separate new records from updates
+        const newRecords = [];
+        const updateRecords = [];
+
+        withRanks.forEach(result => {
+          const payload = {
+            comp_id: resultsModal.competition.comp_id,
+            registration_id: result.registration_id,
+            learner_email: result.learner_email,
+            rank: result.rank,
+            score: parseFloat(result.score),
+            award: result.award,
+            performance_notes: result.notes || null,
+            certificate_issued: false
+          };
+
+          // Set recorder fields based on user type
+          if (currentUser.educator_id) {
+            payload.recorded_by_type = 'educator';
+            payload.recorded_by_educator_id = currentUser.educator_id;
+            payload.recorded_by_admin_id = null;
+          } else {
+            payload.recorded_by_type = 'admin';
+            payload.recorded_by_educator_id = null;
+            payload.recorded_by_admin_id = currentUser.id;
+          }
+
+          if (result.result_id) {
+            // This is an update
+            payload.result_id = result.result_id;
+            updateRecords.push(payload);
+          } else {
+            // This is a new record
+            newRecords.push(payload);
+          }
         });
+
+        // Save all results via API
+        const allResults = [...newRecords, ...updateRecords];
+        if (allResults.length > 0) {
+          const savedResponse = await apiPost<{ data?: any[] }>('/school-admin/actions', {
+            action: 'saveCompetitionResults',
+            schoolId: currentUser.school_id,
+            competitionId: resultsModal.competition.comp_id,
+            results: allResults
+          });
+          const savedRows = savedResponse?.data || [];
+          setCompetitionResults(withRanks.map(result => ({ ...result,
+            result_id: savedRows.find(row => row.learner_email === result.learner_email)?.result_id || result.result_id,
+          })));
+        }
+        // The result RPC now commits scores and completion together.
+        resultsSaved = true;
+        setCertificatesPending(true);
+        setResultsModal(prev => ({ ...prev, competition: { ...prev.competition, status: 'completed' } }));
+        setCompetitions(prev => prev.map(comp => comp.comp_id === resultsModal.competition.comp_id ? { ...comp, status: 'completed' } : comp));
       }
 
       // Auto-generate certificates for all participants
-      await generateCertificatesForCompetition(resultsModal.competition.comp_id, withRanks);
+      const skippedLearners = await generateCertificatesForCompetition(resultsModal.competition.comp_id);
+      setCertificatesPending(false);
 
       // Reload competitions to get updated certificate data
       await loadCompetitions();
 
       setNotice({
-        type: "success",
-        text: `Results saved successfully for ${resultsModal.competition?.name}! Certificates generated.`
+        type: skippedLearners.length ? "info" : "success",
+        text: skippedLearners.length
+          ? `Results saved. Certificate processing finished for eligible learners. Skipped learners no longer in this school: ${skippedLearners.join(', ')}.`
+          : `Results saved successfully for ${resultsModal.competition?.name}! Certificates generated.`
       });
-      
-      // Don't close the modal, keep it open to show certificates
-      loadCompetitions(); // Refresh the list
+
+      setResultsModal({ open: false, competition: null });
+      setCompetitionResults([]);
+      setCompetitionCertificates([]);
+      setCertificatesPending(false);
     } catch (error) {
       logger.error('Error saving results', error as Error, { compId: resultsModal.competition?.comp_id });
-      setNotice({ 
-        type: 'error', 
-        text: `Failed to save results: ${error.message}` 
+      setNotice({
+        type: 'error',
+        text: resultsSaved
+          ? 'Results saved, but certificates could not be confirmed. Retry certificates.'
+          : `Failed to save results: ${error.message}`
       });
     } finally {
       setSavingResults(false);
     }
   };
 
-  const generateCertificatesForCompetition = async (compId, resultsWithRanks) => {
-    try {
-      // Auto-generate certificates for all participants
-      const certificatesToCreate = resultsWithRanks.map(result => {
-        const certificatePayload = {
-          learner_email: result.learner_email,
-          school_id: currentUser.school_id,
-          title: `${resultsModal.competition.name} - ${result.award}`,
-          description: `Awarded for achieving ${result.award} in ${resultsModal.competition.name}`,
-          certificate_type: 'competition',
-          issuer: resultsModal.competition.name,
-          issued_date: new Date().toISOString().split('T')[0],
-          related_comp_id: compId,
-          template_used: 'competition_standard',
-          metadata: {
-            rank: result.rank,
-            score: parseFloat(result.score),
-            award: result.award,
-            competition_level: resultsModal.competition.level,
-            competition_category: resultsModal.competition.category,
-            competition_date: resultsModal.competition.competition_date,
-            performance_notes: result.notes || null
-          }
-        };
-
-        // Set issuer fields based on user type
-        if (currentUser.educator_id) {
-          certificatePayload.issued_by_type = 'educator';
-          certificatePayload.issued_by_educator_id = currentUser.educator_id;
-          certificatePayload.issued_by_admin_id = null;
-        } else {
-          certificatePayload.issued_by_type = 'admin';
-          certificatePayload.issued_by_educator_id = null;
-          certificatePayload.issued_by_admin_id = currentUser.id;
-        }
-
-        return certificatePayload;
-      });
-
-      // Save certificates via API
-      if (certificatesToCreate.length > 0) {
-        await apiPost('/school-admin/actions', {
-          action: 'saveCertificates',
-          schoolId: currentUser.school_id,
-          certs: certificatesToCreate
-        });
-      }
-
-      logger.info('Generated certificates', { count: certificatesToCreate.length, compId });
-    } catch (error) {
-      logger.error('Certificate generation error', error as Error, { compId });
-      throw error;
-    }
+  const generateCertificatesForCompetition = async (compId) => {
+    // The server derives certificates from committed results and reuses existing records.
+    const response = await apiPost<{ data?: { skippedLearners?: string[] } }>('/school-admin/actions', {
+      action: 'generateCompetitionCertificates', schoolId: currentUser.school_id, competitionId: compId,
+    });
+    return response?.data?.skippedLearners || [];
   };
 
   const getAwardPreview = (score) => {
@@ -425,7 +403,7 @@ const CompetitionResults = () => {
                          comp.description?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = statusFilter === 'all' || comp.status === statusFilter;
     const matchesCategory = categoryFilter === 'all' || comp.category === categoryFilter;
-    
+
     return matchesSearch && matchesStatus && matchesCategory;
   });
 
@@ -434,17 +412,17 @@ const CompetitionResults = () => {
     const matchesSearch = cert.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
                          cert.learner_email.toLowerCase().includes(searchQuery.toLowerCase()) ||
                          cert.learners?.name?.toLowerCase().includes(searchQuery.toLowerCase());
-    
-    const matchesCertCategory = certificateCategoryFilter === 'all' || 
+
+    const matchesCertCategory = certificateCategoryFilter === 'all' ||
                                cert.competitions?.category === certificateCategoryFilter;
-    
+
     // Fix award filtering to match the actual award text format
     let matchesAward = true;
     if (awardFilter !== 'all') {
       // Check both metadata.award and title for award information
       const awardText = (cert.metadata?.award || '').toLowerCase();
       const titleText = (cert.title || '').toLowerCase();
-      
+
       switch (awardFilter) {
         case 'gold':
           matchesAward = awardText.includes('gold medal') || titleText.includes('gold medal');
@@ -479,7 +457,7 @@ const CompetitionResults = () => {
         matchesSearch
       });
     }
-    
+
     return matchesSearch && matchesCertCategory && matchesAward;
   });
 
@@ -537,8 +515,8 @@ const CompetitionResults = () => {
   }, [paginatedCertificates, expandedCertDescriptions, clampedCertDescriptions]);
 
   // Get total pages for current tab
-  const totalPages = activeTab === 'results' 
-    ? getTotalPages(filteredCompetitions) 
+  const totalPages = activeTab === 'results'
+    ? getTotalPages(filteredCompetitions)
     : getTotalPages(filteredCertificates);
 
   // Reset pagination when switching tabs or changing filters
@@ -576,7 +554,7 @@ const CompetitionResults = () => {
       doc.setDrawColor(59, 130, 246); // Blue border
       doc.setLineWidth(3);
       doc.rect(10, 10, pageWidth - 20, pageHeight - 20);
-      
+
       doc.setLineWidth(1);
       doc.rect(15, 15, pageWidth - 30, pageHeight - 30);
 
@@ -638,11 +616,11 @@ const CompetitionResults = () => {
         const boxY = 125;
         doc.setFillColor(239, 246, 255); // Light blue box
         doc.roundedRect(pageWidth / 2 - 50, boxY, 100, 20, 3, 3, 'F');
-        
+
         doc.setFontSize(11);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(0, 0, 0);
-        
+
         let detailsText = '';
         if (certificate.metadata?.rank) {
           detailsText += `Rank: #${certificate.metadata.rank}`;
@@ -651,7 +629,7 @@ const CompetitionResults = () => {
           if (detailsText) detailsText += '  |  ';
           detailsText += `Score: ${certificate.metadata.score}`;
         }
-        
+
         doc.text(detailsText, pageWidth / 2, boxY + 12, { align: 'center' });
       }
 
@@ -660,15 +638,15 @@ const CompetitionResults = () => {
       doc.setFontSize(10);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(100, 100, 100);
-      
+
       const issueDate = new Date(certificate.issued_date).toLocaleDateString('en-US', {
         year: 'numeric',
         month: 'long',
         day: 'numeric'
       });
-      
+
       doc.text(`Date: ${issueDate}`, 30, footerY);
-      
+
       if (certificate.credential_id) {
         doc.text(`Certificate ID: ${certificate.credential_id}`, pageWidth - 30, footerY, { align: 'right' });
       }
@@ -678,7 +656,7 @@ const CompetitionResults = () => {
       doc.setLineWidth(0.5);
       doc.setDrawColor(100, 100, 100);
       doc.line(pageWidth / 2 - 40, sigY, pageWidth / 2 + 40, sigY);
-      
+
       doc.setFontSize(9);
       doc.text('Authorized Signature', pageWidth / 2, sigY + 5, { align: 'center' });
 
@@ -740,7 +718,7 @@ const CompetitionResults = () => {
             color="blue"
             loading={loading}
           />
-          
+
           <KPICard
             title="Ongoing"
             value={competitions.filter(c => c.status === 'ongoing').length}
@@ -748,7 +726,7 @@ const CompetitionResults = () => {
             color="green"
             loading={loading}
           />
-          
+
           <KPICard
             title="Upcoming"
             value={competitions.filter(c => c.status === 'upcoming').length}
@@ -756,7 +734,7 @@ const CompetitionResults = () => {
             color="yellow"
             loading={loading}
           />
-          
+
           <KPICard
             title="Certificates"
             value={certificates.length}
@@ -936,8 +914,8 @@ const CompetitionResults = () => {
             ) : (
               <>
                 <div className={`grid gap-6 ${
-                  viewMode === "grid" 
-                    ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3" 
+                  viewMode === "grid"
+                    ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
                     : "grid-cols-1"
                 }`}>
                   {paginatedCompetitions.map(comp => (
@@ -1034,7 +1012,7 @@ const CompetitionResults = () => {
                   <div className="text-sm text-gray-600">
                     Showing {((currentPage - 1) * itemsPerPage) + 1} to {Math.min(currentPage * itemsPerPage, filteredCompetitions.length)} of {filteredCompetitions.length} competitions
                   </div>
-                  
+
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
@@ -1043,7 +1021,7 @@ const CompetitionResults = () => {
                     >
                       ← Previous
                     </button>
-                    
+
                     <div className="flex items-center gap-1">
                       {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
                         <button
@@ -1059,7 +1037,7 @@ const CompetitionResults = () => {
                         </button>
                       ))}
                     </div>
-                    
+
                     <button
                       onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
                       disabled={currentPage === totalPages}
@@ -1089,8 +1067,8 @@ const CompetitionResults = () => {
             ) : (
               <>
                 <div className={`grid gap-6 ${
-                  viewMode === "grid" 
-                    ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3" 
+                  viewMode === "grid"
+                    ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
                     : "grid-cols-1"
                 }`}>
                   {paginatedCertificates.map(cert => (
@@ -1185,7 +1163,7 @@ const CompetitionResults = () => {
                   <div className="text-sm text-gray-600">
                     Showing {((currentPage - 1) * itemsPerPage) + 1} to {Math.min(currentPage * itemsPerPage, filteredCertificates.length)} of {filteredCertificates.length} certificates
                   </div>
-                  
+
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
@@ -1194,7 +1172,7 @@ const CompetitionResults = () => {
                     >
                       ← Previous
                     </button>
-                    
+
                     <div className="flex items-center gap-1">
                       {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
                         <button
@@ -1210,7 +1188,7 @@ const CompetitionResults = () => {
                         </button>
                       ))}
                     </div>
-                    
+
                     <button
                       onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
                       disabled={currentPage === totalPages}
@@ -1240,10 +1218,12 @@ const CompetitionResults = () => {
                     </p>
                   </div>
                   <button
+                    disabled={savingResults}
                     onClick={() => {
                       setResultsModal({ open: false, competition: null });
                       setCompetitionResults([]);
                       setCompetitionCertificates([]);
+                      setCertificatesPending(false);
                     }}
                     className="p-2 hover:bg-white hover:bg-opacity-20 rounded-lg transition-colors"
                   >
@@ -1264,7 +1244,7 @@ const CompetitionResults = () => {
                         <div className="flex-shrink-0 w-8 h-8 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center font-bold">
                           {index + 1}
                         </div>
-                        
+
                         <div className="flex-1 grid grid-cols-1 md:grid-cols-6 gap-4">
                           <div>
                             <label className="block text-xs font-medium text-gray-700 mb-1">
@@ -1288,6 +1268,7 @@ const CompetitionResults = () => {
                               min="1"
                               max="100"
                               step="0.1"
+                              disabled={savingResults || certificatesPending}
                               value={result.score || ''}
                               onChange={(e) => handleResultChange(result.learner_email, 'score', e.target.value)}
                               placeholder="1-100"
@@ -1310,6 +1291,7 @@ const CompetitionResults = () => {
                             </label>
                             <input
                               type="text"
+                              disabled={savingResults || certificatesPending}
                               value={result.notes || ''}
                               onChange={(e) => handleResultChange(result.learner_email, 'notes', e.target.value)}
                               placeholder="Optional notes"
@@ -1374,6 +1356,7 @@ const CompetitionResults = () => {
                     <span className="font-semibold">{competitionResults.length}</span> participants
                   </div>
                   <div className="flex gap-3">
+                    {certificatesPending && <button type="button" disabled={savingResults} onClick={() => setCertificatesPending(false)} className="px-4 py-2 border rounded-lg text-sm">Edit results</button>}
                     <button
                       onClick={() => {
                         setResultsModal({ open: false, competition: null });
@@ -1391,7 +1374,7 @@ const CompetitionResults = () => {
                       className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-600 font-medium text-sm disabled:opacity-50 flex items-center gap-2"
                     >
                       {savingResults && <Loader2 className="animate-spin" size={16} />}
-                      {savingResults ? 'Saving...' : 'Save Results & Generate Certificates'}
+                      {savingResults ? 'Saving...' : certificatesPending ? 'Retry certificates' : 'Save Results & Generate Certificates'}
                     </button>
                   </div>
                 </div>

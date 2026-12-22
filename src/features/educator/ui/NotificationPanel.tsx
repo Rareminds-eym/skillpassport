@@ -1,4 +1,5 @@
 import { CurriculumNotificationLink } from '@/features/notifications/ui/CurriculumNotificationLink';
+import { MessageNotificationLink } from '@/features/notifications/ui/MessageNotificationLink';
 import React, { useRef, useEffect } from 'react'
 import {
     BellIcon,
@@ -304,6 +305,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({ isOpen, onClose, 
                                             {['intervention_assigned','intervention_feedback','intervention_resolved','intervention_escalated'].includes(notification.type)&&<button type="button" className="mt-1 min-h-11 text-sm font-medium text-indigo-700 hover:underline" onClick={()=>{if(!notification.read)void markRead(notification.id);navigate(notification.action_url||'/educator/my-mentees');onClose();}}>View Intervention Notes</button>}
 
                                             <CurriculumNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
+                                            <MessageNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
                                         {/* Footer */}
                                             <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-200/50">
                                                 <span className="text-[11px] text-gray-400">

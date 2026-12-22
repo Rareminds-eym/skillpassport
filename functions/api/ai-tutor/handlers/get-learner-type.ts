@@ -38,7 +38,7 @@ const logger = createLogger('get-learner-type');
 
 interface RequiredEnv {
   SUPABASE_URL: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
+  SUPABASE_SECRET_KEY: string;
 }
 
 type TypedContext = AuthenticatedContext<PagesEnv> & { env: RequiredEnv };

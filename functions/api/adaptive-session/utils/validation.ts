@@ -2,7 +2,7 @@
  * Validation utilities for adaptive session API
  */
 
-import { createSupabaseClient, createSupabaseAdminClient } from '../../../lib/supabase';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 /**
  * Validation result for duplicate detection
@@ -130,7 +130,7 @@ export function validateQuestionNotDuplicate(
  */
 export async function validateSessionNoDuplicates(
   sessionId: string,
-  supabase: ReturnType<typeof createSupabaseClient> | ReturnType<typeof createSupabaseAdminClient>
+  supabase: SupabaseClient
 ): Promise<SessionValidationResult> {
   // Query all responses for the session
   const { data: responses, error } = await supabase

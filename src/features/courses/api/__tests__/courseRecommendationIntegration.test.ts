@@ -9,12 +9,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Mock supabase client
-vi.mock('@/shared/api/supabaseClient', () => ({
-  supabase: {
-    from: vi.fn()
-  }
-}));
 
 // Mock embedding service for controlled testing
 vi.mock('../embeddingService', () => ({
@@ -27,7 +21,8 @@ vi.mock('@/shared/lib/vectorUtils', () => ({
   cosineSimilarity: vi.fn()
 }));
 
-import { supabase } from '@/shared/api/supabaseClient';
+// Database stand-in for fixtures; the service under test does not query Supabase.
+const supabase = { from: vi.fn() };
 import { generateEmbedding } from '../embeddingService';
 import { cosineSimilarity } from '@/shared/lib/vectorUtils';
 import { getRecommendedCourses, buildProfileText, getCoursesForSkillGap, getCoursesForMultipleSkillGaps } from '../courseRecommendationService';

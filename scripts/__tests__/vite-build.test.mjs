@@ -35,11 +35,11 @@ test('native test configuration resolves every existing alias without CommonJS g
 
 test('both build modes remove unused debug calls and debugger while preserving observable effects', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'vite-logging-'));
-  const variables = ['VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL'];
+  const variables = ['VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY'];
   const previous = Object.fromEntries(variables.map(name => [name, process.env[name]]));
   try {
     for (const name of variables) delete process.env[name];
-    writeFileSync(join(directory, '.env'), 'VITE_SUPABASE_ANON_KEY=sb_publishable_synthetic_fixture\nVITE_SUPABASE_URL=https://database.invalid\n');
+    writeFileSync(join(directory, '.env'), 'VITE_BUILD_FIXTURE=public_fixture\n');
     writeFileSync(join(directory, 'index.html'), '<script type="module" src="/probe.js"></script>');
     writeFileSync(join(directory, 'dependency.js'), 'globalThis.__probe = { effects: ["dependency"] };');
     const source = `
@@ -120,12 +120,12 @@ test('native chunk grouping preserves the existing package policy', async () => 
 
 test('native and compatibility chunking emit equivalent executable static and dynamic graphs', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'vite-chunking-'));
-  const variables = ['VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL'];
+  const variables = ['VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY'];
   const previous = Object.fromEntries(variables.map(name => [name, process.env[name]]));
   try {
     for (const name of variables) delete process.env[name];
     writeFileSync(join(directory, 'package.json'), JSON.stringify({ type: 'module' }));
-    writeFileSync(join(directory, '.env'), 'VITE_SUPABASE_ANON_KEY=sb_publishable_synthetic_fixture\nVITE_SUPABASE_URL=https://database.invalid\n');
+    writeFileSync(join(directory, '.env'), 'VITE_BUILD_FIXTURE=public_fixture\n');
     for (const [name, source] of [
       ['react', "globalThis.__chunkEffects.push('react'); export const value = 2;"],
       ['recharts', "import { value } from 'react'; globalThis.__chunkEffects.push('chart'); export const chart = value + 1;"],

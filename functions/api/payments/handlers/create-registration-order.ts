@@ -25,7 +25,7 @@ export async function handleCreateRegistrationOrder(context: any): Promise<Respo
   // No user authentication required for registration
   const env = context.env as unknown as PaymentWorkerEnv & {
     SUPABASE_URL: string;
-    SUPABASE_SERVICE_ROLE_KEY: string;
+    SUPABASE_SECRET_KEY: string;
   };
 
   try {

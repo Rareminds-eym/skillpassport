@@ -8,7 +8,7 @@ import { jsonResponse } from '../../lib/response';
 import { corsHeaders } from '../../lib/cors';
 import { withAuth, getContextUser } from '../../lib/auth';
 import type { AuthUser } from '../../lib/auth';
-import { createSupabaseClient, createSupabaseAdminClient } from '../../lib/supabase';
+import { createSupabaseAdminClient } from '../../lib/supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createAuthenticationError } from './utils/error-handling';
 import { createLogger } from '../../lib/logger';
@@ -100,7 +100,7 @@ export const onRequest: PagesFunction = async (context) => {
       const authenticatedContext: AuthenticatedContext = {
         ...context,
         user: user,
-        supabase: createSupabaseClient(env as any),
+        supabase: createSupabaseAdminClient(env as any),
         supabaseAdmin: createSupabaseAdminClient(env as any),
       };
 

@@ -1,5 +1,6 @@
 import toast from 'react-hot-toast';
 import { getLogger } from '@/shared/config/logging';
+import { getCertificateProxyUrl, getCertificateViewUrl } from '@/shared/lib/certificateUtils';
 import {
   Award, Calendar,
   CheckCircle,
@@ -1180,7 +1181,7 @@ const UnifiedProfileEditModal = ({
       )}
 
       {item.certificateUrl && (
-        <Button variant="outline" size="sm" className="mt-3 w-full" onClick={() => window.open(getCertificateProxyUrl(item.certificateUrl), "_blank")}>
+        <Button variant="outline" size="sm" className="mt-3 w-full" onClick={() => window.open(getCertificateViewUrl(getCertificateProxyUrl(item.certificateUrl), config.getDisplayTitle(item)), "_blank")}>
           <Award className="w-4 h-4 mr-2" /> View Certificate
         </Button>
       )}

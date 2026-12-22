@@ -89,9 +89,7 @@ Pages Functions are deployed automatically with the Cloudflare Pages application
 Environment variables are configured in the Cloudflare Pages dashboard and are accessible via `context.env` in each function.
 
 Required environment variables:
-- `VITE_SUPABASE_URL` - Supabase project URL
-- `VITE_SUPABASE_ANON_KEY` - Supabase anonymous key
-- `SUPABASE_SERVICE_ROLE_KEY` - Supabase service role key (for admin operations)
+- `SUPABASE_SECRET_KEY` - Supabase service role key (for admin operations)
 - Additional API-specific variables as needed
 
 ## Next Steps

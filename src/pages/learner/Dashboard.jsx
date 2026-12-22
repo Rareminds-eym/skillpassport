@@ -88,6 +88,7 @@ import { useLearnerRealtimeActivities } from '@/entities/learner/model/useLearne
 import { isSchoolLearner, isCollegeLearner, isLearner } from '@/entities/learner/lib/learnerType';
 import { useUserRole } from '@/shared/model/authStore';
 import { useSubscriptionQuery } from '@/features/subscription/model/useSubscriptionQuery';
+import { getCertificateViewUrl } from '@/shared/lib/certificateUtils';
 import { isPaidPlan } from '@/shared/lib/planGrants';
 import { apiPost } from '@/shared/api/apiClient';
 import { getWSClient } from '@/shared/api/wsRealtimeClient';
@@ -2689,7 +2690,7 @@ const LearnerDashboard = () => {
                       {certificateLink && (
                         <Button
                           size="sm"
-                          onClick={() => window.open(certificateLink, '_blank')}
+                          onClick={() => window.open(getCertificateViewUrl(certificateLink, cert.title || cert.name || cert.certificate), '_blank')}
                           className="w-auto bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold px-4 py-2 text-sm rounded-lg shadow-md hover:shadow-lg transform hover:scale-105 transition-all"
                         >
                           <ExternalLink className="w-4 h-4 mr-2" />

@@ -27,7 +27,7 @@ export async function indexCourse(db: SupabaseClient, env: CourseIndexEnv, cours
   if (!UUID.test(courseId)) throw new Error('Invalid course UUID');
   const course = await db.from('courses').select('course_id').eq('course_id', courseId).is('deleted_at', null).maybeSingle();
   if (course.error || !course.data) throw new Error('Course not found or unavailable.');
-  // This CLI owns the service-role key. Null is the SQL RPC's backend-only import identity.
+  // This CLI owns the secret key. Null is the SQL RPC's backend-only import identity.
   const queued = await enqueueCourseIndex(db, null, courseId, force);
   log(`Course ${courseId}: discovered ${queued.sources} sources.`);
   let completed = 0;
@@ -60,7 +60,7 @@ async function main() {
     return;
   }
   config({ path: resolve(options.envFile), quiet: true });
-  for (const key of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'AI_WORKER_URL', 'EMBEDDING_API_KEY']) {
+  for (const key of ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AI_WORKER_URL', 'EMBEDDING_API_KEY']) {
     if (!process.env[key]) throw new Error(`Missing ${key}; configure the local environment file.`);
   }
   if (options.localText && !['localhost', '127.0.0.1'].includes(new URL(process.env.SUPABASE_URL!).hostname)) throw new Error('Local text mode requires a local Supabase database.');
@@ -70,7 +70,7 @@ async function main() {
     CLOUDFLARE_R2_PUBLIC_URL: process.env.CLOUDFLARE_R2_PUBLIC_URL,
     FACILITATOR_EMBEDDING_SERVICE: aiWorkerEmbeddingService(process.env.AI_WORKER_URL!, process.env.EMBEDDING_API_KEY!),
   };
-  const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, { auth: { persistSession: false, autoRefreshToken: false } });
   await indexCourse(db, env, options.courseId, options.force, console.log, options.localText);
 }
 

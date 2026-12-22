@@ -1,3 +1,4 @@
+import { getCertificateViewUrl } from '@/shared/lib/certificateUtils';
 import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/ButtonNew';
 import { Award, Calendar, CheckCircle, Clock, Edit, ExternalLink, Plus, Shield } from "lucide-react";
@@ -207,7 +208,7 @@ const CertificatesTab = ({
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => window.open(displayCert.link, '_blank')}
+                          onClick={() => window.open(getCertificateViewUrl(displayCert.link, displayCert.title || displayCert.name || displayCert.certificateName || displayCert.certificate_name), '_blank')}
                           className="text-xs px-3 py-1 h-7 flex items-center gap-1"
                         >
                           <ExternalLink className="w-3 h-3" />

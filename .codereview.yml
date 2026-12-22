@@ -1352,7 +1352,7 @@ notes: |
 
   Key integrations:
   - sso-worker → email-worker via Cloudflare Service Binding (EMAIL_SERVICE)
-  - sso-worker → Supabase via PostgREST (service-role key)
+  - sso-worker → Supabase via PostgREST (secret key)
   - auth-client → sso-worker via HTTP (cookie-based auth)
   - auth-core → sso-worker JWKS endpoint for JWT verification
 

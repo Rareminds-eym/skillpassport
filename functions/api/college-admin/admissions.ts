@@ -5,20 +5,13 @@ import { resolveAdmissionsScope } from '../../lib/admissions-scope';
  * POST: Action-based dispatch for learner_admissions CRUD + workflows
  */
 import { withAuth, getContextUser } from '../../lib/auth';
+import { activeSchoolClasses } from '../../lib/school-classes';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { PagesEnv } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../lib/response';
 import Papa from 'papaparse';
 import { placeLearnersInSchoolClasses, type SchoolClassSeats } from '../../../src/shared/lib/schoolClassPlacement';
-
-/** Active classes of one school, with what the learner import needs to place learners. */
-function activeSchoolClasses(supabase: ReturnType<typeof getServiceClient>, schoolId: string) {
-  return supabase.from('school_classes')
-    .select('id, grade, section, academic_year, max_learners, current_learners')
-    .eq('school_id', schoolId)
-    .eq('account_status', 'active');
-}
 
 export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
   const env = context.env as unknown as PagesEnv;

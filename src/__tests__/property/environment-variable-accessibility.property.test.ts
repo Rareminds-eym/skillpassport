@@ -15,8 +15,7 @@ import { describe, it, expect } from 'vitest';
 // not provider API keys — the binding is represented here as AI_BINDING.
 interface TestEnv {
   SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
-  SUPABASE_SERVICE_ROLE_KEY?: string;
+  SUPABASE_SECRET_KEY?: string;
   AI_BINDING?: unknown;
   AWS_ACCESS_KEY_ID?: string;
   AWS_SECRET_ACCESS_KEY?: string;
@@ -26,18 +25,18 @@ interface TestEnv {
 
 // API-specific environment variable requirements
 const API_ENV_REQUIREMENTS: Record<string, string[]> = {
-  'adaptive-session': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'AI_BINDING'],
-  'analyze-assessment': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AI_BINDING'],
-  'career': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AI_BINDING'],
-  'course': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'R2_BUCKET'],
-  'fetch-certificate': ['SUPABASE_URL', 'SUPABASE_ANON_KEY'],
-  'otp': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION'],
-  'storage': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'R2_BUCKET'],
-  'streak': ['SUPABASE_URL', 'SUPABASE_ANON_KEY'],
-  'user': ['SUPABASE_URL', 'SUPABASE_ANON_KEY'],
-  'adaptive-aptitude': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AI_BINDING'],
-  'question-generation': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AI_BINDING'],
-  'role-overview': ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AI_BINDING'],
+  'adaptive-session': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AI_BINDING'],
+  'analyze-assessment': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AI_BINDING'],
+  'career': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AI_BINDING'],
+  'course': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'R2_BUCKET'],
+  'fetch-certificate': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY'],
+  'otp': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION'],
+  'storage': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'R2_BUCKET'],
+  'streak': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY'],
+  'user': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY'],
+  'adaptive-aptitude': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AI_BINDING'],
+  'question-generation': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AI_BINDING'],
+  'role-overview': ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'AI_BINDING'],
 };
 
 /**
@@ -59,8 +58,7 @@ function validateEnvironment(apiName: string, env: TestEnv): { valid: boolean; m
 function createCompleteEnv(): TestEnv {
   return {
     SUPABASE_URL: 'https://test.supabase.co',
-    SUPABASE_ANON_KEY: 'test-anon-key',
-    SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+    SUPABASE_SECRET_KEY: 'test-service-role-key',
     AI_BINDING: {},
     AWS_ACCESS_KEY_ID: 'test-aws-access-key',
     AWS_SECRET_ACCESS_KEY: 'test-aws-secret-key',
@@ -96,7 +94,7 @@ describe('Property 2: Environment Variable Accessibility', () => {
       const env = createCompleteEnv();
       
       expect(env.SUPABASE_URL).toBeDefined();
-      expect(env.SUPABASE_ANON_KEY).toBeDefined();
+      expect(env.SUPABASE_SECRET_KEY).toBeDefined();
       expect(env.SUPABASE_URL).toMatch(/^https:\/\//);
     });
 
@@ -211,7 +209,7 @@ describe('Property 2: Environment Variable Accessibility', () => {
       simpleApis.forEach(apiName => {
         const required = API_ENV_REQUIREMENTS[apiName];
         expect(required).toContain('SUPABASE_URL');
-        expect(required).toContain('SUPABASE_ANON_KEY');
+        expect(required).toContain('SUPABASE_SECRET_KEY');
         expect(required.length).toBe(2);
       });
     });

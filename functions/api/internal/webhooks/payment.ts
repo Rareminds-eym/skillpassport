@@ -131,7 +131,7 @@ export const onRequestPost: PagesFunction<PagesEnv> = async (context) => {
         }
 
         // Validate plan exists against the live Gen2 projection, not the shadow cache.
-        const supabase = getServiceClient(env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string });
+        const supabase = getServiceClient(env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string });
         const { data: projections, error: planError } = await supabase
           .from('subscription_plan_projections')
           .select('plan_id, projection')
@@ -327,7 +327,7 @@ async function generateAndSendReceipt(
   };
 
   try {
-    const supabase = getServiceClient(env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string });
+    const supabase = getServiceClient(env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string });
     let receiptUrl: string | null = null;
     let receiptKey: string | null = null;
 

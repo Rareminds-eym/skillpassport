@@ -33,7 +33,7 @@ const logger = createLogger('ai-tutor-chat');
 
 interface RequiredEnv {
   SUPABASE_URL: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
+  SUPABASE_SECRET_KEY: string;
 }
 type TypedContext = { request: Request; env: PagesEnv & RequiredEnv; data?: Parameters<typeof getContextUser>[0]['data'] };
 interface StoredMessage {

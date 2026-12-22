@@ -34,7 +34,7 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
         timestamp: new Date().toISOString(),
         env: {
 hasSupabaseUrl: !!env.SUPABASE_URL,
-hasSupabaseKey: !!env.SUPABASE_ANON_KEY,
+hasSupabaseKey: !!env.SUPABASE_SECRET_KEY,
 hasCloudflareAi: getCloudflareConfig(env) !== null
         }
       }, request);
