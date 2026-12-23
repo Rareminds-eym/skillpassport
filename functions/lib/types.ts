@@ -18,6 +18,32 @@ import type {
 /**
  * Standard environment variables available to all Pages Functions
  */
+export interface RealtimeWorkerRpc {
+  issueConnectionTicket?(userId: string): Promise<{ ticket: string; expiresAt: number }>;
+  createLiveKitRoom(input: {
+    roomName: string;
+    maxParticipants?: number;
+    emptyTimeoutSeconds?: number;
+  }): Promise<{ sid?: string; name?: string }>;
+  closeLiveKitRoom(roomName: string): Promise<void>;
+  mintLiveKitToken(input: {
+    roomName: string;
+    identity: string;
+    name?: string;
+    isHost?: boolean;
+    canPublish?: boolean;
+    canPublishSources?: Array<'camera' | 'microphone' | 'screen_share'>;
+    ttlSeconds?: number;
+  }): Promise<{ serverUrl: string; participantToken: string; expiresAt: string }>;
+  updateLiveKitParticipantPermissions(input: {
+    roomName: string;
+    identity: string;
+    canPublish: boolean;
+    canPublishSources?: Array<'camera' | 'microphone' | 'screen_share'>;
+  }): Promise<{ ok: true }>;
+  verifyLiveKitWebhook(rawBody: string, authHeader: string | null): Promise<Record<string, any>>;
+}
+
 export type PagesEnv = {
   /** Sales enquiry recipient and published phone (owner configuration; required for sales enquiries). */
   SALES_ENQUIRY_EMAIL?: string;
@@ -94,6 +120,8 @@ export type PagesEnv = {
   // Realtime Worker configuration
   /** Cloudflare Durable Object binding to RealtimeHub (hosted in realtime-worker) */
   REALTIME_HUB?: DurableObjectNamespace;
+  /** Cloudflare Service Binding to realtime-worker */
+  REALTIME_WORKER?: RealtimeWorkerRpc;
   /** Cloudflare Queue producer for realtime events */
   REALTIME_EVENTS_QUEUE?: RealtimeEventsQueue;
 
@@ -126,6 +154,11 @@ export type PagesEnv = {
   // R2 Storage configuration
   CLOUDFLARE_R2_PUBLIC_URL?: string;
   R2_BUCKET?: R2Bucket;
+
+  // LiveKit Cloud (SkillEcosystem Connect)
+  LIVEKIT_URL?: string;
+  LIVEKIT_API_KEY?: string;
+  LIVEKIT_API_SECRET?: string;
 
   // KV Cache namespace removed - dependency eliminated
 };
