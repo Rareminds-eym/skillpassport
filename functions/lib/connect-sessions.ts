@@ -343,7 +343,27 @@ export async function createConnectSession(
   // for Custom Users OR Entire Group (approved non-global audiences)
   let inviteTargetIds: string[] = [];
   if (input.participantUserIds?.length) {
-    inviteTargetIds = Array.from(new Set(input.participantUserIds.filter((uid) => uid && uid !== user.id)));
+    const candidateIds = Array.from(new Set(input.participantUserIds.filter((uid) => uid && uid !== user.id)));
+    if (actor !== 'sp2' && candidateIds.length > 0) {
+      const allowedOrgIds = new Set<string>([orgId, ...(actor === 'UNI' ? affiliatedOrgIds : [])]);
+      const { data: targetUsers, error: targetUsersErr } = await supabase
+        .from('users')
+        .select('id, organizationId')
+        .in('id', candidateIds);
+      if (targetUsersErr) {
+        throw new Error(`PARTICIPANT_LOOKUP_FAILED: ${targetUsersErr.message}`);
+      }
+      const userOrgMap = new Map(
+        (targetUsers || []).map((u: { id: string; organizationId?: string | null }) => [u.id, u.organizationId ?? null]),
+      );
+      for (const uid of candidateIds) {
+        const targetOrg = userOrgMap.get(uid);
+        if (!targetOrg || !allowedOrgIds.has(targetOrg)) {
+          throw new Error('FORBIDDEN');
+        }
+      }
+    }
+    inviteTargetIds = candidateIds;
   } else {
     const seenUsers = new Set<string>([user.id]);
 
@@ -1092,6 +1112,20 @@ export async function listEligibleUsers(
   );
 }
 
+async function assertCanManageSessionInvitations(
+  env: PagesEnv,
+  user: AuthUserLike,
+  actor: PolicyActor,
+  session: { created_by?: string | null; sponsor_ref?: string | null },
+) {
+  if (actor === 'sp2' || session.created_by === user.id) return;
+  if (isAdminPolicyActor(actor)) {
+    const callerOrgId = await resolveUserOrgId(env, user);
+    if (callerOrgId && session.sponsor_ref === callerOrgId) return;
+  }
+  throw new Error('FORBIDDEN');
+}
+
 export async function sendSessionInvitations(
   env: PagesEnv,
   user: AuthUserLike,
@@ -1109,9 +1143,7 @@ export async function sendSessionInvitations(
     .maybeSingle();
 
   if (!session) throw new Error('NOT_FOUND');
-  if (actor !== 'sp2' && session.created_by !== user.id && !isAdminPolicyActor(actor)) {
-    throw new Error('FORBIDDEN');
-  }
+  await assertCanManageSessionInvitations(env, user, actor, session);
 
   const expiresAtIso = new Date(input.expiresAt).toISOString();
   if (new Date(expiresAtIso) <= new Date()) {
@@ -1232,13 +1264,11 @@ export async function listSessionInvitations(env: PagesEnv, user: AuthUserLike, 
 
   const { data: session } = await connectDb
     .from('connect_sessions')
-    .select('id, created_by')
+    .select('id, sponsor_ref, created_by')
     .eq('id', sessionId)
     .maybeSingle();
   if (!session) throw new Error('NOT_FOUND');
-  if (actor !== 'sp2' && session.created_by !== user.id && !isAdminPolicyActor(actor)) {
-    throw new Error('FORBIDDEN');
-  }
+  await assertCanManageSessionInvitations(env, user, actor, session);
 
   const { data: parts } = await connectDb
     .from('connect_session_participants')
@@ -1293,12 +1323,11 @@ export async function decideSessionInvitation(
   if (input.action === 'revoke') {
     const { data: session } = await connectDb
       .from('connect_sessions')
-      .select('created_by')
+      .select('created_by, sponsor_ref')
       .eq('id', sessionId)
       .maybeSingle();
-    if (actor !== 'sp2' && session?.created_by !== user.id && !isAdminPolicyActor(actor)) {
-      throw new Error('FORBIDDEN');
-    }
+    if (!session) throw new Error('NOT_FOUND');
+    await assertCanManageSessionInvitations(env, user, actor, session);
   } else if (part.user_id !== user.id) {
     throw new Error('FORBIDDEN');
   }

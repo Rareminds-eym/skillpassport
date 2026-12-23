@@ -4,6 +4,7 @@ import { apiError, apiSuccess } from '../../../lib/response';
 import { isLiveKitConfigured, mintLiveKitToken, type ConnectTrackSource } from '../../../lib/connect-livekit';
 import {
   endConnectSession,
+  getConnectRoomTokenSecret,
   getSessionAttendance,
   joinConnectSession,
   leaveConnectSession,
@@ -18,6 +19,7 @@ import {
   decideAudienceApproval,
   decideSessionInvitation,
   getAcademicOptions,
+  getActorFromUser,
   getConnectSessionDetail,
   getModePolicies,
   listConnectSessions,
@@ -84,6 +86,20 @@ function mapConnectError(err: unknown, request: Request): Response {
 
 type ConnectHandler = Parameters<typeof withAuth>[0];
 
+function timingSafeEqualStrings(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+const ROOM_TOKEN_ALLOWED_SESSION_SUBPATHS = /^sessions\/([^/]+)\/(leave|stage-grants|attendance)$/;
+
 function withConnectAuth(handler: ConnectHandler): ConnectHandler {
   const authed = withAuth(handler);
   return async (context: any) => {
@@ -91,13 +107,23 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
     const sp2Secret = context.request.headers.get('x-connect-sp2-secret');
     const sp2UserId = context.request.headers.get('x-connect-sp2-user-id');
 
-    if (sp2Secret && sp2UserId && env.SUPABASE_SERVICE_ROLE_KEY && sp2Secret === env.SUPABASE_SERVICE_ROLE_KEY) {
-      let roles: string[] = ['super_admin'];
+    if (
+      sp2Secret &&
+      sp2UserId &&
+      env.LTE_INTERNAL_SECRET &&
+      timingSafeEqualStrings(sp2Secret, env.LTE_INTERNAL_SECRET)
+    ) {
+      let roles: string[] = [];
       try {
         const parsed = JSON.parse(context.request.headers.get('x-connect-sp2-user-roles') || '[]');
-        if (Array.isArray(parsed) && parsed.length) roles = parsed.map(String);
+        if (Array.isArray(parsed)) {
+          roles = parsed.filter((r): r is string => typeof r === 'string' && r.trim().length > 0);
+        }
       } catch {
-        // fallback to ['super_admin']
+        roles = [];
+      }
+      if (!roles.length) {
+        return apiError(403, 'FORBIDDEN', 'Missing caller roles.', context.request);
       }
       context.data = context.data ?? {};
       context.data.user = {
@@ -111,24 +137,27 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
     }
 
     const roomToken = context.request.headers.get('x-connect-room-token');
-    if (roomToken && env.LIVEKIT_API_SECRET) {
+    const roomTokenSecret = getConnectRoomTokenSecret(env);
+    if (roomToken && roomTokenSecret) {
       const subPath = getSubPath(context.request);
-      const sessionMatch = subPath.match(/^sessions\/([^/]+)/);
+      const sessionMatch = subPath.match(ROOM_TOKEN_ALLOWED_SESSION_SUBPATHS);
       const expectedSessionId = sessionMatch?.[1];
-      const payload = await verifyConnectRoomToken(
-        env.LIVEKIT_API_SECRET,
-        roomToken,
-        expectedSessionId,
-      );
-      if (payload) {
-        context.data = context.data ?? {};
-        context.data.user = {
-          id: payload.userId,
-          sub: payload.userId,
-          email: payload.email || undefined,
-          roles: payload.roles,
-        };
-        return handler(context);
+      if (expectedSessionId) {
+        const payload = await verifyConnectRoomToken(
+          roomTokenSecret,
+          roomToken,
+          expectedSessionId,
+        );
+        if (payload) {
+          context.data = context.data ?? {};
+          context.data.user = {
+            id: payload.userId,
+            sub: payload.userId,
+            email: payload.email || undefined,
+            roles: payload.roles,
+          };
+          return handler(context);
+        }
       }
     }
 
@@ -138,6 +167,10 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
 
 const handlePocToken = withConnectAuth(async (context) => {
   const env = context.env as PagesEnv;
+  const user = getContextUser(context);
+  if (getActorFromUser(user) !== 'sp2') {
+    return apiError(403, 'FORBIDDEN', 'POC token endpoint is restricted to platform admins.', context.request);
+  }
   if (!isLiveKitConfigured(env)) {
     return apiError(503, 'LIVEKIT_UNAVAILABLE', 'LiveKit Cloud credentials are not configured.', context.request);
   }
@@ -147,16 +180,18 @@ const handlePocToken = withConnectAuth(async (context) => {
   } catch {
     body = {};
   }
-  const user = getContextUser(context);
-  const roomName = typeof body.roomName === 'string' && body.roomName.trim() ? body.roomName.trim() : 'connect-poc-room';
+  const requestedRoom = typeof body.roomName === 'string' && body.roomName.trim() ? body.roomName.trim() : 'connect-poc-room';
+  if (!requestedRoom.startsWith('connect-poc-')) {
+    return apiError(403, 'FORBIDDEN', 'POC tokens may only be minted for connect-poc-* rooms.', context.request);
+  }
   const tokenResult = await mintLiveKitToken(env, {
-    roomName,
+    roomName: requestedRoom,
     identity: user.id,
     name: user.email || user.id,
     isHost: Boolean(body.isHost),
     canPublish: Boolean(body.isHost),
   });
-  return apiSuccess({ roomName, ...tokenResult }, context.request);
+  return apiSuccess({ roomName: requestedRoom, ...tokenResult }, context.request);
 });
 
 const handleListOrganizations = withConnectAuth(async (context) => {
@@ -430,11 +465,14 @@ async function handleLiveKitWebhook(request: Request, env: PagesEnv): Promise<Re
     return apiSuccess(result, request);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg === 'MISSING_WEBHOOK_SIGNATURE') {
-      return apiError(401, 'UNAUTHORIZED', 'Missing webhook signature.', request);
+    if (msg === 'MISSING_WEBHOOK_SIGNATURE' || msg === 'INVALID_WEBHOOK_SIGNATURE') {
+      return apiError(401, 'UNAUTHORIZED', 'Invalid or missing webhook signature.', request);
+    }
+    if (msg.startsWith('INVALID_')) {
+      return apiError(400, 'BAD_REQUEST', 'Malformed webhook payload.', request);
     }
     console.error('[Connect LiveKit Webhook Error]', err);
-    return apiError(400, 'WEBHOOK_ERROR', 'Invalid LiveKit webhook.', request);
+    return apiError(500, 'WEBHOOK_ERROR', 'Failed to process LiveKit webhook.', request);
   }
 }
 

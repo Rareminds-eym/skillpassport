@@ -34,6 +34,25 @@ async function hmacSign(secret: string, data: string): Promise<string> {
   return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+export function getConnectRoomTokenSecret(env: PagesEnv): string | undefined {
+  if (env.LTE_INTERNAL_SECRET?.trim()) {
+    return `connect-room-token:${env.LTE_INTERNAL_SECRET.trim()}`;
+  }
+  if (env.LIVEKIT_API_SECRET?.trim()) {
+    return `connect-room-token:${env.LIVEKIT_API_SECRET.trim()}`;
+  }
+  return undefined;
+}
+
+function timingSafeEqualBase64(a: string, b: string): boolean {
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
 export async function signConnectRoomToken(secret: string, payload: Omit<RoomHostTokenPayload, 'exp'>): Promise<string> {
   const full: RoomHostTokenPayload = { ...payload, exp: Date.now() + 3 * 60 * 60 * 1000 };
   const body = btoa(JSON.stringify(full)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -47,14 +66,15 @@ export async function verifyConnectRoomToken(
   expectedSessionId?: string,
 ): Promise<RoomHostTokenPayload | null> {
   try {
+    if (!expectedSessionId) return null;
     const [body, sig] = token.split('.');
     if (!body || !sig || !secret) return null;
     const expectedSig = await hmacSign(secret, body);
-    if (sig !== expectedSig) return null;
+    if (!timingSafeEqualBase64(sig, expectedSig)) return null;
     const padded = body.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((body.length + 3) % 4);
     const parsed = JSON.parse(atob(padded)) as RoomHostTokenPayload;
     if (!parsed.userId || !parsed.exp || Date.now() > parsed.exp) return null;
-    if (expectedSessionId && parsed.sessionId !== expectedSessionId) return null;
+    if (parsed.sessionId !== expectedSessionId) return null;
     return parsed;
   } catch {
     return null;
@@ -455,9 +475,10 @@ export async function joinConnectSession(
     await recomputeAttendanceSummary(env, participant.id as string);
   }
 
+  const roomTokenSecret = getConnectRoomTokenSecret(env);
   const roomToken =
-    actor === 'sp2' && env.LIVEKIT_API_SECRET
-      ? await signConnectRoomToken(env.LIVEKIT_API_SECRET, {
+    actor === 'sp2' && roomTokenSecret
+      ? await signConnectRoomToken(roomTokenSecret, {
           userId: user.id,
           email: user.email || undefined,
           roles: Array.isArray(user.roles) && user.roles.length ? user.roles : ['super_admin'],
@@ -803,7 +824,8 @@ export async function processLiveKitWebhook(
     ? new Date(Number(event.createdAt) * 1000).toISOString()
     : new Date().toISOString();
 
-  // Deduplicate webhook in connect_webhook_events
+  // Deduplicate webhook in connect_webhook_events (allow retry if failed or lease expired)
+  let eventRowId: string | null = null;
   const { data: insertedEvent, error: insertErr } = await connectDb
     .from('connect_webhook_events')
     .insert({
@@ -819,10 +841,35 @@ export async function processLiveKitWebhook(
     .single();
 
   if (insertErr) {
-    if (insertErr.code === '23505') {
+    if (insertErr.code !== '23505') {
+      throw new Error(insertErr.message);
+    }
+    const { data: existingEvent } = await connectDb
+      .from('connect_webhook_events')
+      .select('id, state, updated_at')
+      .eq('provider_project', PROVIDER_PROJECT)
+      .eq('provider_event_id', eventId)
+      .maybeSingle();
+
+    if (!existingEvent) {
+      throw new Error('WEBHOOK_EVENT_NOT_FOUND');
+    }
+    const isStaleProcessing =
+      existingEvent.state === 'processing' &&
+      existingEvent.updated_at &&
+      Date.now() - new Date(existingEvent.updated_at).getTime() > 60_000;
+
+    if (existingEvent.state !== 'failed' && !isStaleProcessing) {
       return { deduplicated: true, eventId };
     }
-    throw new Error(insertErr.message);
+
+    await connectDb
+      .from('connect_webhook_events')
+      .update({ state: 'processing', updated_at: new Date().toISOString() })
+      .eq('id', existingEvent.id);
+    eventRowId = existingEvent.id as string;
+  } else {
+    eventRowId = insertedEvent.id as string;
   }
 
   try {
@@ -852,12 +899,11 @@ export async function processLiveKitWebhook(
             { onConflict: 'media_grant_id,join_event_key' },
           );
         } else {
-          // Close the most recent open interval for this grant & participant sid
+          // Close the most recent open interval for this grant (API join uses providerIdentity while webhook uses LiveKit SID)
           const { data: openInterval } = await connectDb
             .from('connect_attendance_intervals')
             .select('id')
             .eq('media_grant_id', grant.id)
-            .eq('provider_participant_sid', participantSid)
             .is('left_at', null)
             .order('joined_at', { ascending: false })
             .limit(1)
@@ -877,7 +923,7 @@ export async function processLiveKitWebhook(
     await connectDb
       .from('connect_webhook_events')
       .update({ state: 'processed', processed_at: new Date().toISOString() })
-      .eq('id', insertedEvent.id);
+      .eq('id', eventRowId);
 
     return { deduplicated: false, eventId, eventType: event.event };
   } catch (err) {
@@ -887,7 +933,7 @@ export async function processLiveKitWebhook(
         state: 'failed',
         last_error: err instanceof Error ? err.message : String(err),
       })
-      .eq('id', insertedEvent.id);
+      .eq('id', eventRowId);
     throw err;
   }
 }
