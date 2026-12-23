@@ -133,7 +133,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       key: "cocurricular",
       items: [
         {
-          name: "Clubs & Compitetion",
+          name: "Clubs & Competition",
           path: "/educator/clubs",
           icon: ClipboardDocumentListIcon,
 
