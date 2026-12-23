@@ -1428,6 +1428,31 @@ const LearnerDashboard = () => {
 
   // Dedicated save handlers for each card type (matching Settings pattern)
 
+  // Sync gallery_publications records after the primary project/certificate list saves
+  const syncGalleryPublications = async (items, buildRequest) => {
+    if (!items.length) return [];
+
+    const settled = await Promise.allSettled(
+      items.map(async (entry) => {
+        const res = await apiPost('/learner-profile/actions', buildRequest(entry));
+        if (res?.success === false || res?.data?.success === false) {
+          throw new Error(res?.error?.message || res?.message || 'Gallery save failed');
+        }
+        return entry;
+      })
+    );
+
+    const failures = [];
+    settled.forEach((outcome, index) => {
+      if (outcome.status === 'rejected') {
+        const item = items[index];
+        console.warn('Gallery save failed for item', item.id, outcome.reason);
+        failures.push(item.title || item.id);
+      }
+    });
+    return failures;
+  };
+
   // Projects save handler
   const handleProjectsSave = async (projectsList) => {
     try {
@@ -1456,32 +1481,27 @@ const LearnerDashboard = () => {
       if (result.success) {
         // TSD-1: Save gallery_publications for projects that had gallery data
         const galleryItems = Object.values(galleryMap);
-        if (galleryItems.length > 0) {
-          await Promise.allSettled(
-            galleryItems.map(async (p) => {
-              try {
-                const galleryResult = await apiPost('/learner-profile/actions', {
-                  action: 'save-project-with-gallery',
-                  projectData: { id: p.id, title: p.title },
-                  galleryData: {
-                    galleryCoverImage: p.galleryCoverImage,
-                    galleryImages: p.galleryImages,
-                    galleryDescription: p.galleryDescription,
-                    galleryVideoUrl: p.galleryVideoUrl,
-                  },
-                });
-              } catch (galleryErr) {
-                console.warn('Gallery save failed for project', p.id, galleryErr);
-              }
-            })
-          );
-        }
+        const galleryFailures = await syncGalleryPublications(galleryItems, (p) => ({
+          action: 'save-project-with-gallery',
+          projectData: { id: p.id, title: p.title },
+          galleryData: {
+            galleryCoverImage: p.galleryCoverImage,
+            galleryImages: p.galleryImages,
+            galleryDescription: p.galleryDescription,
+            galleryVideoUrl: p.galleryVideoUrl,
+          },
+        }));
 
         // Refresh projects from table
         if (refreshProjects) {
           await refreshProjects();
         }
 
+        if (galleryFailures.length > 0) {
+          const message = `Projects saved, but gallery details failed to save for ${galleryFailures.length} item(s). Please retry.`;
+          toast.error(message);
+          return { success: false, partial: true, error: message };
+        }
 
         return { success: true };
       } else {
@@ -1521,31 +1541,26 @@ const LearnerDashboard = () => {
       if (result.success) {
         // TSD-1: Save gallery_publications for certificates that had gallery data
         const galleryItems = Object.values(galleryMap);
-        if (galleryItems.length > 0) {
-          await Promise.allSettled(
-            galleryItems.map(async (c) => {
-              try {
-                await apiPost('/learner-profile/actions', {
-                  action: 'save-certificate-with-gallery',
-                  certificateData: { id: c.id, title: c.title },
-                  galleryData: {
-                    galleryCoverImage: c.galleryCoverImage,
-                    galleryImages: c.galleryImages,
-                    galleryDescription: c.galleryDescription,
-                  },
-                });
-              } catch (galleryErr) {
-                console.warn('Gallery save failed for certificate', c.id, galleryErr);
-              }
-            })
-          );
-        }
+        const galleryFailures = await syncGalleryPublications(galleryItems, (c) => ({
+          action: 'save-certificate-with-gallery',
+          certificateData: { id: c.id, title: c.title },
+          galleryData: {
+            galleryCoverImage: c.galleryCoverImage,
+            galleryImages: c.galleryImages,
+            galleryDescription: c.galleryDescription,
+          },
+        }));
 
         // Refresh certificates from table
         if (refreshCertificates) {
           await refreshCertificates();
         }
 
+        if (galleryFailures.length > 0) {
+          const message = `Certificates saved, but gallery details failed to save for ${galleryFailures.length} item(s). Please retry.`;
+          toast.error(message);
+          return { success: false, partial: true, error: message };
+        }
 
         return { success: true };
       } else {

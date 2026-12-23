@@ -198,14 +198,21 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
               .select('project_id, gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id')
               .eq('content_type', 'project')
               .in('project_id', projectIds)
-          : Promise.resolve({ data: [] }),
+          : Promise.resolve({ data: [], error: null }),
         certIds.length > 0
           ? supabase.from('gallery_publications')
               .select('certificate_id, gallery_cover_image, gallery_images, gallery_description, gallery_status, enable_gallery, id')
               .eq('content_type', 'certificate')
               .in('certificate_id', certIds)
-          : Promise.resolve({ data: [] }),
+          : Promise.resolve({ data: [], error: null }),
       ]);
+
+      if (projectGalleryResult.error) {
+        logger.error('project gallery query error', projectGalleryResult.error, { learnerId });
+      }
+      if (certGalleryResult.error) {
+        logger.error('certificate gallery query error', certGalleryResult.error, { learnerId });
+      }
 
       // Merge project gallery data
       if (projectGalleryResult.data && projectGalleryResult.data.length > 0) {

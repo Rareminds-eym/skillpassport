@@ -385,6 +385,31 @@ export const handleUpload: PagesFunction = async (context) => {
       return jsonResponse({ error: typeValidation.error }, 400);
     }
 
+    // Validate context-specific MIME types for gallery uploads
+    const galleryMimeMap: Record<string, string[]> = {
+      'gallery_cover': ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'],
+      'gallery_image': ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'],
+      'gallery_video': ['video/mp4', 'video/webm', 'video/ogg']
+    };
+
+    if (uploadContext in galleryMimeMap) {
+      const allowedMimes = galleryMimeMap[uploadContext];
+      if (!allowedMimes.includes(file.type)) {
+        return jsonResponse({ 
+          error: `File type ${file.type} not allowed for ${uploadContext} context`,
+          allowed: allowedMimes
+        }, 400);
+      }
+      
+      // Validate galleryContentType is either 'project' or 'certificate'
+      if (!galleryContentType || !['project', 'certificate'].includes(galleryContentType)) {
+        return jsonResponse({ 
+          error: 'Invalid or missing galleryContentType. Must be "project" or "certificate"',
+          received: galleryContentType
+        }, 400);
+      }
+    }
+
     // Layer 3: File extension validation
     // Prevents extension spoofing (e.g., malware.exe renamed to malware.png)
     // Validates that the file extension matches the declared MIME type

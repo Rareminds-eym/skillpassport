@@ -567,28 +567,77 @@ const ProfileItemModal = ({
   };
 
   const handleGalleryImagesUpload = async (field, files) => {
-    const fileArray = Array.from(files);
-    const existing = Array.isArray(formData[field.name]) ? formData[field.name] : [];
-    const existingPreviews = Array.isArray(formData[`${field.name}_previews`]) ? formData[`${field.name}_previews`] : [];
-    const remaining = (field.maxFiles || 10) - existing.length;
+    const fileArray = Array.from(files || []);
+    if (fileArray.length === 0) return;
+
+    const maxFiles = field.maxFiles || 10;
+    const currentCount = Array.isArray(formData[field.name]) ? formData[field.name].length : 0;
+    const remaining = maxFiles - currentCount;
     if (fileArray.length > remaining) {
-      toast.error(`You can only add ${remaining} more image(s). Max ${field.maxFiles || 10} total.`);
+      toast.error(`You can only add ${Math.max(0, remaining)} more image(s). Max ${maxFiles} total.`);
       return;
     }
-    try {
-      toast.loading('Uploading images...', { id: 'images-upload' });
-      const urls = await Promise.all(
-        fileArray.map(f => uploadGalleryFile(f, field.uploadContext, field.galleryContentType))
+
+    toast.loading('Uploading images...', { id: 'images-upload' });
+
+    const results = new Array(fileArray.length);
+    let nextIndex = 0;
+    const concurrency = Math.min(3, fileArray.length);
+
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (nextIndex < fileArray.length) {
+          const idx = nextIndex;
+          nextIndex += 1;
+          const file = fileArray[idx];
+          try {
+            const url = await uploadGalleryFile(file, field.uploadContext, field.galleryContentType);
+            results[idx] = { status: 'fulfilled', file, url };
+          } catch (err) {
+            results[idx] = { status: 'rejected', file, error: err };
+          }
+        }
+      })
+    );
+
+    const succeeded = results.filter((r) => r?.status === 'fulfilled' && r.url);
+    const failed = results.filter((r) => r?.status === 'rejected' || !r?.url);
+
+    if (succeeded.length > 0) {
+      const previewUrls = succeeded.map((entry) => URL.createObjectURL(entry.file));
+      setFormData(prev => {
+        const prevUrls = Array.isArray(prev[field.name]) ? prev[field.name] : [];
+        const rawPreviews = prev[`${field.name}_previews`];
+        const prevPreviews =
+          rawPreviews && typeof rawPreviews === 'object' && !Array.isArray(rawPreviews)
+            ? { ...rawPreviews }
+            : {};
+        const availableSlots = Math.max(0, maxFiles - prevUrls.length);
+        const accepted = succeeded.slice(0, availableSlots);
+        succeeded.slice(availableSlots).forEach((_, idx) => {
+          URL.revokeObjectURL(previewUrls[availableSlots + idx]);
+        });
+        accepted.forEach((entry, idx) => {
+          prevPreviews[entry.url] = previewUrls[idx];
+        });
+        return {
+          ...prev,
+          [field.name]: [...prevUrls, ...accepted.map((entry) => entry.url)],
+          [`${field.name}_previews`]: prevPreviews,
+        };
+      });
+    }
+
+    if (failed.length === 0) {
+      toast.success(`${succeeded.length} image(s) uploaded!`, { id: 'images-upload' });
+    } else if (succeeded.length > 0) {
+      const failedNames = failed.map((entry) => entry.file?.name || 'image').slice(0, 3).join(', ');
+      toast.error(
+        `${succeeded.length} uploaded, ${failed.length} failed (${failedNames}${failed.length > 3 ? '...' : ''})`,
+        { id: 'images-upload' }
       );
-      const previewUrls = fileArray.map(f => URL.createObjectURL(f));
-      setFormData(prev => ({
-        ...prev,
-        [field.name]: [...existing, ...urls],
-        [`${field.name}_previews`]: [...existingPreviews, ...previewUrls],
-      }));
-      toast.success(`${urls.length} image(s) uploaded!`, { id: 'images-upload' });
-    } catch (err) {
-      toast.error(err.message || 'Image upload failed', { id: 'images-upload' });
+    } else {
+      toast.error(failed[0]?.error?.message || 'Image upload failed', { id: 'images-upload' });
     }
   };
 
@@ -610,11 +659,25 @@ const ProfileItemModal = ({
   };
 
   const removeGalleryImage = (fieldName, index) => {
-    setFormData(prev => ({
-      ...prev,
-      [fieldName]: (prev[fieldName] || []).filter((_, i) => i !== index),
-      [`${fieldName}_previews`]: (prev[`${fieldName}_previews`] || []).filter((_, i) => i !== index),
-    }));
+    setFormData(prev => {
+      const prevUrls = Array.isArray(prev[fieldName]) ? prev[fieldName] : [];
+      const removedUrl = prevUrls[index];
+      const nextUrls = prevUrls.filter((_, i) => i !== index);
+      const rawPreviews = prev[`${fieldName}_previews`];
+      const nextPreviews =
+        rawPreviews && typeof rawPreviews === 'object' && !Array.isArray(rawPreviews)
+          ? { ...rawPreviews }
+          : {};
+      if (removedUrl && !nextUrls.includes(removedUrl) && nextPreviews[removedUrl]) {
+        URL.revokeObjectURL(nextPreviews[removedUrl]);
+        delete nextPreviews[removedUrl];
+      }
+      return {
+        ...prev,
+        [fieldName]: nextUrls,
+        [`${fieldName}_previews`]: nextPreviews,
+      };
+    });
   };
   // ─────────────────────────────────────────────────────────────────
 
@@ -758,7 +821,11 @@ const ProfileItemModal = ({
             {Array.isArray(formData[field.name]) && formData[field.name].length > 0 && (
               <div className="grid grid-cols-4 gap-2">
                 {formData[field.name].map((url, idx) => {
-                  const previewUrl = (formData[`${field.name}_previews`] || [])[idx];
+                  const previewMap = formData[`${field.name}_previews`];
+                  const previewUrl =
+                    previewMap && typeof previewMap === 'object' && !Array.isArray(previewMap)
+                      ? previewMap[url]
+                      : undefined;
                   const resolvedUrl = previewUrl || resolvedGalleryUrls[url] || (!isStorageMediaUrl(url) || failedGalleryUrls[url] ? url : null);
                   return (
                     <div key={idx} className="relative group h-16 rounded-lg overflow-hidden border border-gray-200">

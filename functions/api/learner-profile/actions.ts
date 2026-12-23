@@ -33,6 +33,66 @@ function arraysEqual(a: string[], b: string[]): boolean {
 }
 
 /**
+ * Whitelist editable fields for projects on updates (strips restricted fields
+ * like approval_status, enabled, verified_data, pending_edit_data, has_pending_edit, etc.)
+ */
+function whitelistProjectEditableFields(data: Record<string, any>): Record<string, any> {
+  const editableFields = [
+    'title',
+    'description',
+    'status',
+    'start_date',
+    'end_date',
+    'duration',
+    'tech_stack',
+    'demo_link',
+    'github_link',
+    'certificate_url',
+    'video_url',
+    'ppt_url',
+    'organization',
+    'role',
+  ];
+
+  const result: Record<string, any> = {};
+  for (const field of editableFields) {
+    if (field in data) {
+      result[field] = data[field];
+    }
+  }
+  return result;
+}
+
+/**
+ * Whitelist editable fields for certificates on updates (strips restricted fields
+ * like approval_status, enabled, verified_data, pending_edit_data, has_pending_edit, etc.)
+ */
+function whitelistCertificateEditableFields(data: Record<string, any>): Record<string, any> {
+  const editableFields = [
+    'title',
+    'issuer',
+    'level',
+    'credential_id',
+    'link',
+    'issued_on',
+    'description',
+    'status',
+    'platform',
+    'instructor',
+    'category',
+    'expiry_date',
+  ];
+
+  const result: Record<string, any> = {};
+  for (const field of editableFields) {
+    if (field in data) {
+      result[field] = data[field];
+    }
+  }
+  return result;
+}
+
+/**
  * Sync gallery_publications for a project or certificate without resetting
  * existing approval/withdrawal status when its gallery fields are unchanged.
  */
@@ -68,6 +128,7 @@ async function upsertGalleryPublicationRecord(params: {
     )
     .eq('content_type', contentType)
     .eq(fkColumn, itemId)
+    .eq('user_id', userId)
     .maybeSingle();
 
   if (lookupErr) {
@@ -139,19 +200,66 @@ async function upsertGalleryPublicationRecord(params: {
   }
 
   galleryPayload.created_at = nowIso;
-  const { data: newGallery, error: galleryErr } = await database
-    .from('gallery_publications')
-    .insert(galleryPayload)
-    .select('id')
-    .single();
-  if (galleryErr) {
-    return { galleryPublicationId: null, galleryStatus: 'none', error: galleryErr };
+  
+  try {
+    const { data: newGallery, error: galleryErr } = await database
+      .from('gallery_publications')
+      .insert(galleryPayload)
+      .select('id')
+      .single();
+    
+    if (galleryErr) {
+      // Check if error is a unique constraint violation (PostgreSQL error code 23505)
+      // This can happen with concurrent saves: both threads pass the maybeSingle() check
+      // and both try to insert, but only one succeeds. The other needs to handle this gracefully.
+      if (galleryErr.code === '23505') {
+        // Re-read the gallery record that was just created by the concurrent thread
+        const { data: existingGallery, error: retryErr } = await database
+          .from('gallery_publications')
+          .select('id, gallery_status')
+          .eq('content_type', contentType)
+          .eq(fkColumn, itemId)
+          .eq('user_id', userId)
+          .maybeSingle();
+        
+        if (retryErr) {
+          return { galleryPublicationId: null, galleryStatus: 'none', error: retryErr };
+        }
+        
+        if (existingGallery) {
+          // Update the existing record with our data instead
+          const { error: updateErr } = await database
+            .from('gallery_publications')
+            .update(galleryPayload)
+            .eq('id', existingGallery.id);
+          
+          if (updateErr) {
+            return { galleryPublicationId: null, galleryStatus: 'none', error: updateErr };
+          }
+          
+          return {
+            galleryPublicationId: existingGallery.id,
+            galleryStatus: nextStatus,
+            error: null,
+          };
+        }
+      }
+      
+      return { galleryPublicationId: null, galleryStatus: 'none', error: galleryErr };
+    }
+    
+    return {
+      galleryPublicationId: newGallery.id,
+      galleryStatus: nextStatus,
+      error: null,
+    };
+  } catch (err) {
+    return { 
+      galleryPublicationId: null, 
+      galleryStatus: 'none', 
+      error: err instanceof Error ? err : new Error(String(err)) 
+    };
   }
-  return {
-    galleryPublicationId: newGallery.id,
-    galleryStatus: nextStatus,
-    error: null,
-  };
 }
 
 const handleProfileAction = async (context: AuthenticatedPagesContext) => {
@@ -322,11 +430,15 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         const certs = data || [];
         if (certs.length > 0) {
           const certIds = certs.map((c: any) => c.id);
-          const { data: galleryData } = await database
+          const { data: galleryData, error: galleryError } = await database
             .from('gallery_publications')
             .select('certificate_id, gallery_cover_image, gallery_images, gallery_description, gallery_status, enable_gallery, id')
             .eq('content_type', 'certificate')
             .in('certificate_id', certIds);
+
+          if (galleryError) {
+            logger.error('certificate gallery query error', galleryError, { learnerId });
+          }
 
           if (galleryData && galleryData.length > 0) {
             const galleryMap: Record<string, any> = {};
@@ -380,11 +492,15 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         const projects = data || [];
         if (projects.length > 0) {
           const projectIds = projects.map((p: any) => p.id);
-          const { data: galleryData } = await database
+          const { data: galleryData, error: galleryError } = await database
             .from('gallery_publications')
             .select('project_id, gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id')
             .eq('content_type', 'project')
             .in('project_id', projectIds);
+
+          if (galleryError) {
+            logger.error('project gallery query error', galleryError, { learnerId });
+          }
 
           if (galleryData && galleryData.length > 0) {
             const galleryMap: Record<string, any> = {};
@@ -1693,7 +1809,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
 
         // 1. Upsert the project record
         const projectPayload: Record<string, any> = {
-          ...projectData,
+          ...whitelistProjectEditableFields(projectData),
           learner_id: learnerRow.id,
           updated_at: new Date().toISOString(),
         };
@@ -1701,13 +1817,17 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         let projectId = projectData.id;
 
         if (projectId) {
-          // Update existing project
-          const { error: projErr } = await supabase
+          // Update existing project — verify ownership
+          const { data: updated, error: projErr } = await supabase
             .from('projects')
             .update(projectPayload)
             .eq('id', projectId)
-            .eq('learner_id', learnerRow.id);
+            .eq('learner_id', learnerRow.id)
+            .select('id');
           if (projErr) return apiDbError(projErr, context.request, { startTime });
+          if (!updated || updated.length === 0) {
+            return apiError(404, 'NOT_FOUND', 'Project not found or access denied', context.request, { startTime });
+          }
         } else {
           // Insert new project
           projectPayload.created_at = new Date().toISOString();
@@ -1777,7 +1897,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
 
         // 1. Upsert the certificate record
         const certPayload: Record<string, any> = {
-          ...certificateData,
+          ...whitelistCertificateEditableFields(certificateData),
           learner_id: learnerRow.id,
           updated_at: new Date().toISOString(),
         };
@@ -1785,12 +1905,17 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         let certificateId = certificateData.id;
 
         if (certificateId) {
-          const { error: certErr } = await supabase
+          // Update existing certificate — verify ownership
+          const { data: updated, error: certErr } = await supabase
             .from('certificates')
             .update(certPayload)
             .eq('id', certificateId)
-            .eq('learner_id', learnerRow.id);
+            .eq('learner_id', learnerRow.id)
+            .select('id');
           if (certErr) return apiDbError(certErr, context.request, { startTime });
+          if (!updated || updated.length === 0) {
+            return apiError(404, 'NOT_FOUND', 'Certificate not found or access denied', context.request, { startTime });
+          }
         } else {
           certPayload.created_at = new Date().toISOString();
           certPayload.approval_status = 'pending';
