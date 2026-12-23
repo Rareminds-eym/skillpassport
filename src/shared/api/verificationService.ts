@@ -27,6 +27,7 @@ type ItemType =
   | 'training' 
   | 'experience' 
   | 'certificate' 
+  | 'project'
   | 'skill'
   | 'education';
 
@@ -173,6 +174,11 @@ export const approveExperience = createApprovalFunction('experience');
 export const approveCertificate = createApprovalFunction('certificate');
 
 /**
+ * Approves a project submission
+ */
+export const approveProject = createApprovalFunction('project');
+
+/**
  * Approves a skill submission
  */
 export const approveSkill = createApprovalFunction('skill');
@@ -198,6 +204,11 @@ export const rejectExperience = createRejectionFunction('experience');
  * Rejects a certificate submission
  */
 export const rejectCertificate = createRejectionFunction('certificate');
+
+/**
+ * Rejects a project submission
+ */
+export const rejectProject = createRejectionFunction('project');
 
 /**
  * Rejects a skill submission
