@@ -641,7 +641,15 @@ const ProfileItemModal = ({
 
       }
 
-      await onSave(savedItem);
+      const saveResult = await onSave(savedItem);
+      
+      // Check if save was successful. If gallery sync failed (success: false, partial: true),
+      // stay open so user can retry without losing form state or orphaning R2 uploads
+      if (saveResult?.success === false) {
+        logger.warn('Save failed with partial state', saveResult);
+        return; // Stay open, let user retry
+      }
+      
       savedSessionRef.current = true;
       uploadedSessionUrlsRef.current.clear();
       onClose();

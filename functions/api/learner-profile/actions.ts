@@ -529,7 +529,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
             .in('certificate_id', certIds);
 
           if (galleryError) {
-            logger.error('certificate gallery query error', galleryError, { learnerId });
+            return apiDbError(galleryError, context.request, { startTime });
           }
 
           if (galleryData && galleryData.length > 0) {
@@ -591,7 +591,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
             .in('project_id', projectIds);
 
           if (galleryError) {
-            logger.error('project gallery query error', galleryError, { learnerId });
+            return apiDbError(galleryError, context.request, { startTime });
           }
 
           if (galleryData && galleryData.length > 0) {
