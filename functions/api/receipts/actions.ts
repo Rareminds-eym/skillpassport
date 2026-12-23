@@ -27,6 +27,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     const { data, error } = await supabase
       .from('pre_registrations')
       .select('*')
+      .eq('email', user.email)
       .eq('razorpay_order_id', orderId)
       .maybeSingle();
     if (error) return apiDbError(error, context.request);
@@ -38,6 +39,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     const { data, error } = await supabase
       .from('pre_registrations')
       .select('*')
+      .eq('email', user.email)
       .eq('id', id)
       .maybeSingle();
     if (error) return apiDbError(error, context.request);
@@ -52,6 +54,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     const { data: orderData, error: orderError } = await supabase
       .from('pre_registrations')
       .select('*')
+      .eq('email', user.email)
       .eq('razorpay_order_id', orderId)
       .maybeSingle();
 
@@ -63,6 +66,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     const { data: idData, error: idError } = await supabase
       .from('pre_registrations')
       .select('*')
+      .eq('email', user.email)
       .eq('id', orderId)
       .maybeSingle();
 

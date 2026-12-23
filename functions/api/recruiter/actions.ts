@@ -7,7 +7,6 @@ import { readSubscriptionCreditUsage } from '../../lib/subscriptions/credits';
 import { subscriptionFailure } from '../../lib/subscriptions/current-subscription';
 import { apiSuccess, apiError, apiDbError, apiMethodNotAllowed } from '../../lib/response';
 import { notifyLearnersOfNewOpportunity } from '../../lib/newOpportunityNotifications';
-import { verifyOrgAccess } from '../../lib/permissions';
 import { verifyOrgPermission } from '../../lib/permissions';
 import { reviewApplicationSchema } from '../../../src/shared/schemas/applicationReview';
 import { createRequisitionSchema, updateRequisitionSchema, validSalaryRange } from '../../lib/requisitionValidation';
@@ -252,6 +251,8 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // 🔒 Same scoping: templates may only be created/edited for the caller's org
       const orgId = await resolveOrgId();
       if (!orgId) return apiError(400, 'VALIDATION_ERROR', 'organizationId required', context.request);
+      const templateAccess = await verifyOrgPermission(supabase, user, orgId, 'recruitment.team_manage');
+      if (!templateAccess.allowed) return templateAccess.error || apiError(403, 'FORBIDDEN', 'You cannot manage templates', context.request);
 
       const { error } = await supabase
         .from('organization_email_templates')
@@ -605,13 +606,10 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiError(400, 'VALIDATION_ERROR', 'organizationId is required', context.request);
       }
 
-      // 🔒 Authority check: a non-JWT organization (client-named or resolved
-      // from membership) requires verified access before use
-      if ((user as any)?.org_id !== orgId) {
-        const access = await verifyOrgAccess(supabase, user.sub, orgId);
-        if (!access.allowed) {
-          return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
-        }
+      // 🔒 Authority check: posting needs the job_create permission in the token's own org.
+      const access = await verifyOrgPermission(supabase, user, orgId, 'recruitment.job_create');
+      if (!access.allowed) {
+        return access.error || apiError(403, 'FORBIDDEN', 'Access denied to this organization', context.request);
       }
 
       if (orgId) {
@@ -669,6 +667,9 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       const orgId = await resolveOrgId();
       const owns = existing.organization_id ? existing.organization_id === orgId : existing.created_by === user.id;
       if (!owns) return apiError(403, 'FORBIDDEN', 'You do not have access to this opportunity', context.request);
+      const editAccess = existing.organization_id
+        ? await verifyOrgPermission(supabase, user, existing.organization_id, 'recruitment.job_edit') : { allowed: true };
+      if (!editAccess.allowed) return apiError(403, 'FORBIDDEN', 'You cannot edit this opportunity', context.request);
 
       // 🔒 Mass-assignment hardening (r2 audit residual found in this legacy
       // alias): the unhardened spread previously let an authenticated caller
