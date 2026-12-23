@@ -314,6 +314,62 @@ function isValidGuidanceSectionContent(content: any, expectedCount: number): boo
 }
 
 /**
+ * Deterministic repair of common model shape variants BEFORE validation, so
+ * a substantively correct generation is not discarded over field naming:
+ * sections given as an array (kind/type/name tagged), `description`/`text`/
+ * `summary` used instead of `desc`, highlights given as objects or under
+ * points/bullets/items, and over-count highlight lists truncated to the
+ * stage's exact count. Normalized content is the model's own text only —
+ * nothing is fabricated; under-count or missing desc stays invalid and flows
+ * into the existing retry-with-errors path. Mutates in place, like
+ * sanitizeSectionIntros below.
+ */
+export function normalizeStageGuidance(guidance: unknown): void {
+  if (!guidance || typeof guidance !== 'object' || Array.isArray(guidance)) return;
+  const data = guidance as Record<string, unknown>;
+  for (const stageId of REQUIRED_STAGE_IDS) {
+    const entry = data[stageId];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const e = entry as Record<string, unknown>;
+    if (Array.isArray(e.sections)) {
+      const obj: Record<string, unknown> = {};
+      for (const item of e.sections) {
+        if (!item || typeof item !== 'object') continue;
+        const it = item as Record<string, unknown>;
+        const kind = String(it.kind ?? it.type ?? it.name ?? '').toLowerCase();
+        if (kind) obj[kind] = it;
+      }
+      e.sections = obj;
+    }
+    const sections = e.sections;
+    if (!sections || typeof sections !== 'object' || Array.isArray(sections)) continue;
+    const count = STAGE_HIGHLIGHT_COUNT[stageId];
+    for (const kind of Object.keys(sections as Record<string, unknown>)) {
+      const raw = (sections as Record<string, unknown>)[kind];
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const content = raw as Record<string, unknown>;
+      if (typeof content.desc !== 'string' || !content.desc.trim()) {
+        const alt = content.description ?? content.text ?? content.summary;
+        if (typeof alt === 'string' && alt.trim()) content.desc = alt;
+      }
+      const hl = content.highlights ?? content.points ?? content.bullets ?? content.items;
+      if (Array.isArray(hl)) {
+        const strings = hl.flatMap((h: unknown) => {
+          if (typeof h === 'string') return h.trim() ? [h] : [];
+          if (h && typeof h === 'object') {
+            const o = h as Record<string, unknown>;
+            const t = o.text ?? o.highlight ?? o.point ?? o.title ?? o.description;
+            return typeof t === 'string' && t.trim() ? [t] : [];
+          }
+          return [];
+        });
+        content.highlights = strings.slice(0, count);
+      }
+    }
+  }
+}
+
+/**
  * Defensive length caps for sectionIntro (heading/description), independent
  * of required stage-guidance validation: a stage whose parent/instructional/actionSteps are
  * all valid must still render those even if sectionIntro alone is malformed
@@ -458,6 +514,7 @@ export async function generateMiddleSchoolReports(
         continue;
       }
 
+      normalizeStageGuidance(parsed.stage_guidance);
       const guidanceErrors = getStageGuidanceValidationErrors(parsed.stage_guidance);
 
       // Validate all required outputs (8 outputs per BRD FR-33 and PRD Section 18.1)
