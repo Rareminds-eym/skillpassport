@@ -79,9 +79,9 @@ export const FILE_SIZE_LIMITS: FileSizeLimits = {
     description: 'Gallery screenshot images (JPG/PNG/WebP)'
   },
   gallery_video: {
-    maxSize: 100 * 1024 * 1024,  // 100MB
-    displaySize: '100 MB',
-    description: 'Gallery demo video (MP4/WebM/MOV)'
+    maxSize: 50 * 1024 * 1024,  // 50MB
+    displaySize: '50 MB',
+    description: 'Gallery demo video (MP4/WebM)'
   },
   default: {
     maxSize: 10 * 1024 * 1024,  // 10MB

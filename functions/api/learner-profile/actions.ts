@@ -25,11 +25,57 @@ function normalizeImageList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-    .filter(Boolean);
+    .filter(Boolean)
+    .slice(0, 10); // Cap at 10 images
 }
 
 function arraysEqual(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((val, idx) => val === b[idx]);
+}
+
+/**
+ * Validate gallery URL is from authorized storage origin.
+ * Allows:
+ * - https:// URLs to configured storage domain or /api/storage/document-access
+ * - For document-access, requires key parameter to start with uploads/{userId}/gallery/
+ */
+function isValidGalleryUrl(url: string, userId: string): boolean {
+  if (!url) return true; // null/empty is ok
+  
+  try {
+    const parsed = new URL(url);
+    
+    // Require HTTPS
+    if (parsed.protocol !== 'https:') {
+      return false;
+    }
+    
+    // Check for storage domain or document-access path
+    // Accept: https://r2-bucket-domain/uploads/{userId}/gallery/...
+    // Accept: https://app-domain/api/storage/document-access?key=uploads/{userId}/gallery/...
+    const isDocAccessPath = parsed.pathname.includes('/api/storage/document-access');
+    
+    if (isDocAccessPath) {
+      // Extract and validate key parameter
+      const key = parsed.searchParams.get('key');
+      if (!key) return false;
+      // Key must start with uploads/{userId}/gallery/
+      return key.startsWith(`uploads/${userId}/gallery/`);
+    }
+    
+    // For direct R2 URLs, check if path starts with uploads/{userId}/gallery/
+    return parsed.pathname.includes(`uploads/${userId}/gallery/`);
+  } catch {
+    return false; // Invalid URL
+  }
+}
+
+/**
+ * Validate gallery description length (max 1000 characters)
+ */
+function isValidGalleryDescription(text: string | null): boolean {
+  if (!text) return true;
+  return text.length <= 1000;
 }
 
 /**
@@ -113,18 +159,33 @@ async function upsertGalleryPublicationRecord(params: {
   const nextVideo =
     contentType === 'project' ? normalizeNullableText(galleryData?.galleryVideoUrl) : null;
 
+  // Validate gallery URLs for security: must be from storage origin or document-access path
+  if (nextCover && !isValidGalleryUrl(nextCover, userId)) {
+    return { galleryPublicationId: null, galleryStatus: 'none', error: new Error('Invalid gallery cover image URL') };
+  }
+  for (const img of nextImages) {
+    if (!isValidGalleryUrl(img, userId)) {
+      return { galleryPublicationId: null, galleryStatus: 'none', error: new Error('Invalid gallery image URL') };
+    }
+  }
+  if (nextVideo && !isValidGalleryUrl(nextVideo, userId)) {
+    return { galleryPublicationId: null, galleryStatus: 'none', error: new Error('Invalid gallery video URL') };
+  }
+  
+  // Validate gallery description length (max 1000 characters)
+  if (!isValidGalleryDescription(nextDescription)) {
+    return { galleryPublicationId: null, galleryStatus: 'none', error: new Error('Gallery description exceeds 1000 character limit') };
+  }
+
   const hasGalleryContent = Boolean(
     nextCover || nextDescription || nextImages.length > 0 || nextVideo,
   );
 
-  if (!hasGalleryContent) {
-    return { galleryPublicationId: null, galleryStatus: 'none', error: null };
-  }
-
+  // Look up existing gallery row early - we need it for both content and no-content cases
   const { data: existingGallery, error: lookupErr } = await database
     .from('gallery_publications')
     .select(
-      'id, gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status',
+      'id, gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery',
     )
     .eq('content_type', contentType)
     .eq(fkColumn, itemId)
@@ -133,6 +194,31 @@ async function upsertGalleryPublicationRecord(params: {
 
   if (lookupErr) {
     return { galleryPublicationId: null, galleryStatus: 'none', error: lookupErr };
+  }
+
+  // Handle case where learner cleared all gallery content
+  if (!hasGalleryContent) {
+    if (existingGallery) {
+      // Row exists but content was cleared: update to withdrawn state
+      const { error: withdrawErr } = await database
+        .from('gallery_publications')
+        .update({
+          gallery_cover_image: null,
+          gallery_images: [],
+          gallery_description: null,
+          gallery_video_url: null,
+          enable_gallery: false,
+          gallery_status: 'withdrawn',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existingGallery.id);
+      
+      if (withdrawErr) {
+        return { galleryPublicationId: null, galleryStatus: 'none', error: withdrawErr };
+      }
+    }
+    // Return success whether row existed or not
+    return { galleryPublicationId: existingGallery?.id || null, galleryStatus: 'withdrawn', error: null };
   }
 
   if (existingGallery) {
@@ -158,7 +244,13 @@ async function upsertGalleryPublicationRecord(params: {
   }
 
   const nowIso = new Date().toISOString();
-  const nextStatus = isB2C ? 'pending' : 'none';
+  const isWithdrawn = Boolean(
+    existingGallery &&
+      (existingGallery.enable_gallery === false ||
+        existingGallery.gallery_status === 'withdrawn'),
+  );
+  const nextEnableGallery = !isWithdrawn;
+  const nextStatus = isWithdrawn ? 'withdrawn' : isB2C ? 'pending' : 'none';
 
   const galleryPayload: Record<string, any> = {
     content_type: contentType,
@@ -168,7 +260,7 @@ async function upsertGalleryPublicationRecord(params: {
     gallery_images: nextImages,
     gallery_description: nextDescription,
     gallery_video_url: nextVideo,
-    enable_gallery: true,
+    enable_gallery: nextEnableGallery,
     gallery_status: nextStatus,
     gallery_approved_at: null,
     gallery_approved_by: null,
@@ -176,7 +268,7 @@ async function upsertGalleryPublicationRecord(params: {
     updated_at: nowIso,
   };
 
-  if (isB2C) {
+  if (nextEnableGallery && isB2C) {
     galleryPayload.gallery_consent_at = nowIso;
     galleryPayload.gallery_consent_by = userId;
   } else {
@@ -1791,6 +1883,9 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         } = params;
 
         if (!projectData) return apiError(400, 'VALIDATION_ERROR', 'Missing projectData', context.request, { startTime });
+        if (typeof projectData !== 'object' || projectData === null || Array.isArray(projectData)) {
+          return apiError(400, 'VALIDATION_ERROR', 'projectData must be a valid object', context.request, { startTime });
+        }
 
         // Resolve learner row to get school_id / college_id for B2B vs B2C check
         // NOTE: use database (raw service client) — supabase proxy blocks unscoped learner queries
@@ -1879,6 +1974,9 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         } = params;
 
         if (!certificateData) return apiError(400, 'VALIDATION_ERROR', 'Missing certificateData', context.request, { startTime });
+        if (typeof certificateData !== 'object' || certificateData === null || Array.isArray(certificateData)) {
+          return apiError(400, 'VALIDATION_ERROR', 'certificateData must be a valid object', context.request, { startTime });
+        }
 
         // Resolve learner row
         // NOTE: use database (raw service client) — supabase proxy blocks unscoped learner queries

@@ -1483,7 +1483,7 @@ const LearnerDashboard = () => {
         const galleryItems = Object.values(galleryMap);
         const galleryFailures = await syncGalleryPublications(galleryItems, (p) => ({
           action: 'save-project-with-gallery',
-          projectData: { id: p.id, title: p.title },
+          projectData: { id: p.id },
           galleryData: {
             galleryCoverImage: p.galleryCoverImage,
             galleryImages: p.galleryImages,
@@ -1543,7 +1543,7 @@ const LearnerDashboard = () => {
         const galleryItems = Object.values(galleryMap);
         const galleryFailures = await syncGalleryPublications(galleryItems, (c) => ({
           action: 'save-certificate-with-gallery',
-          certificateData: { id: c.id, title: c.title },
+          certificateData: { id: c.id },
           galleryData: {
             galleryCoverImage: c.galleryCoverImage,
             galleryImages: c.galleryImages,

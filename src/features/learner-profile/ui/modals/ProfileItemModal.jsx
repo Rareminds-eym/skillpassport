@@ -11,8 +11,8 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { getDocumentUrl } from '@/shared/api/fileUploadService';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { deleteFile, getDocumentUrl } from '@/shared/api/fileUploadService';
 import { ssoClient } from '@/shared/api/ssoClient';
 import { Button } from '@/shared/ui/ButtonNew';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/shared/ui/DialogNew';
@@ -72,6 +72,68 @@ const ProfileItemModal = ({
   const [resolvedGalleryUrls, setResolvedGalleryUrls] = useState({});
   const [failedGalleryUrls, setFailedGalleryUrls] = useState({});
   const [previewMedia, setPreviewMedia] = useState(null);
+  const localBlobUrlsRef = useRef(new Set());
+  const uploadedSessionUrlsRef = useRef(new Set());
+  const savedSessionRef = useRef(false);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const formDataRef = useRef(formData);
+  formDataRef.current = formData;
+
+  const createTrackedBlobUrl = useCallback((file) => {
+    const blobUrl = URL.createObjectURL(file);
+    localBlobUrlsRef.current.add(blobUrl);
+    return blobUrl;
+  }, []);
+
+  const revokeTrackedBlobUrl = useCallback((blobUrl) => {
+    if (!blobUrl || typeof blobUrl !== 'string') return;
+    if (localBlobUrlsRef.current.has(blobUrl)) {
+      URL.revokeObjectURL(blobUrl);
+      localBlobUrlsRef.current.delete(blobUrl);
+    } else if (blobUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }, []);
+
+  const deleteSessionUpload = useCallback((url) => {
+    if (!url || !uploadedSessionUrlsRef.current.has(url)) return;
+    uploadedSessionUrlsRef.current.delete(url);
+    deleteFile(url).catch((err) => {
+      logger.warn('Failed to cleanup orphaned R2 upload', { url, error: err?.message });
+    });
+  }, []);
+
+  const cleanupSessionResources = useCallback((deleteUncommittedR2) => {
+    localBlobUrlsRef.current.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
+    localBlobUrlsRef.current.clear();
+
+    if (deleteUncommittedR2) {
+      const pendingDeletes = Array.from(uploadedSessionUrlsRef.current);
+      uploadedSessionUrlsRef.current.clear();
+      pendingDeletes.forEach((url) => {
+        deleteFile(url).catch((err) => {
+          logger.warn('Failed to cleanup cancelled R2 upload', { url, error: err?.message });
+        });
+      });
+    } else {
+      uploadedSessionUrlsRef.current.clear();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      savedSessionRef.current = false;
+      return;
+    }
+    cleanupSessionResources(!savedSessionRef.current);
+  }, [isOpen, cleanupSessionResources]);
+
+  useEffect(() => {
+    return () => {
+      cleanupSessionResources(!savedSessionRef.current);
+    };
+  }, [cleanupSessionResources]);
 
   useEffect(() => {
     if (item) {
@@ -251,6 +313,8 @@ const ProfileItemModal = ({
     return () => {
       cancelled = true;
       createdBlobUrls.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
+      setResolvedGalleryUrls({});
+      setFailedGalleryUrls({});
     };
   }, [isOpen, formData.galleryCoverImage, formData.galleryVideoUrl, formData.galleryImages]);
 
@@ -384,6 +448,11 @@ const ProfileItemModal = ({
   // Process form data and return the processed item
   const processFormData = useCallback(() => {
     const processedData = { ...formData };
+    Object.keys(processedData).forEach(key => {
+      if (key.endsWith('_preview') || key.endsWith('_previews')) {
+        delete processedData[key];
+      }
+    });
 
     // Process special field types
     config.fields.forEach(field => {
@@ -517,6 +586,8 @@ const ProfileItemModal = ({
       }
 
       await onSave(savedItem);
+      savedSessionRef.current = true;
+      uploadedSessionUrlsRef.current.clear();
       onClose();
     } catch (error) {
       logger.error('Error saving profile item', error);
@@ -553,13 +624,26 @@ const ProfileItemModal = ({
     try {
       toast.loading('Uploading cover image...', { id: 'cover-upload' });
       const url = await uploadGalleryFile(file, field.uploadContext, field.galleryContentType);
-      // Store R2 URL for saving, use local blob URL for preview
-      const previewUrl = URL.createObjectURL(file);
+      if (!isOpenRef.current) {
+        deleteFile(url).catch(() => {});
+        toast.dismiss('cover-upload');
+        return;
+      }
+      uploadedSessionUrlsRef.current.add(url);
+      const previewUrl = createTrackedBlobUrl(file);
+      const prevUrl = formDataRef.current[field.name];
+      const prevPreview = formDataRef.current[`${field.name}_preview`];
       setFormData(prev => ({
         ...prev,
         [field.name]: url,                          // R2 URL — saved to DB
         [`${field.name}_preview`]: previewUrl,       // blob URL — for <img> preview only
       }));
+      if (prevPreview && prevPreview !== previewUrl) {
+        revokeTrackedBlobUrl(prevPreview);
+      }
+      if (prevUrl && prevUrl !== url) {
+        deleteSessionUpload(prevUrl);
+      }
       toast.success('Cover image uploaded!', { id: 'cover-upload' });
     } catch (err) {
       toast.error(err.message || 'Cover image upload failed', { id: 'cover-upload' });
@@ -604,28 +688,48 @@ const ProfileItemModal = ({
     const failed = results.filter((r) => r?.status === 'rejected' || !r?.url);
 
     if (succeeded.length > 0) {
-      const previewUrls = succeeded.map((entry) => URL.createObjectURL(entry.file));
-      setFormData(prev => {
-        const prevUrls = Array.isArray(prev[field.name]) ? prev[field.name] : [];
-        const rawPreviews = prev[`${field.name}_previews`];
-        const prevPreviews =
-          rawPreviews && typeof rawPreviews === 'object' && !Array.isArray(rawPreviews)
-            ? { ...rawPreviews }
-            : {};
-        const availableSlots = Math.max(0, maxFiles - prevUrls.length);
-        const accepted = succeeded.slice(0, availableSlots);
-        succeeded.slice(availableSlots).forEach((_, idx) => {
-          URL.revokeObjectURL(previewUrls[availableSlots + idx]);
+      if (!isOpenRef.current) {
+        succeeded.forEach((entry) => {
+          deleteFile(entry.url).catch(() => {});
         });
-        accepted.forEach((entry, idx) => {
-          prevPreviews[entry.url] = previewUrls[idx];
+        toast.dismiss('images-upload');
+        return;
+      }
+      const currentUrls = Array.isArray(formDataRef.current[field.name])
+        ? formDataRef.current[field.name]
+        : [];
+      const availableSlots = Math.max(0, maxFiles - currentUrls.length);
+      const accepted = succeeded.slice(0, availableSlots);
+      const dropped = succeeded.slice(availableSlots);
+
+      dropped.forEach((entry) => {
+        deleteFile(entry.url).catch((err) => {
+          logger.warn('Failed to cleanup overflow R2 upload', { url: entry.url, error: err?.message });
         });
-        return {
-          ...prev,
-          [field.name]: [...prevUrls, ...accepted.map((entry) => entry.url)],
-          [`${field.name}_previews`]: prevPreviews,
-        };
       });
+
+      if (accepted.length > 0) {
+        const acceptedPreviews = accepted.map((entry) => {
+          uploadedSessionUrlsRef.current.add(entry.url);
+          return createTrackedBlobUrl(entry.file);
+        });
+        setFormData(prev => {
+          const prevUrls = Array.isArray(prev[field.name]) ? prev[field.name] : [];
+          const rawPreviews = prev[`${field.name}_previews`];
+          const prevPreviews =
+            rawPreviews && typeof rawPreviews === 'object' && !Array.isArray(rawPreviews)
+              ? { ...rawPreviews }
+              : {};
+          accepted.forEach((entry, idx) => {
+            prevPreviews[entry.url] = acceptedPreviews[idx];
+          });
+          return {
+            ...prev,
+            [field.name]: [...prevUrls, ...accepted.map((entry) => entry.url)],
+            [`${field.name}_previews`]: prevPreviews,
+          };
+        });
+      }
     }
 
     if (failed.length === 0) {
@@ -646,30 +750,59 @@ const ProfileItemModal = ({
     try {
       toast.loading('Uploading video...', { id: 'video-upload' });
       const url = await uploadGalleryFile(file, field.uploadContext, field.galleryContentType);
-      const previewUrl = URL.createObjectURL(file);
+      if (!isOpenRef.current) {
+        deleteFile(url).catch(() => {});
+        toast.dismiss('video-upload');
+        return;
+      }
+      uploadedSessionUrlsRef.current.add(url);
+      const previewUrl = createTrackedBlobUrl(file);
+      const prevUrl = formDataRef.current[field.name];
+      const prevPreview = formDataRef.current[`${field.name}_preview`];
       setFormData(prev => ({
         ...prev,
         [field.name]: url,
         [`${field.name}_preview`]: previewUrl,
       }));
+      if (prevPreview && prevPreview !== previewUrl) {
+        revokeTrackedBlobUrl(prevPreview);
+      }
+      if (prevUrl && prevUrl !== url) {
+        deleteSessionUpload(prevUrl);
+      }
       toast.success('Video uploaded!', { id: 'video-upload' });
     } catch (err) {
       toast.error(err.message || 'Video upload failed', { id: 'video-upload' });
     }
   };
 
+  const removeGallerySingleMedia = (fieldName) => {
+    const prevUrl = formDataRef.current[fieldName];
+    const prevPreview = formDataRef.current[`${fieldName}_preview`];
+    setFormData(prev => ({ ...prev, [fieldName]: '', [`${fieldName}_preview`]: '' }));
+    revokeTrackedBlobUrl(prevPreview);
+    deleteSessionUpload(prevUrl);
+  };
+
   const removeGalleryImage = (fieldName, index) => {
+    const currentUrls = Array.isArray(formDataRef.current[fieldName]) ? formDataRef.current[fieldName] : [];
+    const removedUrl = currentUrls[index];
+    const nextUrlsSnapshot = currentUrls.filter((_, i) => i !== index);
+    const rawPreviewsSnapshot = formDataRef.current[`${fieldName}_previews`];
+    const removedPreview =
+      rawPreviewsSnapshot && typeof rawPreviewsSnapshot === 'object' && !Array.isArray(rawPreviewsSnapshot)
+        ? rawPreviewsSnapshot[removedUrl]
+        : undefined;
+
     setFormData(prev => {
       const prevUrls = Array.isArray(prev[fieldName]) ? prev[fieldName] : [];
-      const removedUrl = prevUrls[index];
       const nextUrls = prevUrls.filter((_, i) => i !== index);
       const rawPreviews = prev[`${fieldName}_previews`];
       const nextPreviews =
         rawPreviews && typeof rawPreviews === 'object' && !Array.isArray(rawPreviews)
           ? { ...rawPreviews }
           : {};
-      if (removedUrl && !nextUrls.includes(removedUrl) && nextPreviews[removedUrl]) {
-        URL.revokeObjectURL(nextPreviews[removedUrl]);
+      if (removedUrl && !nextUrls.includes(removedUrl)) {
         delete nextPreviews[removedUrl];
       }
       return {
@@ -678,6 +811,11 @@ const ProfileItemModal = ({
         [`${fieldName}_previews`]: nextPreviews,
       };
     });
+
+    if (removedUrl && !nextUrlsSnapshot.includes(removedUrl)) {
+      revokeTrackedBlobUrl(removedPreview);
+      deleteSessionUpload(removedUrl);
+    }
   };
   // ─────────────────────────────────────────────────────────────────
 
@@ -791,7 +929,7 @@ const ProfileItemModal = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setFormData(prev => ({ ...prev, [field.name]: '', [`${field.name}_preview`]: '' }));
+                    removeGallerySingleMedia(field.name);
                   }}
                   className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
                 >
@@ -894,7 +1032,7 @@ const ProfileItemModal = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFormData(prev => ({ ...prev, [field.name]: '', [`${field.name}_preview`]: '' }))}
+                  onClick={() => removeGallerySingleMedia(field.name)}
                   className="text-red-400 hover:text-red-600"
                 >
                   <X className="w-4 h-4" />
