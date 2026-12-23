@@ -2088,7 +2088,7 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
 
         const { data: existingGallery, error: galleryFetchErr } = await database
           .from('gallery_publications')
-          .select('id, gallery_status')
+          .select('id, gallery_status, enable_gallery')
           .eq('content_type', contentType)
           .eq(fkCol, itemId)
           .eq('user_id', authUser.id)
@@ -2097,6 +2097,16 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
         if (galleryFetchErr) return apiDbError(galleryFetchErr, context.request, { startTime });
         if (!existingGallery) {
           return apiError(404, 'NOT_FOUND', 'No gallery publication found for this item', context.request, { startTime });
+        }
+
+        // No-op if the requested state already matches
+        if (existingGallery.enable_gallery === enable) {
+          return apiSuccess({
+            success: true,
+            galleryPublicationId: existingGallery.id,
+            enable_gallery: enable,
+            gallery_status: existingGallery.gallery_status,
+          }, context.request, { startTime });
         }
 
         const nowIso = new Date().toISOString();
@@ -2109,8 +2119,14 @@ const handleProfileAction = async (context: AuthenticatedPagesContext) => {
           gallery_status: nextStatus,
           updated_at: nowIso,
           ...(enable ? { gallery_rejection_reason: null } : {}),
-          ...(enable && nextStatus === 'pending'
-            ? { gallery_consent_at: nowIso, gallery_consent_by: authUser.id }
+          // When transitioning to pending, clear approval metadata
+          ...(nextStatus === 'pending'
+            ? { 
+                gallery_approved_at: null, 
+                gallery_approved_by: null,
+                gallery_consent_at: nowIso, 
+                gallery_consent_by: authUser.id 
+              }
             : {}),
         };
 

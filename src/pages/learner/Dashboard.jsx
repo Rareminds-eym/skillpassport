@@ -1459,8 +1459,14 @@ const LearnerDashboard = () => {
       // TSD-1: Capture gallery data BEFORE updateProjects strips unknown fields
       const galleryMap = {};
       (projectsList || []).forEach(p => {
-        if (p.id && (p.galleryCoverImage || p.galleryDescription ||
-          (p.galleryImages && p.galleryImages.length > 0) || p.galleryVideoUrl)) {
+        // Include items that:
+        // 1. Currently have gallery content, OR
+        // 2. Have an existing gallery_publication_id (had gallery before, may be clearing now)
+        const hasCurrentContent = p.galleryCoverImage || p.galleryDescription ||
+          (p.galleryImages && p.galleryImages.length > 0) || p.galleryVideoUrl;
+        const hadGalleryBefore = p.gallery_publication_id || p.enable_gallery;
+        
+        if (p.id && (hasCurrentContent || hadGalleryBefore)) {
           galleryMap[p.id] = {
             id: p.id,
             title: p.title,
@@ -1520,8 +1526,14 @@ const LearnerDashboard = () => {
       // TSD-1: Capture gallery data BEFORE updateCertificates strips unknown fields
       const galleryMap = {};
       (certificatesList || []).forEach(c => {
-        if (c.id && (c.galleryCoverImage || c.galleryDescription ||
-          (c.galleryImages && c.galleryImages.length > 0))) {
+        // Include items that:
+        // 1. Currently have gallery content, OR
+        // 2. Have an existing gallery_publication_id (had gallery before, may be clearing now)
+        const hasCurrentContent = c.galleryCoverImage || c.galleryDescription ||
+          (c.galleryImages && c.galleryImages.length > 0);
+        const hadGalleryBefore = c.gallery_publication_id || c.enable_gallery;
+        
+        if (c.id && (hasCurrentContent || hadGalleryBefore)) {
           galleryMap[c.id] = {
             id: c.id,
             title: c.title,

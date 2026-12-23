@@ -41,14 +41,20 @@ const isStorageMediaUrl = (url) => {
   }
 };
 
-const fetchGalleryBlobUrl = async (url) => {
+const fetchGalleryBlobUrl = async (url, { timeoutMs = 15000 } = {}) => {
   const proxyUrl = url.includes('/api/storage/document-access')
     ? url
     : getDocumentUrl(url, 'inline');
-  const res = await ssoClient.fetch(proxyUrl);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await ssoClient.fetch(proxyUrl, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const ProfileItemModal = ({
@@ -71,9 +77,13 @@ const ProfileItemModal = ({
   const [isSaving, setIsSaving] = useState(false);
   const [resolvedGalleryUrls, setResolvedGalleryUrls] = useState({});
   const [failedGalleryUrls, setFailedGalleryUrls] = useState({});
+  const [loadingVideoPreview, setLoadingVideoPreview] = useState(false);
   const [previewMedia, setPreviewMedia] = useState(null);
   const localBlobUrlsRef = useRef(new Set());
   const uploadedSessionUrlsRef = useRef(new Set());
+  const resolvedCacheRef = useRef(new Map());
+  const inFlightFetchesRef = useRef(new Set());
+  const failedCacheRef = useRef(new Set());
   const savedSessionRef = useRef(false);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
@@ -107,6 +117,11 @@ const ProfileItemModal = ({
   const cleanupSessionResources = useCallback((deleteUncommittedR2) => {
     localBlobUrlsRef.current.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
     localBlobUrlsRef.current.clear();
+
+    resolvedCacheRef.current.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
+    resolvedCacheRef.current.clear();
+    inFlightFetchesRef.current.clear();
+    failedCacheRef.current.clear();
 
     if (deleteUncommittedR2) {
       const pendingDeletes = Array.from(uploadedSessionUrlsRef.current);
@@ -256,45 +271,86 @@ const ProfileItemModal = ({
     }
   }, [item, isOpen, config, type]);
 
-  // Resolve stored R2 gallery media URLs through /api/storage/document-access with auth
-  // so <img> and <video> previews work for both local Miniflare R2 and private R2 objects.
+  const galleryImagesKey = JSON.stringify(formData.galleryImages);
+
+  // Resolve stored R2 gallery image URLs incrementally through /api/storage/document-access
+  // so changing one item never clears/re-downloads already-cached previews.
+  // Videos are fetched lazily only when the user clicks "Click to preview".
   useEffect(() => {
     if (!isOpen) {
       setResolvedGalleryUrls({});
       setFailedGalleryUrls({});
+      setLoadingVideoPreview(false);
       setPreviewMedia(null);
       return;
     }
 
-    const candidates = [
+    const activeCandidates = [
       formData.galleryCoverImage,
-      formData.galleryVideoUrl,
       ...(Array.isArray(formData.galleryImages) ? formData.galleryImages : []),
     ].filter((u) => isStorageMediaUrl(u));
+    const activeSet = new Set(activeCandidates);
 
-    const uniqueUrls = [...new Set(candidates)];
-    if (uniqueUrls.length === 0) return;
+    // Prune cached blobs for URLs removed while the modal stays open
+    const keepForVideo = formData.galleryVideoUrl;
+    const prunedKeys = [];
+    resolvedCacheRef.current.forEach((blobUrl, cachedUrl) => {
+      if (!activeSet.has(cachedUrl) && cachedUrl !== keepForVideo) {
+        URL.revokeObjectURL(blobUrl);
+        resolvedCacheRef.current.delete(cachedUrl);
+        prunedKeys.push(cachedUrl);
+      }
+    });
+    if (prunedKeys.length > 0) {
+      setResolvedGalleryUrls((prev) => {
+        const next = { ...prev };
+        prunedKeys.forEach((k) => { delete next[k]; });
+        return next;
+      });
+    }
 
-    let cancelled = false;
-    const createdBlobUrls = [];
+    const imagesPreviews =
+      formData.galleryImages_previews &&
+      typeof formData.galleryImages_previews === 'object' &&
+      !Array.isArray(formData.galleryImages_previews)
+        ? formData.galleryImages_previews
+        : {};
+
+    const toFetch = [...activeSet].filter((url) => {
+      if (url === formData.galleryCoverImage && formData.galleryCoverImage_preview) return false;
+      if (imagesPreviews[url]) return false;
+      if (resolvedCacheRef.current.has(url)) return false;
+      if (failedCacheRef.current.has(url)) return false;
+      if (inFlightFetchesRef.current.has(url)) return false;
+      return true;
+    });
+
+    if (toFetch.length === 0) return;
+
+    toFetch.forEach((url) => inFlightFetchesRef.current.add(url));
 
     Promise.all(
-      uniqueUrls.map(async (url) => {
+      toFetch.map(async (url) => {
         try {
           const blobUrl = await fetchGalleryBlobUrl(url);
-          if (cancelled) {
+          if (!isOpenRef.current) {
             URL.revokeObjectURL(blobUrl);
             return null;
           }
-          createdBlobUrls.push(blobUrl);
+          resolvedCacheRef.current.set(url, blobUrl);
           return { url, blobUrl };
         } catch (err) {
           logger.warn('Failed to resolve gallery image URL', { url, error: err?.message });
+          if (isOpenRef.current) {
+            failedCacheRef.current.add(url);
+          }
           return { url, error: true };
+        } finally {
+          inFlightFetchesRef.current.delete(url);
         }
       })
     ).then((results) => {
-      if (cancelled) return;
+      if (!isOpenRef.current) return;
       const nextResolved = {};
       const nextFailed = {};
       results.forEach((entry) => {
@@ -309,14 +365,14 @@ const ProfileItemModal = ({
         setFailedGalleryUrls((prev) => ({ ...prev, ...nextFailed }));
       }
     });
-
-    return () => {
-      cancelled = true;
-      createdBlobUrls.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
-      setResolvedGalleryUrls({});
-      setFailedGalleryUrls({});
-    };
-  }, [isOpen, formData.galleryCoverImage, formData.galleryVideoUrl, formData.galleryImages]);
+  }, [
+    isOpen,
+    formData.galleryCoverImage,
+    formData.galleryCoverImage_preview,
+    formData.galleryVideoUrl,
+    galleryImagesKey,
+    formData.galleryImages_previews,
+  ]);
 
   if (!config) {
     logger.error('Unknown profile type', { type });
@@ -781,7 +837,42 @@ const ProfileItemModal = ({
     const prevPreview = formDataRef.current[`${fieldName}_preview`];
     setFormData(prev => ({ ...prev, [fieldName]: '', [`${fieldName}_preview`]: '' }));
     revokeTrackedBlobUrl(prevPreview);
+    if (prevUrl && resolvedCacheRef.current.has(prevUrl)) {
+      URL.revokeObjectURL(resolvedCacheRef.current.get(prevUrl));
+      resolvedCacheRef.current.delete(prevUrl);
+      setResolvedGalleryUrls((prev) => {
+        const next = { ...prev };
+        delete next[prevUrl];
+        return next;
+      });
+    }
     deleteSessionUpload(prevUrl);
+  };
+
+  const openGalleryVideoPreview = async (storedVideoUrl, previewVideoUrl, label) => {
+    const readyUrl = previewVideoUrl || resolvedCacheRef.current.get(storedVideoUrl) || (!isStorageMediaUrl(storedVideoUrl) ? storedVideoUrl : null);
+    if (readyUrl) {
+      setPreviewMedia({ type: 'video', url: readyUrl, title: label || 'Demo Video' });
+      return;
+    }
+    if (loadingVideoPreview) return;
+
+    setLoadingVideoPreview(true);
+    try {
+      const blobUrl = await fetchGalleryBlobUrl(storedVideoUrl, { timeoutMs: 60000 });
+      if (!isOpenRef.current) {
+        URL.revokeObjectURL(blobUrl);
+        return;
+      }
+      resolvedCacheRef.current.set(storedVideoUrl, blobUrl);
+      setResolvedGalleryUrls((prev) => ({ ...prev, [storedVideoUrl]: blobUrl }));
+      setPreviewMedia({ type: 'video', url: blobUrl, title: label || 'Demo Video' });
+    } catch (err) {
+      logger.warn('Failed to load video preview', { url: storedVideoUrl, error: err?.message });
+      toast.error('Failed to load video preview. Please try again.');
+    } finally {
+      setLoadingVideoPreview(false);
+    }
   };
 
   const removeGalleryImage = (fieldName, index) => {
@@ -1014,20 +1105,19 @@ const ProfileItemModal = ({
       case "video_upload": {
         const storedVideoUrl = formData[field.name];
         const previewVideoUrl = formData[`${field.name}_preview`];
-        const resolvedVideoUrl = previewVideoUrl || resolvedGalleryUrls[storedVideoUrl] || (!isStorageMediaUrl(storedVideoUrl) || failedGalleryUrls[storedVideoUrl] ? storedVideoUrl : null);
         return (
           <div className="space-y-2">
             {storedVideoUrl ? (
               <div className="flex items-center gap-3 p-3 bg-purple-50 border border-purple-200 rounded-lg">
                 <button
                   type="button"
-                  disabled={!resolvedVideoUrl}
-                  onClick={() => resolvedVideoUrl && setPreviewMedia({ type: 'video', url: resolvedVideoUrl, title: field.label || 'Demo Video' })}
+                  disabled={loadingVideoPreview}
+                  onClick={() => openGalleryVideoPreview(storedVideoUrl, previewVideoUrl, field.label)}
                   className="flex items-center gap-3 flex-1 min-w-0 text-left disabled:opacity-60 cursor-pointer"
                 >
                   <Video className="w-5 h-5 text-purple-500 flex-shrink-0" />
                   <span className="text-xs text-purple-700 truncate flex-1">
-                    {resolvedVideoUrl ? 'Video uploaded ✓ (Click to preview)' : 'Loading video preview...'}
+                    {loadingVideoPreview ? 'Loading video preview...' : 'Video uploaded ✓ (Click to preview)'}
                   </span>
                 </button>
                 <button

@@ -31,6 +31,6 @@ export const VALID_UPLOAD_CONTEXTS: ReadonlyArray<string> = [
   // Files stored under uploads/{userId}/gallery/projects/ or uploads/{userId}/gallery/certificates/
   'gallery_cover',   // Cover image for gallery card (max 5MB, JPG/PNG/WebP)
   'gallery_image',   // Additional gallery screenshots (max 5MB each, JPG/PNG/WebP)
-  'gallery_video',   // Demo video for project gallery (max 100MB, MP4/WebM/MOV)
+  'gallery_video',   // Demo video for project gallery (max 50MB, MP4/WebM/OGG)
 ] as const;
 
