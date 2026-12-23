@@ -54,6 +54,38 @@ function levenshteinDistance(str1: string, str2: string): number {
     return matrix[str2.length][str1.length];
 }
 
+/**
+ * Clerical questions are string comparisons answered Same/Different — a
+ * legitimate 2-option shape that the generic exactly-4-options rule always
+ * filtered out, making the clerical quota unreachable (every refill round
+ * regenerated the same rejected shape). Accepts exactly {Same, Different}
+ * in any casing/order (array or A/B object options, letter or value answer)
+ * and normalizes correct_answer to the matching option's text so downstream
+ * value-based scoring works. Returns false for non-comparison questions.
+ */
+function normalizeComparisonOptions(q: any): boolean {
+    const category = String(q?.category ?? '').toLowerCase();
+    const type = String(q?.type ?? '').toLowerCase();
+    if (category !== 'clerical' && type !== 'comparison') return false;
+    const raw = q?.options;
+    const values: string[] = Array.isArray(raw)
+        ? raw.map((v: any) => String(v?.text ?? v?.value ?? v?.label ?? v ?? '').trim())
+        : (raw && typeof raw === 'object' ? Object.values(raw).map((v: any) => String(v?.text ?? v?.value ?? v?.label ?? v ?? '').trim()) : []);
+    if (values.length !== 2 || values.some(v => !v)) return false;
+    const lowered = values.map(v => v.toLowerCase());
+    if (!lowered.includes('same') || !lowered.includes('different')) return false;
+    const answer = String(q.correct_answer || q.correctAnswer || '').trim();
+    const upper = answer.toUpperCase();
+    const canonical = upper === 'A' ? values[0]
+        : upper === 'B' ? values[1]
+        : values.find(v => v.toLowerCase() === answer.toLowerCase());
+    if (!canonical) return false;
+    q.options = values;
+    q.correct_answer = canonical;
+    q.correctAnswer = canonical;
+    return true;
+}
+
 // Categories with specific question counts to match UI expectations (total: 50)
 const APTITUDE_CATEGORIES = [
     { id: 'verbal', name: 'Verbal Reasoning', description: 'Language comprehension, vocabulary, analogies', count: 8 },
@@ -258,10 +290,14 @@ Before responding, verify you have EXACTLY ${batchTotal} questions. Generate ONL
         }
         
         // Check for similar questions (RELAXED: 95% similarity threshold - only near-exact matches)
+        // Clerical comparison stems are templated ("Compare these two strings: X — Y")
+        // and naturally score >95% against each other; exact-duplicate check above
+        // still applies, so skip the similarity filter for them.
+        const isComparisonKind = String(q.category || '').toLowerCase() === 'clerical' || String(q.type || '').toLowerCase() === 'comparison';
         let isSimilar = false;
         for (const seenText of seenTexts) {
             const similarity = calculateSimilarity(normalizedText, seenText);
-            if (similarity > 0.95) {
+            if (similarity > 0.95 && !isComparisonKind) {
                 console.warn(`⚠️ Filtered similar question (${(similarity * 100).toFixed(0)}% match): "${normalizedText.substring(0, 50)}..."`);
                 filteredCount++;
                 isSimilar = true;
@@ -287,21 +323,23 @@ Before responding, verify you have EXACTLY ${batchTotal} questions. Generate ONL
         
         // Validate options structure
         const options = q.options || {};
-        const correctAnswer = (q.correct_answer || q.correctAnswer || '').toString().trim().toUpperCase();
+        let correctAnswer = (q.correct_answer || q.correctAnswer || '').toString().trim().toUpperCase();
         
         // Check all 4 options exist (handle both array and object formats)
         let optionValues: string[];
         let isValid = true;
         
         if (Array.isArray(options)) {
-            if (options.length !== 4) {
+            const isComparison = normalizeComparisonOptions(q);
+            if (isComparison) correctAnswer = String(q.correct_answer || '').toUpperCase();
+            if (!isComparison && options.length !== 4) {
                 console.warn(`⚠️ Filtered question with ${options.length} options (need 4): "${normalizedText.substring(0, 50)}..."`);
                 filteredCount++;
                 continue;
             }
-            optionValues = options.map((v: any) => String(v || '').toLowerCase().trim()).filter(v => v.length > 0);
-            
-            if (optionValues.length < 4) {
+            optionValues = (isComparison ? q.options : options).map((v: any) => String(v?.text ?? v?.value ?? v?.label ?? v ?? '').toLowerCase().trim()).filter((v: string) => v.length > 0);
+
+            if (optionValues.length < (isComparison ? 2 : 4)) {
                 console.warn(`⚠️ Filtered question with empty options: "${normalizedText.substring(0, 50)}..."`);
                 filteredCount++;
                 continue;
@@ -418,11 +456,14 @@ Before responding, verify you have EXACTLY ${batchTotal} questions. Generate ONL
     
     console.log(`🔍 After validation: ${uniqueQuestions.length}/${allGeneratedQuestions.length} valid questions (filtered: ${filteredCount})`);
     
-    // STRICT REQUIREMENT: Must have EXACTLY 50 questions
-    if (uniqueQuestions.length < totalQuestions) {
+    // STRICT REQUIREMENT: Must have EXACTLY 50 questions. Refill in bounded
+    // rounds: a single refill batch routinely loses ~half its questions to
+    // duplicate/option filtering (the model re-asks similar stems), so one
+    // shot at needed*1.5 reliably lands a few short of the hard total.
+    for (let refillAttempt = 1; refillAttempt <= 3 && uniqueQuestions.length < totalQuestions; refillAttempt++) {
         const needed = totalQuestions - uniqueQuestions.length;
         console.warn(`⚠️ CRITICAL: Only ${uniqueQuestions.length}/${totalQuestions} valid questions. Need ${needed} more.`);
-        console.warn(`⚠️ Generating additional batch to reach exactly ${totalQuestions} questions...`);
+        console.warn(`⚠️ Generating additional batch (attempt ${refillAttempt}/3) to reach exactly ${totalQuestions} questions...`);
         
         // Determine which categories need more questions
         const categoryCounts = new Map<string, number>();
@@ -452,10 +493,13 @@ Before responding, verify you have EXACTLY ${batchTotal} questions. Generate ONL
         
         console.log(`📊 Categories needing more questions:`, shortCategories.map(c => `${c.id}: ${c.shortage}`).join(', '));
         
-        // Distribute the needed questions proportionally, but request 50% more to account for filtering
-        const requestAmount = Math.ceil(needed * 1.5);
+        // Distribute the needed questions proportionally, but request 50% more
+        // (and at least needed+4) to account for duplicate/option filtering.
+        const requestAmount = Math.max(Math.ceil(needed * 1.5), needed + 4);
         console.log(`📡 Requesting ${requestAmount} questions (50% buffer) to get ${needed} valid ones`);
         
+        if (shortCategories.length === 0) break;
+
         if (shortCategories.length > 0) {
             // Distribute proportionally
             for (const cat of shortCategories) {
@@ -479,14 +523,18 @@ Before responding, verify you have EXACTLY ${batchTotal} questions. Generate ONL
 Each question MUST have exactly 4 unique options (A, B, C, D) with one correct answer.
 Generate ONLY valid JSON with no markdown.
 
-IMPORTANT: Avoid these words that suggest images: "shown below", "shown above", "given figure", "following figure", "refer to the diagram"`;
+IMPORTANT: Avoid these words that suggest images: "shown below", "shown above", "given figure", "following figure", "refer to the diagram`;
+
+            // Exclude everything already accepted so refill rounds stop
+            // re-generating near-identical stems that dedupe then rejects.
+            const existingQuestionsBlock = `\n\nEXISTING QUESTIONS (do NOT repeat or rephrase any of these):\n- ${uniqueQuestions.map((q: any) => String(q.question || q.text || '').slice(0, 160)).join('\n- ')}`;
 
             try {
                 console.log(`🔄 Generating additional batch with ${requestAmount} questions...`);
                 
                 const additionalJsonText = await complete(env, [
                     { role: 'system', content: additionalSystemPrompt },
-                    { role: 'user', content: additionalPrompt }
+                    { role: 'user', content: additionalPrompt + existingQuestionsBlock }
                 ], {
                     maxTokens: requestAmount * 150 + 500
                 });
@@ -516,9 +564,16 @@ IMPORTANT: Avoid these words that suggest images: "shown below", "shown above", 
                         ];
                         if (imageKeywords.some(keyword => normalizedText.includes(keyword))) continue;
                         
+                        if (normalizeComparisonOptions(q)) {
+                            seenTexts.add(normalizedText);
+                            uniqueQuestions.push(q);
+                            addedCount++;
+                            continue;
+                        }
+
                         const options = q.options || {};
                         if (Array.isArray(options) && options.length === 4) {
-                            const optionValues = options.map((v: any) => String(v || '').toLowerCase().trim()).filter(v => v.length > 0);
+                            const optionValues = options.map((v: any) => String(v?.text ?? v?.value ?? v?.label ?? v ?? '').toLowerCase().trim()).filter(v => v.length > 0);
                             const uniqueOptions = new Set(optionValues);
                             
                             if (uniqueOptions.size === 4 && optionValues.length === 4 && optionValues.every(v => v && v.length > 0)) {
