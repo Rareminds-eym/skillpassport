@@ -19,9 +19,9 @@ import {
   Eye,
   Check,
 } from 'lucide-react';
-import { SchoolAdminNotificationService } from '@/features/school-admin';
 import { getDocumentUrl } from '@/shared/api/fileUploadService';
 import { ssoClient } from '@/shared/api/ssoClient';
+import { approveProject, rejectProject } from '@/shared/api/verificationService';
 import { openFile } from '@/shared/lib/openFile';
 import { toast } from 'react-hot-toast';
 import type { ProjectDetailsModalProps } from '../model/types';
@@ -159,6 +159,14 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
     return { label: 'Pending Approval', className: 'bg-yellow-100 text-yellow-800' };
   };
 
+  const getApprovalAuthority = (): 'college_admin' | 'school_admin' => {
+    const authority = project?.approval_authority;
+    if (authority === 'college_admin' || authority === 'school_admin') {
+      return authority;
+    }
+    return 'school_admin';
+  };
+
   const handleApprove = async () => {
     if (!currentUserId) {
       toast.error('User not authenticated');
@@ -173,10 +181,12 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
 
     setIsProcessing(true);
     try {
-      await SchoolAdminNotificationService.approveProject(
-        projectId, 
-        currentUserId, 
-        notes
+      const approvalAuthority = getApprovalAuthority();
+      await approveProject(
+        projectId,
+        currentUserId,
+        notes,
+        approvalAuthority
       );
       
       toast.success('Project approved successfully!');
@@ -223,10 +233,12 @@ const ProjectDetailsModal: React.FC<ProjectDetailsModalProps> = ({
 
     setIsProcessing(true);
     try {
-      await SchoolAdminNotificationService.rejectProject(
-        projectId, 
-        currentUserId, 
-        notes
+      const approvalAuthority = getApprovalAuthority();
+      await rejectProject(
+        projectId,
+        currentUserId,
+        notes,
+        approvalAuthority
       );
       
       toast.success('Project rejected successfully!');
