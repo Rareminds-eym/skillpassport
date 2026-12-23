@@ -23,6 +23,7 @@ import {
   SparklesIcon,
   UserGroupIcon,
   UserIcon,
+  VideoCameraIcon,
   WrenchScrewdriverIcon,
 } from "@heroicons/react/24/outline";
 import { TrophyIcon } from "lucide-react";
@@ -117,6 +118,11 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Class Management",
               path: "/school-admin/classes/management",
               icon: AcademicCapIcon,
+            },
+            {
+              name: "Online Sessions",
+              path: "/school-admin/online-sessions",
+              icon: VideoCameraIcon,
             },
             {
               name: "Attendance & Reports",
@@ -282,6 +288,11 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "College Registration",
               path: "/university-admin/colleges/registration",
               icon: BuildingOffice2Icon,
+            },
+            {
+              name: "Online Sessions",
+              path: "/university-admin/online-sessions",
+              icon: VideoCameraIcon,
             },
             {
               name: "Program Allocation",
@@ -626,6 +637,11 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
             name: "Departments",
             path: "/college-admin/departments/management",
             icon: BuildingOffice2Icon,
+          },
+          {
+            name: "Online Sessions",
+            path: "/college-admin/online-sessions",
+            icon: VideoCameraIcon,
           },
           {
             name: "Faculty",

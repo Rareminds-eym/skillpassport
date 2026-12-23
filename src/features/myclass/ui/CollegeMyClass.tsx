@@ -1,6 +1,6 @@
 import { useAuthStore } from '@/shared/model/authStore';
 import React, { useState, useEffect } from 'react';
-import { Users, Target, FileText, BookOpen, Loader2, AlertCircle, X, Upload, Paperclip, Link as LinkIcon, Library, UserCheck } from 'lucide-react';
+import { Users, Target, FileText, BookOpen, Loader2, AlertCircle, X, Upload, Paperclip, Link as LinkIcon, Library, UserCheck, Video } from 'lucide-react';
 import CollegeCoursesTab from './tabs/CollegeCoursesTab';
 import { LibrarySkeletonLoader, MentorSkeletonLoader } from './modals/SkeletonLoaders';
 import { useSearchParams } from 'react-router-dom';
@@ -39,9 +39,12 @@ import {
 import { Assignment } from '@/features/myclass';
 
 import { useUser } from '@/shared/model/authStore';
-type CollegeTabType = 'overview' | 'courses' | 'classmates' | 'assignments' | 'library' | 'mentor';
+type CollegeTabType = 'overview' | 'courses' | 'classmates' | 'assignments' | 'library' | 'mentor' | 'online-session';
 const MyBooksTab = React.lazy(() => import('./tabs/MyBooksTab'));
 const MentorTab = React.lazy(() => import('./tabs/MentorTab'));
+const ConnectSessionsPanel = React.lazy(() =>
+  import('@/features/connect/ui/ConnectSessionsPanel').then((m) => ({ default: m.ConnectSessionsPanel }))
+);
 
 /**
  * CollegeMyClass - College Learner Class Interface
@@ -61,7 +64,7 @@ const CollegeMyClass: React.FC = () => {
   // State management
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const activeTab: CollegeTabType = ['courses', 'classmates', 'assignments', 'library', 'mentor'].includes(requestedTab || '') ? requestedTab as CollegeTabType : 'overview';
+  const activeTab: CollegeTabType = ['courses', 'classmates', 'assignments', 'library', 'mentor', 'online-session'].includes(requestedTab || '') ? requestedTab as CollegeTabType : 'overview';
   const setActiveTab = (tab: CollegeTabType) => {
     const next = new URLSearchParams(searchParams);
     if (tab === 'overview') next.delete('tab'); else next.set('tab', tab);
@@ -593,6 +596,7 @@ const CollegeMyClass: React.FC = () => {
                 <option value="assignments">Assignments</option>
                 <option value="library">My Books</option>
                 <option value="mentor">Mentor</option>
+                <option value="online-session">Online Session</option>
               </select>
             </div>
 
@@ -604,7 +608,8 @@ const CollegeMyClass: React.FC = () => {
                 { id: 'classmates', label: 'Classmates', icon: Users },
                 { id: 'assignments', label: 'Assignments', icon: FileText },
                 { id: 'library', label: 'My Books', icon: Library },
-                { id: 'mentor', label: 'Mentor', icon: UserCheck }
+                { id: 'mentor', label: 'Mentor', icon: UserCheck },
+                { id: 'online-session', label: 'Online Session', icon: Video }
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -627,6 +632,15 @@ const CollegeMyClass: React.FC = () => {
             {activeTab === 'courses' && <CollegeCoursesTab />}
             {activeTab === 'library' && <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>}
             {activeTab === 'mentor' && <React.Suspense fallback={<MentorSkeletonLoader />}><MentorTab /></React.Suspense>}
+            {activeTab === 'online-session' && (
+              <React.Suspense fallback={<LibrarySkeletonLoader />}>
+                <ConnectSessionsPanel
+                  title="Online Session"
+                  subtitle="Join your live classroom meets and webinars"
+                  readOnly={true}
+                />
+              </React.Suspense>
+            )}
             {/* Overview Tab */}
             {activeTab === 'overview' && (
               <OverviewTab

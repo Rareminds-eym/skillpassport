@@ -290,6 +290,7 @@ const UserManagementModal = ({
     { id: "library_issue", label: "Issue Books", module: "Library" },
     { id: "career_view", label: "View Career Data", module: "Career Module" },
     { id: "career_counsel", label: "Career Counseling", module: "Career Module" },
+    { id: "online_sessions_create", label: "Create & Host Online Sessions (Classroom & Webinar)", module: "Online Sessions" },
     { id: "settings_manage", label: "Manage Settings", module: "System" },
   ];
 
@@ -1066,6 +1067,7 @@ const RolePermissionsModal = ({
     { id: "library_issue", label: "Issue Books", module: "Library" },
     { id: "career_view", label: "View Career Data", module: "Career Module" },
     { id: "career_counsel", label: "Career Counseling", module: "Career Module" },
+    { id: "online_sessions_create", label: "Create & Host Online Sessions (Classroom & Webinar)", module: "Online Sessions" },
     { id: "settings_manage", label: "Manage Settings", module: "System" },
   ];
 
@@ -1909,9 +1911,9 @@ const Settings = () => {
         setRolePermissions(rolePerms);
       } else {
         const defaultPermissions = {
-          Principal: ["learner_view", "learner_create", "learner_edit", "learner_delete", "attendance_mark", "attendance_edit", "exam_create", "exam_marks", "exam_publish", "fee_view", "fee_collect", "library_issue", "career_view", "career_counsel", "settings_manage"],
-          "Vice Principal": ["learner_view", "learner_create", "learner_edit", "attendance_mark", "attendance_edit", "exam_create", "exam_marks", "exam_publish", "career_view", "career_counsel", "settings_manage"],
-          "Class Teacher": ["learner_view", "attendance_mark", "exam_marks", "career_view", "career_counsel"],
+          Principal: ["learner_view", "learner_create", "learner_edit", "learner_delete", "attendance_mark", "attendance_edit", "exam_create", "exam_marks", "exam_publish", "fee_view", "fee_collect", "library_issue", "career_view", "career_counsel", "online_sessions_create", "settings_manage"],
+          "Vice Principal": ["learner_view", "learner_create", "learner_edit", "attendance_mark", "attendance_edit", "exam_create", "exam_marks", "exam_publish", "career_view", "career_counsel", "online_sessions_create", "settings_manage"],
+          "Class Teacher": ["learner_view", "attendance_mark", "exam_marks", "career_view", "career_counsel", "online_sessions_create"],
           "Subject Teacher": ["learner_view", "exam_marks", "career_view"],
           Accountant: ["fee_view", "fee_collect"],
           Librarian: ["library_issue"],

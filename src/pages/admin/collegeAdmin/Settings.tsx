@@ -3,6 +3,7 @@ import { AcademicCapIcon, ArrowPathIcon, CheckIcon, CreditCardIcon, PencilSquare
 import { useEffect, useState } from "react";
 import { SubscriptionSettingsSection } from '@/features/subscription';
 import { CourseAccessReview } from '@/features/college-course-workflow';
+import { connectApi } from '@/features/connect/api/connectClient';
 import { ClipboardDocumentListIcon } from "@heroicons/react/24/solid";
 import { getLogger } from '@/shared/config/logging';
 import { getRolesWithPermissions, getAvailableModules, getAvailablePermissions, saveRolePermissions, getDepartments, getPrograms, type Role, type Module, type Permission, type ModuleAccess, type ScopeRule } from '@/shared/api';
@@ -676,6 +677,32 @@ const Settings = () => {
   const [availablePermissions, setAvailablePermissions] = useState<Permission[]>([]);
   const [departments, setDepartments] = useState<{ id: string; name: string; code: string }[]>([]);
   const [programs, setPrograms] = useState<{ id: string; name: string; code: string }[]>([]);
+  const [facultySessionsEnabled, setFacultySessionsEnabled] = useState<boolean>(false);
+  const [savingSessionPolicy, setSavingSessionPolicy] = useState<boolean>(false);
+
+  useEffect(() => {
+    void connectApi
+      .getModePolicies()
+      .then((res) => {
+        const cls = (res.policies || []).find((p) => p.mode === 'classroom');
+        setFacultySessionsEnabled(Boolean(cls?.enabled));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleFacultySessions = async () => {
+    setSavingSessionPolicy(true);
+    try {
+      const next = !facultySessionsEnabled;
+      await connectApi.updateModePolicy({ mode: 'classroom', enabled: next });
+      setFacultySessionsEnabled(next);
+      toast.success(`Faculty Online Sessions (Classroom & Webinar) ${next ? 'enabled' : 'disabled'}`);
+    } catch {
+      toast.error('Failed to update Faculty Online Sessions permission');
+    } finally {
+      setSavingSessionPolicy(false);
+    }
+  };
 
   // Check if user is a college admin (handles legacy 'admin' role for users routed through college admin)
   const isCollegeAdmin = role === 'college_admin' ||
@@ -1208,9 +1235,34 @@ const Settings = () => {
           )}
 
           {activeTab === "faculty-access" && (
-            <div className="p-4 sm:p-6 lg:p-8">
-              <h2 className="mb-3 text-xl font-semibold text-gray-900">Faculty course access</h2>
-              <CourseAccessReview embedded mode="access" />
+            <div className="p-4 sm:p-6 lg:p-8 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900">
+                    Faculty Online Sessions (Classroom &amp; Webinar)
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    When disabled, College Educators/Faculty cannot create Classroom Meets or Webinars.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingSessionPolicy}
+                  onClick={() => void handleToggleFacultySessions()}
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                    facultySessionsEnabled
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                  } disabled:opacity-50`}
+                >
+                  <ShieldCheckIcon className="h-4 w-4" />
+                  {facultySessionsEnabled ? 'Enabled (ON)' : 'Disabled (OFF)'}
+                </button>
+              </div>
+              <div>
+                <h2 className="mb-3 text-xl font-semibold text-gray-900">Faculty course access</h2>
+                <CourseAccessReview embedded mode="access" />
+              </div>
             </div>
           )}
           {/* E7. Subscription Settings */}
