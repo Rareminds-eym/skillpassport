@@ -7,13 +7,15 @@
  * and records the request for tracking.
  */
 
+import { getContextUser, requireAdmin, withAuth } from '../../lib/auth';
 import { sendEmailSafe } from '../../lib/email-service';
+import { escapeHtml } from '../storage/utils/error-pages';
 import { apiLogger } from '../../lib/logger';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 import type { PagesEnv, PagesFunction } from '../../lib/types';
 
-export const onRequestPost: PagesFunction = async (context) => {
+export const onRequestPost: PagesFunction = withAuth(requireAdmin(async (context) => {
   let body: any;
   try {
     body = await context.request.json();
@@ -22,25 +24,27 @@ export const onRequestPost: PagesFunction = async (context) => {
   }
 
   const {
-    featureKey,
-    featureLabel,
+    featureKey: rawFeatureKey,
+    featureLabel: rawFeatureLabel,
     urgency = 'immediate',
-    notes = '',
+    notes: rawNotes = '',
     phone,
     userPhone,
-    userId,
-    userEmail,
-    userName,
-    orgId,
-    role = 'admin',
-    timestamp = new Date().toISOString(),
+    userName: rawUserName,
+    role: rawRole = 'admin',
   } = body || {};
+  // Identity comes from the verified token; free text is escaped before it enters the email HTML.
+  const caller = getContextUser(context);
+  const userId = caller.id, userEmail = caller.email, orgId = caller.org_id;
+  const timestamp = new Date().toISOString();
+  const clean = (value: unknown) => (typeof value === 'string' ? escapeHtml(value) : value) as string;
+  const role = clean(rawRole), featureKey = clean(rawFeatureKey), featureLabel = clean(rawFeatureLabel), notes = clean(rawNotes), userName = clean(rawUserName);
 
   if (!featureKey || typeof featureKey !== 'string') {
     return apiError(400, 'VALIDATION_ERROR', 'featureKey is required', context.request);
   }
 
-  let cleanPhone = String(phone || userPhone || '').trim();
+  let cleanPhone = escapeHtml(String(phone || userPhone || '').trim());
 
   apiLogger.info('[feature-request] Received module access request', {
     featureKey,
@@ -65,7 +69,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         .maybeSingle();
 
       if (org?.name) {
-        orgName = org.name;
+        orgName = escapeHtml(org.name);
       }
     }
 
@@ -78,7 +82,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         .maybeSingle();
 
       if (profile?.phone || profile?.phone_number) {
-        cleanPhone = String(profile.phone || profile.phone_number).trim();
+        cleanPhone = escapeHtml(String(profile.phone || profile.phone_number).trim());
       }
     }
   } catch (err) {
@@ -315,7 +319,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     },
     context.request
   );
-};
+}));
 
 export const onRequestOptions: PagesFunction = async () => {
   return new Response(null, {

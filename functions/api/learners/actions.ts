@@ -23,6 +23,12 @@ export const onRequestPost = withAuth(requireAdmin(async (context: Authenticated
   if (!action || !learnerId) {
     return apiError(400, 'VALIDATION_ERROR', 'action and learnerId are required', context.request, { startTime });
   }
+  // Admins act only on learners of their own institution.
+  const { data: owned, error: ownedError } = await supabase.from('learners').select('id').eq('id', learnerId)
+    .or(`college_id.eq.${user.org_id},school_id.eq.${user.org_id},universityId.eq.${user.org_id},university_college_id.eq.${user.org_id}`)
+    .maybeSingle();
+  if (ownedError) return apiError(500, 'INTERNAL_ERROR', 'Unable to verify learner scope', context.request, { startTime });
+  if (!user.org_id || !owned) return apiError(404, 'NOT_FOUND', 'Learner not found', context.request, { startTime });
 
   try {
     switch (action) {

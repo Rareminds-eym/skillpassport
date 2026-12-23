@@ -219,11 +219,13 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { userId } = params;
         if (!userId) return apiError(400, 'VALIDATION_ERROR', 'Missing userId', context.request, { startTime });
         const roleCode = await resolveSchoolRole(supabase, user);
-        if (!roleCode) return apiSuccess({ permissions: {} }, context.request, { startTime });
+        // Settings are per organization; a caller without one has none.
+        if (!roleCode || !user.org_id) return apiSuccess({ permissions: {} }, context.request, { startTime });
         const { data: permissionsData, error: permError } = await supabase
           .from('college_role_module_permissions')
           .select(`college_setting_modules(module_name), college_setting_permissions(permission_name)`)
-          .eq('role_code', roleCode);
+          .eq('role_code', roleCode)
+          .eq('organization_id', user.org_id);
         if (permError) return apiDbError(permError, context.request, { startTime });
         const permissions: Record<string, string[]> = {};
         (permissionsData || []).forEach((item: any) => {
