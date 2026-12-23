@@ -58,7 +58,7 @@ if (action === 'prepare') {
   const readerToken = unsigned+'.'+createHmac('sha256',jwtSecret).update(unsigned).digest('base64url');
   const origins = 'http://localhost:3010,http://localhost:8898,http://127.0.0.1:3010,http://127.0.0.1:8898';
   vars('sso-worker', {...pick(sso,['SUPABASE_URL','SUPABASE_SECRET_KEY','JWT_PRIVATE_KEY','JWT_PUBLIC_KEY','JWT_KID','SERVICE_AUTH_SECRET']), ENVIRONMENT:'local-review', ALLOWED_ORIGINS:origins, ALLOWED_APP_URLS:origins+',http://localhost:3010/auth/callback,http://localhost:8898/auth/callback',SKILLPASSPORT_URL:'http://localhost:8898',INTERNAL_WEBHOOK_SECRET:secret.sync});
-  const dashboard = {...pick(dash,['ZOHO_CLIENT_ID','ZOHO_CLIENT_SECRET','NEXT_PUBLIC_SUPABASE_ANON_KEY']),NEXT_PUBLIC_SUPABASE_URL:app.SUPABASE_URL,SKILLPASSPORT_SUPABASE_URL:app.SUPABASE_URL,SKILLPASSPORT_SERVICE_ROLE_KEY:app.SUPABASE_SECRET_KEY,SUPABASE_SERVICE_ROLE_KEY:app.SUPABASE_SECRET_KEY,SSO_WORKER_URL:'http://localhost:8897',NEXT_PUBLIC_SSO_URL:'http://localhost:8897',ZOHO_TOKEN_ENCRYPTION_KEY:secret.vault,ZOHO_TOKEN_ENCRYPTION_KEYS:JSON.stringify({'local-v1':secret.vault,'local-v2':secret.activeVault}),ZOHO_TOKEN_ENCRYPTION_ACTIVE_KEY_ID:'local-v2',ZOHO_DISCOVERY_DB_TOKEN:readerToken,ENVIRONMENT:'local-review'};
+  const dashboard = {...pick(dash,['ZOHO_CLIENT_ID','ZOHO_CLIENT_SECRET','SUPABASE_PUBLISHABLE_KEY']),SUPABASE_URL:app.SUPABASE_URL,SUPABASE_SECRET_KEY:app.SUPABASE_SECRET_KEY,SSO_WORKER_URL:'http://localhost:8897',NEXT_PUBLIC_SSO_URL:'http://localhost:8897',ZOHO_TOKEN_ENCRYPTION_KEY:secret.vault,ZOHO_TOKEN_ENCRYPTION_KEYS:JSON.stringify({'local-v1':secret.vault,'local-v2':secret.activeVault}),ZOHO_TOKEN_ENCRYPTION_ACTIVE_KEY_ID:'local-v2',ZOHO_DISCOVERY_DB_TOKEN:readerToken,ENVIRONMENT:'local-review'};
   vars('sp-dash',dashboard);
   vars('skillpassport',{...pick(app,['SUPABASE_URL','SUPABASE_SECRET_KEY']),ENVIRONMENT:'local-review',SSO_DOMAIN:'http://localhost:8897',SKILLPASSPORT_URL:'http://localhost:8898',INTERNAL_WEBHOOK_SECRET:secret.sync,GOOGLE_OAUTH_ENABLED:'false',HEAL_MODE:'disabled'});
   vars('auth-sync-consumer',{ENVIRONMENT:'development',SKILLPASSPORT_SYNC_URL:'http://127.0.0.1:8898',SYNC_API_SECRET:secret.sync});
@@ -71,7 +71,7 @@ if (action === 'prepare') {
   console.log('Local configurations prepared with flags off. No mail bindings, remote resources, credentials printed, or deployments. Restricted reader expires in seven days.');
 } else if(action === 'build-dashboard') {
   const env=parse(readFileSync(resolve(dir('sp-dash'),'.dev.vars')));
-  if(!local(env.SKILLPASSPORT_SUPABASE_URL)) throw new Error('Local database required');
+  if(!local(env.SUPABASE_URL)) throw new Error('Local database required');
   // Local adapter for the existing dashboard runtime; UI stays on Next dev.
   // No generated OpenNext bundle, assets, new service, deployment or source stub.
   write('sp-dash','dashboard-runtime.mjs', `import { dashboardRuntime } from '../../lib/dashboard-runtime.js';
@@ -142,7 +142,7 @@ export default dashboardRuntime({
           throw new Error('Local code profile not selected: '+repo);
     }
     const dash=configurations['sp-dash'];
-    const reader=await fetch(dash.SKILLPASSPORT_SUPABASE_URL+'/rest/v1/rpc/zoho_due_discovery',{method:'POST',headers:{apikey:dash.NEXT_PUBLIC_SUPABASE_ANON_KEY,Authorization:'Bearer '+dash.ZOHO_DISCOVERY_DB_TOKEN,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)});
+    const reader=await fetch(dash.SUPABASE_URL+'/rest/v1/rpc/zoho_due_discovery',{method:'POST',headers:{apikey:dash.SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+dash.ZOHO_DISCOVERY_DB_TOKEN,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)});
     if(!reader.ok) throw new Error('Restricted local reader authentication failed');
   } finally {await proxy.dispose();}
   if (action === 'verify') {
