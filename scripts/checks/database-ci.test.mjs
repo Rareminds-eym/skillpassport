@@ -296,3 +296,8 @@ test('bootstrap rejects missing malformed mutable and mismatched dependency lock
  lock.packages['node_modules/squawk-cli'].version='2.74.0';save();assert.equal(inspectLockedDependencies(root).status,'BLOCKED');
  lock.packages['node_modules/squawk-cli'].version='2.75.0';delete lock.packages['node_modules/squawk-cli'].integrity;save();assert.equal(inspectLockedDependencies(root).status,'BLOCKED');
 });
+
+test('privilege and row-security weakening statements require review',async()=>{
+ for(const sql of ['ALTER TABLE public.records DISABLE ROW LEVEL SECURITY;','ALTER TABLE public.records NO FORCE ROW LEVEL SECURITY;','ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;','ALTER FUNCTION public.example() SECURITY DEFINER;']) assert.ok((await sqlPolicy(sql)).length,sql);
+ for(const sql of ['ALTER TABLE public.records ENABLE ROW LEVEL SECURITY;','ALTER TABLE public.records FORCE ROW LEVEL SECURITY;','ALTER FUNCTION public.example() SECURITY INVOKER;']) assert.deepEqual(await sqlPolicy(sql),[],sql);
+});

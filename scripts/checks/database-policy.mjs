@@ -1,7 +1,7 @@
 import { parse } from './database-tools/node_modules/libpg-query/wasm/index.js';
 
 const INTERNAL = new Set(['auth', 'storage', 'realtime', 'vault', 'extensions', 'supabase_migrations', 'supabase_functions', 'pg_catalog', 'information_schema']);
-const BLOCKED = new Set(['DropdbStmt', 'CreatedbStmt', 'DropRoleStmt', 'CreateRoleStmt', 'AlterRoleStmt', 'AlterRoleSetStmt', 'AlterSystemStmt', 'TruncateStmt', 'CopyStmt', 'GrantRoleStmt', 'GrantStmt', 'DoStmt', 'CallStmt', 'LoadStmt', 'CreateSubscriptionStmt', 'AlterSubscriptionStmt', 'DropSubscriptionStmt', 'CreateEventTrigStmt', 'CreateForeignServerStmt', 'CreateUserMappingStmt']);
+const BLOCKED = new Set(['DropdbStmt', 'CreatedbStmt', 'DropRoleStmt', 'CreateRoleStmt', 'AlterRoleStmt', 'AlterRoleSetStmt', 'AlterSystemStmt', 'TruncateStmt', 'CopyStmt', 'GrantRoleStmt', 'GrantStmt', 'DoStmt', 'CallStmt', 'LoadStmt', 'CreateSubscriptionStmt', 'AlterSubscriptionStmt', 'DropSubscriptionStmt', 'CreateEventTrigStmt', 'CreateForeignServerStmt', 'CreateUserMappingStmt', 'AlterDefaultPrivilegesStmt']);
 const NON_TRANSACTIONAL = new Set(['VacuumStmt', 'ReindexStmt', 'CheckPointStmt', 'AlterDatabaseStmt', 'AlterDatabaseSetStmt', 'AlterTableSpaceOptionsStmt', 'CreateTableSpaceStmt', 'DropTableSpaceStmt', 'DiscardStmt']);
 const SEED_ALLOWED = new Set(['InsertStmt', 'SelectStmt', 'UpdateStmt', 'TransactionStmt']);
 export const DEFAULT_TIMEOUTS = { lock_timeout: 5000, statement_timeout: 120000 };
@@ -32,6 +32,8 @@ export async function sqlPolicy(sql, { seed = false, depth = 0 } = {}) {
     if (type === 'UpdateStmt' && !value.whereClause) errors.add('Unrestricted UPDATE requires schema-owner review.');
     if (type === 'DeleteStmt') errors.add('DELETE requires schema-owner review.');
     if (type === 'DropStmt' || type === 'AlterTableStmt' && value.cmds?.some(c => /Drop|AlterColumnType|DisableTrig|SetIdentity/.test(c.AlterTableCmd?.subtype))) errors.add('Destructive schema change requires schema-owner review.');
+    if (type === 'AlterTableStmt' && value.cmds?.some(c => ['AT_DisableRowSecurity', 'AT_NoForceRowSecurity'].includes(c.AlterTableCmd?.subtype))) errors.add('Weakening row security requires schema-owner review.');
+    if (type === 'AlterFunctionStmt' && value.actions?.some(a => a.DefElem?.defname === 'security' && a.DefElem?.arg?.Boolean?.boolval)) errors.add('SECURITY DEFINER alterations require schema-owner review.');
     if (type === 'VariableSetStmt') {
       const name = value.name;
       const limit = DEFAULT_TIMEOUTS[name];

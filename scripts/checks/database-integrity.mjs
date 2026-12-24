@@ -47,7 +47,7 @@ export function verifyIntegrity(root, base, { requireTrusted = true } = {}) {
 
 export function seedPlan(manifest, environment) {
   if (!['dev', 'production'].includes(environment)) throw new Error('Explicit dev or production environment required.');
-  const plan = Object.entries(manifest.files).filter(([path]) => path.startsWith(`supabase/seed/${environment}/`)).sort(([a], [b]) => a.localeCompare(b));
+  const plan = Object.entries(manifest.files).filter(([path]) => path.startsWith(`supabase/seed/${environment}/`)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   let incremental = false;
   const versions = new Set();
   const parts = new Map();

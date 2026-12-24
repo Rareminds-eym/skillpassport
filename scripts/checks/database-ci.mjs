@@ -17,6 +17,7 @@ import { migrationDataPlan, migrationSql, beginDataPreservation, verifyDataPrese
 export async function atomicSql(sql) {
   const parsed = await parse(sql);
   const pieces = [];
+  const bytes = Buffer.from(sql);
   for (const item of parsed.stmts) {
     if (item.stmt.TransactionStmt) {
       if (!['TRANS_STMT_BEGIN', 'TRANS_STMT_COMMIT'].includes(item.stmt.TransactionStmt.kind)) throw new Error('Unsupported transaction control.');
@@ -24,7 +25,7 @@ export async function atomicSql(sql) {
     }
     const start = item.stmt_location ?? 0;
     // PostgreSQL locations are UTF-8 BYTE offsets, not JavaScript string offsets.
-    pieces.push(Buffer.from(sql).subarray(start, item.stmt_len ? start + item.stmt_len : undefined).toString('utf8') + ';');
+    pieces.push(bytes.subarray(start, item.stmt_len ? start + item.stmt_len : undefined).toString('utf8') + ';');
   }
   return pieces.join('\n');
 }
