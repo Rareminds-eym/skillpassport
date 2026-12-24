@@ -136,12 +136,13 @@ export async function startConnectSession(
     return session;
   }
 
-  // Enforce single active live session per user across all roles (does not block session creation)
+  // Enforce single active live session per user across all roles (ignore stale 'starting' sessions > 60s old)
+  const staleCutoff = new Date(Date.now() - 60_000).toISOString();
   const { data: activeOwn } = await connectDb
     .from('connect_sessions')
     .select('id, title')
     .eq('created_by', user.id)
-    .in('state', ['starting', 'live'])
+    .or(`state.eq.live,and(state.eq.starting,updated_at.gt.${staleCutoff})`)
     .neq('id', sessionId)
     .limit(1)
     .maybeSingle();
@@ -150,10 +151,12 @@ export async function startConnectSession(
     throw new Error('ACTIVE_SESSION_EXISTS');
   }
 
-  const { data: claimed, error: claimErr } = await connectDb
+  const claimNow = new Date().toISOString();
+  let { data: claimed, error: claimErr } = await connectDb
     .from('connect_sessions')
     .update({
       state: 'starting',
+      updated_at: claimNow,
       updated_by: user.id,
     })
     .eq('id', sessionId)
@@ -162,6 +165,25 @@ export async function startConnectSession(
     .maybeSingle();
 
   if (claimErr) throw new Error(claimErr.message);
+
+  // Recover a stranded 'starting' session if its lease (>60s) has expired
+  if (!claimed && session.state === 'starting') {
+    const { data: reclaimed, error: reclaimErr } = await connectDb
+      .from('connect_sessions')
+      .update({
+        state: 'starting',
+        updated_at: claimNow,
+        updated_by: user.id,
+      })
+      .eq('id', sessionId)
+      .eq('state', 'starting')
+      .lte('updated_at', staleCutoff)
+      .select('*')
+      .maybeSingle();
+    if (reclaimErr) throw new Error(reclaimErr.message);
+    claimed = reclaimed;
+  }
+
   if (!claimed) {
     const { data: latest } = await connectDb
       .from('connect_sessions')
@@ -580,13 +602,8 @@ export async function endConnectSession(
   if (session.state === 'ended' || session.state === 'cancelled') {
     return session;
   }
-
-  if (session.provider_room_name) {
-    try {
-      await closeLiveKitRoom(env, session.provider_room_name);
-    } catch (err) {
-      console.warn('[Connect] closeLiveKitRoom warning:', err);
-    }
+  if (session.state !== 'live' && session.state !== 'starting') {
+    throw new Error('INVALID_STATE_TRANSITION');
   }
 
   const now = new Date().toISOString();
@@ -691,10 +708,30 @@ export async function endConnectSession(
       updated_by: user.id,
     })
     .eq('id', sessionId)
+    .in('state', ['live', 'starting'])
     .select('*')
-    .single();
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
+  if (!updated) {
+    const { data: latest } = await connectDb
+      .from('connect_sessions')
+      .select('*')
+      .eq('id', sessionId)
+      .maybeSingle();
+    if (latest?.state === 'ended' || latest?.state === 'cancelled') {
+      return latest;
+    }
+    throw new Error('INVALID_STATE_TRANSITION');
+  }
+
+  if (session.provider_room_name) {
+    try {
+      await closeLiveKitRoom(env, session.provider_room_name);
+    } catch (err) {
+      console.warn('[Connect] closeLiveKitRoom warning:', err);
+    }
+  }
 
   await notifyBroadcast(
     env,

@@ -939,41 +939,39 @@ export async function cancelConnectSession(
     throw new Error('INVALID_STATE_TRANSITION');
   }
 
-  if (session.state === 'live' && session.provider_room_name) {
-    try {
-      await closeLiveKitRoom(env, session.provider_room_name as string);
-    } catch {
-      // Best-effort LiveKit room close when cancelling an active session
-    }
-  }
-
   const now = new Date().toISOString();
-  if (session.state === 'live') {
-    const { data: parts } = await connectDb
+  if (session.state === 'live' || session.state === 'starting') {
+    const { data: parts, error: partsErr } = await connectDb
       .from('connect_session_participants')
       .select('id')
       .eq('session_id', sessionId);
+    if (partsErr) throw new Error(partsErr.message);
+
     const partIds = (parts || []).map((p: { id: string }) => p.id);
     const CHUNK = 100;
     for (let i = 0; i < partIds.length; i += CHUNK) {
       const partChunk = partIds.slice(i, i + CHUNK);
-      const { data: grants } = await connectDb
+      const { data: grants, error: grantsErr } = await connectDb
         .from('connect_media_grants')
         .select('id')
         .in('participant_id', partChunk);
+      if (grantsErr) throw new Error(grantsErr.message);
+
       const grantIds = (grants || []).map((g: { id: string }) => g.id);
       for (let j = 0; j < grantIds.length; j += CHUNK) {
-        await connectDb
+        const { error: intErr } = await connectDb
           .from('connect_attendance_intervals')
           .update({ left_at: now })
           .in('media_grant_id', grantIds.slice(j, j + CHUNK))
           .is('left_at', null);
+        if (intErr) throw new Error(intErr.message);
       }
-      await connectDb
+      const { error: revokeErr } = await connectDb
         .from('connect_media_grants')
         .update({ state: 'revoked', revoked_at: now })
         .in('participant_id', partChunk)
         .eq('state', 'issued');
+      if (revokeErr) throw new Error(revokeErr.message);
     }
   }
 
@@ -984,14 +982,26 @@ export async function cancelConnectSession(
       cancelled_by: user.id,
       cancelled_at: now,
       cancellation_reason: reason || null,
-      ...(session.state === 'live' ? { provider_state: 'closed', provider_closed_at: now } : {}),
+      ...(session.state === 'live' || session.state === 'starting'
+        ? { provider_state: 'closed', provider_closed_at: now }
+        : {}),
       updated_by: user.id,
     })
     .eq('id', sessionId)
+    .in('state', ['scheduled', 'starting', 'live'])
     .select('*')
-    .single();
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
+  if (!updated) throw new Error('INVALID_STATE_TRANSITION');
+
+  if ((session.state === 'live' || session.state === 'starting') && session.provider_room_name) {
+    try {
+      await closeLiveKitRoom(env, session.provider_room_name as string);
+    } catch (err) {
+      console.warn('[Connect] closeLiveKitRoom warning on cancel:', err);
+    }
+  }
 
   await notifyBroadcast(
     env,
@@ -1297,6 +1307,17 @@ export async function sendSessionInvitations(
   const cleanIds = Array.from(new Set((input.userIds || []).filter((id) => id && id !== user.id)));
   if (!cleanIds.length) return [];
 
+  const { data: targetUsers, error: targetUsersErr } = await getServiceClient(env)
+    .from('users')
+    .select('id, organizationId')
+    .in('id', cleanIds);
+  if (targetUsersErr) {
+    throw new Error(targetUsersErr.message);
+  }
+  const orgByUser = new Map(
+    (targetUsers || []).map((u: { id: string; organizationId?: string | null }) => [u.id, u.organizationId ?? null]),
+  );
+
   if (actor !== 'sp2') {
     const callerOrgId = await resolveUserOrgId(env, user);
     if (!callerOrgId) throw new Error('FORBIDDEN');
@@ -1305,16 +1326,6 @@ export async function sendSessionInvitations(
       [session.sponsor_ref as string | null, callerOrgId, ...affiliatedOrgIds].filter(
         (id): id is string => Boolean(id),
       ),
-    );
-    const { data: targetUsers, error: targetUsersErr } = await getServiceClient(env)
-      .from('users')
-      .select('id, organizationId')
-      .in('id', cleanIds);
-    if (targetUsersErr) {
-      throw new Error(targetUsersErr.message);
-    }
-    const orgByUser = new Map(
-      (targetUsers || []).map((u: { id: string; organizationId?: string | null }) => [u.id, u.organizationId ?? null]),
     );
     for (const uid of cleanIds) {
       const targetOrg = orgByUser.get(uid);
@@ -1339,7 +1350,7 @@ export async function sendSessionInvitations(
         .insert({
           session_id: sessionId,
           user_id: uid,
-          member_org_id: session.sponsor_ref,
+          member_org_id: orgByUser.get(uid) ?? session.sponsor_ref,
           role: defaultRole,
           grant_state: 'assigned',
           created_by: user.id,
@@ -1496,6 +1507,9 @@ export async function decideSessionInvitation(
   if (!part) throw new Error('NOT_FOUND');
   if (inv.status !== 'pending') throw new Error('ALREADY_DECIDED');
   if (new Date(inv.expires_at) <= new Date()) throw new Error('INVITATION_EXPIRED');
+  if (input.expectedVersion !== undefined && inv.version !== input.expectedVersion) {
+    throw new Error('ALREADY_DECIDED');
+  }
 
   if (input.action === 'revoke') {
     const { data: session } = await connectDb
@@ -1515,9 +1529,10 @@ export async function decideSessionInvitation(
   const nextGrantState =
     input.action === 'accept' ? 'admitted' : input.action === 'decline' ? 'removed' : 'revoked';
 
+  const currentVersion = inv.version ?? 1;
   const updatePayload: Record<string, unknown> = {
     status: nextStatus,
-    version: (inv.version || 1) + 1,
+    version: currentVersion + 1,
     decided_by: user.id,
     decided_at: now,
   };
@@ -1531,10 +1546,13 @@ export async function decideSessionInvitation(
     .from('connect_invitations')
     .update(updatePayload)
     .eq('id', inviteId)
+    .eq('status', 'pending')
+    .eq('version', currentVersion)
     .select('*')
-    .single();
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
+  if (!updated) throw new Error('ALREADY_DECIDED');
 
   const partUpdate: Record<string, unknown> = {
     grant_state: nextGrantState,
@@ -1547,10 +1565,11 @@ export async function decideSessionInvitation(
     partUpdate.revoked_at = now;
   }
 
-  await connectDb
+  const { error: partUpdateErr } = await connectDb
     .from('connect_session_participants')
     .update(partUpdate)
     .eq('id', part.id);
+  if (partUpdateErr) throw new Error(partUpdateErr.message);
 
   await notifyBroadcast(
     env,
