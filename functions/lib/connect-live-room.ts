@@ -55,7 +55,10 @@ function timingSafeEqualBase64(a: string, b: string): boolean {
 
 export async function signConnectRoomToken(secret: string, payload: Omit<RoomHostTokenPayload, 'exp'>): Promise<string> {
   const full: RoomHostTokenPayload = { ...payload, exp: Date.now() + 3 * 60 * 60 * 1000 };
-  const body = btoa(JSON.stringify(full)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const bytes = new TextEncoder().encode(JSON.stringify(full));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  const body = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const sig = await hmacSign(secret, body);
   return `${body}.${sig}`;
 }
@@ -72,7 +75,10 @@ export async function verifyConnectRoomToken(
     const expectedSig = await hmacSign(secret, body);
     if (!timingSafeEqualBase64(sig, expectedSig)) return null;
     const padded = body.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((body.length + 3) % 4);
-    const parsed = JSON.parse(atob(padded)) as RoomHostTokenPayload;
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as RoomHostTokenPayload;
     if (!parsed.userId || !parsed.exp || Date.now() > parsed.exp) return null;
     if (parsed.sessionId !== expectedSessionId) return null;
     return parsed;

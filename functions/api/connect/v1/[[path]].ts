@@ -40,6 +40,9 @@ function getSubPath(request: Request): string {
 
 function mapConnectError(err: unknown, request: Request): Response {
   const msg = err instanceof Error ? err.message : 'UNKNOWN';
+  if (err instanceof SyntaxError || msg === 'INVALID_JSON') {
+    return apiError(400, 'INVALID_JSON', 'Invalid JSON request body.', request);
+  }
   if (msg === 'FORBIDDEN_LEARNER_CREATE' || msg === 'FORBIDDEN') {
     return apiError(403, 'FORBIDDEN', 'You do not have permission for this action.', request);
   }

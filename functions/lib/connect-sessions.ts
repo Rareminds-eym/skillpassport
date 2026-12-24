@@ -948,6 +948,35 @@ export async function cancelConnectSession(
   }
 
   const now = new Date().toISOString();
+  if (session.state === 'live') {
+    const { data: parts } = await connectDb
+      .from('connect_session_participants')
+      .select('id')
+      .eq('session_id', sessionId);
+    const partIds = (parts || []).map((p: { id: string }) => p.id);
+    const CHUNK = 100;
+    for (let i = 0; i < partIds.length; i += CHUNK) {
+      const partChunk = partIds.slice(i, i + CHUNK);
+      const { data: grants } = await connectDb
+        .from('connect_media_grants')
+        .select('id')
+        .in('participant_id', partChunk);
+      const grantIds = (grants || []).map((g: { id: string }) => g.id);
+      for (let j = 0; j < grantIds.length; j += CHUNK) {
+        await connectDb
+          .from('connect_attendance_intervals')
+          .update({ left_at: now })
+          .in('media_grant_id', grantIds.slice(j, j + CHUNK))
+          .is('left_at', null);
+      }
+      await connectDb
+        .from('connect_media_grants')
+        .update({ state: 'revoked', revoked_at: now })
+        .in('participant_id', partChunk)
+        .eq('state', 'issued');
+    }
+  }
+
   const { data: updated, error } = await connectDb
     .from('connect_sessions')
     .update({
@@ -1257,10 +1286,11 @@ export async function sendSessionInvitations(
   if (!session) throw new Error('NOT_FOUND');
   await assertCanManageSessionInvitations(env, user, actor, session);
 
-  const expiresAtIso = new Date(input.expiresAt).toISOString();
-  if (new Date(expiresAtIso) <= new Date()) {
+  const expiresMs = new Date(input.expiresAt).getTime();
+  if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
     throw new Error('INVALID_SCHEDULE_WINDOW');
   }
+  const expiresAtIso = new Date(expiresMs).toISOString();
 
   const mode = (session.connect_policy_versions as { mode?: string } | null)?.mode || 'classroom';
   const defaultRole = mode === 'classroom' ? 'learner' : 'attendee';
