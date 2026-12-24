@@ -150,33 +150,80 @@ export async function startConnectSession(
     throw new Error('ACTIVE_SESSION_EXISTS');
   }
 
-  const roomName = session.provider_room_name || `connect-${sessionId}`;
+  const { data: claimed, error: claimErr } = await connectDb
+    .from('connect_sessions')
+    .update({
+      state: 'starting',
+      updated_by: user.id,
+    })
+    .eq('id', sessionId)
+    .eq('state', 'scheduled')
+    .select('*')
+    .maybeSingle();
+
+  if (claimErr) throw new Error(claimErr.message);
+  if (!claimed) {
+    const { data: latest } = await connectDb
+      .from('connect_sessions')
+      .select('*')
+      .eq('id', sessionId)
+      .maybeSingle();
+    if (latest?.state === 'live' && latest.provider_room_name) {
+      return latest;
+    }
+    throw new Error('INVALID_STATE_TRANSITION');
+  }
+
+  const roomName = claimed.provider_room_name || `connect-${sessionId}`;
   const maxParticipants =
     (session.connect_policy_versions as { max_participants?: number } | null)?.max_participants ?? 100;
 
-  const room = await createLiveKitRoom(env, {
-    roomName,
-    maxParticipants,
-  });
+  let room: { sid?: string; name?: string };
+  try {
+    room = await createLiveKitRoom(env, {
+      roomName,
+      maxParticipants,
+    });
+  } catch (err) {
+    await connectDb
+      .from('connect_sessions')
+      .update({ state: 'scheduled', updated_by: user.id })
+      .eq('id', sessionId)
+      .eq('state', 'starting');
+    throw err;
+  }
 
   const now = new Date().toISOString();
   const { data: updated, error } = await connectDb
     .from('connect_sessions')
     .update({
       state: 'live',
-      actual_start: session.actual_start || now,
+      actual_start: claimed.actual_start || now,
       provider_project: PROVIDER_PROJECT,
       provider_room_name: roomName,
       provider_room_sid: room.sid || roomName,
       provider_state: 'active',
-      provider_created_at: session.provider_created_at || now,
+      provider_created_at: claimed.provider_created_at || now,
       updated_by: user.id,
     })
     .eq('id', sessionId)
+    .eq('state', 'starting')
     .select('*')
-    .single();
+    .maybeSingle();
 
-  if (error) throw new Error(error.message);
+  if (error || !updated) {
+    try {
+      await closeLiveKitRoom(env, roomName);
+    } catch (closeErr) {
+      console.warn('[Connect] Failed to clean up LiveKit room after DB update failure:', closeErr);
+    }
+    await connectDb
+      .from('connect_sessions')
+      .update({ state: 'scheduled', updated_by: user.id })
+      .eq('id', sessionId)
+      .eq('state', 'starting');
+    throw new Error(error?.message || 'INVALID_STATE_TRANSITION');
+  }
 
   await notifyBroadcast(
     env,
@@ -412,22 +459,45 @@ export async function joinConnectSession(
     participant.role === 'co_host' ||
     participant.role === 'presenter';
 
-  // Check any active media stage grants for non-host participants
+  // Check any active media stage grants for non-host participants and enforce expiry
   let activeSources: ConnectTrackSource[] = [];
+  let ttlSeconds = 7200;
   if (!isHost) {
     const nowIso = new Date().toISOString();
+    await connectDb
+      .from('connect_session_permissions')
+      .update({ revoked_at: nowIso, revocation_reason: 'expired' })
+      .eq('session_id', sessionId)
+      .eq('participant_id', participant.id)
+      .eq('permission_kind', 'media')
+      .is('revoked_at', null)
+      .lte('expires_at', nowIso);
+
     const { data: perms } = await connectDb
       .from('connect_session_permissions')
-      .select('track_source')
+      .select('track_source, expires_at')
       .eq('session_id', sessionId)
       .eq('participant_id', participant.id)
       .eq('permission_kind', 'media')
       .is('revoked_at', null)
       .gt('expires_at', nowIso);
 
-    activeSources = (perms || [])
-      .map((p: { track_source: ConnectTrackSource | null }) => p.track_source)
-      .filter((s: ConnectTrackSource | null): s is ConnectTrackSource => Boolean(s));
+    const validPerms = (perms || []) as Array<{ track_source: ConnectTrackSource | null; expires_at: string | null }>;
+    activeSources = validPerms
+      .map((p) => p.track_source)
+      .filter((s): s is ConnectTrackSource => Boolean(s));
+
+    if (activeSources.length > 0) {
+      const earliestExpiryMs = Math.min(
+        ...validPerms
+          .map((p) => (p.expires_at ? new Date(p.expires_at).getTime() : Infinity))
+          .filter((ms) => Number.isFinite(ms)),
+      );
+      if (Number.isFinite(earliestExpiryMs)) {
+        const remainingSeconds = Math.floor((earliestExpiryMs - Date.now()) / 1000);
+        ttlSeconds = Math.max(60, Math.min(7200, remainingSeconds));
+      }
+    }
   }
 
   const profileMap = await resolveUserDisplayProfiles(env, [user.id]);
@@ -435,7 +505,6 @@ export async function joinConnectSession(
   const displayName = profile?.name || user.email || user.id;
 
   const providerIdentity = `${sessionId}:${user.id}`;
-  const ttlSeconds = 7200;
   const tokenData = await mintLiveKitToken(env, {
     roomName: session.provider_room_name,
     identity: providerIdentity,
@@ -466,28 +535,6 @@ export async function joinConnectSession(
     .single();
 
   if (grantErr) throw new Error(grantErr.message);
-
-  // Record join interval immediately so attendance works even without external webhooks (e.g. localhost)
-  if (grant?.id) {
-    const { data: openInterval } = await connectDb
-      .from('connect_attendance_intervals')
-      .select('id')
-      .eq('media_grant_id', grant.id)
-      .is('left_at', null)
-      .limit(1)
-      .maybeSingle();
-
-    if (!openInterval) {
-      await connectDb.from('connect_attendance_intervals').insert({
-        media_grant_id: grant.id,
-        provider_participant_sid: providerIdentity,
-        join_event_key: `join:${grant.id}:${Date.now()}`,
-        joined_at: nowIso,
-        quality: 'verified',
-      });
-    }
-    await recomputeAttendanceSummary(env, participant.id as string);
-  }
 
   const roomTokenSecret = getConnectRoomTokenSecret(env);
   const roomToken =
@@ -762,46 +809,17 @@ export async function updateStageGrant(
   const now = new Date();
   const nowIso = now.toISOString();
 
-  if (input.action === 'grant') {
-    const expiresAt = new Date(now.getTime() + durationSeconds * 1000).toISOString();
-    // Revoke any stale grant for the same track before inserting new one
-    await connectDb
-      .from('connect_session_permissions')
-      .update({ revoked_at: nowIso, revoked_by: user.id, revocation_reason: 'replaced' })
-      .eq('session_id', sessionId)
-      .eq('participant_id', targetPart.id)
-      .eq('permission_kind', 'media')
-      .eq('track_source', input.trackSource)
-      .is('revoked_at', null);
+  // Revoke any expired media grants first so prevSources reflects only currently valid grants
+  await connectDb
+    .from('connect_session_permissions')
+    .update({ revoked_at: nowIso, revocation_reason: 'expired' })
+    .eq('session_id', sessionId)
+    .eq('participant_id', targetPart.id)
+    .eq('permission_kind', 'media')
+    .is('revoked_at', null)
+    .lte('expires_at', nowIso);
 
-    const { error } = await connectDb.from('connect_session_permissions').insert({
-      session_id: sessionId,
-      participant_id: targetPart.id,
-      granted_by_participant_id: grantor.id,
-      permission_kind: 'media',
-      track_source: input.trackSource,
-      granted_at: nowIso,
-      expires_at: expiresAt,
-    });
-    if (error) throw new Error(error.message);
-  } else {
-    const { error } = await connectDb
-      .from('connect_session_permissions')
-      .update({
-        revoked_at: nowIso,
-        revoked_by: user.id,
-        revocation_reason: input.reason || 'revoked_by_host',
-      })
-      .eq('session_id', sessionId)
-      .eq('participant_id', targetPart.id)
-      .eq('permission_kind', 'media')
-      .eq('track_source', input.trackSource)
-      .is('revoked_at', null);
-    if (error) throw new Error(error.message);
-  }
-
-  // Recompute active media sources and push update to LiveKit Cloud
-  const { data: activePerms } = await connectDb
+  const { data: prevPerms, error: prevPermsErr } = await connectDb
     .from('connect_session_permissions')
     .select('track_source')
     .eq('session_id', sessionId)
@@ -809,11 +827,21 @@ export async function updateStageGrant(
     .eq('permission_kind', 'media')
     .is('revoked_at', null)
     .gt('expires_at', nowIso);
+  if (prevPermsErr) throw new Error(prevPermsErr.message);
 
-  const activeSources = (activePerms || [])
-    .map((p: { track_source: ConnectTrackSource | null }) => p.track_source)
-    .filter((s: ConnectTrackSource | null): s is ConnectTrackSource => Boolean(s));
+  const prevSources = Array.from(
+    new Set(
+      (prevPerms || [])
+        .map((p: { track_source: ConnectTrackSource | null }) => p.track_source)
+        .filter((s: ConnectTrackSource | null): s is ConnectTrackSource => Boolean(s)),
+    ),
+  );
+  const activeSources =
+    input.action === 'grant'
+      ? Array.from(new Set([...prevSources, input.trackSource]))
+      : prevSources.filter((s) => s !== input.trackSource);
 
+  // Update LiveKit Cloud first so DB is not mutated if LiveKit rejects or fails
   const providerIdentity = `${sessionId}:${input.targetUserId}`;
   await updateLiveKitParticipantPermissions(env, {
     roomName: session.provider_room_name,
@@ -821,6 +849,59 @@ export async function updateStageGrant(
     canPublish: activeSources.length > 0,
     canPublishSources: activeSources,
   });
+
+  try {
+    if (input.action === 'grant') {
+      const expiresAt = new Date(now.getTime() + durationSeconds * 1000).toISOString();
+      // Revoke any stale grant for the same track before inserting new one
+      const { error: revokeErr } = await connectDb
+        .from('connect_session_permissions')
+        .update({ revoked_at: nowIso, revoked_by: user.id, revocation_reason: 'replaced' })
+        .eq('session_id', sessionId)
+        .eq('participant_id', targetPart.id)
+        .eq('permission_kind', 'media')
+        .eq('track_source', input.trackSource)
+        .is('revoked_at', null);
+      if (revokeErr) throw new Error(revokeErr.message);
+
+      const { error } = await connectDb.from('connect_session_permissions').insert({
+        session_id: sessionId,
+        participant_id: targetPart.id,
+        granted_by_participant_id: grantor.id,
+        permission_kind: 'media',
+        track_source: input.trackSource,
+        granted_at: nowIso,
+        expires_at: expiresAt,
+      });
+      if (error) throw new Error(error.message);
+    } else {
+      const { error } = await connectDb
+        .from('connect_session_permissions')
+        .update({
+          revoked_at: nowIso,
+          revoked_by: user.id,
+          revocation_reason: input.reason || 'revoked_by_host',
+        })
+        .eq('session_id', sessionId)
+        .eq('participant_id', targetPart.id)
+        .eq('permission_kind', 'media')
+        .eq('track_source', input.trackSource)
+        .is('revoked_at', null);
+      if (error) throw new Error(error.message);
+    }
+  } catch (dbErr) {
+    try {
+      await updateLiveKitParticipantPermissions(env, {
+        roomName: session.provider_room_name,
+        identity: providerIdentity,
+        canPublish: prevSources.length > 0,
+        canPublishSources: prevSources,
+      });
+    } catch (rollbackErr) {
+      console.warn('[Connect] Failed to roll back LiveKit permissions after DB error:', rollbackErr);
+    }
+    throw dbErr;
+  }
 
   await notifyBroadcast(
     env,
@@ -902,6 +983,54 @@ async function recomputeAttendanceSummary(env: PagesEnv, participantId: string) 
     },
     { onConflict: 'participant_id' },
   );
+}
+
+async function reconcileExpiredStageGrantsForParticipant(
+  env: PagesEnv,
+  participantId: string,
+  providerIdentity: string,
+) {
+  const connectDb = getServiceClient(env).schema('connect');
+  const nowIso = new Date().toISOString();
+
+  const { data: expiredRows } = await connectDb
+    .from('connect_session_permissions')
+    .update({ revoked_at: nowIso, revocation_reason: 'expired' })
+    .eq('participant_id', participantId)
+    .eq('permission_kind', 'media')
+    .is('revoked_at', null)
+    .lte('expires_at', nowIso)
+    .select('session_id');
+
+  if (!expiredRows?.length) return;
+
+  const sessionId = expiredRows[0].session_id as string;
+  const [{ data: part }, { data: sess }, { data: activePerms }] = await Promise.all([
+    connectDb.from('connect_session_participants').select('role').eq('id', participantId).maybeSingle(),
+    connectDb.from('connect_sessions').select('state, provider_room_name').eq('id', sessionId).maybeSingle(),
+    connectDb
+      .from('connect_session_permissions')
+      .select('track_source')
+      .eq('session_id', sessionId)
+      .eq('participant_id', participantId)
+      .eq('permission_kind', 'media')
+      .is('revoked_at', null)
+      .gt('expires_at', nowIso),
+  ]);
+
+  if (!sess || sess.state !== 'live' || !sess.provider_room_name) return;
+  if (part && ['host', 'teacher', 'co_host', 'presenter'].includes(part.role)) return;
+
+  const activeSources = (activePerms || [])
+    .map((p: { track_source: ConnectTrackSource | null }) => p.track_source)
+    .filter((s: ConnectTrackSource | null): s is ConnectTrackSource => Boolean(s));
+
+  await updateLiveKitParticipantPermissions(env, {
+    roomName: sess.provider_room_name,
+    identity: providerIdentity,
+    canPublish: activeSources.length > 0,
+    canPublishSources: activeSources,
+  });
 }
 
 export async function processLiveKitWebhook(
@@ -987,7 +1116,9 @@ export async function processLiveKitWebhook(
 
     if (
       identity &&
-      (event.event === 'participant_joined' || event.event === 'participant_left')
+      (event.event === 'participant_joined' ||
+        event.event === 'participant_left' ||
+        event.event === 'track_published')
     ) {
       const { data: grant } = await connectDb
         .from('connect_media_grants')
@@ -996,6 +1127,9 @@ export async function processLiveKitWebhook(
         .maybeSingle();
 
       if (grant) {
+        if (event.event === 'participant_joined' || event.event === 'track_published') {
+          await reconcileExpiredStageGrantsForParticipant(env, grant.participant_id as string, identity);
+        }
         if (event.event === 'participant_joined') {
           const { data: existingOpen } = await connectDb
             .from('connect_attendance_intervals')
@@ -1018,15 +1152,16 @@ export async function processLiveKitWebhook(
             );
             if (upsertErr) throw new Error(upsertErr.message);
           }
-        } else {
+          await recomputeAttendanceSummary(env, grant.participant_id as string);
+        } else if (event.event === 'participant_left') {
           const { error: closeErr } = await connectDb
             .from('connect_attendance_intervals')
             .update({ left_at: occurredAt })
             .eq('media_grant_id', grant.id)
             .is('left_at', null);
           if (closeErr) throw new Error(closeErr.message);
+          await recomputeAttendanceSummary(env, grant.participant_id as string);
         }
-        await recomputeAttendanceSummary(env, grant.participant_id as string);
       }
     }
 

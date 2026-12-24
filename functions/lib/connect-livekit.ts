@@ -3,7 +3,7 @@ import type { PagesEnv, RealtimeWorkerRpc } from './types';
 export type ConnectTrackSource = 'camera' | 'microphone' | 'screen_share';
 
 export function isLiveKitConfigured(env: PagesEnv): boolean {
-  return Boolean(env.REALTIME_WORKER || (env.LIVEKIT_URL && env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET));
+  return Boolean(env.REALTIME_WORKER);
 }
 
 function getRealtimeWorker(env: PagesEnv): RealtimeWorkerRpc {

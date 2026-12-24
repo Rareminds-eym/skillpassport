@@ -4,14 +4,12 @@ import { apiError, apiSuccess } from '../../../lib/response';
 import { isLiveKitConfigured, mintLiveKitToken, type ConnectTrackSource } from '../../../lib/connect-livekit';
 import {
   endConnectSession,
-  getConnectRoomTokenSecret,
   getSessionAttendance,
   joinConnectSession,
   leaveConnectSession,
   processLiveKitWebhook,
   startConnectSession,
   updateStageGrant,
-  verifyConnectRoomToken,
 } from '../../../lib/connect-live-room';
 import {
   cancelConnectSession,
@@ -95,55 +93,8 @@ function mapConnectError(err: unknown, request: Request): Response {
 
 type ConnectHandler = Parameters<typeof withAuth>[0];
 
-const ROOM_TOKEN_ALLOWED_SESSION_SUBPATHS = /^sessions\/([^/]+)\/(leave|stage-grants|attendance)$/;
-
 function withConnectAuth(handler: ConnectHandler): ConnectHandler {
-  const authed = withAuth(handler);
-  return async (context: any) => {
-    const env = context.env as PagesEnv;
-
-    const roomToken = context.request.headers.get('x-connect-room-token');
-    const roomTokenSecret = getConnectRoomTokenSecret(env);
-    if (roomToken && roomTokenSecret) {
-      const subPath = getSubPath(context.request);
-      const sessionMatch = subPath.match(ROOM_TOKEN_ALLOWED_SESSION_SUBPATHS);
-      const expectedSessionId = sessionMatch?.[1];
-      if (expectedSessionId) {
-        const payload = await verifyConnectRoomToken(
-          roomTokenSecret,
-          roomToken,
-          expectedSessionId,
-        );
-        if (payload) {
-          const sb = getServiceClient(env);
-          const [{ data: roomUser }, { data: shadowRoles }, { data: roomSess }] = await Promise.all([
-            sb.from('users').select('id, isActive').eq('id', payload.userId).maybeSingle(),
-            sb.from('user_roles_shadow').select('role_name').eq('user_id', payload.userId),
-            sb.schema('connect').from('connect_sessions').select('state').eq('id', expectedSessionId).maybeSingle(),
-          ]);
-          if (!roomUser || roomUser.isActive === false) {
-            return apiError(403, 'FORBIDDEN', 'Caller account is missing or inactive.', context.request);
-          }
-          if (!roomSess || roomSess.state !== 'live') {
-            return apiError(403, 'FORBIDDEN', 'Room token is no longer valid because the session is not live.', context.request);
-          }
-          const dbRoles = (shadowRoles || [])
-            .map((r: { role_name?: string | null }) => String(r.role_name || '').trim())
-            .filter(Boolean);
-          context.data = context.data ?? {};
-          context.data.user = {
-            id: payload.userId,
-            sub: payload.userId,
-            email: payload.email || undefined,
-            roles: dbRoles.length > 0 ? dbRoles : payload.roles,
-          };
-          return handler(context);
-        }
-      }
-    }
-
-    return authed(context);
-  };
+  return withAuth(handler);
 }
 
 const handlePocToken = withConnectAuth(async (context) => {
@@ -189,7 +140,7 @@ const handleListOrganizations = withConnectAuth(async (context) => {
       .order('name', { ascending: true })
       .limit(200);
 
-    if (actor !== 'sp2' && actor !== 'UNI' && actor !== 'REC') {
+    if (actor !== 'sp2') {
       let ownOrgId = user.organizationId ?? user.organization_id ?? null;
       if (!ownOrgId) {
         const { data: userRow } = await getServiceClient(context.env as PagesEnv)
@@ -202,7 +153,11 @@ const handleListOrganizations = withConnectAuth(async (context) => {
       if (!ownOrgId) {
         return apiSuccess({ organizations: [] }, context.request);
       }
-      query = query.eq('id', ownOrgId);
+      if (actor === 'UNI') {
+        query = query.or(`id.eq.${ownOrgId},parent_organization_id.eq.${ownOrgId}`);
+      } else {
+        query = query.eq('id', ownOrgId);
+      }
     }
 
     const { data, error } = await query;
