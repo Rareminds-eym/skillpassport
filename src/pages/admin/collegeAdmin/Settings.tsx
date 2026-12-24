@@ -678,19 +678,12 @@ const Settings = () => {
   const [departments, setDepartments] = useState<{ id: string; name: string; code: string }[]>([]);
   const [programs, setPrograms] = useState<{ id: string; name: string; code: string }[]>([]);
   const [facultySessionsEnabled, setFacultySessionsEnabled] = useState<boolean>(false);
+  const [policyLoaded, setPolicyLoaded] = useState<boolean>(false);
+  const [policyLoadError, setPolicyLoadError] = useState<boolean>(false);
   const [savingSessionPolicy, setSavingSessionPolicy] = useState<boolean>(false);
 
-  useEffect(() => {
-    void connectApi
-      .getModePolicies()
-      .then((res) => {
-        const cls = (res.policies || []).find((p) => p.mode === 'classroom');
-        setFacultySessionsEnabled(Boolean(cls?.enabled));
-      })
-      .catch(() => {});
-  }, []);
-
   const handleToggleFacultySessions = async () => {
+    if (!policyLoaded || policyLoadError) return;
     setSavingSessionPolicy(true);
     try {
       const next = !facultySessionsEnabled;
@@ -708,6 +701,28 @@ const Settings = () => {
   const isCollegeAdmin = role === 'college_admin' ||
     (role === 'admin' && (user as any)?.collegeId) ||
     (role === 'admin' && (user as any)?.organizationId);
+
+  useEffect(() => {
+    if (!isAuthenticated || !isCollegeAdmin) return;
+    let cancelled = false;
+    setPolicyLoadError(false);
+    void connectApi
+      .getModePolicies()
+      .then((res) => {
+        if (cancelled) return;
+        const cls = (res.policies || []).find((p) => p.mode === 'classroom');
+        setFacultySessionsEnabled(Boolean(cls?.enabled));
+        setPolicyLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPolicyLoadError(true);
+        setPolicyLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isCollegeAdmin]);
 
   // Authentication checks
   useEffect(() => {
@@ -1247,7 +1262,7 @@ const Settings = () => {
                 </div>
                 <button
                   type="button"
-                  disabled={savingSessionPolicy}
+                  disabled={!policyLoaded || policyLoadError || savingSessionPolicy}
                   onClick={() => void handleToggleFacultySessions()}
                   className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                     facultySessionsEnabled
@@ -1256,7 +1271,13 @@ const Settings = () => {
                   } disabled:opacity-50`}
                 >
                   <ShieldCheckIcon className="h-4 w-4" />
-                  {facultySessionsEnabled ? 'Enabled (ON)' : 'Disabled (OFF)'}
+                  {!policyLoaded
+                    ? 'Loading...'
+                    : policyLoadError
+                      ? 'Unavailable'
+                      : facultySessionsEnabled
+                        ? 'Enabled (ON)'
+                        : 'Disabled (OFF)'}
                 </button>
               </div>
               <div>
