@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { ConnectRoomModal } from './ConnectRoomModal';
 import type { ConnectJoinResponse } from '../api/connectClient';
 
@@ -56,6 +56,12 @@ export const SharedConnectRoomPage: React.FC = () => {
       return null;
     }
   }, []);
+
+  useEffect(() => {
+    if (payload && window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }, [payload]);
 
   if (!payload?.joinData?.participantToken || !payload?.joinData?.serverUrl) {
     return (

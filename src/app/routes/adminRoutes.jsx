@@ -357,6 +357,7 @@ export const collegeAdminRoutes = (
         <ConnectSessionsPanel
           title="Online Sessions & Webinars"
           subtitle="Manage college sessions, cross-college invites, and webinars"
+          canManageModeFlag={true}
           canApproveCrossOrg={true}
           defaultMode="webinar"
         />
@@ -436,6 +437,7 @@ export const schoolAdminRoutes = (
         <ConnectSessionsPanel
           title="Online Sessions & Webinars"
           subtitle="Manage school sessions, cross-school invites, and webinars"
+          canManageModeFlag={true}
           canApproveCrossOrg={true}
           defaultMode="webinar"
         />
@@ -506,6 +508,7 @@ export const universityAdminRoutes = (
         <ConnectSessionsPanel
           title="University Webinars & Sessions"
           subtitle="Conduct webinars for affiliated colleges and invite partner universities"
+          canManageModeFlag={true}
           canApproveCrossOrg={true}
           defaultMode="webinar"
         />

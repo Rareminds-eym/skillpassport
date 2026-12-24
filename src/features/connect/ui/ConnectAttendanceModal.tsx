@@ -61,12 +61,12 @@ export const ConnectAttendanceModal: React.FC<ConnectAttendanceModalProps> = ({
         Role: row.role.toUpperCase(),
         Status: hasJoined ? 'Joined' : 'Not Joined',
         State: summary?.reconciliation_state || 'pending',
-        'Joined At': summary?.first_join ? new Date(summary.first_join).toLocaleString() : '-',
+        'Joined At': summary?.first_join ? new Date(summary.first_join).toLocaleString() : 'N/A',
         'Left At': summary?.last_leave
           ? new Date(summary.last_leave).toLocaleString()
           : summary?.first_join
             ? 'In session'
-            : '-',
+            : 'N/A',
         'Connected Seconds': totalSec,
         Duration: formatDuration(totalSec),
       };

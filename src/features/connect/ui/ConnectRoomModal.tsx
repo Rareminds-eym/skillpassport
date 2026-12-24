@@ -68,6 +68,7 @@ export const ConnectRoomModal: React.FC<ConnectRoomModalProps> = ({
   const [showHostControls, setShowHostControls] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const roomRef = useRef<Room | null>(null);
+  const closingRef = useRef(false);
   const onCloseRef = useRef(onClose);
   const onSessionEndedRef = useRef(onSessionEnded);
   onCloseRef.current = onClose;
@@ -158,13 +159,17 @@ export const ConnectRoomModal: React.FC<ConnectRoomModalProps> = ({
   };
 
   const handleLeaveRoom = () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     void connectApi.leaveSession(joinData.sessionId).catch(() => undefined);
     onClose();
   };
 
   const handleEndSession = async () => {
+    if (closingRef.current) return;
     try {
       await connectApi.endSession(joinData.sessionId);
+      closingRef.current = true;
       onSessionEnded?.();
       onClose();
     } catch (err) {
@@ -197,9 +202,8 @@ export const ConnectRoomModal: React.FC<ConnectRoomModalProps> = ({
             <button
               type="button"
               onClick={toggleRaiseHand}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                handRaised ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${handRaised ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
             >
               <Hand className="h-4 w-4" />
               {handRaised ? 'Lower Hand' : 'Raise Hand'}
@@ -273,32 +277,32 @@ export const ConnectRoomModal: React.FC<ConnectRoomModalProps> = ({
               <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5">
                 <p className="mb-1 text-xs font-semibold text-amber-300">Raised Hands</p>
                 {raisedHands.map((h) => (
-                    <div key={h.id} className="mt-1 flex items-center justify-between text-xs">
-                      <span className="truncate">{h.name}</span>
-                      <div className="flex flex-wrap gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleStageGrant(h.id, 'microphone', 'grant')}
-                          className="rounded bg-emerald-600 px-2 py-0.5 text-[11px]"
-                        >
-                          Allow Mic
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleStageGrant(h.id, 'camera', 'grant')}
-                          className="rounded bg-indigo-600 px-2 py-0.5 text-[11px]"
-                        >
-                          Allow Cam
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleStageGrant(h.id, 'screen_share', 'grant')}
-                          className="rounded bg-blue-600 px-2 py-0.5 text-[11px]"
-                        >
-                          Allow Screen
-                        </button>
-                      </div>
+                  <div key={h.id} className="mt-1 flex items-center justify-between text-xs">
+                    <span className="truncate">{h.name}</span>
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleStageGrant(h.id, 'microphone', 'grant')}
+                        className="rounded bg-emerald-600 px-2 py-0.5 text-[11px]"
+                      >
+                        Allow Mic
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStageGrant(h.id, 'camera', 'grant')}
+                        className="rounded bg-indigo-600 px-2 py-0.5 text-[11px]"
+                      >
+                        Allow Cam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStageGrant(h.id, 'screen_share', 'grant')}
+                        className="rounded bg-blue-600 px-2 py-0.5 text-[11px]"
+                      >
+                        Allow Screen
+                      </button>
                     </div>
+                  </div>
                 ))}
               </div>
             )}
