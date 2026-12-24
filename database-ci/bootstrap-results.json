@@ -1,0 +1,91 @@
+{
+  "qaBase": "1c3f0d35f68c126008054ed6f7a61bc23e0251ca",
+  "execution": {
+    "status": "PASS",
+    "fresh": "PASS",
+    "dev": "PASS",
+    "production": "PASS"
+  },
+  "seedRecords": [
+    {
+      "path": "supabase/seed/dev/20261217161532_initial_seed_part_01.sql",
+      "inserted": 28300,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "status": "PASS"
+    },
+    {
+      "path": "supabase/seed/dev/20261217161532_initial_seed_part_02.sql",
+      "inserted": 51608,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "status": "PASS"
+    },
+    {
+      "path": "supabase/seed/dev/20270412030000_seed_certificate_templates.sql",
+      "inserted": 5,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "status": "PASS"
+    },
+    {
+      "path": "supabase/seed/production/20261217141217_initial_seed_part_01.sql",
+      "inserted": 23053,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "status": "PASS"
+    },
+    {
+      "path": "supabase/seed/production/20261217141217_initial_seed_part_02.sql",
+      "inserted": 20190,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "status": "PASS"
+    },
+    {
+      "path": "supabase/seed/production/20270412030000_seed_certificate_templates.sql",
+      "inserted": 5,
+      "updated": 0,
+      "skipped": 0,
+      "failed": 0,
+      "status": "PASS"
+    }
+  ],
+  "historicalIssues": {
+    "dev": {
+      "foreignKeys": [
+        {
+          "relation": "public.opportunities",
+          "constraint": "opportunities_recruiter_id_fkey",
+          "sqlstate": "23503",
+          "violations": 81
+        }
+      ],
+      "sequences": []
+    },
+    "production": {
+      "foreignKeys": [
+        {
+          "relation": "public.opportunities",
+          "constraint": "opportunities_recruiter_id_fkey",
+          "sqlstate": "23503",
+          "violations": 81
+        }
+      ],
+      "sequences": []
+    }
+  },
+  "regression": {
+    "status": "PASS",
+    "passed": 104,
+    "failed": 0,
+    "skipped": 0
+  },
+  "actualGitHubBootstrapRun": "NOT RUN",
+  "originalFeatureBranchPreserved": true
+}

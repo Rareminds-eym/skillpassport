@@ -23,6 +23,12 @@ export function validTimestamp(timestamp) {
     && date.getUTCMinutes() === parts[4] && date.getUTCSeconds() === parts[5];
 }
 
+export function sameSnapshotParts(left, right) {
+  const pattern = /^(\d{14})_seed_initial_part_(\d{2})\.sql$/;
+  const a = basename(left).match(pattern), b = basename(right).match(pattern);
+  return Boolean(a && b && dirname(left) === dirname(right) && a[1] === b[1] && a[2] !== b[2]);
+}
+
 // Tokenize SQL so comments, quoted identifiers and literal text are not treated as commands.
 // `supabase migration new` names the file `<UTC YYYYMMDDHHMMSS>_<name>.sql` from the clock at
 // creation (supabase/cli apps/cli/src/command-internal/migration-file.ts formatMigrationTimestamp).
@@ -40,18 +46,19 @@ export function cliTimestampProblem(timestamp, addedAtMs) {
   if (timestamp.slice(10) === '0000' || /^00000\d$/.test(timestamp.slice(8))) return 'timestamp is a round time';
   return null;
 }
-function sqlTokens(sql) {
+function sqlTokens(sql, comments) {
   const tokens = [];
   for (let i = 0; i < sql.length;) {
     if (/\s/.test(sql[i])) { i++; continue; }
-    if (sql.startsWith('--', i)) { const end = sql.indexOf('\n', i); i = end < 0 ? sql.length : end; continue; }
+    if (sql.startsWith('--', i)) { const end = sql.indexOf('\n', i); comments?.push(sql.slice(i,end < 0 ? undefined : end)); i = end < 0 ? sql.length : end; continue; }
     if (sql.startsWith('/*', i)) {
-      let depth = 1; i += 2;
+      const start = i; let depth = 1; i += 2;
       while (i < sql.length && depth) {
         if (sql.startsWith('/*', i)) { depth++; i += 2; }
         else if (sql.startsWith('*/', i)) { depth--; i += 2; }
         else i++;
       }
+      comments?.push(sql.slice(start,i));
       continue;
     }
     const start = i;
@@ -79,6 +86,10 @@ function sqlTokens(sql) {
     else { tokens.push({ kind: 'symbol', text: sql[i++] }); }
   }
   return tokens;
+}
+
+export function sqlComments(sql) {
+  const comments = []; sqlTokens(sql, comments); return comments;
 }
 
 export function migrationDataCommands(sql) {
@@ -167,7 +178,7 @@ export function fileAddedAt(git, path) {
   if (git(['status', '--porcelain', '--untracked-files=all', '--', path])) return Date.now();
   throw new Error(`${path}: cannot find the commit that added this migration. Fetch full history (actions/checkout fetch-depth: 0).`);
 }
-export function validateDatabase({ root = process.cwd(), base = 'origin/dev', exactBase = false } = {}) {
+export function validateDatabase({ root = process.cwd(), base = 'origin/dev', exactBase = false, allowDataMigrations = false } = {}) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }).trim();
   if (git(['rev-parse', '--is-shallow-repository']) === 'true') {
     throw new Error('Shallow clone: migration history checks need full history (actions/checkout fetch-depth: 0).');
@@ -178,11 +189,11 @@ export function validateDatabase({ root = process.cwd(), base = 'origin/dev', ex
   const baseline = new Set(git(['ls-tree', '-r', '--name-only', ancestor, '--', 'supabase/migrations', 'supabase/seed']).split('\n'));
   const errors = [];
   // Disable rename detection: a rename is a deletion + addition and cannot bypass protection.
-  const changes = git(['diff', '--name-status', '--no-renames', ancestor, '--', 'supabase/migrations']).split('\n');
+  const changes = git(['diff', '--name-status', '--no-renames', ancestor, '--', 'supabase/migrations', 'supabase/seed']).split('\n');
   for (const change of changes) {
     if (!change) continue;
     const [status, path] = change.split('\t');
-    if (baseline.has(path) && status !== 'A') errors.push(`${path}: existing migration ${status === 'D' ? 'deleted or renamed' : 'modified'}. Add a new migration instead.`);
+    if (baseline.has(path) && status !== 'A') errors.push(`${path}: existing ${path.startsWith('supabase/seed/') ? 'seed' : 'migration'} ${status === 'D' ? 'deleted or renamed' : 'modified'}. Add a new file instead.`);
   }
   const files = [...sqlFiles(root, 'supabase/migrations'), ...sqlFiles(root, 'supabase/seed/dev'), ...sqlFiles(root, 'supabase/seed/production')];
   const timestamps = new Map();
@@ -191,9 +202,17 @@ export function validateDatabase({ root = process.cwd(), base = 'origin/dev', ex
   const latest = baseMigrationTimes.at(-1);
   for (const path of files) {
     const migration = path.startsWith('supabase/migrations/');
-    if (migration && !baseline.has(path)) {
+    if (!baseline.has(path)) {
+      try {
+        const sql = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(join(root, path)));
+        if (!sql.trim()) errors.push(`${path}: empty SQL file.`);
+      } catch { errors.push(`${path}: invalid UTF-8 SQL.`); }
+    }
+    // Preserve QA's existing schema-only gate until a caller also performs the
+    // stronger PG17 policy, explicit data scopes and transaction/upgrade checks.
+    if (migration && !baseline.has(path) && !allowDataMigrations) {
       const commands = migrationDataCommands(readFileSync(join(root, path), 'utf8'));
-      if (commands.length) errors.push(`${path}: data manipulation (${commands.join(', ')}) belongs in seed files, not migrations. Keep migrations schema-only.`);
+      if (commands.length) errors.push(`${path}: data manipulation (${commands.join(', ')}) requires the trusted incremental-data validator. QA's standalone migration check remains schema-only.`);
     }
     const pattern = migration ? /^(\d{14})_[a-z0-9]+(?:_[a-z0-9]+)*\.sql$/ : /^(\d{14})_seed_[a-z0-9]+(?:_[a-z0-9]+)*\.sql$/;
     const match = basename(path).match(pattern);
@@ -204,8 +223,13 @@ export function validateDatabase({ root = process.cwd(), base = 'origin/dev', ex
     }
     const scope = migration ? 'migrations' : dirname(path);
     const key = `${scope}/${match[1]}`;
-    if (timestamps.has(key)) errors.push(`${path}: timestamp duplicates ${timestamps.get(key)} in the same sequence.`);
+    if (timestamps.has(key) && (migration || !sameSnapshotParts(path, timestamps.get(key)))) errors.push(`${path}: timestamp duplicates ${timestamps.get(key)} in the same sequence.`);
     timestamps.set(key, path);
+    if (!migration && !baseline.has(path)) {
+      const timestamp = match[1];
+      const instant = Date.UTC(+timestamp.slice(0,4), +timestamp.slice(4,6)-1, +timestamp.slice(6,8), +timestamp.slice(8,10), +timestamp.slice(10,12), +timestamp.slice(12,14));
+      if (instant > Date.now() + CLI_CLOCK_SKEW_MS) errors.push(`${path}: seed timestamp is unreasonably far in the future.`);
+    }
     if (migration && !baseline.has(path) && latest && match[1] <= latest) errors.push(`${path}: new migration must sort after baseline migration timestamp ${latest}.`);
     if (migration && !baseline.has(path)) {
       const problem = cliTimestampProblem(match[1], fileAddedAt(git, path));

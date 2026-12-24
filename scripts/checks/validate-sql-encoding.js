@@ -26,6 +26,11 @@ export const MOJIBAKE_PATTERN = /ΓÇ|Γé╣|â€|Ã[\u00a0-\u00bf]|Â[\u00a0-
 export const BASELINE = {
   'supabase/seed/dev/20261006090000_seed_initial_dev_data.sql': 1725,
   'supabase/seed/production/20261006090000_seed_initial_production_data.sql': 2480,
+  // Immutable replacement snapshots already present at 1c3f0d35f. Counts were
+  // measured without changing their SQL; SHA-256 protection prevents edits.
+  // See database-ci/VERIFICATION.md. These allowances must never increase.
+  'supabase/seed/dev/20261217161532_initial_seed_part_01.sql': 1,
+  'supabase/seed/production/20261217141217_initial_seed_part_01.sql': 2,
 };
 
 export function sqlFiles(root, dir) {
