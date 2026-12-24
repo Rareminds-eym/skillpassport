@@ -181,3 +181,44 @@ The current local consumer improvements still need their own approved publicatio
 
 No shared DEV/QA/production database, VPS or deployment was accessed or changed.
 No external push, PR creation, merge, force push or automatic merge occurred.
+
+## Committed-source consumer simulation
+
+**PASS (local simulation only).** Runtime source commit
+`0006a2613d36df22c34960c292c187a1f8349eff` was tested against #1829 candidate
+`fc27d4d601bb472aaafda90d78f0707c18548a2a` in the original worktree, without
+executing candidate validator code or changing either worktree's SQL.
+
+All four entrypoint modes (`migration`, `seed`, `squawk`, `execution`) exit 0,
+then the exact consumer-fixture report finalizer and independent PASS gate also
+exit 0. Reports bind to the expected bootstrap/candidate SHA pair. The timestamp
+CLI reports no new migration timestamps. Execution again verifies fresh/DEV/
+production databases and removes its owned container. Sanitized outcomes are
+recorded in `bootstrap-results.json`; raw transient reports remain outside Git.
+
+Reproduction commands (run from an external temporary evidence directory so no
+transient reports enter the PR):
+
+```sh
+node <bootstrap-worktree>/scripts/checks/database-concurrency.mjs <feature-worktree> 0006a2613d36df22c34960c292c187a1f8349eff
+node <bootstrap-worktree>/scripts/checks/database-ci.mjs migration <feature-worktree> 0006a2613d36df22c34960c292c187a1f8349eff
+node <bootstrap-worktree>/scripts/checks/database-ci.mjs seed <feature-worktree> 0006a2613d36df22c34960c292c187a1f8349eff
+node <bootstrap-worktree>/scripts/checks/database-ci.mjs squawk <feature-worktree> 0006a2613d36df22c34960c292c187a1f8349eff
+node <bootstrap-worktree>/scripts/checks/database-ci.mjs execution <feature-worktree> 0006a2613d36df22c34960c292c187a1f8349eff
+```
+
+The finalizer and gate inline Node programs from `consumer-workflow.yml` were
+executed with MODE set per mode, TARGET_SHA set to the bootstrap commit,
+CANDIDATE_SHA set to the feature commit and prerequisite outcomes from the
+successful local tests/installation/conflict audit. This is compatibility
+evidence, **not** an assertion that QA already trusts this commit or that GitHub
+Actions has run it. QA still points to `1c3f0d35f` until an explicitly approved
+merge. No GitHub run was dispatched and no enforcement setting was changed.
+
+Local integration commit command: `git commit -m "ci: add trusted database validation bootstrap"`.
+A documentation-only follow-up records these post-commit simulation results.
+The branch is prepared for publication with 27 added files and four modified
+infrastructure files, including all 20 requested files and required support.
+The original feature branch/head/index and all 20 existing local changes remain
+unchanged. Local commit preparation is complete; pushing and creating the new
+PR require the user's explicit approval under task section 10.

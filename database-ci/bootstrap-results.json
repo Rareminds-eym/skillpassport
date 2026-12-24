@@ -87,5 +87,47 @@
     "skipped": 0
   },
   "actualGitHubBootstrapRun": "NOT RUN",
-  "originalFeatureBranchPreserved": true
+  "originalFeatureBranchPreserved": true,
+  "consumerSimulation": {
+    "status": "PASS",
+    "simulationOnly": true,
+    "trustedSourceCommit": "0006a2613d36df22c34960c292c187a1f8349eff",
+    "candidateCommit": "fc27d4d601bb472aaafda90d78f0707c18548a2a",
+    "actualQAUnchanged": true,
+    "modes": {
+      "migration": {
+        "validationExitCode": 0,
+        "reportExitCode": 0,
+        "gateExitCode": 0,
+        "status": "PASS",
+        "validationStatus": "PASS"
+      },
+      "seed": {
+        "validationExitCode": 0,
+        "reportExitCode": 0,
+        "gateExitCode": 0,
+        "status": "PASS",
+        "validationStatus": "PASS"
+      },
+      "squawk": {
+        "validationExitCode": 0,
+        "reportExitCode": 0,
+        "gateExitCode": 0,
+        "status": "PASS",
+        "validationStatus": "PASS"
+      },
+      "execution": {
+        "validationExitCode": 0,
+        "reportExitCode": 0,
+        "gateExitCode": 0,
+        "status": "PASS",
+        "validationStatus": "PASS"
+      }
+    },
+    "timestampAudit": {
+      "exitCode": 0,
+      "output": "No new migration timestamps to compare."
+    }
+  },
+  "ownedContainersRemaining": []
 }

@@ -60,6 +60,8 @@ are checksum/count constrained, documented and left unrepaired.
   production full snapshots/incremental reruns/upgrades (79,913 / 43,248 inserts).
 - All 20 files, relative imports, Node version and dependency lock contract pass.
 - Existing QA filename/history and SQL encoding CLI checks pass.
+- Local committed-source simulation passes all four consumer modes and exact
+  report/PASS-gate code against #1829; this is not an actual GitHub workflow run.
 - Source feature worktree remains unchanged; root manifests, active workflow,
   SQL, hooks and application diff are untouched.
 
