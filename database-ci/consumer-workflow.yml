@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   database-validation:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -175,7 +176,7 @@ jobs:
             if (report.status !== "PASS" || report.validationStatus !== "PASS" || process.env.VALIDATION_OUTCOME !== "success" || process.env.REPORT_OUTCOME !== "success") process.exit(1);
           '
   database-required:
-    if: always()
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     needs: [database-validation]
     runs-on: ubuntu-latest
     steps:

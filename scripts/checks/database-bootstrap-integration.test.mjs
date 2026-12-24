@@ -12,19 +12,41 @@ import { sqlPolicy } from './database-policy.mjs';
 import { migrationDataPlan } from './database-data-changes.mjs';
 
 const root=fileURLToPath(new URL('../..',import.meta.url));
-const source=JSON.parse(readFileSync(join(root,'database-ci/bootstrap-source.json'),'utf8'));
+const qaBase="1c3f0d35f68c126008054ed6f7a61bc23e0251ca";
+const requestedFiles=[
+  ".squawk.toml",
+  "database-ci/integrity.json",
+  "database-ci/historical-exceptions.json",
+  "database-ci/reviewed-exceptions.json",
+  "scripts/checks/database-bootstrap.mjs",
+  "scripts/checks/database-ci.mjs",
+  "scripts/checks/database-ci.test.mjs",
+  "scripts/checks/database-concurrency.mjs",
+  "scripts/checks/database-container.mjs",
+  "scripts/checks/database-data-changes.mjs",
+  "scripts/checks/database-execution.test.mjs",
+  "scripts/checks/database-historical-policy.mjs",
+  "scripts/checks/database-hook.mjs",
+  "scripts/checks/database-integrity.mjs",
+  "scripts/checks/database-policy.mjs",
+  "scripts/checks/database-review-policy.mjs",
+  "scripts/checks/database-seed-metrics.mjs",
+  "scripts/checks/database-state.mjs",
+  "scripts/checks/database-tools/package.json",
+  "scripts/checks/database-tools/package-lock.json"
+];
 
 test('QA initializer retains the active workflow, SQL and root package dependency tree',()=>{
-  const original=execFileSync('git',['show',`${source.qaBase}:.github/workflows/ci.yml`],{cwd:root});
+  const original=execFileSync('git',['show',`${qaBase}:.github/workflows/ci.yml`],{cwd:root});
   assert.equal(readFileSync(join(root,'.github/workflows/ci.yml'),'utf8').replaceAll('\r\n','\n'),original.toString('utf8').replaceAll('\r\n','\n'));
-  const changed=execFileSync('git',['diff','--name-only',source.qaBase,'--','supabase','src','functions','package.json','package-lock.json','.githooks'],{cwd:root,encoding:'utf8'}).trim();
+  const changed=execFileSync('git',['diff','--name-only',qaBase,'--','supabase','src','functions','package.json','package-lock.json','.githooks'],{cwd:root,encoding:'utf8'}).trim();
   assert.equal(changed,'');
   assert.doesNotMatch(readFileSync(join(root,'.github/workflows/ci.yml'),'utf8'),/database-ci\.mjs|database-bootstrap\.mjs/);
 });
 
 test('all 20 requested files and relative runtime/test imports exist in the clean QA worktree',()=>{
-  assert.equal(source.requestedFiles.length,20);
-  for(const path of source.requestedFiles)assert.ok(existsSync(join(root,path)),path);
+  assert.equal(requestedFiles.length,20);
+  for(const path of requestedFiles)assert.ok(existsSync(join(root,path)),path);
   assert.equal(inspectTrustedBootstrap(root).status,'PASS');
   assert.equal(inspectLockedDependencies(root).status,'PASS');
   for(const filename of readdirSync(join(root,'scripts/checks')).filter(name=>/^database-.*\.mjs$/.test(name))){

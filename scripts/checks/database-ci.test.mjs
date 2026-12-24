@@ -153,6 +153,18 @@ test('workflow contract keeps merge-candidate and trusted-source checks mandator
  assert.match(workflow,/node trusted\/scripts\/checks\/database-ci.mjs/);assert.match(workflow,/run: test "\$RESULT" = success/);
  assert.doesNotMatch(workflow,/pull_request_target:|paths-ignore:|continue-on-error:\s*true/);
 });
+test('database jobs run for PR and merge queue events without repeating on pushes',()=>{
+ const workflow=readFileSync(new URL('../../database-ci/consumer-workflow.yml',import.meta.url),'utf8');
+ const validation=workflow.match(/  database-validation:[\s\S]*?(?=\n  database-required:)/)[0];
+ const gate=workflow.match(/  database-required:[\s\S]*?(?=\n  [a-z][a-z-]*:|$)/)[0];
+ const condition="github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+ assert.ok(validation.includes(`    if: ${condition}`));
+ assert.ok(gate.includes(`    if: always() && (${condition})`));
+ for(const event of ['pull_request','merge_group','push','workflow_dispatch']){
+  const evaluate=expression=>Function('github',`return (${expression})`)({event_name:event});
+  assert.equal(evaluate(condition),['pull_request','merge_group'].includes(event));
+ }
+});
 test('hooks validate index content and multiple outgoing refs independently of the working tree',t=>{
  const r=repository(t),path='supabase/migrations/20200101010102_next.sql',sql='CREATE TABLE public.next(id bigint);';
  const script=fileURLToPath(new URL('./database-hook.mjs',import.meta.url));
