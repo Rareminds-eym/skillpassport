@@ -1908,7 +1908,20 @@ const Settings = () => {
       const rolePerms = permResp.data;
 
       if (rolePerms) {
-        setRolePermissions(rolePerms);
+        // One-time backfill for existing schools created before online_sessions_create existed
+        const principalPerms = Array.isArray(rolePerms.Principal) ? rolePerms.Principal : null;
+        if (principalPerms && !principalPerms.includes('online_sessions_create')) {
+          const nextPerms: Record<string, string[]> = { ...rolePerms };
+          for (const roleKey of ['Principal', 'Vice Principal', 'Class Teacher']) {
+            if (Array.isArray(nextPerms[roleKey]) && !nextPerms[roleKey].includes('online_sessions_create')) {
+              nextPerms[roleKey] = [...nextPerms[roleKey], 'online_sessions_create'];
+            }
+          }
+          setRolePermissions(nextPerms);
+          await saveRolePermissionsToDb(nextPerms);
+        } else {
+          setRolePermissions(rolePerms);
+        }
       } else {
         const defaultPermissions = {
           Principal: ["learner_view", "learner_create", "learner_edit", "learner_delete", "attendance_mark", "attendance_edit", "exam_create", "exam_marks", "exam_publish", "fee_view", "fee_collect", "library_issue", "career_view", "career_counsel", "online_sessions_create", "settings_manage"],
