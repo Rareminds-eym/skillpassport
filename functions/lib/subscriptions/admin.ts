@@ -3,6 +3,7 @@ import { SKILLPASSPORT_PRODUCT_ID } from '../subscription-config';
 import { z } from 'zod';
 import { getAuthInstance } from '../auth';
 import { getAuthToken } from '../supabase';
+import { platformOrgId } from '../platform-org';
 import type { PagesFunction } from '../types';
 import { applicationFeatureDefinition, catalogInventoryDatabase, loadSubscriptionCatalogInventory, readApplicationFeatureInventory } from './catalog-inventory';
 import { loadPlanAuthoringContext } from './authoring-context';
@@ -29,9 +30,8 @@ export function subscriptionAdminEndpoint(operation: SubscriptionAdminOperation)
     try {
       if (context.request.method !== (operation === 'drafts' || operation === 'publications' || catalogCommands.includes(operation) ? 'POST' : 'GET')) return failure(405);
       // The platform organization is deployment configuration; without it nobody is a platform owner.
-      const configuredPlatform = reference.safeParse(context.env.PLATFORM_ORG_ID?.trim());
-      if (!configuredPlatform.success) return failure(503);
-      const platform = configuredPlatform.data.toLowerCase();
+      const platform = platformOrgId(context.env);
+      if (!platform) return failure(503);
       // This server-to-server contract accepts explicit bearer authority only, never ambient cookies.
       const token = getAuthToken(context.request);
       if (!token) return failure(401);
