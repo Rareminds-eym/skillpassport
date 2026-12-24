@@ -95,18 +95,6 @@ function mapConnectError(err: unknown, request: Request): Response {
 
 type ConnectHandler = Parameters<typeof withAuth>[0];
 
-function timingSafeEqualStrings(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  const len = Math.max(ab.length, bb.length);
-  let diff = ab.length ^ bb.length;
-  for (let i = 0; i < len; i++) {
-    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
-  }
-  return diff === 0;
-}
-
 const ROOM_TOKEN_ALLOWED_SESSION_SUBPATHS = /^sessions\/([^/]+)\/(leave|stage-grants|attendance)$/;
 
 function withConnectAuth(handler: ConnectHandler): ConnectHandler {
