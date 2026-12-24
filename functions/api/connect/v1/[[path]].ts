@@ -124,20 +124,27 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
           expectedSessionId,
         );
         if (payload) {
-          const { data: roomUser } = await getServiceClient(env)
-            .from('users')
-            .select('id, isActive')
-            .eq('id', payload.userId)
-            .maybeSingle();
+          const sb = getServiceClient(env);
+          const [{ data: roomUser }, { data: shadowRoles }, { data: roomSess }] = await Promise.all([
+            sb.from('users').select('id, isActive').eq('id', payload.userId).maybeSingle(),
+            sb.from('user_roles_shadow').select('role_name').eq('user_id', payload.userId),
+            sb.schema('connect').from('connect_sessions').select('state').eq('id', expectedSessionId).maybeSingle(),
+          ]);
           if (!roomUser || roomUser.isActive === false) {
             return apiError(403, 'FORBIDDEN', 'Caller account is missing or inactive.', context.request);
           }
+          if (!roomSess || roomSess.state !== 'live') {
+            return apiError(403, 'FORBIDDEN', 'Room token is no longer valid because the session is not live.', context.request);
+          }
+          const dbRoles = (shadowRoles || [])
+            .map((r: { role_name?: string | null }) => String(r.role_name || '').trim())
+            .filter(Boolean);
           context.data = context.data ?? {};
           context.data.user = {
             id: payload.userId,
             sub: payload.userId,
             email: payload.email || undefined,
-            roles: payload.roles,
+            roles: dbRoles.length > 0 ? dbRoles : payload.roles,
           };
           return handler(context);
         }

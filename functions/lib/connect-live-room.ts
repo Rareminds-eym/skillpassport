@@ -551,11 +551,17 @@ export async function endConnectSession(
     const partChunk = partIds.slice(i, i + CHUNK_SIZE);
     const { data: grants, error: grantsErr } = await connectDb
       .from('connect_media_grants')
-      .select('id')
+      .select('id, participant_id')
       .in('participant_id', partChunk);
     if (grantsErr) throw new Error(grantsErr.message);
 
-    const grantIds = (grants || []).map((g: { id: string }) => g.id);
+    const grantToPart = new Map<string, string>();
+    for (const g of (grants || []) as Array<{ id: string; participant_id: string }>) {
+      grantToPart.set(g.id, g.participant_id);
+    }
+    const grantIds = Array.from(grantToPart.keys());
+    const intervalsByPart = new Map<string, Array<{ joined_at: string; left_at: string | null }>>();
+
     for (let j = 0; j < grantIds.length; j += CHUNK_SIZE) {
       const grantChunk = grantIds.slice(j, j + CHUNK_SIZE);
       const { error: closeIntervalsErr } = await connectDb
@@ -564,13 +570,54 @@ export async function endConnectSession(
         .in('media_grant_id', grantChunk)
         .is('left_at', null);
       if (closeIntervalsErr) throw new Error(closeIntervalsErr.message);
+
+      const { data: chunkIntervals, error: intErr } = await connectDb
+        .from('connect_attendance_intervals')
+        .select('media_grant_id, joined_at, left_at')
+        .in('media_grant_id', grantChunk)
+        .order('joined_at', { ascending: true });
+      if (intErr) throw new Error(intErr.message);
+
+      for (const row of (chunkIntervals || []) as Array<{
+        media_grant_id: string;
+        joined_at: string;
+        left_at: string | null;
+      }>) {
+        const pid = grantToPart.get(row.media_grant_id);
+        if (!pid) continue;
+        const list = intervalsByPart.get(pid) || [];
+        list.push({ joined_at: row.joined_at, left_at: row.left_at });
+        intervalsByPart.set(pid, list);
+      }
     }
 
-    const RECOMPUTE_BATCH = 10;
-    for (let j = 0; j < partChunk.length; j += RECOMPUTE_BATCH) {
-      await Promise.all(
-        partChunk.slice(j, j + RECOMPUTE_BATCH).map((pid: string) => recomputeAttendanceSummary(env, pid)),
-      );
+    const summaryRows: Array<Record<string, unknown>> = [];
+    for (const [pid, intervals] of intervalsByPart.entries()) {
+      if (!intervals.length) continue;
+      intervals.sort((a, b) => a.joined_at.localeCompare(b.joined_at));
+      const firstJoin = intervals[0].joined_at;
+      const completedLeaves = intervals
+        .map((iv) => iv.left_at)
+        .filter((l): l is string => Boolean(l))
+        .sort();
+      const lastLeave = completedLeaves.length ? completedLeaves[completedLeaves.length - 1] : null;
+      const connectedSeconds = mergeConnectedSeconds(intervals);
+      const allClosed = intervals.every((iv) => Boolean(iv.left_at));
+      summaryRows.push({
+        participant_id: pid,
+        first_join: firstJoin,
+        last_leave: lastLeave,
+        connected_seconds: connectedSeconds,
+        reconciliation_state: allClosed ? 'reconciled' : 'processing',
+        computed_at: now,
+      });
+    }
+
+    if (summaryRows.length > 0) {
+      const { error: summaryErr } = await connectDb
+        .from('connect_attendance_summary')
+        .upsert(summaryRows, { onConflict: 'participant_id' });
+      if (summaryErr) throw new Error(summaryErr.message);
     }
 
     const { error: revokeGrantsErr } = await connectDb

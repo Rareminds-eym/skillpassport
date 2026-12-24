@@ -940,14 +940,7 @@ export async function cancelConnectSession(
   }
 
   if (session.state === 'live' && session.provider_room_name) {
-    let insertedAudiences: Array<{
-    target_org_id: string;
-    group_type: string;
-    group_key: string;
-    approval_status: string;
-  }> = [];
-
-  try {
+    try {
       await closeLiveKitRoom(env, session.provider_room_name as string);
     } catch {
       // Best-effort LiveKit room close when cancelling an active session
