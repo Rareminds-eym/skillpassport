@@ -43,6 +43,8 @@ export async function sqlPolicy(sql, { seed = false, depth = 0 } = {}) {
     walk(item.stmt, (key, node) => {
       if (BLOCKED.has(key)) errors.add(`Forbidden operation: ${key}.`);
       if (NON_TRANSACTIONAL.has(key)) errors.add(`Not compatible with atomic transaction execution: ${key}.`);
+      if (seed && key === 'DeleteStmt') errors.add('Seed schema or session operation forbidden: DeleteStmt.');
+      if (key === 'UpdateStmt' && !node.whereClause) errors.add('Unrestricted UPDATE requires schema-owner review.');
       if (key === 'RangeVar' && (INTERNAL.has(node.schemaname) || /^(pg_|supabase_)/.test(node.schemaname ?? ''))) errors.add('Internal Supabase/PostgreSQL objects are protected.');
       if (key === 'schemaname' && INTERNAL.has(node)) errors.add('Internal Supabase/PostgreSQL schemas are protected.');
       if (key === 'newschema' && INTERNAL.has(node)) errors.add('Internal Supabase/PostgreSQL schemas are protected.');

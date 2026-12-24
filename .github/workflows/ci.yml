@@ -96,6 +96,18 @@ jobs:
           MODE: ${{ matrix.mode }}
           BASE: ${{ steps.target.outputs.sha }}
         run: node trusted/scripts/checks/database-ci.mjs "$MODE" "$GITHUB_WORKSPACE/candidate" "$BASE"
+      - name: Finalize mandatory validation report
+        if: always()
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          node --input-type=module -e '
+            import { existsSync, readFileSync, writeFileSync } from "node:fs";
+            const path = `database-${process.env.MODE}-report.json`;
+            if (!existsSync(path)) writeFileSync(path, JSON.stringify({mode: process.env.MODE, status: "BLOCKED", reason: "Mandatory validation did not execute; inspect failed initialization or trusted-bootstrap steps."}, null, 2));
+            const report = JSON.parse(readFileSync(path, "utf8"));
+            if (report.status !== "PASS") process.exit(1);
+          '
       - name: Publish validation report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

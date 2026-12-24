@@ -111,9 +111,9 @@ frontend deployment and unrelated CI configuration were preserved.
 | C1 | --no-verify cannot bypass mandatory GitHub validation | FAIL | Hook-bypass rejection tested locally, but live DEV/QA/production rules require no database checks |
 | C2 | skip-ci cannot bypass required checks | FAIL | Proposed required-check policy blocks missing results; live required checks are absent |
 | C3 | Protect validators/lockfiles/workflows/CODEOWNERS | PARTIAL | Ownership entries added; effective rules do not require CODEOWNER review |
-| C4 | Validate actual PR merge candidate | PARTIAL | Configured and contract-tested; unmerged workflow has not run on GitHub |
+| C4 | Validate actual PR merge candidate | PARTIAL | GitHub merge candidate's tree matches locally tested tree; existing lint passes; mandatory execution stops at missing target bootstrap |
 | C5 | PR cannot validate itself with altered tooling | BLOCKED | Validator checkout is isolated to target; workflow-definition identity still needs stronger external governance |
-| C6 | Revalidate new commits | PARTIAL | Normal PR synchronize and merge-group triggers configured; server-side run verification awaits publication/bootstrap |
+| C6 | Revalidate new commits | PARTIAL | PR workflow observed; synchronize/merge-group triggers configured; complete server-side validation awaits trusted bootstrap |
 | C7 | Fresh approval after schema/seed changes | FAIL | Live stale-approval dismissal and latest-push approval are both false |
 | C8 | Parallel PR conflicts | PARTIAL | Detection and race-closing target checks implemented/tested; live enforcement awaits bootstrap/protection |
 | C9 | Missing/skipped mandatory checks block merge | FAIL | Aggregate rejects skipped/failed jobs; live branches do not require that aggregate or its checks |
@@ -150,7 +150,7 @@ the original seed SQL remains unchanged. The hooks-table definition follows
 
 | ID | Requirement | Status | Evidence/limit |
 | --- | --- | --- | --- |
-| E1 | Positive/negative tests for new rules | PARTIAL | 92 local tests pass; live workflow-identity, skipped-check and approval enforcement cannot be verified under current governance |
+| E1 | Positive/negative tests for new rules | PARTIAL | 94 local tests pass; live workflow-identity, skip-directive and approval enforcement cannot be verified under current governance |
 | E2 | Initial/incremental/order/sequence/conflict/rollback/checksum/deletion/modification/concurrency cases | PASS | Git fixtures, mocked paginated API boundary and actual PostgreSQL 17 execution |
 | E3 | All database tests use disposable PostgreSQL 17 | PASS | Same digest-pinned isolated container runner; static/Git tests require no database |
 | E4 | No shared DEV/QA/production database access | PASS | No URLs/ports/volumes; network disabled; remote seed utility never invoked |
@@ -161,7 +161,7 @@ the original seed SQL remains unchanged. The hooks-table definition follows
 ## Actual verification results
 
 - Dedicated locked dependency install with lifecycle scripts disabled: PASS.
-- `node --test scripts/checks/validate-database.test.mjs scripts/checks/database-ci.test.mjs scripts/checks/database-execution.test.mjs`: **92 passed, 0 failed, 0 skipped**.
+- `node --test scripts/checks/validate-database.test.mjs scripts/checks/database-ci.test.mjs scripts/checks/database-execution.test.mjs`: **94 passed, 0 failed, 0 skipped**.
 - Full local bootstrap/static audit: PASS.
 - All 25 historical migrations on fresh PG17, complete history and engine no-op: PASS.
 - DEV snapshot (79,913 inserted records including incremental seed), repeatable incremental execution, constraint/sequence checks and upgrade/no-op: PASS.
@@ -170,7 +170,7 @@ the original seed SQL remains unchanged. The hooks-table definition follows
 - Squawk pinned version and positive/negative blocking tests: PASS; all default rules remain enabled.
 - Hooks: staged index vs unstaged malicious SQL, multiple outgoing refs, target tampering and bypass-followed-by-server-validator rejection: PASS.
 - Workflow YAML parsing and scoped whitespace/diff checks: PASS.
-- Live GitHub database workflow execution: BLOCKED pending branch-specific trusted bootstrap/publication.
+- Live GitHub database workflow execution: FAIL as expected at `Verify trusted bootstrap`; QA lacks the reviewed target tooling. The aggregate also fails, rather than accepting skipped validation.
 - Live branch protection acceptance: FAIL as documented in section C; approval/configuration and plan support are required.
 
 The exact record counts and sanitized per-file results are in
@@ -188,3 +188,18 @@ procedure. `PR.md` contains the prepared review description.
 
 No shared database, remote database, VPS, repository protection setting or existing
 SQL file was modified. No deployment or merge was performed.
+
+## Published PR and server-side evidence
+
+[Draft PR #1829](https://github.com/Rareminds-eym/skillpassport/pull/1829) targets
+`qa-environment`. Initial implementation commit: `af76185176ecfda3ceebb2b428c7f89eedb26495`.
+The GitHub merge candidate `8e5495260f777dbc7491238cc7498244e69a9c71` and that
+commit have the same tree, `6c2ec7e914d7ec8cd7d9b78d6f65c88468baf4d9`.
+
+The initial [GitHub CI run](https://github.com/Rareminds-eym/skillpassport/actions/runs/51513126344)
+passed `lint-and-validate`. All four new database jobs failed at the missing
+trusted bootstrap; `database-required` also failed, and deployment was skipped.
+The follow-up finalizer writes an explicit BLOCKED artifact when initialization
+prevents validation, and accepts only a PASS report. Positive/negative tests
+exercise that workflow code. Neither candidate tooling nor an insecure bootstrap
+flag was used to make those checks green.

@@ -7,7 +7,7 @@ merge-candidate/merge-group validation, and isolated PostgreSQL 17 execution.
 Extend existing hooks and CODEOWNERS while preserving migration/seed SQL,
 application code, custom SSO, and disabled GoTrue.
 
-Validation: 92 tests pass, including actual PostgreSQL 17 positive/negative cases.
+Validation: 94 tests pass, including actual PostgreSQL 17 positive/negative cases.
 All 25 migrations pass a fresh database run. DEV and production snapshots,
 incremental seed reruns, sequence checks and upgrade/no-op tests also pass.
 The 81 pre-existing orphan rows in each environment are documented and retained;

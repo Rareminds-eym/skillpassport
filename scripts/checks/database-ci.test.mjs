@@ -201,3 +201,17 @@ test('multipart initial snapshots may share a version while incremental duplicat
  writeFileSync(join(r.root,'supabase/seed/dev/20200101010203_seed_incremental.sql'),'SELECT 1;');
  assert.ok(validateDatabase({root:r.root,base:r.base,exactBase:true}).errors.some(e=>e.includes('duplicates')));
 });
+test('workflow finalizer reports missing validation as BLOCKED and accepts only PASS',t=>{
+ const workflow=readFileSync(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8').replaceAll('\r\n','\n');
+ const script=workflow.match(/name: Finalize mandatory validation report[\s\S]*?node --input-type=module -e '([\s\S]*?)'\n/)[1];
+ const root=mkdtempSync(join(tmpdir(),'sp-report-'));t.after(()=>rmSync(root,{recursive:true,force:true}));const path=join(root,'database-migration-report.json');
+ const run=()=>execFileSync(process.execPath,['--input-type=module','--eval',script],{cwd:root,env:{...process.env,MODE:'migration'},stdio:['ignore','pipe','pipe']});
+ assert.throws(run);assert.equal(JSON.parse(readFileSync(path)).status,'BLOCKED');
+ writeFileSync(path,JSON.stringify({status:'FAIL'}));assert.throws(run);
+ writeFileSync(path,JSON.stringify({status:'PASS'}));assert.doesNotThrow(run);
+});
+test('seed DML policy also inspects data-changing CTEs',async()=>{
+ assert.ok((await sqlPolicy('WITH erased AS (DELETE FROM public.test RETURNING *) SELECT * FROM erased;',{seed:true})).length);
+ assert.ok((await sqlPolicy('WITH changed AS (UPDATE public.test SET name=1 RETURNING *) SELECT * FROM changed;',{seed:true})).length);
+ assert.deepEqual(await sqlPolicy('WITH changed AS (UPDATE public.test SET name=1 WHERE id=1 RETURNING *) SELECT * FROM changed;',{seed:true}),[]);
+});
