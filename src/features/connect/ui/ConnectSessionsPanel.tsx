@@ -195,10 +195,12 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
     let sub: { unsubscribe: () => void } | null = null;
     void RealtimeService.createBroadcastChannel('connect:notifications', () => {
       void loadAll(true);
-    }).then((handle) => {
-      if (!active) handle.unsubscribe();
-      else sub = handle;
-    });
+    })
+      .then((handle) => {
+        if (!active) handle.unsubscribe();
+        else sub = handle;
+      })
+      .catch(() => undefined);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -391,10 +393,18 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
       try {
         let groupType: string | undefined;
         let groupKey: string | undefined;
-        if (mode === 'classroom' && classroomGroupKey) {
+        if (
+          mode === 'classroom' &&
+          !isAdminPanel &&
+          classroomGroupKey &&
+          classroomGroupKey !== 'custom' &&
+          classroomGroupKey.includes(':')
+        ) {
           const [gType, gKey] = classroomGroupKey.split(':');
-          groupType = gType;
-          groupKey = gKey;
+          if (gType && gKey) {
+            groupType = gType;
+            groupKey = gKey;
+          }
         }
         const res = await connectApi.listEligibleUsers({
           orgId: mode === 'webinar' && pickerOrgId ? pickerOrgId : undefined,
@@ -537,11 +547,10 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
             <button
               type="button"
               onClick={handleToggleClassroomAccess}
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium ${
-                classroomEnabled
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-gray-200 bg-gray-50 text-gray-700'
-              }`}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium ${classroomEnabled
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-gray-200 bg-gray-50 text-gray-700'
+                }`}
             >
               <ShieldCheck className="h-4 w-4" />
               Educator Classroom Access: {classroomEnabled ? 'ON' : 'OFF'}
@@ -677,10 +686,10 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
                 const clash =
                   Number.isFinite(sMs) && Number.isFinite(eMs)
                     ? sessions.find((s) => {
-                        if (currentUserId && s.created_by !== currentUserId) return false;
-                        if (s.state !== 'scheduled' && s.state !== 'starting' && s.state !== 'live') return false;
-                        return new Date(s.scheduled_start).getTime() < eMs && new Date(s.scheduled_end).getTime() > sMs;
-                      })
+                      if (currentUserId && s.created_by !== currentUserId) return false;
+                      if (s.state !== 'scheduled' && s.state !== 'starting' && s.state !== 'live') return false;
+                      return new Date(s.scheduled_start).getTime() < eMs && new Date(s.scheduled_end).getTime() > sMs;
+                    })
                     : null;
                 return clash ? (
                   <p className="mt-1 text-[11px] font-medium text-rose-600">
@@ -921,194 +930,191 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
             )}
             {!hideParticipantSelection && (isAdminPanel || mode !== 'classroom' || classroomGroupKey === 'custom') && (
               <div className="sm:col-span-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-gray-700">Participant Selection</span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAudienceScope('group');
-                      setSelectedUserIds([]);
-                    }}
-                    className={`rounded-md px-3 py-1 text-xs font-medium ${
-                      audienceScope === 'group'
-                        ? 'bg-blue-600 text-white'
-                        : 'border border-gray-300 bg-white text-gray-700'
-                    }`}
-                  >
-                    Entire Group
-                  </button>
-                  {isAdminPanel && isOwnOrgLocked && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-gray-700">Participant Selection</span>
+                  <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        setAudienceScope('cohort');
+                        setAudienceScope('group');
                         setSelectedUserIds([]);
-                        if (!adminCohortKey) {
-                          const firstSch = academic?.schoolClasses?.[0]?.id
-                            ? `school_class:${academic.schoolClasses[0].id}`
-                            : '';
-                          const firstCol = academic?.programSections?.[0]?.id
-                            ? `program_section:${academic.programSections[0].id}`
-                            : '';
-                          setAdminCohortKey(firstSch || firstCol);
-                        }
                       }}
-                      className={`rounded-md px-3 py-1 text-xs font-medium ${
-                        audienceScope === 'cohort'
-                          ? 'bg-blue-600 text-white'
-                          : 'border border-gray-300 bg-white text-gray-700'
-                      }`}
-                    >
-                      By Class / Section
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setAudienceScope('custom')}
-                    className={`rounded-md px-3 py-1 text-xs font-medium ${
-                      audienceScope === 'custom'
+                      className={`rounded-md px-3 py-1 text-xs font-medium ${audienceScope === 'group'
                         ? 'bg-blue-600 text-white'
                         : 'border border-gray-300 bg-white text-gray-700'
-                    }`}
-                  >
-                    Custom Users ({selectedUserIds.length})
-                  </button>
-                </div>
-              </div>
-
-              {audienceScope === 'cohort' && isAdminPanel && isOwnOrgLocked && (
-                <div className="mt-3 space-y-2">
-                  {academic?.ownOrgType === 'college' && (academic?.departments.length || 0) > 0 && (
-                    <select
-                      value={collegeDeptId}
-                      onChange={(e) => {
-                        const dId = e.target.value;
-                        setCollegeDeptId(dId);
-                        const firstSec = (academic?.programSections || []).find((s) => !dId || s.department_id === dId);
-                        setAdminCohortKey(
-                          dId ? `department:${dId}` : firstSec ? `program_section:${firstSec.id}` : '',
-                        );
-                      }}
-                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs"
+                        }`}
                     >
-                      <option value="">All Departments</option>
-                      {academic?.departments.map((d) => (
-                        <option key={d.id} value={d.id}>{d.name}</option>
-                      ))}
-                    </select>
-                  )}
-                  <select
-                    value={adminCohortKey}
-                    onChange={(e) => setAdminCohortKey(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs"
-                  >
-                    <option value="">Select Class / Section...</option>
-                    {(academic?.schoolClasses || []).map((c) => (
-                      <option key={c.id} value={`school_class:${c.id}`}>
-                        {c.academic_year ? `${c.academic_year} • ` : ''}{c.grade} {c.section} ({c.name})
-                      </option>
-                    ))}
-                    {academic?.ownOrgType === 'college' && collegeDeptId && (
-                      <option value={`department:${collegeDeptId}`}>All Sections in Department</option>
-                    )}
-                    {(academic?.programSections || [])
-                      .filter((s) => !collegeDeptId || s.department_id === collegeDeptId)
-                      .map((s) => (
-                        <option key={s.id} value={`program_section:${s.id}`}>
-                          Sem {s.semester} • Section {s.section} ({s.academic_year})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
-
-              {audienceScope === 'custom' && (
-                <div className="mt-3 space-y-2">
-                  <div className="flex flex-wrap gap-2">
-                    <select
-                      value={participantTypeFilter}
-                      onChange={(e) => setParticipantTypeFilter(e.target.value as 'learners' | 'educators' | 'both')}
-                      className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
-                    >
-                      <option value="learners">Learners</option>
-                      <option value="educators">Educators</option>
-                      <option value="both">Both</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={userSearch}
-                      onChange={(e) => setUserSearch(e.target.value)}
-                      placeholder="Search by name or email..."
-                      className="min-w-[180px] flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs"
-                    />
-                    {selectedUserIds.length > 0 && (
+                      Entire Group
+                    </button>
+                    {isAdminPanel && isOwnOrgLocked && (
                       <button
                         type="button"
-                        onClick={() => setSelectedUserIds([])}
-                        className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-600 hover:bg-gray-100"
+                        onClick={() => {
+                          setAudienceScope('cohort');
+                          setSelectedUserIds([]);
+                          if (!adminCohortKey) {
+                            const firstSch = academic?.schoolClasses?.[0]?.id
+                              ? `school_class:${academic.schoolClasses[0].id}`
+                              : '';
+                            const firstCol = academic?.programSections?.[0]?.id
+                              ? `program_section:${academic.programSections[0].id}`
+                              : '';
+                            setAdminCohortKey(firstSch || firstCol);
+                          }
+                        }}
+                        className={`rounded-md px-3 py-1 text-xs font-medium ${audienceScope === 'cohort'
+                          ? 'bg-blue-600 text-white'
+                          : 'border border-gray-300 bg-white text-gray-700'
+                          }`}
                       >
-                        Clear ({selectedUserIds.length})
+                        By Class / Section
                       </button>
                     )}
-                  </div>
-                  <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2">
-                    {loadingUsers ? (
-                      <p className="text-xs text-gray-500">Loading users...</p>
-                    ) : eligibleUsers.length === 0 ? (
-                      <p className="text-xs text-gray-500">No matching users found.</p>
-                    ) : (
-                      <>
-                        <label className="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50/50">
-                          <input
-                            type="checkbox"
-                            checked={
-                              eligibleUsers.length > 0 &&
-                              eligibleUsers.every((u) => selectedUserIds.includes(u.user_id))
-                            }
-                            onChange={(e) => {
-                              const visibleIds = eligibleUsers.map((u) => u.user_id);
-                              if (e.target.checked) {
-                                setSelectedUserIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
-                              } else {
-                                setSelectedUserIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
-                              }
-                            }}
-                          />
-                          Select All ({eligibleUsers.length})
-                        </label>
-                        {eligibleUsers.map((u) => {
-                          const checked = selectedUserIds.includes(u.user_id);
-                          return (
-                            <label
-                              key={u.user_id}
-                              className="flex cursor-pointer items-center justify-between rounded px-2 py-1 text-xs hover:bg-gray-50"
-                            >
-                              <span className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() =>
-                                    setSelectedUserIds((prev) =>
-                                      checked ? prev.filter((id) => id !== u.user_id) : [...prev, u.user_id],
-                                    )
-                                  }
-                                />
-                                <span className="font-medium text-gray-800">{u.name || u.email}</span>
-                                {u.name && u.email && <span className="text-gray-400">({u.email})</span>}
-                              </span>
-                              <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] uppercase text-gray-600">
-                                {u.role}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setAudienceScope('custom')}
+                      className={`rounded-md px-3 py-1 text-xs font-medium ${audienceScope === 'custom'
+                        ? 'bg-blue-600 text-white'
+                        : 'border border-gray-300 bg-white text-gray-700'
+                        }`}
+                    >
+                      Custom Users ({selectedUserIds.length})
+                    </button>
                   </div>
                 </div>
-              )}
-            </div>
+
+                {audienceScope === 'cohort' && isAdminPanel && isOwnOrgLocked && (
+                  <div className="mt-3 space-y-2">
+                    {academic?.ownOrgType === 'college' && (academic?.departments.length || 0) > 0 && (
+                      <select
+                        value={collegeDeptId}
+                        onChange={(e) => {
+                          const dId = e.target.value;
+                          setCollegeDeptId(dId);
+                          const firstSec = (academic?.programSections || []).find((s) => !dId || s.department_id === dId);
+                          setAdminCohortKey(
+                            dId ? `department:${dId}` : firstSec ? `program_section:${firstSec.id}` : '',
+                          );
+                        }}
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs"
+                      >
+                        <option value="">All Departments</option>
+                        {academic?.departments.map((d) => (
+                          <option key={d.id} value={d.id}>{d.name}</option>
+                        ))}
+                      </select>
+                    )}
+                    <select
+                      value={adminCohortKey}
+                      onChange={(e) => setAdminCohortKey(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs"
+                    >
+                      <option value="">Select Class / Section...</option>
+                      {(academic?.schoolClasses || []).map((c) => (
+                        <option key={c.id} value={`school_class:${c.id}`}>
+                          {c.academic_year ? `${c.academic_year} • ` : ''}{c.grade} {c.section} ({c.name})
+                        </option>
+                      ))}
+                      {academic?.ownOrgType === 'college' && collegeDeptId && (
+                        <option value={`department:${collegeDeptId}`}>All Sections in Department</option>
+                      )}
+                      {(academic?.programSections || [])
+                        .filter((s) => !collegeDeptId || s.department_id === collegeDeptId)
+                        .map((s) => (
+                          <option key={s.id} value={`program_section:${s.id}`}>
+                            Sem {s.semester} • Section {s.section} ({s.academic_year})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                {audienceScope === 'custom' && (
+                  <div className="mt-3 space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      <select
+                        value={participantTypeFilter}
+                        onChange={(e) => setParticipantTypeFilter(e.target.value as 'learners' | 'educators' | 'both')}
+                        className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="learners">Learners</option>
+                        <option value="educators">Educators</option>
+                        <option value="both">Both</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={userSearch}
+                        onChange={(e) => setUserSearch(e.target.value)}
+                        placeholder="Search by name or email..."
+                        className="min-w-[180px] flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                      {selectedUserIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedUserIds([])}
+                          className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-600 hover:bg-gray-100"
+                        >
+                          Clear ({selectedUserIds.length})
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2">
+                      {loadingUsers ? (
+                        <p className="text-xs text-gray-500">Loading users...</p>
+                      ) : eligibleUsers.length === 0 ? (
+                        <p className="text-xs text-gray-500">No matching users found.</p>
+                      ) : (
+                        <>
+                          <label className="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50/50">
+                            <input
+                              type="checkbox"
+                              checked={
+                                eligibleUsers.length > 0 &&
+                                eligibleUsers.every((u) => selectedUserIds.includes(u.user_id))
+                              }
+                              onChange={(e) => {
+                                const visibleIds = eligibleUsers.map((u) => u.user_id);
+                                if (e.target.checked) {
+                                  setSelectedUserIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+                                } else {
+                                  setSelectedUserIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+                                }
+                              }}
+                            />
+                            Select All ({eligibleUsers.length})
+                          </label>
+                          {eligibleUsers.map((u) => {
+                            const checked = selectedUserIds.includes(u.user_id);
+                            return (
+                              <label
+                                key={u.user_id}
+                                className="flex cursor-pointer items-center justify-between rounded px-2 py-1 text-xs hover:bg-gray-50"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      setSelectedUserIds((prev) =>
+                                        checked ? prev.filter((id) => id !== u.user_id) : [...prev, u.user_id],
+                                      )
+                                    }
+                                  />
+                                  <span className="font-medium text-gray-800">{u.name || u.email}</span>
+                                  {u.name && u.email && <span className="text-gray-400">({u.email})</span>}
+                                </span>
+                                <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] uppercase text-gray-600">
+                                  {u.role}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
           <div className="flex justify-end gap-2">
@@ -1217,11 +1223,10 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
                           {sessMode}
                         </span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                            isLiveNow
-                              ? 'animate-pulse bg-emerald-100 text-emerald-700'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${isLiveNow
+                            ? 'animate-pulse bg-emerald-100 text-emerald-700'
+                            : 'bg-amber-100 text-amber-800'
+                            }`}
                         >
                           {countdownLabel}
                         </span>
@@ -1231,9 +1236,9 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
                           <Calendar className="h-3.5 w-3.5 text-indigo-500" />
                           {sess?.scheduled_start
                             ? new Date(sess.scheduled_start).toLocaleString([], {
-                                dateStyle: 'medium',
-                                timeStyle: 'short',
-                              })
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })
                             : 'Scheduled'}
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-md bg-gray-50 px-2 py-0.5">
@@ -1303,13 +1308,12 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
                         {sessionMode}
                       </span>
                       <span
-                        className={`rounded px-2 py-0.5 text-[11px] font-medium uppercase ${
-                          isLive
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : s.state === 'ended'
-                              ? 'bg-gray-100 text-gray-500'
-                              : 'bg-blue-100 text-blue-700'
-                        }`}
+                        className={`rounded px-2 py-0.5 text-[11px] font-medium uppercase ${isLive
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : s.state === 'ended'
+                            ? 'bg-gray-100 text-gray-500'
+                            : 'bg-blue-100 text-blue-700'
+                          }`}
                       >
                         {s.state}
                       </span>
@@ -1440,51 +1444,50 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
                       </label>
                     )}
                     {filtered.map((u) => {
-                  const checked = inviteSelectedIds.includes(u.user_id);
-                  const invStatus = inviteStatusByUser[u.user_id];
-                  const isLocked = invStatus === 'pending' || invStatus === 'accepted';
-                  const statusBadge =
-                    invStatus === 'pending'
-                      ? { label: 'Request Sent', cls: 'bg-orange-100 text-orange-700' }
-                      : invStatus === 'accepted'
-                        ? { label: 'Request Accepted', cls: 'bg-emerald-100 text-emerald-700' }
-                        : invStatus === 'rejected'
-                          ? { label: 'Request Rejected', cls: 'bg-rose-100 text-rose-700' }
-                          : null;
-                  return (
-                    <label
-                      key={u.user_id}
-                      className={`flex items-center justify-between rounded px-2 py-1.5 text-xs ${
-                        isLocked ? 'cursor-not-allowed bg-gray-50/70 opacity-75' : 'cursor-pointer hover:bg-gray-50'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={isLocked}
-                          onChange={() =>
-                            setInviteSelectedIds((prev) =>
-                              checked ? prev.filter((id) => id !== u.user_id) : [...prev, u.user_id],
-                            )
-                          }
-                        />
-                        <span className="font-medium text-gray-800">{u.name || u.email}</span>
-                        {u.name && u.email && <span className="text-gray-400">({u.email})</span>}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        {statusBadge && (
-                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${statusBadge.cls}`}>
-                            {statusBadge.label}
+                      const checked = inviteSelectedIds.includes(u.user_id);
+                      const invStatus = inviteStatusByUser[u.user_id];
+                      const isLocked = invStatus === 'pending' || invStatus === 'accepted';
+                      const statusBadge =
+                        invStatus === 'pending'
+                          ? { label: 'Request Sent', cls: 'bg-orange-100 text-orange-700' }
+                          : invStatus === 'accepted'
+                            ? { label: 'Request Accepted', cls: 'bg-emerald-100 text-emerald-700' }
+                            : invStatus === 'rejected'
+                              ? { label: 'Request Rejected', cls: 'bg-rose-100 text-rose-700' }
+                              : null;
+                      return (
+                        <label
+                          key={u.user_id}
+                          className={`flex items-center justify-between rounded px-2 py-1.5 text-xs ${isLocked ? 'cursor-not-allowed bg-gray-50/70 opacity-75' : 'cursor-pointer hover:bg-gray-50'
+                            }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={isLocked}
+                              onChange={() =>
+                                setInviteSelectedIds((prev) =>
+                                  checked ? prev.filter((id) => id !== u.user_id) : [...prev, u.user_id],
+                                )
+                              }
+                            />
+                            <span className="font-medium text-gray-800">{u.name || u.email}</span>
+                            {u.name && u.email && <span className="text-gray-400">({u.email})</span>}
                           </span>
-                        )}
-                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] uppercase text-gray-600">
-                          {u.role}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
+                          <span className="flex items-center gap-1.5">
+                            {statusBadge && (
+                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${statusBadge.cls}`}>
+                                {statusBadge.label}
+                              </span>
+                            )}
+                            <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] uppercase text-gray-600">
+                              {u.role}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
                   </>
                 );
               })()}
