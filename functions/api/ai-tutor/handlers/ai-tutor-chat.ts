@@ -234,7 +234,7 @@ async function handleWorkerTutorChat(context: TypedContext, ports?: TutorChatPor
         });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('binding is not configured') || msg.includes('AI_ASSERT_SECRET')) {
+    if (msg.includes('binding is not configured') || msg.includes('AI_SERVICE_SECRET')) {
       logger.error('Worker wiring error', err instanceof Error ? err : new Error(msg));
       return apiError(503, 'DEPENDENCY_UNAVAILABLE', 'AI service not configured', request);
     }
@@ -306,7 +306,7 @@ async function handleWorkerTutorChat(context: TypedContext, ports?: TutorChatPor
         } else {
           let title = message.slice(0, 50);
           try {
-            if (env.AI_SERVICE && env.AI_ASSERT_SECRET) {
+            if (env.AI_SERVICE && env.AI_SERVICE_SECRET) {
               const generated = await platformInference(env, learnerId).complete(
                 'facilitator.title',
                 [{ role: 'user', content: `Generate a short title (max 50 chars) for a tutoring conversation about "${courseContext.courseTitle}" starting with: "${message}"` }]
@@ -430,7 +430,7 @@ async function handleEducatorMaterialRpc(args: {
         });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('binding is not configured') || msg.includes('AI_ASSERT_SECRET')) {
+    if (msg.includes('binding is not configured') || msg.includes('AI_SERVICE_SECRET')) {
       logger.error('Worker wiring error', err instanceof Error ? err : new Error(msg));
       return apiError(503, 'DEPENDENCY_UNAVAILABLE', 'AI service not configured', request);
     }
@@ -486,7 +486,7 @@ async function handleEducatorMaterialRpc(args: {
         } else {
           let title = message.slice(0, 50);
           try {
-            if (env.AI_SERVICE && env.AI_ASSERT_SECRET) {
+            if (env.AI_SERVICE && env.AI_SERVICE_SECRET) {
               const generated = await platformInference(env, learnerId).complete(
                 'facilitator.title',
                 [{ role: 'user', content: `Generate a short title (max 50 chars) for a tutoring conversation about "${courseContext.courseTitle}" starting with: "${message}"` }]

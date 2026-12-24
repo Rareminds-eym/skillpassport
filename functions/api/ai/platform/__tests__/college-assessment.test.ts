@@ -6,7 +6,7 @@ const secret = 'college-assessment-test-secret-at-least-32-characters';
 const messages = [{ role: 'system', content: 'Preserve measured scores.' }, { role: 'user', content: 'Analyze authorized evidence.' }];
 function setup() {
   const intelligentCore = vi.fn(async (_request: any) => Response.json({ data: { executionId: 'execution', text: '{"overallSummary":"Measured evidence"}' } }));
-  const env = { AI_ASSERT_SECRET: secret, AI_SERVICE: { intelligentCore } } as any;
+  const env = { AI_SERVICE_SECRET: secret, AI_SERVICE: { intelligentCore } } as any;
   return { env, intelligentCore };
 }
 describe('college assessment execution boundary', () => {
@@ -33,7 +33,7 @@ describe('college assessment execution boundary', () => {
     const { env, intelligentCore } = setup();
     await expect(collegeCompletion(env, { actorId: '', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).rejects.toThrow('context unavailable');
     expect(intelligentCore).not.toHaveBeenCalled();
-    await expect(collegeCompletion({ AI_ASSERT_SECRET: secret }, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).rejects.toThrow('binding is not configured');
+    await expect(collegeCompletion({ AI_SERVICE_SECRET: secret }, { actorId: 'actor', scope: 'attempt' }, 'assessment.college.analysis')(env, messages)).rejects.toThrow('binding is not configured');
   });
   it('preserves the compatibility report allowance without accepting caller-selected models', async () => {
     const { env, intelligentCore } = setup();

@@ -19,7 +19,7 @@ function validReport() {
 function setup(outputs: string[]) {
   let index = 0;
   const intelligentCore = vi.fn(async (_r: any) => Response.json({ data: { executionId: `e${index}`, text: outputs[index++] } }));
-  const env = { AI_ASSERT_SECRET: secret, AI_SERVICE: { intelligentCore } } as any;
+  const env = { AI_SERVICE_SECRET: secret, AI_SERVICE: { intelligentCore } } as any;
   const run = () => generateMiddleSchoolReports(growth, 'Asha', 'middle', 'School', env, { overallAccuracy: 70 }, context);
   return { env, intelligentCore, run };
 }

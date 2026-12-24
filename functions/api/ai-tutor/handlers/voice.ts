@@ -11,9 +11,9 @@ const MAX_UPLOAD = 8 * 1024 * 1024;
 
 export async function handleVoice(context: Context) {
   const { request, env } = context; const user = getContextUser(context);
-  if (request.method === 'GET') return apiSuccess({ available: Boolean(env.AI_SERVICE && env.AI_ASSERT_SECRET) }, request);
+  if (request.method === 'GET') return apiSuccess({ available: Boolean(env.AI_SERVICE && env.AI_SERVICE_SECRET) }, request);
   if (request.method !== 'POST') return apiError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.', request);
-  if (!env.AI_SERVICE || !env.AI_ASSERT_SECRET) return apiError(503, 'VOICE_UNAVAILABLE', 'Voice conversation is currently unavailable.', request);
+  if (!env.AI_SERVICE || !env.AI_SERVICE_SECRET) return apiError(503, 'VOICE_UNAVAILABLE', 'Voice conversation is currently unavailable.', request);
   const db = getServiceClient(env);
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60000)]);
   try {

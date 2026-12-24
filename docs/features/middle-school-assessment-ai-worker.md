@@ -31,7 +31,7 @@ This does not redesign transactional persistence, learner/profile lookups or aut
 | [Worker limits](../../../ai-worker/src/config/policy.ts) and [registration](../../../ai-worker/src/core/configuration.ts) | Hosted model, separate scope, bounded platform-funded action |
 | [Worker policy tests](../../../ai-worker/tests/configuration.test.ts) and [runtime tests](../../../ai-worker/tests/runtime/college-assessment.test.ts) | Funding/model policy, real local storage/replay and denied Career-only scope |
 
-College callers/tests update imports to the shared adapter; their single-message identity, prompts and execution behavior remain unchanged. No new service binding or secret is required: use the existing `AI_SERVICE`, matching `AI_ASSERT_SECRET`, Workers AI and Gateway configuration. Deploy Worker registration before the platform caller through controlled CI. Rollback the paired action/caller change while retaining execution evidence; do not switch providers after an uncertain dispatch.
+College callers/tests update imports to the shared adapter; their single-message identity, prompts and execution behavior remain unchanged. No new service binding or secret is required: use the existing `AI_SERVICE`, matching `AI_SERVICE_SECRET`, Workers AI and Gateway configuration. Deploy Worker registration before the platform caller through controlled CI. Rollback the paired action/caller change while retaining execution evidence; do not switch providers after an uncertain dispatch.
 
 ## Verification
 

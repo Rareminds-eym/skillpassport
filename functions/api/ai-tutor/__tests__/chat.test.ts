@@ -75,7 +75,7 @@ function makeContext(body: unknown, user: { id: string; roles?: string[] } = { i
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }),
-    env: { AI_ASSERT_SECRET: "test-secret-min-32-chars-0000000000", SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "k", ...env },
+    env: { AI_SERVICE_SECRET: "test-secret-min-32-chars-0000000000", SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "k", ...env },
     data: { user: { sub: user.id, id: user.id, roles: user.roles, user_id: user.id } },
   };
 }
@@ -128,7 +128,7 @@ describe("tutor-chat via worker (learner streaming)", () => {
   });
 
   it("maps missing wiring to 503", async () => {
-    const ctx = makeContext({ courseId: "c-1", message: "hi" }, { id: "u" }, { AI_ASSERT_SECRET: "" });
+    const ctx = makeContext({ courseId: "c-1", message: "hi" }, { id: "u" }, { AI_SERVICE_SECRET: "" });
     const res = await handleAiTutorChat(ctx, { supabase: makeSupabase(), buildCourseContext: async () => makeCourseContext() as never } as any);
     expect(res.status).toBe(503);
   });
@@ -136,7 +136,7 @@ describe("tutor-chat via worker (learner streaming)", () => {
   it("returns 405 on bad method", async () => {
     const ctx: any = {
       request: new Request("https://pages.local/api/ai-tutor/chat", { method: "GET" }),
-      env: { AI_ASSERT_SECRET: "s", SUPABASE_URL: "https://x", SUPABASE_SERVICE_ROLE_KEY: "k" },
+      env: { AI_SERVICE_SECRET: "s", SUPABASE_URL: "https://x", SUPABASE_SERVICE_ROLE_KEY: "k" },
       data: { user: { sub: "u", id: "u", roles: ["learner"] } },
     };
     const res = await handleAiTutorChat(ctx, { supabase: makeSupabase(), buildCourseContext: async () => makeCourseContext() as never } as any);
@@ -233,7 +233,7 @@ describe("generate-material via worker (educator streaming)", () => {
     const ctx = makeContext(
       { courseId: "c-1", message: "Make a quiz", worksheetConfig },
       { id: "educator-1", roles: ["educator"] },
-      { AI_ASSERT_SECRET: "" },
+      { AI_SERVICE_SECRET: "" },
     );
     const res = await handleAiTutorChat(ctx, {
       supabase: makeSupabase(),

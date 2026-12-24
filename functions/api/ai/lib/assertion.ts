@@ -4,7 +4,7 @@
  * worker's verifier exactly; any drift breaks every call closed-over by
  * contract tests on both sides.
  *
- * Secret comes from `AI_ASSERT_SECRET` (Pages secret, never the browser).
+ * Secret comes from `AI_SERVICE_SECRET` (Pages secret, never the browser).
  * Add it to `.dev.vars` locally and to dashboard secrets per environment.
  */
 
@@ -68,7 +68,7 @@ export async function issueExecutionAssertion(
   nowMs = Date.now(),
 ): Promise<string> {
   if (!secret || secret.length < 32) {
-    throw new Error("AI_ASSERT_SECRET must be at least 32 characters");
+    throw new Error("AI_SERVICE_SECRET must be at least 32 characters");
   }
   const ttl = claims.ttlMs ?? 60000;
   const payload = {

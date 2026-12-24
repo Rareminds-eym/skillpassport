@@ -151,7 +151,7 @@ export const handleTeachingChat = async (context: TypedContext) => {
   }
 
   // Check if AI is configured
-  if (!env.AI_SERVICE || !env.AI_ASSERT_SECRET) {
+  if (!env.AI_SERVICE || !env.AI_SERVICE_SECRET) {
     return apiError(500, 'INTERNAL_ERROR', 'AI service not configured', request);
   }
 

@@ -4,10 +4,10 @@ import { CoreOutputSchema } from '@rareminds-eym/ai-protocol';
 import type { CoreInput } from '@rareminds-eym/ai-protocol';
 
 /** Signed speech calls; provider IDs and credentials never leave the Worker. */
-export async function callCoreMedia(env: AiServiceEnv & { AI_ASSERT_SECRET?: string }, userId: string,
+export async function callCoreMedia(env: AiServiceEnv & { AI_SERVICE_SECRET?: string }, userId: string,
   media: NonNullable<CoreInput['media']>, operationId: string = crypto.randomUUID()): Promise<Response> {
-  if (!env.AI_ASSERT_SECRET) throw new Error('AI_ASSERT_SECRET is not configured');
-  const request = await prepareCoreRequest(env.AI_ASSERT_SECRET, { requestId: crypto.randomUUID(), operationId,
+  if (!env.AI_SERVICE_SECRET) throw new Error('AI_SERVICE_SECRET is not configured');
+  const request = await prepareCoreRequest(env.AI_SERVICE_SECRET, { requestId: crypto.randomUUID(), operationId,
     actor: { actorId: userId, product: 'skillpassport' }, action: `facilitator.${media.kind}`, actionVersion: '1', mode: 'response',
     input: { sessionId: operationId, prompt: { id: `skillpassport.facilitator.${media.kind}`, version: '1', system: 'Perform the authorized speech conversion only.' },
       message: 'Perform speech conversion.', history: [], evidence: [], media } }, ['career_ai']);

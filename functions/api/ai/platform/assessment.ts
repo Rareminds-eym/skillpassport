@@ -7,7 +7,7 @@ export type CollegeAction = 'assessment.college.questions' | 'assessment.college
 export type AssessmentAction = CollegeAction | 'assessment.middle.report';
 export interface AssessmentExecutionContext { actorId: string; scope: string }
 export type CollegeExecutionContext = AssessmentExecutionContext;
-type Environment = AiServiceEnv & { AI_ASSERT_SECRET?: string };
+type Environment = AiServiceEnv & { AI_SERVICE_SECRET?: string };
 export type AssessmentCompletion = (env: unknown, messages: Array<{ role: string; content: string }>, options?: {
   maxTokens?: number; temperature?: number; models?: string[];
 }) => Promise<string>;
@@ -18,7 +18,7 @@ export type AssessmentCompletion = (env: unknown, messages: Array<{ role: string
  */
 export function assessmentCompletion(env: Environment, context: AssessmentExecutionContext, action: AssessmentAction): AssessmentCompletion {
   return async (_env, messages, options = {}) => {
-    if (!context.actorId || !context.scope || !env.AI_ASSERT_SECRET) throw new Error('DEPENDENCY_UNAVAILABLE: Assessment execution context unavailable');
+    if (!context.actorId || !context.scope || !env.AI_SERVICE_SECRET) throw new Error('DEPENDENCY_UNAVAILABLE: Assessment execution context unavailable');
     const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
     const conversation = messages.filter(m => m.role !== 'system');
     if (!system || !conversation.length || conversation.at(-1)?.role !== 'user' || conversation.some(m => !['user', 'assistant'].includes(m.role))) throw new Error('INVALID_INPUT: Expected assessment conversation ending with a user prompt');
@@ -42,7 +42,7 @@ export function assessmentCompletion(env: Environment, context: AssessmentExecut
     // Only a signed, ownership-checked terminal failure permits a replacement.
     // Its identity is deterministic so concurrent retries converge on one execution.
     for (let recovery = 0; recovery <= 2; recovery++) {
-      const request = await prepareCoreRequest(env.AI_ASSERT_SECRET, params, entitlements);
+      const request = await prepareCoreRequest(env.AI_SERVICE_SECRET, params, entitlements);
       let response: Response;
       try { response = await worker.intelligentCore(request); }
       catch { throw new CoreExecutionPendingError(request.operationId); }
@@ -51,7 +51,7 @@ export function assessmentCompletion(env: Environment, context: AssessmentExecut
       const duplicate = body.data as { duplicate?: boolean; executionId?: string } | undefined;
       if (!duplicate?.duplicate) return CoreOutputSchema.parse(body.data).text;
       if (!duplicate.executionId || !worker.getExecutionStatus || recovery === 2) throw new CoreExecutionPendingError(request.operationId);
-      const control = await prepareCoreControlRequest(env.AI_ASSERT_SECRET, {
+      const control = await prepareCoreControlRequest(env.AI_SERVICE_SECRET, {
         requestId: crypto.randomUUID(), operationId: request.operationId,
         actor: params.actor, action: 'execution.status', input: { executionId: duplicate.executionId },
       });

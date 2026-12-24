@@ -3,7 +3,7 @@ import type { AiServiceEnv } from '../lib/aiBinding';
 
 export interface FacilitatorCall { messages: Array<{ role: string; content: string }>; stream?: boolean; max_tokens?: number; temperature?: number }
 /** Platform compatibility adapter: the core owns inference; teaching owns its existing event/parser contract. */
-export function facilitatorProvider(env: AiServiceEnv & { AI_ASSERT_SECRET?: string }, userId: string) {
+export function facilitatorProvider(env: AiServiceEnv & { AI_SERVICE_SECRET?: string }, userId: string) {
   const groupId = crypto.randomUUID();
   let sequence = 0;
   return async (action: string, input: FacilitatorCall, signal?: AbortSignal): Promise<Response> => {

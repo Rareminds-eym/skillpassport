@@ -6,7 +6,7 @@ vi.mock('../../utils/course-index',()=>({requireCourseAccess:mocks.access}));
 vi.mock('../../../ai/platform/media',()=>({callCoreMedia:mocks.media,audioBase64:(bytes:Uint8Array)=>btoa(String.fromCharCode(...bytes))}));
 import { handleVoice } from '../voice';
 let saved:any;let eq:ReturnType<typeof vi.fn>;
-const env={AI_ASSERT_SECRET:'test-server-signing-secret',AI_SERVICE:{} as never};
+const env={AI_SERVICE_SECRET:'test-server-signing-secret',AI_SERVICE:{} as never};
 beforeEach(()=>{
   vi.clearAllMocks();saved={data:{course_id:'course',messages:[{id:'reply',role:'assistant',content:'The grounded answer.'}]},error:null};
   const query:any={select:vi.fn(()=>query),eq:vi.fn(()=>query),maybeSingle:vi.fn(async()=>saved)};eq=query.eq;mocks.from.mockReturnValue(query);mocks.access.mockResolvedValue(true);

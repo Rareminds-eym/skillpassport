@@ -13,7 +13,7 @@ const secret = 'college-flow-test-secret-at-least-32-characters';
 const execution = { actorId: 'authenticated-user', scope: 'owned-attempt' };
 function environment(text: unknown) {
   const intelligentCore = vi.fn(async (_r: any) => Response.json({ data: { executionId: 'execution', text: JSON.stringify(text) } }));
-  return { env: { AI_ASSERT_SECRET: secret, AI_SERVICE: { intelligentCore }, AI_EMBEDDING_SERVICE: { embedText: vi.fn(async () => ({ embedding: Array(1536).fill(0.1), dimensions: 1536, model: 'google/gemini-embedding-2-preview', task_type: 'RETRIEVAL_QUERY' })) } } as any, intelligentCore };
+  return { env: { AI_SERVICE_SECRET: secret, AI_SERVICE: { intelligentCore }, AI_EMBEDDING_SERVICE: { embedText: vi.fn(async () => ({ embedding: Array(1536).fill(0.1), dimensions: 1536, model: 'google/gemini-embedding-2-preview', task_type: 'RETRIEVAL_QUERY' })) } } as any, intelligentCore };
 }
 const words = ['algebra', 'biology', 'chemistry', 'dynamics', 'economics', 'friction', 'geometry', 'hydraulics', 'inference', 'jurisdiction', 'kinematics', 'literature', 'magnetism', 'neuroscience', 'optics', 'probability', 'quantum', 'relativity', 'statistics', 'thermodynamics'];
 const questions = words.map((word, i) => ({ question: `Solve ${word} problem ${i}`, options: { A: 'First', B: 'Second', C: 'Third', D: 'Fourth' }, correct_answer: 'A', skill_tag: word }));

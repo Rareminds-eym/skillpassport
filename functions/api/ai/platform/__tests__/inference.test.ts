@@ -4,7 +4,7 @@ import type { CoreRequest } from '@rareminds-eym/ai-protocol';
 const secret = 'test-only-platform-signing-secret-32-characters';
 function setup(reply: () => Response) {
   const intelligentCore = vi.fn(async (_request: CoreRequest) => reply());
-  return { intelligentCore, inference: platformInference({ AI_ASSERT_SECRET: secret, AI_SERVICE: { intelligentCore } as never }, 'actor') };
+  return { intelligentCore, inference: platformInference({ AI_SERVICE_SECRET: secret, AI_SERVICE: { intelligentCore } as never }, 'actor') };
 }
 describe('platform inference through generic core', () => {
   it('signs the complete platform prompt and context without a persona API', async () => {
@@ -36,13 +36,13 @@ describe('platform inference through generic core', () => {
     await expect(inference.complete('career.keywords', [{ role: 'user', content: 'x' }])).rejects.toThrow('EXECUTION_PENDING');
   });
   it('fails closed without server signing configuration', async () => {
-    await expect(platformInference({}, 'actor').complete('career.keywords', [{ role: 'user', content: 'x' }])).rejects.toThrow('AI_ASSERT_SECRET');
+    await expect(platformInference({}, 'actor').complete('career.keywords', [{ role: 'user', content: 'x' }])).rejects.toThrow('AI_SERVICE_SECRET');
   });
 });
 
 it('preserves an uncertain transport outcome without automatic inference retries', async () => {
   const intelligentCore = vi.fn(async () => { throw new Error('connection lost'); });
-  const inference = platformInference({ AI_ASSERT_SECRET: secret, AI_SERVICE: { intelligentCore } as never }, 'actor');
+  const inference = platformInference({ AI_SERVICE_SECRET: secret, AI_SERVICE: { intelligentCore } as never }, 'actor');
   await expect(inference.complete('career.keywords', [{ role: 'user', content: 'Nursing' }])).rejects.toMatchObject({ name: 'CoreExecutionPendingError' });
   expect(intelligentCore).toHaveBeenCalledTimes(1);
 });

@@ -45,7 +45,7 @@ function makeContext(body: unknown, env: Record<string, string> = {}, supabase?:
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }),
-    env: { AI_ASSERT_SECRET: "test-secret-min-32-chars-0000000000", ...env },
+    env: { AI_SERVICE_SECRET: "test-secret-min-32-chars-0000000000", ...env },
     data: { user: { sub: "user-1", id: "user-1" } },
   };
   // inject supabase via ports, not env
@@ -141,7 +141,7 @@ describe("tutor suggestions via worker", () => {
   it("returns 405 on bad method", async () => {
     const context: any = {
       request: new Request("https://pages.local/api/ai-tutor/suggestions", { method: "GET" }),
-      env: { AI_ASSERT_SECRET: "s" },
+      env: { AI_SERVICE_SECRET: "s" },
       data: { user: { sub: "u" } },
     };
     const res = await handleAiTutorSuggestions(context, { supabase: makeSupabase() } as any);

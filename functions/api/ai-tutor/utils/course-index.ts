@@ -10,7 +10,7 @@ export interface CourseEmbeddingService {
   embedText(input: unknown, taskType?: string): Promise<{ embedding: number[]; model: string; dimensions: number }>;
   embedTexts?(input: string[]): Promise<{ embeddings: Array<{ index: number; embedding: number[]; dimensions: number }>; model: string; dimensions: number }>;
 }
-export interface CourseIndexEnv extends AnalysisEnv, AiServiceEnv { FACILITATOR_EMBEDDING_SERVICE?: CourseEmbeddingService; AI_ASSERT_SECRET?: string }
+export interface CourseIndexEnv extends AnalysisEnv, AiServiceEnv { FACILITATOR_EMBEDDING_SERVICE?: CourseEmbeddingService; AI_SERVICE_SECRET?: string }
 export interface EvidenceChunk {
   chunk_id: string; analysis_id: string; lesson_id: string; resource_id: string | null;
   content: string; source_location: Record<string, unknown>; similarity: number;

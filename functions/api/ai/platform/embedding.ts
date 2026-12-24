@@ -4,10 +4,10 @@ import { prepareCoreRequest } from '../lib/core-request';
 import { getAiWorker,type AiServiceEnv } from '../lib/aiBinding';
 
 /** Only the voice Facilitator invokes this signed, user-funded embedding action. */
-export async function voiceEmbedding(env:AiServiceEnv & {AI_ASSERT_SECRET?:string},userId:string,text:string) {
-  if(!env.AI_ASSERT_SECRET)throw new Error('AI assertion configuration unavailable');
+export async function voiceEmbedding(env:AiServiceEnv & {AI_SERVICE_SECRET?:string},userId:string,text:string) {
+  if(!env.AI_SERVICE_SECRET)throw new Error('AI assertion configuration unavailable');
   const operationId=crypto.randomUUID();
-  const request=await prepareCoreRequest(env.AI_ASSERT_SECRET,{requestId:crypto.randomUUID(),operationId,
+  const request=await prepareCoreRequest(env.AI_SERVICE_SECRET,{requestId:crypto.randomUUID(),operationId,
     actor:{actorId:userId,product:'skillpassport'},action:'facilitator.voice_embedding',actionVersion:'1',mode:'response',
     input:{sessionId:operationId,prompt:{id:'skillpassport.facilitator.voice_embedding',version:'1',system:'Embed the authorized voice question for semantic retrieval.'},
       message:text,history:[],evidence:[],outputSchemaId:'embedding/1'}},['career_ai']);

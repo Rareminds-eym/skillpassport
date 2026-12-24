@@ -90,7 +90,7 @@ export async function handleGenerateFieldKeywords(
   } catch (error) {
     console.error(`[Field Keywords] Error for "${fieldTrimmed}":`, error);
     const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('binding is not configured') || message.includes('AI_ASSERT_SECRET')) {
+    if (message.includes('binding is not configured') || message.includes('AI_SERVICE_SECRET')) {
       return apiError(503, 'DEPENDENCY_UNAVAILABLE', 'AI service not configured', request);
     }
     return apiError(500, 'INTERNAL_ERROR', message.slice(0, 500), request);

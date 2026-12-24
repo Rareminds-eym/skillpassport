@@ -7,7 +7,7 @@ it('preserves a timeout through the teaching stream instead of hiding it as gene
  await expect(response.text()).rejects.toThrow(/^DOWNSTREAM_TIMEOUT: The AI response timed out\./);
  expect(e.intelligentCore).toHaveBeenCalledTimes(1);
 });
-function env(events: unknown[]){const intelligentCore=vi.fn(async(..._args:any[])=>new Response(new ReadableStream({start(c){const enc=new TextEncoder();for(const event of events){const text=`data: ${JSON.stringify(event)}\n\n`;c.enqueue(enc.encode(text.slice(0,7)));c.enqueue(enc.encode(text.slice(7)));}c.close();}}),{headers:{'Content-Type':'text/event-stream'}}));return {AI_ASSERT_SECRET:secret,AI_SERVICE:{intelligentCore} as never,intelligentCore};}
+function env(events: unknown[]){const intelligentCore=vi.fn(async(..._args:any[])=>new Response(new ReadableStream({start(c){const enc=new TextEncoder();for(const event of events){const text=`data: ${JSON.stringify(event)}\n\n`;c.enqueue(enc.encode(text.slice(0,7)));c.enqueue(enc.encode(text.slice(7)));}c.close();}}),{headers:{'Content-Type':'text/event-stream'}}));return {AI_SERVICE_SECRET:secret,AI_SERVICE:{intelligentCore} as never,intelligentCore};}
 it('preserves teaching deltas and requires explicit successful completion',async()=>{
  const e=env([{type:'started'},{type:'delta',text:'A grounded answer.'},{type:'completed'}]);
  const response=await facilitatorProvider(e,'user')('facilitator.chat',{messages:[{role:'user',content:'question'}],stream:true,max_tokens:1600});
@@ -19,7 +19,7 @@ it.each([{events:[{type:'delta',text:'partial'}]},{events:[{type:'failed',error:
  await expect(response.text()).rejects.toThrow();expect(e.intelligentCore).toHaveBeenCalledTimes(1);
 });
 it('keeps one group identity and separate operation IDs for repeated worksheet steps',async()=>{
- const intelligentCore=vi.fn(async(..._args:any[])=>Response.json({data:{executionId:'e',text:'outline'}}));const call=facilitatorProvider({AI_ASSERT_SECRET:secret,AI_SERVICE:{intelligentCore} as never},'user');
+ const intelligentCore=vi.fn(async(..._args:any[])=>Response.json({data:{executionId:'e',text:'outline'}}));const call=facilitatorProvider({AI_SERVICE_SECRET:secret,AI_SERVICE:{intelligentCore} as never},'user');
  await call('facilitator.material_outline',{messages:[{role:'user',content:'one'}]});await call('facilitator.material_outline',{messages:[{role:'user',content:'two'}]});
  const [a,b]=intelligentCore.mock.calls.map(c=>c[0]);expect(a.operationId).not.toBe(b.operationId);expect(a.input.sessionId).toBe(b.input.sessionId);
 });

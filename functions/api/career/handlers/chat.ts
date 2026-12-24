@@ -1,5 +1,5 @@
 import type { PagesEnv } from '../../../lib/types';
-type CareerChatEnv = PagesEnv & { AI_ASSERT_SECRET?: string };
+type CareerChatEnv = PagesEnv & { AI_SERVICE_SECRET?: string };
 import { loadCareerSnapshot } from '../context/snapshot';
 /**
  * Career Chat Handler - Streaming AI chat via the AI worker (RPC cutover).
@@ -858,8 +858,8 @@ async function callChatWorker(
     executionEngine?: string;
   },
 ): Promise<Response | { duplicate: true; executionId?: string }> {
-  const secret = env.AI_ASSERT_SECRET;
-  if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
+  const secret = env.AI_SERVICE_SECRET;
+  if (!secret) throw new Error('AI_SERVICE_SECRET is not configured');
   const worker: AiServiceBinding = getAiWorker(env as unknown as Parameters<typeof getAiWorker>[0]);
   if (input.executionEngine === 'core/1') {
     const request = await prepareCoreRequest(secret, {

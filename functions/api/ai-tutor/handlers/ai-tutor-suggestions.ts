@@ -171,7 +171,7 @@ export const handleAiTutorSuggestions = async (context: Parameters<PagesFunction
   } catch (error: unknown) {
     console.error('❌ AI Tutor Suggestions error:', error);
     const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('binding is not configured') || message.includes('AI_ASSERT_SECRET')) {
+    if (message.includes('binding is not configured') || message.includes('AI_SERVICE_SECRET')) {
       // Graceful degradation as before: return generic defaults even if wiring missing
       return apiSuccess({
         questions: [
@@ -200,8 +200,8 @@ async function callSuggestWorker(
   userId: string,
   input: { lessonTitle: string; moduleTitle: string; lessonContent: string },
 ): Promise<{ ok: true; questions: string[] } | { ok: false; code: string; message: string }> {
-  const secret = env.AI_ASSERT_SECRET;
-  if (!secret) throw new Error('AI_ASSERT_SECRET is not configured');
+  const secret = env.AI_SERVICE_SECRET;
+  if (!secret) throw new Error('AI_SERVICE_SECRET is not configured');
   const worker = getAiWorker(env as unknown as Parameters<typeof getAiWorker>[0]);
   {
     const request = await prepareCoreRequest(secret, {

@@ -30,7 +30,7 @@ export interface ExecutionPorts {
 }
 
 interface ExecutionEnv extends AiServiceEnv {
-  AI_ASSERT_SECRET?: string;
+  AI_SERVICE_SECRET?: string;
   [key: string]: unknown;
 }
 
@@ -55,7 +55,7 @@ function failure(request: Request, error: unknown): Response {
   if (message.includes('binding is not configured')) {
     return apiError(503, 'DEPENDENCY_UNAVAILABLE', 'AI service not configured', request);
   }
-  if (message.includes('AI_ASSERT_SECRET')) {
+  if (message.includes('AI_SERVICE_SECRET')) {
     return apiError(500, 'INTERNAL_ERROR', 'AI service not configured', request);
   }
   const status = rpcErrorToHttpStatus(error);
@@ -83,8 +83,8 @@ async function callWorker(
     // Binding check first: an unwired environment reports 503 even when the
     // secret is also absent (deterministic local-dev diagnosis).
     const worker = getAiWorker(env);
-    if (!env.AI_ASSERT_SECRET) throw new Error('AI_ASSERT_SECRET is not configured');
-    const signed = await prepareCoreControlRequest(env.AI_ASSERT_SECRET, {
+    if (!env.AI_SERVICE_SECRET) throw new Error('AI_SERVICE_SECRET is not configured');
+    const signed = await prepareCoreControlRequest(env.AI_SERVICE_SECRET, {
       requestId: crypto.randomUUID(), operationId: crypto.randomUUID(),
       actor: { actorId: userId, product: 'skillpassport' },
       action: mode === 'status' ? 'execution.status' : 'execution.cancel', input: { executionId },

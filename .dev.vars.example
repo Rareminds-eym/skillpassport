@@ -54,8 +54,8 @@ SIGNING_SECRET=your_signing_secret_here
 # The AI worker is reached via the AI_SERVICE service binding (RPC).
 # Local dev: append --service AI_SERVICE=ai-api#AiService (already in pages:dev).
 # HMAC secret for Pages-issued AI execution assertions. MUST match the
-# ai-worker AI_ASSERT_SECRET. Never commit real values.
-AI_ASSERT_SECRET=your_ai_assert_secret_here_min_32_chars
+# ai-worker AI_SERVICE_SECRET. Never commit real values.
+AI_SERVICE_SECRET=your_ai_assert_secret_here_min_32_chars
 
 # ==================== CLOUDFLARE AI (Workers AI) ====================
 # AI Gateway ID for Workers AI observability (text generation + embeddings).

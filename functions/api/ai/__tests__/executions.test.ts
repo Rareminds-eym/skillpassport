@@ -47,7 +47,7 @@ describe("ai executions adapter", () => {
       seen = r;
       return okStatus();
     };
-    const env = { AI_SERVICE: { getExecutionStatus }, AI_ASSERT_SECRET: SECRET };
+    const env = { AI_SERVICE: { getExecutionStatus }, AI_SERVICE_SECRET: SECRET };
     const res = await handleGetExecutionStatus(req(), env as never, USER, EXEC, {
       checkEntitlement: async () => true,
     });
@@ -72,7 +72,7 @@ describe("ai executions adapter", () => {
       calls += 1;
       return okStatus();
     };
-    const env = { AI_SERVICE: { getExecutionStatus }, AI_ASSERT_SECRET: SECRET };
+    const env = { AI_SERVICE: { getExecutionStatus }, AI_SERVICE_SECRET: SECRET };
     const res = await handleGetExecutionStatus(req(), env as never, USER, EXEC, {
       checkEntitlement: async () => false,
     });
@@ -86,7 +86,7 @@ describe("ai executions adapter", () => {
       calls += 1;
       return okStatus();
     };
-    const env = { AI_SERVICE: { getExecutionStatus }, AI_ASSERT_SECRET: SECRET };
+    const env = { AI_SERVICE: { getExecutionStatus }, AI_SERVICE_SECRET: SECRET };
     const ports = { checkEntitlement: async () => true };
     for (const id of ["", "x".repeat(129)]) {
       const res = await handleGetExecutionStatus(req(), env as never, USER, id, ports);
@@ -118,7 +118,7 @@ describe("ai executions adapter", () => {
 
   it("maps worker UNAUTHORIZED to 401 on cancel", async () => {
     const cancelExecution = async () => errStatus("UNAUTHORIZED");
-    const env = { AI_SERVICE: { cancelExecution }, AI_ASSERT_SECRET: SECRET };
+    const env = { AI_SERVICE: { cancelExecution }, AI_SERVICE_SECRET: SECRET };
     const res = await handleCancelExecution(req(), env as never, USER, EXEC, {
       checkEntitlement: async () => true,
     });
@@ -133,7 +133,7 @@ describe("ai executions adapter", () => {
       seen = r;
       return okStatus("cancelled");
     };
-    const env = { AI_SERVICE: { cancelExecution }, AI_ASSERT_SECRET: SECRET };
+    const env = { AI_SERVICE: { cancelExecution }, AI_SERVICE_SECRET: SECRET };
     const res = await handleCancelExecution(req(), env as never, USER, EXEC, {
       checkEntitlement: async () => true,
     });

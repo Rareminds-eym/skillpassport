@@ -46,7 +46,7 @@ describe("career chat via worker", () => {
   it('uses Intelligent Core by default without an enable flag', async () => {
     let calls = 0;
     const response = await handleCareerChat(post({ message: 'hello' }), {
-      AI_ASSERT_SECRET: 'default-core-test-secret-at-least-32-characters',
+      AI_SERVICE_SECRET: 'default-core-test-secret-at-least-32-characters',
       AI_SERVICE: { intelligentCore: async (request: { action: string }) => {
         calls++; expect(request.action).toBe('career.chat'); return workerSse(['Hello']);
       } },
