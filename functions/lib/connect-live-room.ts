@@ -307,7 +307,9 @@ export async function joinConnectSession(
       .in('target_org_id', audienceOrgIds)
       .eq('approval_status', 'approved');
 
-    let allowed = Boolean(approvedAud?.length);
+    let allowed = (approvedAud || []).some(
+      (row: { group_type: string }) => row.group_type !== 'invite_only',
+    );
     if (allowed && actor === 'LRN') {
       const sb = getServiceClient(env);
       const { data: lrn } = await sb
@@ -535,6 +537,45 @@ export async function endConnectSession(
   }
 
   const now = new Date().toISOString();
+
+  // Close open attendance intervals and revoke active media grants before marking ended
+  const { data: parts, error: partsErr } = await connectDb
+    .from('connect_session_participants')
+    .select('id')
+    .eq('session_id', sessionId);
+  if (partsErr) throw new Error(partsErr.message);
+
+  const partIds = (parts || []).map((p: { id: string }) => p.id);
+  if (partIds.length) {
+    const { data: grants, error: grantsErr } = await connectDb
+      .from('connect_media_grants')
+      .select('id')
+      .in('participant_id', partIds);
+    if (grantsErr) throw new Error(grantsErr.message);
+
+    const grantIds = (grants || []).map((g: { id: string }) => g.id);
+    if (grantIds.length) {
+      const { error: closeIntervalsErr } = await connectDb
+        .from('connect_attendance_intervals')
+        .update({ left_at: now })
+        .in('media_grant_id', grantIds)
+        .is('left_at', null);
+      if (closeIntervalsErr) throw new Error(closeIntervalsErr.message);
+    }
+
+    const BATCH_SIZE = 10;
+    for (let i = 0; i < partIds.length; i += BATCH_SIZE) {
+      await Promise.all(partIds.slice(i, i + BATCH_SIZE).map((pid: string) => recomputeAttendanceSummary(env, pid)));
+    }
+
+    const { error: revokeGrantsErr } = await connectDb
+      .from('connect_media_grants')
+      .update({ state: 'revoked', revoked_at: now })
+      .in('participant_id', partIds)
+      .eq('state', 'issued');
+    if (revokeGrantsErr) throw new Error(revokeGrantsErr.message);
+  }
+
   const { data: updated, error } = await connectDb
     .from('connect_sessions')
     .update({
@@ -549,37 +590,6 @@ export async function endConnectSession(
     .single();
 
   if (error) throw new Error(error.message);
-
-  // Revoke issued media grants
-  const { data: parts } = await connectDb
-    .from('connect_session_participants')
-    .select('id')
-    .eq('session_id', sessionId);
-
-  const partIds = (parts || []).map((p: { id: string }) => p.id);
-  if (partIds.length) {
-    const { data: grants } = await connectDb
-      .from('connect_media_grants')
-      .select('id')
-      .in('participant_id', partIds);
-
-    const grantIds = (grants || []).map((g: { id: string }) => g.id);
-    if (grantIds.length) {
-      await connectDb
-        .from('connect_attendance_intervals')
-        .update({ left_at: now })
-        .in('media_grant_id', grantIds)
-        .is('left_at', null);
-    }
-
-    await Promise.all(partIds.map((pid: string) => recomputeAttendanceSummary(env, pid)));
-
-    await connectDb
-      .from('connect_media_grants')
-      .update({ state: 'revoked', revoked_at: now })
-      .in('participant_id', partIds)
-      .eq('state', 'issued');
-  }
 
   await notifyBroadcast(
     env,

@@ -349,6 +349,7 @@ export async function createConnectSession(
       }
     }
 
+    const hasCustomUsers = Boolean(input.participantUserIds?.length);
     const audienceRows = audiences.map((aud) => {
       const effectiveTarget =
         input.mode === 'classroom' &&
@@ -367,7 +368,7 @@ export async function createConnectSession(
       return {
         session_id: session.id,
         target_org_id: aud.targetOrgId,
-        group_type: aud.groupType,
+        group_type: hasCustomUsers && aud.groupType === 'org' ? 'invite_only' : aud.groupType,
         group_key: aud.groupKey,
         snapshot_version: 1,
         approval_status: isDirect ? 'approved' : 'pending',
@@ -727,6 +728,9 @@ export async function listConnectSessions(env: PagesEnv, user: AuthUserLike) {
     group_type: string;
     group_key: string;
   }>) {
+    if (row.group_type === 'invite_only' && !isAdminPolicyActor(actor)) {
+      continue;
+    }
     if (actor === 'LRN' && row.target_org_id !== '00000000-0000-0000-0000-000000000001') {
       const matchesGroup =
         row.group_type === 'org' ||
@@ -1291,7 +1295,7 @@ export async function sendSessionInvitations(
   for (const uid of cleanIds) {
     let { data: part } = await connectDb
       .from('connect_session_participants')
-      .select('id')
+      .select('id, grant_state')
       .eq('session_id', sessionId)
       .eq('user_id', uid)
       .maybeSingle();
@@ -1307,12 +1311,20 @@ export async function sendSessionInvitations(
           grant_state: 'assigned',
           created_by: user.id,
         })
-        .select('id')
+        .select('id, grant_state')
         .single();
       if (partErr || !insertedPart) {
         throw new Error(partErr?.message || 'PARTICIPANT_CREATE_FAILED');
       }
       part = insertedPart;
+    } else if (part.grant_state === 'removed' || part.grant_state === 'revoked') {
+      const { error: resetErr } = await connectDb
+        .from('connect_session_participants')
+        .update({ grant_state: 'assigned' })
+        .eq('id', part.id);
+      if (resetErr) {
+        throw new Error(resetErr.message);
+      }
     }
 
     const { data: existingInv } = await connectDb

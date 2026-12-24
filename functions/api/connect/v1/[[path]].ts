@@ -130,20 +130,27 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
       if (!roles.length) {
         return apiError(403, 'FORBIDDEN', 'Missing or disallowed caller roles.', context.request);
       }
-      const { data: sp2User } = await getServiceClient(env)
-        .from('users')
-        .select('id, isActive')
-        .eq('id', sp2UserId)
-        .maybeSingle();
+      const sb = getServiceClient(env);
+      const [{ data: sp2User }, { data: shadowRoles }] = await Promise.all([
+        sb.from('users').select('id, isActive, organizationId').eq('id', sp2UserId).maybeSingle(),
+        sb.from('user_roles_shadow').select('role_name').eq('user_id', sp2UserId),
+      ]);
       if (!sp2User || sp2User.isActive === false) {
         return apiError(403, 'FORBIDDEN', 'Caller account is missing or inactive.', context.request);
+      }
+      const dbSp2Roles = (shadowRoles || [])
+        .map((r: { role_name?: string | null }) => String(r.role_name || '').trim().toLowerCase())
+        .filter((r: string) => ALLOWED_SP2_HEADER_ROLES.has(r));
+      const isPlatformOrg = sp2User.organizationId === '00000000-0000-0000-0000-000000000001';
+      if (dbSp2Roles.length === 0 && !isPlatformOrg) {
+        return apiError(403, 'FORBIDDEN', 'Caller is not an authorized platform admin.', context.request);
       }
       context.data = context.data ?? {};
       context.data.user = {
         id: sp2UserId,
         sub: sp2UserId,
         email: context.request.headers.get('x-connect-sp2-user-email') || undefined,
-        roles,
+        roles: dbSp2Roles.length > 0 ? dbSp2Roles : roles,
         org_id: context.request.headers.get('x-connect-sp2-org-id') || undefined,
       };
       return handler(context);
