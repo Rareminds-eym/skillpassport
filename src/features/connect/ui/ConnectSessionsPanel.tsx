@@ -65,6 +65,7 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [busySessionId, setBusySessionId] = useState<string | null>(null);
   const [activeJoin, setActiveJoin] = useState<{ title: string; joinData: ConnectJoinResponse } | null>(null);
   const [attendanceModal, setAttendanceModal] = useState<{
     sessionTitle: string;
@@ -183,7 +184,9 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
         setApprovals(appRes.approvals || []);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load sessions');
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Failed to load sessions');
+      }
     } finally {
       setLoading(false);
     }
@@ -407,7 +410,7 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
           }
         }
         const res = await connectApi.listEligibleUsers({
-          orgId: mode === 'webinar' && pickerOrgId ? pickerOrgId : undefined,
+          orgId: pickerOrgId || undefined,
           participantType: participantTypeFilter,
           groupType,
           groupKey,
@@ -485,6 +488,8 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
   };
 
   const handleStart = async (session: ConnectSessionItem) => {
+    if (busySessionId) return;
+    setBusySessionId(session.id);
     setError(null);
     try {
       await connectApi.startSession(session.id);
@@ -493,10 +498,15 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start session');
+      void loadAll(true);
+    } finally {
+      setBusySessionId(null);
     }
   };
 
   const handleJoin = async (session: ConnectSessionItem) => {
+    if (busySessionId) return;
+    setBusySessionId(session.id);
     setError(null);
     try {
       const joinData = await connectApi.joinSession(session.id);
@@ -504,6 +514,8 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to join session');
       void loadAll(true);
+    } finally {
+      setBusySessionId(null);
     }
   };
 
@@ -1329,8 +1341,9 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
                   {!readOnly && s.state === 'scheduled' && (
                     <button
                       type="button"
+                      disabled={busySessionId === s.id}
                       onClick={() => handleStart(s)}
-                      className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-700"
+                      className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5" /> Start
                     </button>
@@ -1339,8 +1352,9 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
                   {isLive && (
                     <button
                       type="button"
+                      disabled={busySessionId === s.id}
                       onClick={() => handleJoin(s)}
-                      className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                      className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                     >
                       <Video className="h-3.5 w-3.5" /> Join Live
                     </button>

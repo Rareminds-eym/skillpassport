@@ -17,9 +17,7 @@ function isAllowedLiveKitServerUrl(rawUrl: string): boolean {
     const configuredUrl = import.meta.env.VITE_LIVEKIT_URL as string | undefined;
     if (configuredUrl) {
       try {
-        if (new URL(configuredUrl).hostname === parsed.hostname) {
-          return true;
-        }
+        return isLocal || new URL(configuredUrl).hostname === parsed.hostname;
       } catch {
         // Ignore malformed env URL
       }
