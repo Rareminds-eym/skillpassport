@@ -1,3 +1,4 @@
+// @public-endpoint: Signup promo check; returns only valid true/false, no campaign or personal data.
 import { getServiceClient } from '../../lib/supabase';
 import { signupPromoValid } from '../../lib/signup-promo';
 import type { PagesFunction } from '../../lib/types';

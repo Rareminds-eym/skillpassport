@@ -22,7 +22,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     return apiError(400, 'VALIDATION_ERROR', 'action is required', context.request, { startTime });
   }
   // Learner screens read only their own pipeline; institution staff may read any learner's.
-  const staffRoles: readonly string[] = [...ROLE_CATEGORIES.admin, ...ROLE_CATEGORIES.educator, ...ROLE_CATEGORIES.system];
+  const staffRoles: readonly string[] = [...ROLE_CATEGORIES.admin, ...ROLE_CATEGORIES.educator];
   if (!user.roles?.some((r: string) => staffRoles.includes(r))) {
     if (params.learnerEmail && String(params.learnerEmail).toLowerCase() !== user.email?.toLowerCase()) {
       return apiError(403, 'FORBIDDEN', 'You can only view your own applications', context.request, { startTime });
