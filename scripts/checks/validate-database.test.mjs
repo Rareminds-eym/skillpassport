@@ -43,7 +43,7 @@ function repo(t){
  const git=(args,env={})=>execFileSync('git',args,{cwd:root,encoding:'utf8',env:{...process.env,...env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}}).trim();
  git(['init','-q','-b','main']);git(['config','user.email','ci@example.invalid']);git(['config','user.name','CI']);
  mkdirSync(join(root,'supabase/migrations'),{recursive:true});
- const add=(name,iso)=>{writeFileSync(join(root,'supabase/migrations',name),'');git(['add','.']);if(iso)git(['commit','-qm',name],at(iso));};
+ const add=(name,iso)=>{writeFileSync(join(root,'supabase/migrations',name),'SELECT 1;');git(['add','.']);if(iso)git(['commit','-qm',name],at(iso));};
  add('20200101101112_initial.sql','2020-01-01T10:12:00Z');git(['tag','base']);
  return {root,git,add,lint:()=>validateDatabase({root,base:'base',exactBase:true}).errors};
 }

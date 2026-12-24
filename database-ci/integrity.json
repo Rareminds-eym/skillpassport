@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "files": {
+    "supabase/migrations/20261217000000_baseline.sql": {
+      "sha256": "1a332f685bfd4d568f9ebf8ae9e33df6ef447187414c187540f65cc6442e384c",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261217070552_seat_member_removal_member_check.sql": {
+      "sha256": "031a1ae1acec515d7f747bc0896f9334ae5fe149a527b824af949d633741108d",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261217105642_restrict_maintenance_bypass_token_read.sql": {
+      "sha256": "ea22501c9ac088260a515007e6e84c97dfbae71cfad3b1bd44268e0eba9f698a",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080833_create_certificate_templates.sql": {
+      "sha256": "bcaeec73f9cf1e456d0b9315b55bff3a3d8993bdf800988ddfbd31ed469941ec",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080834_lock_down_certificates_access.sql": {
+      "sha256": "906fb251de7efbc80dbd94eeb9761c50b592bdd4ba659ecaa13ff01e71c2abcd",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080835_add_zoho_candidate_id_to_applied_jobs.sql": {
+      "sha256": "4c6ab789c95afe6266b5a05fc7cde468036b96edecead8a54decbae2538335fb",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080836_add_zoho_candidate_profile_snapshot_to_applied_jobs.sql": {
+      "sha256": "e97d23c169920ac8cb6c6a0b2930d02ca4b69227f9b9f517ec4598645533c65d",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080837_course_requires_paid_plan.sql": {
+      "sha256": "4cb1957ae7fdc1f1a525645180ba4c70d0ff7f9e7f09c15f0ea7275208e57fe1",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080838_replace_dropped_users_role_in_functions.sql": {
+      "sha256": "ff9f822978c52eb3daffd20e87dfc6f5e368c6b666aa3f7ce966e44af05ceded",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080839_notify_school_admin_of_learner_message.sql": {
+      "sha256": "bb10def59a77455e5625cc25adfb4cd0fc3efdef29b234adcea62f6e946ecdad",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080840_restrict_user_roles_shadow_writes.sql": {
+      "sha256": "03b71c906413bfb19ca1610912536962e0c61d367d8a9288d40143d8c95ae7c3",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080841_atomic_competition_results.sql": {
+      "sha256": "07408ae76cc294a7cef62740b84383aba0ab3c192e04549a3a68819296afbd55",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218080842_scope_user_roles_shadow_reads.sql": {
+      "sha256": "5f8d959db3a089ae5a004415c5851117d74aa8ae12cf80ae4e8bbe18bf0288c3",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218120352_fix_teacher_id_generation_collisions.sql": {
+      "sha256": "a953231fd67a822cb4dc2d4e1a223456052588550b83b0e9befa9500bab36f8f",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261218120354_remove_dropped_recruitment_permission_check.sql": {
+      "sha256": "8f69dac3d636e1a8407c5dc60bf0f6246c7a9c1935ee236e105632f468d8506b",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261219050310_restore_update_learner_streak.sql": {
+      "sha256": "a210eeb48f2b0ee15224a730fc8869e3f680b3eb4ce1341f3e98c4697f7a9f52",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261221000000_atomic_competition_results_workflow.sql": {
+      "sha256": "b9c517f84d94fa6e65b5ff93e07d0adf8067a86aca6f73634347706c67d77947",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261221000001_skip_ineligible_competition_certificates.sql": {
+      "sha256": "e079b4152fd6ee2f306f513092c3ccf71dfb9186d44e8a992c5782d1397ee3cb",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261221000002_distinguish_cancelled_competition_results.sql": {
+      "sha256": "94c602220bc18a4e5559fa412f731d619573171fddbe1178c5fa0d7dc7f01ec0",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261221120000_allow_draft_certificate_design_edits.sql": {
+      "sha256": "f95cfe1c880eafbef54790f3ac691e4051735441c4ec5e0411646fe66e6ffd3b",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261222000000_school_message_notifications.sql": {
+      "sha256": "6c42b5cb05507bd6222047fa29c834bcc62a731b4450cb7c61f705117ad007ae",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261222000001_message_notification_delivery_integrity.sql": {
+      "sha256": "5e92213238d9fe37c18660f85842efa124516e5a9c9f08b8eb1c9844a6ec5c5c",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261222090606_scope_college_role_settings_by_organization.sql": {
+      "sha256": "39d5997e3ad6f882242add97e5ef04f366b48a8fdff2d4ab21d9d4be33cc945d",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261223050106_restore_zoho_discovery_authenticator_membership.sql": {
+      "sha256": "f7a664f3bffb1cbd835b69c8b242a1ed53e65b61a89eb9af9943ecab90bfd505",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/migrations/20261223120000_create_gallery_publications.sql": {
+      "sha256": "2b532411cae790c38fa050280039a75ce1e25154c03789ca24673d8befc9d435",
+      "kind": "migration",
+      "rerun": "engine-noop"
+    },
+    "supabase/seed/dev/20261217161532_initial_seed_part_01.sql": {
+      "sha256": "d9068638299709622a52dcbe5fa1d3ee7a30fde31a2201dcf95b7c7d81ee3ca6",
+      "kind": "initial",
+      "rerun": "once",
+      "environment": "dev"
+    },
+    "supabase/seed/dev/20261217161532_initial_seed_part_02.sql": {
+      "sha256": "5cb9e0f21c6ea3d787bff26addee5f0e567795aa6e934a5c3141074e2218bbc8",
+      "kind": "initial",
+      "rerun": "once",
+      "environment": "dev"
+    },
+    "supabase/seed/dev/20270412030000_seed_certificate_templates.sql": {
+      "sha256": "bbee06a2fa1db8eb308e96042ee5a1e9695af9fd0a22f479011bdc2a31bb3f9e",
+      "kind": "incremental",
+      "rerun": "repeatable",
+      "environment": "dev"
+    },
+    "supabase/seed/manual/DIDAC/DIDAC_01_course_hierarchy.sql": {
+      "sha256": "154c060d77504b34945099645d9053998a1a746f1fe6531240e0553d2676edc4",
+      "kind": "manual",
+      "rerun": "manual",
+      "environment": "manual"
+    },
+    "supabase/seed/manual/DIDAC/DIDAC_02_course_analysis_chunks_embeddings.sql": {
+      "sha256": "cc622008d6584284c9aeb83ebb4e2510370aefc6cf8437bb49e02746c1b7ca07",
+      "kind": "manual",
+      "rerun": "manual",
+      "environment": "manual"
+    },
+    "supabase/seed/production/20261217141217_initial_seed_part_01.sql": {
+      "sha256": "5d316261a5acc4b695a0e03eccdf909d2367004dd760921fe25e569e53849bd0",
+      "kind": "initial",
+      "rerun": "once",
+      "environment": "production"
+    },
+    "supabase/seed/production/20261217141217_initial_seed_part_02.sql": {
+      "sha256": "bb5319263189766831a2ab79c888325166e8cdb44c85437778a1e806f6905bdb",
+      "kind": "initial",
+      "rerun": "once",
+      "environment": "production"
+    },
+    "supabase/seed/production/20270412030000_seed_certificate_templates.sql": {
+      "sha256": "bbee06a2fa1db8eb308e96042ee5a1e9695af9fd0a22f479011bdc2a31bb3f9e",
+      "kind": "incremental",
+      "rerun": "repeatable",
+      "environment": "production"
+    }
+  }
+}
