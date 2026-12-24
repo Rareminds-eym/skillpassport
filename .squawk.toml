@@ -1,0 +1,6 @@
+# Canonical local/CI configuration. CI reads this file from the trusted target.
+pg_version = "17.0"
+assume_in_transaction = true
+excluded_rules = []
+excluded_paths = []
+included_rules = ["require-lock-timeout", "require-statement-timeout"]

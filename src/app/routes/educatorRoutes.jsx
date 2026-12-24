@@ -12,6 +12,9 @@ const ArtifactReviews = lazy(() => import("@/features/artifact-review").then(mod
 const LearningEvidence = lazy(() => import('@/pages/learner/LearningEvidence'));
 
 const EducatorDashboard = lazy(() => import("@/pages/educator/Dashboard"));
+const ConnectSessionsPanel = lazy(() =>
+  import("@/features/connect/ui/ConnectSessionsPanel").then((m) => ({ default: m.ConnectSessionsPanel }))
+);
 const EducatorLearners = lazy(() => import("@/pages/educator/LearnersPage"));
 const EducatorClasses = lazy(() => import("@/pages/educator/ClassesPage"));
 const EducatorPrograms = lazy(() => import("@/pages/educator/ProgramSectionsPage"));
@@ -114,6 +117,16 @@ export const educatorRoutes = (
     <Route path="lesson-plans/create" element={<LessonPlanCreate />} />
     <Route path="my-timetable" element={<MyTimetable />} />
     <Route path="mark-attendance" element={<MarkAttendance />} />
+    <Route
+      path="online-sessions"
+      element={
+        <ConnectSessionsPanel
+          title="Online Classroom Meets"
+          subtitle="Create and conduct live classroom meets for your assigned learners"
+          defaultMode="classroom"
+        />
+      }
+    />
     <Route path="clubs" element={<SkillCurriculars />} />
     <Route path="" element={<Navigate to="/educator/dashboard" replace />} />
     <Route path="*" element={<NotFound />} />

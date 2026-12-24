@@ -69,6 +69,8 @@
     "@google/generative-ai": "0.24.1",
     "@heroicons/react": "2.2.0",
     "@leenguyen/react-flip-clock-countdown": "1.7.2",
+    "@livekit/components-react": "^2.9.26",
+    "@livekit/components-styles": "^1.2.0",
     "@lottiefiles/dotlottie-react": "0.17.10",
     "@openfeature/server-sdk": "^1.23.0",
     "@paper-design/shaders-react": "0.0.71",
@@ -117,6 +119,7 @@
     "date-fns": "4.1.0",
     "docx": "9.7.1",
     "embla-carousel-react": "8.6.0",
+    "fflate": "0.8.3",
     "file-saver": "2.0.5",
     "flipdown": "0.3.2",
     "framer-motion": "12.38.0",
@@ -127,6 +130,7 @@
     "jspdf-autotable": "5.0.7",
     "jszip": "^3.10.1",
     "katex": "0.16.47",
+    "livekit-client": "^2.26.3",
     "lottie-react": "2.4.1",
     "lucide-react": "0.344.0",
     "openai": "6.8.1",
@@ -164,8 +168,7 @@
     "worker-mailer": "1.2.1",
     "xlsx": "0.18.5",
     "zod": "3.24.0",
-    "zustand": "5.0.8",
-    "fflate": "0.8.3"
+    "zustand": "5.0.8"
   },
   "devDependencies": {
     "@babel/parser": "7.29.2",
