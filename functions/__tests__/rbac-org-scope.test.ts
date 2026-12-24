@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/auth', () => ({
-  withAuth: (handler: (context: never) => Promise<Response>) => handler,
+  withAuth: <T>(handler: T) => handler,
   getContextUser: () => ({ ...state.user, id: state.user.sub }),
   getSsoGatewayInstance: () => ({ handleBrowserRequest: vi.fn() }),
 }));
@@ -16,7 +16,7 @@ vi.mock('../api/storage/config/fileSizeLimits', () => ({ validateFileSizeConfig:
 vi.mock('../lib/supabase', () => ({
   getServiceClient: () => ({
     from: () => {
-      const query: any = {
+      const query: Record<string, unknown> = {
         select: () => query, limit: () => query, order: () => query,
         eq: (column: string, value: unknown) => { state.filters.push([column, value]); return query; },
         maybeSingle: async () => ({ data: state.member, error: null }),
@@ -34,8 +34,8 @@ const TOKEN_ORG = '22222222-2222-4222-8222-222222222222';
 describe('recruiter middleware uses the token organization', () => {
   beforeEach(() => { state.filters = []; state.member = null; vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}); });
   const run = () => {
-    const context: any = { request: new Request('https://app.test/api/recruiter/jobs'), env: {}, data: {}, next: vi.fn(async () => new Response('next')) };
-    return { context, response: recruiterMiddleware(context) };
+    const context = { request: new Request('https://app.test/api/recruiter/jobs'), env: {}, data: {}, next: vi.fn(async () => new Response('next')) } as { data: Record<string, unknown>; next: ReturnType<typeof vi.fn> } & Record<string, unknown>;
+    return { context, response: recruiterMiddleware(context as never) };
   };
 
   it('scopes to the token org with an active membership', async () => {
