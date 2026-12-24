@@ -23,6 +23,7 @@ for (const [target, suffix, environment, branch] of [
     assert.equal(config.name, `skillpassport${suffix}`);
     assert.equal(config.pages_build_output_dir, 'dist');
     assert.equal(config.vars.ENVIRONMENT, environment);
+    assert.match(config.vars.PLATFORM_ORG_ID, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.equal(config.vars.SUPABASE_URL, target === 'production'
       ? 'https://dpooleduinyyzxgrcwko.supabase.co'
       : target === 'dev' ? 'https://sp-dev.db.rareminds.in' : database);
