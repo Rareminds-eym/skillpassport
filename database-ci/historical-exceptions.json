@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "sourceCommit": "1c3f0d35f68c126008054ed6f7a61bc23e0251ca",
+  "reason": "Immutable historical snapshots imported with replication triggers disabled; preserve original data and reject any increase after candidate changes.",
+  "environments": {
+    "dev": {
+      "snapshots": {
+        "supabase/seed/dev/20261217161532_initial_seed_part_01.sql": "d9068638299709622a52dcbe5fa1d3ee7a30fde31a2201dcf95b7c7d81ee3ca6",
+        "supabase/seed/dev/20261217161532_initial_seed_part_02.sql": "5cb9e0f21c6ea3d787bff26addee5f0e567795aa6e934a5c3141074e2218bbc8"
+      },
+      "foreignKeys": [
+        {
+          "relation": "public.opportunities",
+          "constraint": "opportunities_recruiter_id_fkey",
+          "sqlstate": "23503",
+          "violations": 81
+        }
+      ],
+      "sequences": []
+    },
+    "production": {
+      "snapshots": {
+        "supabase/seed/production/20261217141217_initial_seed_part_01.sql": "5d316261a5acc4b695a0e03eccdf909d2367004dd760921fe25e569e53849bd0",
+        "supabase/seed/production/20261217141217_initial_seed_part_02.sql": "bb5319263189766831a2ab79c888325166e8cdb44c85437778a1e806f6905bdb"
+      },
+      "foreignKeys": [
+        {
+          "relation": "public.opportunities",
+          "constraint": "opportunities_recruiter_id_fkey",
+          "sqlstate": "23503",
+          "violations": 81
+        }
+      ],
+      "sequences": []
+    }
+  }
+}

@@ -1,0 +1,3 @@
+# All default rules in pinned Squawk 2.75.0 block CI.
+# Configuration is read from the trusted validator checkout, never the candidate.
+# The runner supplies lock_timeout=5s and statement_timeout=120s.

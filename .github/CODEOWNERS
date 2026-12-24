@@ -7,3 +7,18 @@
 
 # Protect the CODEOWNERS file itself
 /.github/CODEOWNERS @gokulrajrz @gokulrajr-r
+
+# Database schema and CI trust boundary (requires CODEOWNER review in branch rules).
+/supabase/migrations/ @gokulrajrz @gokulrajr-r
+/supabase/seed/ @gokulrajrz @gokulrajr-r
+/supabase/config.toml @gokulrajrz @gokulrajr-r
+/database-ci/ @gokulrajrz @gokulrajr-r
+/scripts/checks/database-* @gokulrajrz @gokulrajr-r
+/scripts/checks/database-tools/ @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-database* @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-sql-encoding.js @gokulrajrz @gokulrajr-r
+/.github/workflows/ @gokulrajrz @gokulrajr-r
+/.githooks/ @gokulrajrz @gokulrajr-r
+/**/package-lock.json @gokulrajrz @gokulrajr-r
+/package.json @gokulrajrz @gokulrajr-r
+/.npmrc @gokulrajrz @gokulrajr-r

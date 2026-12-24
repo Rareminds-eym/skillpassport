@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       deploy_production:
@@ -17,6 +19,100 @@ permissions:
   contents: read
 
 jobs:
+  database-validation:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: migration-validation
+            mode: migration
+          - check: seed-validation
+            mode: seed
+          - check: squawk-validation
+            mode: squawk
+          - check: database-execution
+            mode: execution
+    steps:
+      - name: Checkout actual merge candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: candidate
+      - name: Resolve trusted target commit
+        id: target
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          base="${PR_BASE:-${QUEUE_BASE:-$PUSH_BASE}}"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            echo '::error::Trusted target unavailable; reviewed bootstrap is required.'
+            exit 1
+          fi
+          git -C candidate cat-file -e "$base^{commit}"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+      - name: Checkout trusted validators
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          persist-credentials: false
+          path: trusted
+      - name: Setup database validator runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.13.0
+      - name: Verify trusted bootstrap
+        run: |
+          test -f trusted/scripts/checks/database-ci.mjs
+          test -f trusted/database-ci/integrity.json
+      - name: Install only trusted locked validator dependencies
+        working-directory: trusted/scripts/checks/database-tools
+        run: npm ci --ignore-scripts --no-audit --no-fund --userconfig /dev/null
+      - name: Test trusted validators
+        if: matrix.mode == 'migration'
+        run: node --test trusted/scripts/checks/validate-database.test.mjs trusted/scripts/checks/database-ci.test.mjs
+      - name: Test PostgreSQL 17 positive and negative cases
+        if: matrix.mode == 'execution'
+        run: node --test trusted/scripts/checks/database-execution.test.mjs
+      - name: Check open PR timestamp conflicts
+        if: matrix.mode == 'migration' && github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DB_TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          DB_PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ steps.target.outputs.sha }}
+        run: node trusted/scripts/checks/database-concurrency.mjs "$GITHUB_WORKSPACE/candidate" "$BASE"
+      - name: Validate candidate using target-branch code
+        env:
+          MODE: ${{ matrix.mode }}
+          BASE: ${{ steps.target.outputs.sha }}
+        run: node trusted/scripts/checks/database-ci.mjs "$MODE" "$GITHUB_WORKSPACE/candidate" "$BASE"
+      - name: Publish validation report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: database-${{ matrix.mode }}-report
+          path: database-${{ matrix.mode }}-report.json
+          if-no-files-found: error
+          retention-days: 7
+  database-required:
+    if: always()
+    needs: [database-validation]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every database matrix job to succeed
+        env:
+          RESULT: ${{ needs.database-validation.result }}
+        run: test "$RESULT" = success
   lint-and-validate:
     runs-on: ubuntu-latest
     steps:
@@ -24,7 +120,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -41,9 +137,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            npm run lint:database -- --base "$BASE_SHA"
+            npm run lint:database -- --base "$BASE_SHA" --exact-base
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
+            npm run lint:database -- --base "$QUEUE_BASE" --exact-base
           elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             npm run lint:database -- --base "$BEFORE_SHA" --exact-base
           else

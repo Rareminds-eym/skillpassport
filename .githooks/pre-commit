@@ -19,6 +19,8 @@
 
 set -e
 
+node scripts/checks/database-hook.mjs pre-commit
+
 # Files whose staged changes can introduce role-type drift.
 PATTERN='^(src/shared/types/generated/roles\.ts|scripts/generate-role-types\.ts|supabase/(migrations|seed)/.*\.sql)$'
 
