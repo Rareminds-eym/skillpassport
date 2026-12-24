@@ -349,8 +349,11 @@ export async function joinConnectSession(
     }
 
     const mode = (session.connect_policy_versions as { mode?: string } | null)?.mode || 'webinar';
-    // Handover rule: School/college/university admins are not automatically classroom hosts
-    const isWebinarHostAdmin = actor === 'sp2' || (isAdminPolicyActor(actor) && mode === 'webinar');
+    // Handover rule: School/college/university admins are not automatically classroom hosts,
+    // and in cross-org/platform webinars only the sponsoring org's admins auto-receive co_host.
+    const isWebinarHostAdmin =
+      actor === 'sp2' ||
+      (isAdminPolicyActor(actor) && mode === 'webinar' && Boolean(orgId && orgId === session.sponsor_ref));
     const defaultRole = isWebinarHostAdmin ? 'co_host' : mode === 'classroom' ? 'learner' : 'attendee';
     const now = new Date().toISOString();
 
@@ -566,9 +569,7 @@ export async function endConnectSession(
         .is('left_at', null);
     }
 
-    for (const pid of partIds) {
-      await recomputeAttendanceSummary(env, pid);
-    }
+    await Promise.all(partIds.map((pid: string) => recomputeAttendanceSummary(env, pid)));
 
     await connectDb
       .from('connect_media_grants')
@@ -658,19 +659,34 @@ export async function updateStageGrant(
 
   const { data: targetPart } = await connectDb
     .from('connect_session_participants')
-    .select('id, user_id')
+    .select('id, user_id, role, grant_state')
     .eq('session_id', sessionId)
     .eq('user_id', input.targetUserId)
     .maybeSingle();
 
   if (!targetPart) throw new Error('NOT_FOUND');
   if (targetPart.id === grantor.id) throw new Error('FORBIDDEN');
+  if (targetPart.grant_state !== 'admitted') throw new Error('FORBIDDEN');
+  if (['host', 'teacher'].includes(targetPart.role)) throw new Error('FORBIDDEN');
+
+  if (!['camera', 'microphone', 'screen_share'].includes(input.trackSource)) {
+    throw new Error('INVALID_TRACK_SOURCE');
+  }
+  const durationSeconds = input.durationSeconds ?? 3600;
+  if (
+    typeof durationSeconds !== 'number' ||
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds < 10 ||
+    durationSeconds > 86400
+  ) {
+    throw new Error('INVALID_DURATION');
+  }
 
   const now = new Date();
   const nowIso = now.toISOString();
 
   if (input.action === 'grant') {
-    const expiresAt = new Date(now.getTime() + (input.durationSeconds ?? 3600) * 1000).toISOString();
+    const expiresAt = new Date(now.getTime() + durationSeconds * 1000).toISOString();
     // Revoke any stale grant for the same track before inserting new one
     await connectDb
       .from('connect_session_permissions')
@@ -826,6 +842,7 @@ export async function processLiveKitWebhook(
 
   // Deduplicate webhook in connect_webhook_events (allow retry if failed or lease expired)
   let eventRowId: string | null = null;
+  const leaseExpiresAt = new Date(Date.now() + 60_000).toISOString();
   const { data: insertedEvent, error: insertErr } = await connectDb
     .from('connect_webhook_events')
     .insert({
@@ -835,7 +852,9 @@ export async function processLiveKitWebhook(
       room_sid: event.room?.sid || null,
       payload: event as unknown as Record<string, unknown>,
       state: 'processing',
+      attempts: 1,
       occurred_at: occurredAt,
+      lease_expires_at: leaseExpiresAt,
     })
     .select('id')
     .single();
@@ -844,29 +863,42 @@ export async function processLiveKitWebhook(
     if (insertErr.code !== '23505') {
       throw new Error(insertErr.message);
     }
-    const { data: existingEvent } = await connectDb
+    const { data: existingEvent, error: existingErr } = await connectDb
       .from('connect_webhook_events')
-      .select('id, state, updated_at')
+      .select('id, state, attempts, lease_expires_at, received_at')
       .eq('provider_project', PROVIDER_PROJECT)
       .eq('provider_event_id', eventId)
       .maybeSingle();
 
+    if (existingErr) {
+      throw new Error(existingErr.message);
+    }
     if (!existingEvent) {
       throw new Error('WEBHOOK_EVENT_NOT_FOUND');
     }
-    const isStaleProcessing =
-      existingEvent.state === 'processing' &&
-      existingEvent.updated_at &&
-      Date.now() - new Date(existingEvent.updated_at).getTime() > 60_000;
+    const leaseExpired = existingEvent.lease_expires_at
+      ? new Date(existingEvent.lease_expires_at).getTime() <= Date.now()
+      : Boolean(
+          existingEvent.received_at &&
+            Date.now() - new Date(existingEvent.received_at).getTime() > 60_000,
+        );
+    const isStaleProcessing = existingEvent.state === 'processing' && leaseExpired;
 
     if (existingEvent.state !== 'failed' && !isStaleProcessing) {
       return { deduplicated: true, eventId };
     }
 
-    await connectDb
+    const { error: retryErr } = await connectDb
       .from('connect_webhook_events')
-      .update({ state: 'processing', updated_at: new Date().toISOString() })
+      .update({
+        state: 'processing',
+        attempts: Number(existingEvent.attempts ?? 0) + 1,
+        lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
+      })
       .eq('id', existingEvent.id);
+    if (retryErr) {
+      throw new Error(retryErr.message);
+    }
     eventRowId = existingEvent.id as string;
   } else {
     eventRowId = insertedEvent.id as string;
@@ -888,33 +920,32 @@ export async function processLiveKitWebhook(
 
       if (grant) {
         if (event.event === 'participant_joined') {
-          await connectDb.from('connect_attendance_intervals').upsert(
-            {
-              media_grant_id: grant.id,
-              provider_participant_sid: participantSid,
-              join_event_key: eventId,
-              joined_at: occurredAt,
-              quality: 'verified',
-            },
-            { onConflict: 'media_grant_id,join_event_key' },
-          );
-        } else {
-          // Close the most recent open interval for this grant (API join uses providerIdentity while webhook uses LiveKit SID)
-          const { data: openInterval } = await connectDb
+          const { data: existingOpen } = await connectDb
             .from('connect_attendance_intervals')
             .select('id')
             .eq('media_grant_id', grant.id)
             .is('left_at', null)
-            .order('joined_at', { ascending: false })
             .limit(1)
             .maybeSingle();
 
-          if (openInterval?.id) {
-            await connectDb
-              .from('connect_attendance_intervals')
-              .update({ left_at: occurredAt })
-              .eq('id', openInterval.id);
+          if (!existingOpen) {
+            await connectDb.from('connect_attendance_intervals').upsert(
+              {
+                media_grant_id: grant.id,
+                provider_participant_sid: participantSid,
+                join_event_key: eventId,
+                joined_at: occurredAt,
+                quality: 'verified',
+              },
+              { onConflict: 'media_grant_id,join_event_key' },
+            );
           }
+        } else {
+          await connectDb
+            .from('connect_attendance_intervals')
+            .update({ left_at: occurredAt })
+            .eq('media_grant_id', grant.id)
+            .is('left_at', null);
         }
         await recomputeAttendanceSummary(env, grant.participant_id as string);
       }
@@ -922,7 +953,11 @@ export async function processLiveKitWebhook(
 
     await connectDb
       .from('connect_webhook_events')
-      .update({ state: 'processed', processed_at: new Date().toISOString() })
+      .update({
+        state: 'processed',
+        processed_at: new Date().toISOString(),
+        lease_expires_at: null,
+      })
       .eq('id', eventRowId);
 
     return { deduplicated: false, eventId, eventType: event.event };
@@ -931,6 +966,7 @@ export async function processLiveKitWebhook(
       .from('connect_webhook_events')
       .update({
         state: 'failed',
+        lease_expires_at: null,
         last_error: err instanceof Error ? err.message : String(err),
       })
       .eq('id', eventRowId);
@@ -972,7 +1008,8 @@ export async function getSessionAttendance(
       .select('id, user_id, role, grant_state, member_org_id, connect_attendance_summary(*)')
       .eq('session_id', sessionId);
 
-    if (!isHostOrSp2 && orgId) {
+    if (!isHostOrSp2) {
+      if (!orgId) throw new Error('FORBIDDEN');
       query = query.eq('member_org_id', orgId);
     }
 

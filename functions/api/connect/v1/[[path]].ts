@@ -100,6 +100,8 @@ function timingSafeEqualStrings(a: string, b: string): boolean {
 
 const ROOM_TOKEN_ALLOWED_SESSION_SUBPATHS = /^sessions\/([^/]+)\/(leave|stage-grants|attendance)$/;
 
+const ALLOWED_SP2_HEADER_ROLES = new Set(['super_admin', 'platform_admin', 'rm_admin', 'sp2']);
+
 function withConnectAuth(handler: ConnectHandler): ConnectHandler {
   const authed = withAuth(handler);
   return async (context: any) => {
@@ -117,13 +119,16 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
       try {
         const parsed = JSON.parse(context.request.headers.get('x-connect-sp2-user-roles') || '[]');
         if (Array.isArray(parsed)) {
-          roles = parsed.filter((r): r is string => typeof r === 'string' && r.trim().length > 0);
+          roles = parsed.filter(
+            (r): r is string =>
+              typeof r === 'string' && ALLOWED_SP2_HEADER_ROLES.has(r.trim().toLowerCase()),
+          );
         }
       } catch {
         roles = [];
       }
       if (!roles.length) {
-        return apiError(403, 'FORBIDDEN', 'Missing caller roles.', context.request);
+        return apiError(403, 'FORBIDDEN', 'Missing or disallowed caller roles.', context.request);
       }
       context.data = context.data ?? {};
       context.data.user = {
@@ -196,11 +201,26 @@ const handlePocToken = withConnectAuth(async (context) => {
 
 const handleListOrganizations = withConnectAuth(async (context) => {
   try {
-    const { data, error } = await getServiceClient(context.env as PagesEnv)
+    const user = getContextUser(context);
+    const actor = getActorFromUser(user);
+    if (actor === 'LRN') {
+      return apiError(403, 'FORBIDDEN', 'Learners cannot list organizations.', context.request);
+    }
+
+    let query = getServiceClient(context.env as PagesEnv)
       .from('organizations')
       .select('id, name, organization_type')
       .order('name', { ascending: true })
       .limit(200);
+
+    if (actor !== 'sp2' && actor !== 'UNI' && actor !== 'REC') {
+      const ownOrgId = user.organizationId ?? user.organization_id ?? null;
+      if (ownOrgId) {
+        query = query.eq('id', ownOrgId);
+      }
+    }
+
+    const { data, error } = await query;
     if (error) throw new Error(error.message);
     const organizations = (data || []).filter(
       (o: { id: string; name?: string | null; organization_type?: string | null }) =>

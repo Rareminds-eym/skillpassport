@@ -3,8 +3,9 @@ export function downloadCsvFile(rows: Array<Record<string, string | number>>, fi
 
   const headers = Object.keys(rows[0]);
   const escapeCell = (val: string | number | undefined | null) => {
-    const str = String(val ?? '').replace(/"/g, '""');
-    return `"${str}"`;
+    const raw = String(val ?? '');
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
   };
 
   const csvContent = [

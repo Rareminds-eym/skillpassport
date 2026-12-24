@@ -1,5 +1,6 @@
 import { getServiceClient } from './supabase';
 import { notifyBroadcast } from './realtime';
+import { closeLiveKitRoom } from './connect-livekit';
 import {
   evaluateTargetPolicy,
   isAdminPolicyActor,
@@ -41,7 +42,11 @@ export interface CreateSessionInput {
 }
 
 async function resolveUserOrgId(env: PagesEnv, user: AuthUserLike): Promise<string | null> {
-  const claimOrg = user.organizationId ?? user.organization_id ?? null;
+  const claimOrg =
+    user.organizationId ??
+    user.organization_id ??
+    (user as { org_id?: string }).org_id ??
+    null;
   if (claimOrg) return claimOrg;
 
   const supabase = getServiceClient(env);
@@ -238,7 +243,7 @@ export async function createConnectSession(
         .eq('educator_id', edu.id);
       const assignedIds = new Set((assigned || []).map((a: { class_id: string }) => a.class_id));
       for (const aud of input.audiences) {
-        if (aud.groupType === 'school_class' && assignedIds.size > 0 && !assignedIds.has(aud.groupKey)) {
+        if (aud.groupType === 'school_class' && !assignedIds.has(aud.groupKey)) {
           throw new Error('FORBIDDEN');
         }
       }
@@ -278,161 +283,157 @@ export async function createConnectSession(
     throw new Error(`SESSION_CREATE_FAILED: ${sessionErr?.message || 'unknown'}`);
   }
 
-  // Add creator as host (Admins/Webinars) or teacher (Educator Classroom Meet)
-  const hostRole = actor === 'EDU' && input.mode === 'classroom' ? 'teacher' : 'host';
-  const { error: hostErr } = await connectDb.from('connect_session_participants').insert({
-    session_id: session.id,
-    user_id: user.id,
-    member_org_id: orgId,
-    role: hostRole,
-    grant_state: 'admitted',
-    created_by: user.id,
-    admitted_by: user.id,
-    admitted_at: new Date().toISOString(),
-  });
-  if (hostErr) {
-    throw new Error(`HOST_PARTICIPANT_FAILED: ${hostErr.message}`);
-  }
-
-  // Process target audiences with Policy Matrix (S vs A)
+  const now = new Date().toISOString();
   const audiences = input.audiences?.length
     ? input.audiences
     : [{ targetOrgId: orgId, targetType: actor, groupType: 'org', groupKey: orgId }];
 
-  const now = new Date().toISOString();
-  const audienceRows = audiences.map((aud) => {
-    const effectiveTarget =
-      input.mode === 'classroom' &&
-      aud.targetOrgId === orgId &&
-      (aud.groupType === 'school_class' || aud.groupType === 'program_section' || aud.groupType === 'department')
-        ? 'LRN'
-        : aud.targetType || 'COL';
-    const decision = evaluateTargetPolicy({
-      actor,
-      actorOrgId: orgId,
-      target: effectiveTarget,
-      targetOrgId: aud.targetOrgId,
-      affiliatedOrgIds,
-    });
-    const isDirect = decision === 'S';
-    return {
+  let insertedAudiences: Array<{
+    target_org_id: string;
+    group_type: string;
+    group_key: string;
+    approval_status: string;
+  }> = [];
+
+  try {
+    // Add creator as host (Admins/Webinars) or teacher (Educator Classroom Meet)
+    const hostRole = actor === 'EDU' && input.mode === 'classroom' ? 'teacher' : 'host';
+    const { error: hostErr } = await connectDb.from('connect_session_participants').insert({
       session_id: session.id,
-      target_org_id: aud.targetOrgId,
-      group_type: aud.groupType,
-      group_key: aud.groupKey,
-      snapshot_version: 1,
-      approval_status: isDirect ? 'approved' : 'pending',
-      requested_by: user.id,
-      requested_at: now,
-      decided_by: isDirect ? user.id : null,
-      decided_at: isDirect ? now : null,
+      user_id: user.id,
+      member_org_id: orgId,
+      role: hostRole,
+      grant_state: 'admitted',
       created_by: user.id,
-    };
-  });
-
-  const { data: insertedAudiences, error: audErr } = await connectDb
-    .from('connect_session_audiences')
-    .insert(audienceRows)
-    .select('*');
-
-  if (audErr) {
-    throw new Error(`AUDIENCE_CREATE_FAILED: ${audErr.message}`);
-  }
-
-  // Unified Invitation Flow: auto-create participant + pending invitation rows
-  // for Custom Users OR Entire Group (approved non-global audiences)
-  let inviteTargetIds: string[] = [];
-  if (input.participantUserIds?.length) {
-    const candidateIds = Array.from(new Set(input.participantUserIds.filter((uid) => uid && uid !== user.id)));
-    if (actor !== 'sp2' && candidateIds.length > 0) {
-      const allowedOrgIds = new Set<string>([orgId, ...(actor === 'UNI' ? affiliatedOrgIds : [])]);
-      const { data: targetUsers, error: targetUsersErr } = await supabase
-        .from('users')
-        .select('id, organizationId')
-        .in('id', candidateIds);
-      if (targetUsersErr) {
-        throw new Error(`PARTICIPANT_LOOKUP_FAILED: ${targetUsersErr.message}`);
-      }
-      const userOrgMap = new Map(
-        (targetUsers || []).map((u: { id: string; organizationId?: string | null }) => [u.id, u.organizationId ?? null]),
-      );
-      for (const uid of candidateIds) {
-        const targetOrg = userOrgMap.get(uid);
-        if (!targetOrg || !allowedOrgIds.has(targetOrg)) {
-          throw new Error('FORBIDDEN');
-        }
-      }
+      admitted_by: user.id,
+      admitted_at: now,
+    });
+    if (hostErr) {
+      throw new Error(`HOST_PARTICIPANT_FAILED: ${hostErr.message}`);
     }
-    inviteTargetIds = candidateIds;
-  } else {
-    const seenUsers = new Set<string>([user.id]);
 
-    for (const aud of (insertedAudiences || []) as Array<{
-      target_org_id: string;
-      group_type: string;
-      group_key: string;
-      approval_status: string;
-    }>) {
-      if (aud.approval_status !== 'approved') continue;
-      if (aud.target_org_id === '00000000-0000-0000-0000-000000000001') continue;
-
-      if (aud.group_type === 'school_class' && aud.group_key) {
-        const { data: lrns } = await supabase
-          .from('learners')
-          .select('user_id')
-          .eq('is_deleted', false)
-          .eq('school_class_id', aud.group_key)
-          .limit(300);
-        for (const row of lrns || []) {
-          const uid = row.user_id as string | null;
-          if (uid && !seenUsers.has(uid)) {
-            seenUsers.add(uid);
-            inviteTargetIds.push(uid);
-          }
-        }
-      } else if (aud.group_type === 'program_section' && aud.group_key) {
+    // Verify any scoped groupKey (school_class / department / program_section) actually belongs to targetOrgId
+    for (const aud of audiences) {
+      if (aud.groupType === 'school_class') {
+        if (!aud.groupKey) throw new Error('FORBIDDEN');
+        const { data: cls } = await supabase
+          .from('school_classes')
+          .select('id')
+          .eq('id', aud.groupKey)
+          .eq('school_id', aud.targetOrgId)
+          .maybeSingle();
+        if (!cls) throw new Error('FORBIDDEN');
+      } else if (aud.groupType === 'department') {
+        if (!aud.groupKey) throw new Error('FORBIDDEN');
+        const { data: dept } = await supabase
+          .from('departments')
+          .select('id')
+          .eq('id', aud.groupKey)
+          .eq('college_id', aud.targetOrgId)
+          .maybeSingle();
+        if (!dept) throw new Error('FORBIDDEN');
+      } else if (aud.groupType === 'program_section') {
+        if (!aud.groupKey) throw new Error('FORBIDDEN');
         const { data: sec } = await supabase
           .from('program_sections')
-          .select('program_id')
-          .eq('id', aud.group_key)
+          .select('id, department_id')
+          .eq('id', aud.groupKey)
           .maybeSingle();
-        let lrnQuery = supabase
-          .from('learners')
-          .select('user_id')
-          .eq('is_deleted', false)
-          .limit(300);
-        if (sec?.program_id) {
-          lrnQuery = lrnQuery.or(
-            `program_section_id.eq.${aud.group_key},and(program_section_id.is.null,program_id.eq.${sec.program_id})`,
-          );
-        } else {
-          lrnQuery = lrnQuery.eq('program_section_id', aud.group_key);
+        if (!sec?.department_id) throw new Error('FORBIDDEN');
+        const { data: dept } = await supabase
+          .from('departments')
+          .select('id')
+          .eq('id', sec.department_id)
+          .eq('college_id', aud.targetOrgId)
+          .maybeSingle();
+        if (!dept) throw new Error('FORBIDDEN');
+      }
+    }
+
+    const audienceRows = audiences.map((aud) => {
+      const effectiveTarget =
+        input.mode === 'classroom' &&
+        aud.targetOrgId === orgId &&
+        (aud.groupType === 'school_class' || aud.groupType === 'program_section' || aud.groupType === 'department')
+          ? 'LRN'
+          : aud.targetType || 'COL';
+      const decision = evaluateTargetPolicy({
+        actor,
+        actorOrgId: orgId,
+        target: effectiveTarget,
+        targetOrgId: aud.targetOrgId,
+        affiliatedOrgIds,
+      });
+      const isDirect = decision === 'S';
+      return {
+        session_id: session.id,
+        target_org_id: aud.targetOrgId,
+        group_type: aud.groupType,
+        group_key: aud.groupKey,
+        snapshot_version: 1,
+        approval_status: isDirect ? 'approved' : 'pending',
+        requested_by: user.id,
+        requested_at: now,
+        decided_by: isDirect ? user.id : null,
+        decided_at: isDirect ? now : null,
+        created_by: user.id,
+      };
+    });
+
+    const { data: audData, error: audErr } = await connectDb
+      .from('connect_session_audiences')
+      .insert(audienceRows)
+      .select('*');
+
+    if (audErr) {
+      throw new Error(`AUDIENCE_CREATE_FAILED: ${audErr.message}`);
+    }
+    insertedAudiences = (audData || []) as typeof insertedAudiences;
+
+    // Unified Invitation Flow: auto-create participant + pending invitation rows
+    // for Custom Users OR Entire Group (approved non-global audiences)
+    let inviteTargetIds: string[] = [];
+    if (input.participantUserIds?.length) {
+      const candidateIds = Array.from(new Set(input.participantUserIds.filter((uid) => uid && uid !== user.id)));
+      if (actor !== 'sp2' && candidateIds.length > 0) {
+        const allowedOrgIds = new Set<string>([orgId, ...(actor === 'UNI' ? affiliatedOrgIds : [])]);
+        const { data: targetUsers, error: targetUsersErr } = await supabase
+          .from('users')
+          .select('id, organizationId')
+          .in('id', candidateIds);
+        if (targetUsersErr) {
+          throw new Error(`PARTICIPANT_LOOKUP_FAILED: ${targetUsersErr.message}`);
         }
-        const { data: lrns } = await lrnQuery;
-        for (const row of lrns || []) {
-          const uid = row.user_id as string | null;
-          if (uid && !seenUsers.has(uid)) {
-            seenUsers.add(uid);
-            inviteTargetIds.push(uid);
+        const userOrgMap = new Map(
+          (targetUsers || []).map((u: { id: string; organizationId?: string | null }) => [u.id, u.organizationId ?? null]),
+        );
+        for (const uid of candidateIds) {
+          const targetOrg = userOrgMap.get(uid);
+          if (!targetOrg || !allowedOrgIds.has(targetOrg)) {
+            throw new Error('FORBIDDEN');
           }
         }
-      } else if (aud.group_type === 'department' && aud.group_key) {
-        const [{ data: deptSecs }, { data: deptProgs }] = await Promise.all([
-          supabase.from('program_sections').select('id').eq('department_id', aud.group_key),
-          supabase.from('programs').select('id').eq('department_id', aud.group_key),
-        ]);
-        const secIds = (deptSecs || []).map((s: { id: string }) => s.id);
-        const progIds = (deptProgs || []).map((p: { id: string }) => p.id);
-        const filters: string[] = [];
-        if (secIds.length > 0) filters.push(`program_section_id.in.(${secIds.join(',')})`);
-        if (progIds.length > 0) filters.push(`and(program_section_id.is.null,program_id.in.(${progIds.join(',')}))`);
-        if (filters.length > 0) {
+      }
+      inviteTargetIds = candidateIds;
+    } else {
+      const seenUsers = new Set<string>([user.id]);
+
+      for (const aud of (insertedAudiences || []) as Array<{
+        target_org_id: string;
+        group_type: string;
+        group_key: string;
+        approval_status: string;
+      }>) {
+        if (aud.approval_status !== 'approved') continue;
+        if (aud.target_org_id === '00000000-0000-0000-0000-000000000001') continue;
+
+        if (aud.group_type === 'school_class' && aud.group_key) {
           const { data: lrns } = await supabase
             .from('learners')
             .select('user_id')
             .eq('is_deleted', false)
-            .or(filters.join(','))
-            .limit(500);
+            .eq('school_class_id', aud.group_key)
+            .limit(300);
           for (const row of lrns || []) {
             const uid = row.user_id as string | null;
             if (uid && !seenUsers.has(uid)) {
@@ -440,80 +441,142 @@ export async function createConnectSession(
               inviteTargetIds.push(uid);
             }
           }
-        }
-      } else {
-        // Entire Group (org-wide): invite all learners, educators/lecturers, and admins in the org
-        const [{ data: lrns }, { data: schEds }, { data: colEds }, { data: orgUsers }] = await Promise.all([
-          supabase
+        } else if (aud.group_type === 'program_section' && aud.group_key) {
+          const { data: sec } = await supabase
+            .from('program_sections')
+            .select('program_id')
+            .eq('id', aud.group_key)
+            .maybeSingle();
+          let lrnQuery = supabase
             .from('learners')
             .select('user_id')
             .eq('is_deleted', false)
-            .or(`school_id.eq.${aud.target_org_id},college_id.eq.${aud.target_org_id}`)
-            .limit(300),
-          supabase
-            .from('school_educators')
-            .select('user_id')
-            .eq('school_id', aud.target_org_id)
-            .limit(200),
-          supabase
-            .from('college_lecturers')
-            .select('user_id')
-            .eq('collegeId', aud.target_org_id)
-            .limit(200),
-          supabase
-            .from('users')
-            .select('id')
-            .eq('organizationId', aud.target_org_id)
-            .limit(200),
-        ]);
-
-        for (const row of [...(lrns || []), ...(schEds || []), ...(colEds || [])]) {
-          const uid = row.user_id as string | null;
-          if (uid && !seenUsers.has(uid)) {
-            seenUsers.add(uid);
-            inviteTargetIds.push(uid);
+            .limit(300);
+          if (sec?.program_id) {
+            lrnQuery = lrnQuery.or(
+              `program_section_id.eq.${aud.group_key},and(program_section_id.is.null,program_id.eq.${sec.program_id})`,
+            );
+          } else {
+            lrnQuery = lrnQuery.eq('program_section_id', aud.group_key);
           }
-        }
-        for (const row of orgUsers || []) {
-          const uid = row.id as string | null;
-          if (uid && !seenUsers.has(uid)) {
-            seenUsers.add(uid);
-            inviteTargetIds.push(uid);
+          const { data: lrns } = await lrnQuery;
+          for (const row of lrns || []) {
+            const uid = row.user_id as string | null;
+            if (uid && !seenUsers.has(uid)) {
+              seenUsers.add(uid);
+              inviteTargetIds.push(uid);
+            }
+          }
+        } else if (aud.group_type === 'department' && aud.group_key) {
+          const [{ data: deptSecs }, { data: deptProgs }] = await Promise.all([
+            supabase.from('program_sections').select('id').eq('department_id', aud.group_key),
+            supabase.from('programs').select('id').eq('department_id', aud.group_key),
+          ]);
+          const secIds = (deptSecs || []).map((s: { id: string }) => s.id);
+          const progIds = (deptProgs || []).map((p: { id: string }) => p.id);
+          const filters: string[] = [];
+          if (secIds.length > 0) filters.push(`program_section_id.in.(${secIds.join(',')})`);
+          if (progIds.length > 0) filters.push(`and(program_section_id.is.null,program_id.in.(${progIds.join(',')}))`);
+          if (filters.length > 0) {
+            const { data: lrns } = await supabase
+              .from('learners')
+              .select('user_id')
+              .eq('is_deleted', false)
+              .or(filters.join(','))
+              .limit(500);
+            for (const row of lrns || []) {
+              const uid = row.user_id as string | null;
+              if (uid && !seenUsers.has(uid)) {
+                seenUsers.add(uid);
+                inviteTargetIds.push(uid);
+              }
+            }
+          }
+        } else {
+          // Entire Group (org-wide): invite all learners, educators/lecturers, and admins in the org
+          const [{ data: lrns }, { data: schEds }, { data: colEds }, { data: orgUsers }] = await Promise.all([
+            supabase
+              .from('learners')
+              .select('user_id')
+              .eq('is_deleted', false)
+              .or(`school_id.eq.${aud.target_org_id},college_id.eq.${aud.target_org_id}`)
+              .limit(300),
+            supabase
+              .from('school_educators')
+              .select('user_id')
+              .eq('school_id', aud.target_org_id)
+              .limit(200),
+            supabase
+              .from('college_lecturers')
+              .select('user_id')
+              .eq('collegeId', aud.target_org_id)
+              .limit(200),
+            supabase
+              .from('users')
+              .select('id')
+              .eq('organizationId', aud.target_org_id)
+              .limit(200),
+          ]);
+
+          for (const row of [...(lrns || []), ...(schEds || []), ...(colEds || [])]) {
+            const uid = row.user_id as string | null;
+            if (uid && !seenUsers.has(uid)) {
+              seenUsers.add(uid);
+              inviteTargetIds.push(uid);
+            }
+          }
+          for (const row of orgUsers || []) {
+            const uid = row.id as string | null;
+            if (uid && !seenUsers.has(uid)) {
+              seenUsers.add(uid);
+              inviteTargetIds.push(uid);
+            }
           }
         }
       }
     }
-  }
 
-  if (inviteTargetIds.length > 0) {
-    const participantRole = input.mode === 'classroom' ? 'learner' : 'attendee';
-    const extraRows = inviteTargetIds.map((uid) => ({
-      session_id: session.id,
-      user_id: uid,
-      member_org_id: orgId,
-      role: participantRole,
-      grant_state: 'assigned',
-      created_by: user.id,
-    }));
-    const { data: insertedParts } = await connectDb
-      .from('connect_session_participants')
-      .insert(extraRows)
-      .select('id');
-
-    if (insertedParts?.length) {
-      const inviteExpiry =
-        new Date(session.scheduled_end) > new Date()
-          ? session.scheduled_end
-          : new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-      const invRows = insertedParts.map((p: { id: string }) => ({
-        participant_id: p.id,
-        admission_kind: 'invitation',
-        status: 'pending',
-        expires_at: inviteExpiry,
-        invited_by: user.id,
+    if (inviteTargetIds.length > 0) {
+      const participantRole = input.mode === 'classroom' ? 'learner' : 'attendee';
+      const extraRows = inviteTargetIds.map((uid) => ({
+        session_id: session.id,
+        user_id: uid,
+        member_org_id: orgId,
+        role: participantRole,
+        grant_state: 'assigned',
+        created_by: user.id,
       }));
-      await connectDb.from('connect_invitations').insert(invRows);
+      const { data: insertedParts, error: extraPartErr } = await connectDb
+        .from('connect_session_participants')
+        .insert(extraRows)
+        .select('id');
+
+      if (extraPartErr) {
+        throw new Error(`PARTICIPANT_CREATE_FAILED: ${extraPartErr.message}`);
+      }
+
+      if (insertedParts?.length) {
+        const inviteExpiry =
+          new Date(session.scheduled_end) > new Date()
+            ? session.scheduled_end
+            : new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+        const invRows = insertedParts.map((p: { id: string }) => ({
+          participant_id: p.id,
+          admission_kind: 'invitation',
+          status: 'pending',
+          expires_at: inviteExpiry,
+          invited_by: user.id,
+        }));
+        const { error: invErr } = await connectDb.from('connect_invitations').insert(invRows);
+        if (invErr) {
+          throw new Error(`INVITATION_CREATE_FAILED: ${invErr.message}`);
+        }
+      }
     }
+  } catch (err) {
+    // Roll back partially created session on any downstream failure
+    await connectDb.from('connect_sessions').delete().eq('id', session.id);
+    throw err;
   }
 
   // Record transactional outbox + push generic notification via realtime-worker queue
@@ -741,6 +804,18 @@ export async function getAcademicOptions(
       .eq('university_id', ownOrgId)
       .order('name', { ascending: true });
     affiliatedColleges = cols || [];
+
+    if (requestedOrgId && requestedOrgId !== ownOrgId) {
+      const affiliatedIds = await getAffiliatedCollegeIds(env, ownOrgId);
+      const isAffiliated =
+        affiliatedIds.includes(requestedOrgId) ||
+        affiliatedColleges.some(
+          (c) => String(c.college_id || '') === requestedOrgId || String(c.id || '') === requestedOrgId,
+        );
+      if (!isAffiliated) {
+        throw new Error('FORBIDDEN');
+      }
+    }
   }
 
   // School classes (filter by assigned classes for school educators)
@@ -825,7 +900,7 @@ export async function cancelConnectSession(
 
   const { data: session } = await connectDb
     .from('connect_sessions')
-    .select('id, state, created_by, title')
+    .select('id, state, created_by, title, provider_room_name')
     .eq('id', sessionId)
     .maybeSingle();
 
@@ -837,6 +912,21 @@ export async function cancelConnectSession(
     throw new Error('INVALID_STATE_TRANSITION');
   }
 
+  if (session.state === 'live' && session.provider_room_name) {
+    let insertedAudiences: Array<{
+    target_org_id: string;
+    group_type: string;
+    group_key: string;
+    approval_status: string;
+  }> = [];
+
+  try {
+      await closeLiveKitRoom(env, session.provider_room_name as string);
+    } catch {
+      // Best-effort LiveKit room close when cancelling an active session
+    }
+  }
+
   const now = new Date().toISOString();
   const { data: updated, error } = await connectDb
     .from('connect_sessions')
@@ -845,6 +935,7 @@ export async function cancelConnectSession(
       cancelled_by: user.id,
       cancelled_at: now,
       cancellation_reason: reason || null,
+      ...(session.state === 'live' ? { provider_state: 'closed', provider_closed_at: now } : {}),
       updated_by: user.id,
     })
     .eq('id', sessionId)
@@ -877,7 +968,8 @@ export async function listPendingApprovals(env: PagesEnv, user: AuthUserLike) {
     .eq('approval_status', 'pending')
     .order('requested_at', { ascending: false });
 
-  if (actor !== 'sp2' && orgId) {
+  if (actor !== 'sp2') {
+    if (!orgId) throw new Error('FORBIDDEN');
     query = query.eq('target_org_id', orgId);
   }
 
@@ -913,7 +1005,7 @@ export async function decideAudienceApproval(
     .maybeSingle();
 
   if (!aud) throw new Error('NOT_FOUND');
-  if (actor !== 'sp2' && aud.target_org_id !== orgId) throw new Error('FORBIDDEN');
+  if (actor !== 'sp2' && (!orgId || aud.target_org_id !== orgId)) throw new Error('FORBIDDEN');
   if (aud.approval_status !== 'pending') throw new Error('ALREADY_DECIDED');
 
   const { data: updated, error } = await connectDb
@@ -1154,6 +1246,33 @@ export async function sendSessionInvitations(
   const defaultRole = mode === 'classroom' ? 'learner' : 'attendee';
   const cleanIds = Array.from(new Set((input.userIds || []).filter((id) => id && id !== user.id)));
   if (!cleanIds.length) return [];
+
+  if (actor !== 'sp2') {
+    const callerOrgId = await resolveUserOrgId(env, user);
+    if (!callerOrgId) throw new Error('FORBIDDEN');
+    const affiliatedOrgIds = actor === 'UNI' ? await getAffiliatedCollegeIds(env, callerOrgId) : [];
+    const allowedOrgIds = new Set<string>(
+      [session.sponsor_ref as string | null, callerOrgId, ...affiliatedOrgIds].filter(
+        (id): id is string => Boolean(id),
+      ),
+    );
+    const { data: targetUsers, error: targetUsersErr } = await getServiceClient(env)
+      .from('users')
+      .select('id, organizationId')
+      .in('id', cleanIds);
+    if (targetUsersErr) {
+      throw new Error(targetUsersErr.message);
+    }
+    const orgByUser = new Map(
+      (targetUsers || []).map((u: { id: string; organizationId?: string | null }) => [u.id, u.organizationId ?? null]),
+    );
+    for (const uid of cleanIds) {
+      const targetOrg = orgByUser.get(uid);
+      if (!targetOrg || !allowedOrgIds.has(targetOrg)) {
+        throw new Error('FORBIDDEN');
+      }
+    }
+  }
 
   const createdInvites: Record<string, unknown>[] = [];
   for (const uid of cleanIds) {
