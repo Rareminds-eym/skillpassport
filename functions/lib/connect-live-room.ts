@@ -684,7 +684,9 @@ export async function updateStageGrant(
   if (!targetPart) throw new Error('NOT_FOUND');
   if (targetPart.id === grantor.id) throw new Error('FORBIDDEN');
   if (targetPart.grant_state !== 'admitted') throw new Error('FORBIDDEN');
-  if (['host', 'teacher'].includes(targetPart.role)) throw new Error('FORBIDDEN');
+  if (['host', 'teacher', 'co_host', 'presenter', 'moderator'].includes(targetPart.role)) {
+    throw new Error('FORBIDDEN');
+  }
 
   if (!['camera', 'microphone', 'screen_share'].includes(input.trackSource)) {
     throw new Error('INVALID_TRACK_SOURCE');

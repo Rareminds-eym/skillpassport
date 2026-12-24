@@ -54,8 +54,14 @@ function mapConnectError(err: unknown, request: Request): Response {
   if (msg === 'NOT_FOUND') {
     return apiError(404, 'NOT_FOUND', 'Requested Connect resource was not found.', request);
   }
-  if (msg === 'INVALID_TITLE' || msg === 'INVALID_SCHEDULE_WINDOW' || msg === 'MISSING_ORGANIZATION') {
-    return apiError(400, msg, 'Invalid session details or missing organization.', request);
+  if (
+    msg === 'INVALID_TITLE' ||
+    msg === 'INVALID_SCHEDULE_WINDOW' ||
+    msg === 'MISSING_ORGANIZATION' ||
+    msg === 'INVALID_TRACK_SOURCE' ||
+    msg === 'INVALID_DURATION'
+  ) {
+    return apiError(400, msg, 'Invalid session or request parameters.', request);
   }
   if (msg.startsWith('OVERLAPPING_SESSION:')) {
     const conflictTitle = msg.slice('OVERLAPPING_SESSION:'.length) || 'another session';
@@ -100,61 +106,10 @@ function timingSafeEqualStrings(a: string, b: string): boolean {
 
 const ROOM_TOKEN_ALLOWED_SESSION_SUBPATHS = /^sessions\/([^/]+)\/(leave|stage-grants|attendance)$/;
 
-const ALLOWED_SP2_HEADER_ROLES = new Set(['super_admin', 'platform_admin', 'rm_admin', 'sp2']);
-
 function withConnectAuth(handler: ConnectHandler): ConnectHandler {
   const authed = withAuth(handler);
   return async (context: any) => {
     const env = context.env as PagesEnv;
-    const sp2Secret = context.request.headers.get('x-connect-sp2-secret');
-    const sp2UserId = context.request.headers.get('x-connect-sp2-user-id');
-
-    if (
-      sp2Secret &&
-      sp2UserId &&
-      env.LTE_INTERNAL_SECRET &&
-      timingSafeEqualStrings(sp2Secret, env.LTE_INTERNAL_SECRET)
-    ) {
-      let roles: string[] = [];
-      try {
-        const parsed = JSON.parse(context.request.headers.get('x-connect-sp2-user-roles') || '[]');
-        if (Array.isArray(parsed)) {
-          roles = parsed.filter(
-            (r): r is string =>
-              typeof r === 'string' && ALLOWED_SP2_HEADER_ROLES.has(r.trim().toLowerCase()),
-          );
-        }
-      } catch {
-        roles = [];
-      }
-      if (!roles.length) {
-        return apiError(403, 'FORBIDDEN', 'Missing or disallowed caller roles.', context.request);
-      }
-      const sb = getServiceClient(env);
-      const [{ data: sp2User }, { data: shadowRoles }] = await Promise.all([
-        sb.from('users').select('id, isActive, organizationId').eq('id', sp2UserId).maybeSingle(),
-        sb.from('user_roles_shadow').select('role_name').eq('user_id', sp2UserId),
-      ]);
-      if (!sp2User || sp2User.isActive === false) {
-        return apiError(403, 'FORBIDDEN', 'Caller account is missing or inactive.', context.request);
-      }
-      const dbSp2Roles = (shadowRoles || [])
-        .map((r: { role_name?: string | null }) => String(r.role_name || '').trim().toLowerCase())
-        .filter((r: string) => ALLOWED_SP2_HEADER_ROLES.has(r));
-      const isPlatformOrg = sp2User.organizationId === '00000000-0000-0000-0000-000000000001';
-      if (dbSp2Roles.length === 0 && !isPlatformOrg) {
-        return apiError(403, 'FORBIDDEN', 'Caller is not an authorized platform admin.', context.request);
-      }
-      context.data = context.data ?? {};
-      context.data.user = {
-        id: sp2UserId,
-        sub: sp2UserId,
-        email: context.request.headers.get('x-connect-sp2-user-email') || undefined,
-        roles: dbSp2Roles.length > 0 ? dbSp2Roles : roles,
-        org_id: context.request.headers.get('x-connect-sp2-org-id') || undefined,
-      };
-      return handler(context);
-    }
 
     const roomToken = context.request.headers.get('x-connect-room-token');
     const roomTokenSecret = getConnectRoomTokenSecret(env);
