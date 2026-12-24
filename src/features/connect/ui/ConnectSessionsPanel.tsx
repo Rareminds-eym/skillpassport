@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Video, Play, Users, CheckCircle2, XCircle, Plus, RefreshCw, ShieldCheck, UserPlus, Calendar, Clock, Sparkles } from 'lucide-react';
 import {
   connectApi,
@@ -125,9 +125,15 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
     }>
   >([]);
 
+  const orgsLoadedRef = useRef(false);
+  const academicLoadedRef = useRef(false);
+  const policiesLoadedRef = useRef(false);
+
   const loadAll = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [res, invRes] = await Promise.all([
         connectApi.listSessions(),
@@ -138,13 +144,17 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
       setInvitations(invRes.invitations || []);
 
       if (!readOnly) {
-        if (organizations.length === 0) {
-          const orgRes = await connectApi.listOrganizations().catch(() => ({ organizations: [] }));
-          setOrganizations(orgRes.organizations || []);
+        if (!orgsLoadedRef.current) {
+          const orgRes = await connectApi.listOrganizations().catch(() => null);
+          if (orgRes) {
+            orgsLoadedRef.current = true;
+            setOrganizations(orgRes.organizations || []);
+          }
         }
-        if (!academic) {
+        if (!academicLoadedRef.current) {
           const acadRes = await connectApi.getAcademicOptions().catch(() => null);
           if (acadRes) {
+            academicLoadedRef.current = true;
             setAcademic(acadRes);
             const firstSchool = acadRes.schoolClasses?.[0]?.id
               ? `school_class:${acadRes.schoolClasses[0].id}`
@@ -155,12 +165,17 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
             setClassroomGroupKey((prev) => prev || firstSchool || firstCollege || 'custom');
           }
         }
-        const polRes = await connectApi.getModePolicies().catch(() => ({ policies: [] }));
-        const cls = (polRes.policies || []).find((p) => p.mode === 'classroom');
-        const isClsEnabled = Boolean(cls?.enabled);
-        setClassroomEnabled(isClsEnabled);
-        if (!isAdminPanel && !isClsEnabled && defaultMode === 'classroom') {
-          setMode('webinar');
+        if (!policiesLoadedRef.current) {
+          const polRes = await connectApi.getModePolicies().catch(() => null);
+          if (polRes) {
+            policiesLoadedRef.current = true;
+            const cls = (polRes.policies || []).find((p) => p.mode === 'classroom');
+            const isClsEnabled = Boolean(cls?.enabled);
+            setClassroomEnabled(isClsEnabled);
+            if (!isAdminPanel && !isClsEnabled && defaultMode === 'classroom') {
+              setMode('webinar');
+            }
+          }
         }
       }
       if (canApproveCrossOrg) {

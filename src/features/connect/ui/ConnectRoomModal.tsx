@@ -68,6 +68,10 @@ export const ConnectRoomModal: React.FC<ConnectRoomModalProps> = ({
   const [showHostControls, setShowHostControls] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const roomRef = useRef<Room | null>(null);
+  const onCloseRef = useRef(onClose);
+  const onSessionEndedRef = useRef(onSessionEnded);
+  onCloseRef.current = onClose;
+  onSessionEndedRef.current = onSessionEnded;
 
   const updateRaisedHand = useCallback((rawUid: string, name: string, raised: boolean) => {
     const uid = rawUid.includes(':') ? rawUid.split(':').pop() || rawUid : rawUid;
@@ -91,18 +95,20 @@ export const ConnectRoomModal: React.FC<ConnectRoomModalProps> = ({
       if (msg.payload?.eventType === 'stage_grant_updated') {
         setStatusMsg('Host updated participant media permissions.');
       } else if (msg.payload?.eventType === 'session_ended') {
-        onSessionEnded?.();
-        onClose();
+        onSessionEndedRef.current?.();
+        onCloseRef.current();
       }
-    }).then((handle) => {
-      if (!active) handle.unsubscribe();
-      else sub = handle;
-    });
+    })
+      .then((handle) => {
+        if (!active) handle.unsubscribe();
+        else sub = handle;
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
       sub?.unsubscribe();
     };
-  }, [joinData.sessionId, onClose, onSessionEnded]);
+  }, [joinData.sessionId]);
 
   const loadParticipants = async () => {
     try {

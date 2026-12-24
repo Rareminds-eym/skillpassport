@@ -7,14 +7,51 @@ interface SharedRoomPayload {
   joinData?: ConnectJoinResponse;
 }
 
+function isAllowedLiveKitServerUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'wss:' && !(isLocal && parsed.protocol === 'ws:')) {
+      return false;
+    }
+    const configuredUrl = import.meta.env.VITE_LIVEKIT_URL as string | undefined;
+    if (configuredUrl) {
+      try {
+        if (new URL(configuredUrl).hostname === parsed.hostname) {
+          return true;
+        }
+      } catch {
+        // Ignore malformed env URL
+      }
+    }
+    return isLocal || parsed.hostname === 'livekit.cloud' || parsed.hostname.endsWith('.livekit.cloud');
+  } catch {
+    return false;
+  }
+}
+
 export const SharedConnectRoomPage: React.FC = () => {
   const payload = useMemo<SharedRoomPayload | null>(() => {
     try {
       const hash = window.location.hash || '';
       const raw = hash.startsWith('#data=') ? hash.slice(6) : '';
       if (!raw) return null;
-      const decoded = decodeURIComponent(escape(atob(raw)));
-      return JSON.parse(decoded) as SharedRoomPayload;
+      const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+      const decoded = new TextDecoder().decode(bytes);
+      const parsed = JSON.parse(decoded) as SharedRoomPayload;
+      const jd = parsed?.joinData;
+      if (
+        !jd ||
+        typeof jd.sessionId !== 'string' ||
+        typeof jd.roomName !== 'string' ||
+        typeof jd.participantToken !== 'string' ||
+        typeof jd.serverUrl !== 'string' ||
+        typeof jd.role !== 'string' ||
+        !isAllowedLiveKitServerUrl(jd.serverUrl)
+      ) {
+        return null;
+      }
+      return parsed;
     } catch {
       return null;
     }
