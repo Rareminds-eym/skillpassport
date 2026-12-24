@@ -492,7 +492,7 @@ export async function createConnectSession(
               }
             }
           }
-        } else {
+        } else if (aud.group_type === 'org') {
           // Entire Group (org-wide): invite all learners, educators/lecturers, and admins in the org
           const [{ data: lrns }, { data: schEds }, { data: colEds }, { data: orgUsers }] = await Promise.all([
             supabase
@@ -662,9 +662,14 @@ export async function listConnectSessions(env: PagesEnv, user: AuthUserLike) {
     const partToSession = new Map(
       (partRows || []).map((r: { id: string; session_id: string }) => [r.id, r.session_id]),
     );
+    const acceptedPartIds = new Set(
+      (myInvs || [])
+        .filter((inv: { status: string }) => inv.status === 'accepted')
+        .map((inv: { participant_id: string }) => inv.participant_id),
+    );
     for (const inv of myInvs || []) {
       const sid = partToSession.get(inv.participant_id);
-      if (sid && inv.status !== 'accepted') {
+      if (sid && inv.status !== 'accepted' && !acceptedPartIds.has(inv.participant_id)) {
         blockedSessionIds.add(sid);
       }
     }
@@ -836,6 +841,7 @@ export async function getAcademicOptions(
   }
 
   // School classes (filter by assigned classes for school educators)
+  let skipSchoolClasses = false;
   let classQuery = supabase
     .from('school_classes')
     .select('id, name, grade, section, academic_year')
@@ -856,11 +862,15 @@ export async function getAcademicOptions(
       const classIds = (assigned || []).map((a: { class_id: string }) => a.class_id);
       if (classIds.length > 0) {
         classQuery = classQuery.in('id', classIds);
+      } else {
+        skipSchoolClasses = true;
       }
     }
   }
-  const { data: scData } = await classQuery;
-  schoolClasses = scData || [];
+  if (!skipSchoolClasses) {
+    const { data: scData } = await classQuery;
+    schoolClasses = scData || [];
+  }
 
   // College departments -> programs -> program_sections
   const { data: deptData } = await supabase

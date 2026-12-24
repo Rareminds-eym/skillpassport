@@ -124,6 +124,14 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
           expectedSessionId,
         );
         if (payload) {
+          const { data: roomUser } = await getServiceClient(env)
+            .from('users')
+            .select('id, isActive')
+            .eq('id', payload.userId)
+            .maybeSingle();
+          if (!roomUser || roomUser.isActive === false) {
+            return apiError(403, 'FORBIDDEN', 'Caller account is missing or inactive.', context.request);
+          }
           context.data = context.data ?? {};
           context.data.user = {
             id: payload.userId,

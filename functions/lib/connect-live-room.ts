@@ -546,32 +546,37 @@ export async function endConnectSession(
   if (partsErr) throw new Error(partsErr.message);
 
   const partIds = (parts || []).map((p: { id: string }) => p.id);
-  if (partIds.length) {
+  const CHUNK_SIZE = 100;
+  for (let i = 0; i < partIds.length; i += CHUNK_SIZE) {
+    const partChunk = partIds.slice(i, i + CHUNK_SIZE);
     const { data: grants, error: grantsErr } = await connectDb
       .from('connect_media_grants')
       .select('id')
-      .in('participant_id', partIds);
+      .in('participant_id', partChunk);
     if (grantsErr) throw new Error(grantsErr.message);
 
     const grantIds = (grants || []).map((g: { id: string }) => g.id);
-    if (grantIds.length) {
+    for (let j = 0; j < grantIds.length; j += CHUNK_SIZE) {
+      const grantChunk = grantIds.slice(j, j + CHUNK_SIZE);
       const { error: closeIntervalsErr } = await connectDb
         .from('connect_attendance_intervals')
         .update({ left_at: now })
-        .in('media_grant_id', grantIds)
+        .in('media_grant_id', grantChunk)
         .is('left_at', null);
       if (closeIntervalsErr) throw new Error(closeIntervalsErr.message);
     }
 
-    const BATCH_SIZE = 10;
-    for (let i = 0; i < partIds.length; i += BATCH_SIZE) {
-      await Promise.all(partIds.slice(i, i + BATCH_SIZE).map((pid: string) => recomputeAttendanceSummary(env, pid)));
+    const RECOMPUTE_BATCH = 10;
+    for (let j = 0; j < partChunk.length; j += RECOMPUTE_BATCH) {
+      await Promise.all(
+        partChunk.slice(j, j + RECOMPUTE_BATCH).map((pid: string) => recomputeAttendanceSummary(env, pid)),
+      );
     }
 
     const { error: revokeGrantsErr } = await connectDb
       .from('connect_media_grants')
       .update({ state: 'revoked', revoked_at: now })
-      .in('participant_id', partIds)
+      .in('participant_id', partChunk)
       .eq('state', 'issued');
     if (revokeGrantsErr) throw new Error(revokeGrantsErr.message);
   }

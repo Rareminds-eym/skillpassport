@@ -28,7 +28,7 @@ export function mapRoleToPolicyActor(roleInput?: string | readonly string[] | nu
   if (normalized.some((r) => r.includes('school') && r.includes('admin'))) return 'SCH';
   if (normalized.some((r) => r.includes('recruiter'))) return 'REC';
   if (normalized.some((r) => r.includes('educator') || r.includes('teacher') || r.includes('lecturer') || r.includes('trainer'))) return 'EDU';
-  if (normalized.some((r) => r.includes('admin'))) return 'COL';
+  if (normalized.some((r) => r === 'admin')) return 'COL';
   return 'LRN';
 }
 
