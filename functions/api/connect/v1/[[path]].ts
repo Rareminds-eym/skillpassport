@@ -130,6 +130,14 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
       if (!roles.length) {
         return apiError(403, 'FORBIDDEN', 'Missing or disallowed caller roles.', context.request);
       }
+      const { data: sp2User } = await getServiceClient(env)
+        .from('users')
+        .select('id, isActive')
+        .eq('id', sp2UserId)
+        .maybeSingle();
+      if (!sp2User || sp2User.isActive === false) {
+        return apiError(403, 'FORBIDDEN', 'Caller account is missing or inactive.', context.request);
+      }
       context.data = context.data ?? {};
       context.data.user = {
         id: sp2UserId,
@@ -214,10 +222,19 @@ const handleListOrganizations = withConnectAuth(async (context) => {
       .limit(200);
 
     if (actor !== 'sp2' && actor !== 'UNI' && actor !== 'REC') {
-      const ownOrgId = user.organizationId ?? user.organization_id ?? null;
-      if (ownOrgId) {
-        query = query.eq('id', ownOrgId);
+      let ownOrgId = user.organizationId ?? user.organization_id ?? null;
+      if (!ownOrgId) {
+        const { data: userRow } = await getServiceClient(context.env as PagesEnv)
+          .from('users')
+          .select('organizationId')
+          .eq('id', user.id)
+          .maybeSingle();
+        ownOrgId = (userRow?.organizationId as string | null) ?? null;
       }
+      if (!ownOrgId) {
+        return apiSuccess({ organizations: [] }, context.request);
+      }
+      query = query.eq('id', ownOrgId);
     }
 
     const { data, error } = await query;

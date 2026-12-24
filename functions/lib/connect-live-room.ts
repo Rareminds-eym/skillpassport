@@ -280,6 +280,7 @@ export async function joinConnectSession(
       .select('status')
       .eq('participant_id', participant.id)
       .in('status', ['pending', 'rejected', 'revoked', 'expired'])
+      .limit(1)
       .maybeSingle();
     if (pendingInv) {
       throw new Error('FORBIDDEN');
@@ -377,7 +378,9 @@ export async function joinConnectSession(
     participant = insertedPart;
   } else {
     const mode = (session.connect_policy_versions as { mode?: string } | null)?.mode || 'webinar';
-    const isWebinarHostAdmin = actor === 'sp2' || (isAdminPolicyActor(actor) && mode === 'webinar');
+    const isWebinarHostAdmin =
+      actor === 'sp2' ||
+      (isAdminPolicyActor(actor) && mode === 'webinar' && Boolean(orgId && orgId === session.sponsor_ref));
     const needsAdminUpgrade = isWebinarHostAdmin && (participant.role === 'learner' || participant.role === 'attendee');
     if (participant.grant_state === 'assigned' || needsAdminUpgrade) {
       const { data: admittedPart } = await connectDb
@@ -648,12 +651,16 @@ export async function updateStageGrant(
 
   const { data: grantor } = await connectDb
     .from('connect_session_participants')
-    .select('id, role')
+    .select('id, role, grant_state')
     .eq('session_id', sessionId)
     .eq('user_id', user.id)
     .maybeSingle();
 
-  if (!grantor || !['host', 'teacher', 'co_host', 'moderator'].includes(grantor.role)) {
+  if (
+    !grantor ||
+    grantor.grant_state !== 'admitted' ||
+    !['host', 'teacher', 'co_host', 'moderator'].includes(grantor.role)
+  ) {
     throw new Error('FORBIDDEN');
   }
 
@@ -929,7 +936,7 @@ export async function processLiveKitWebhook(
             .maybeSingle();
 
           if (!existingOpen) {
-            await connectDb.from('connect_attendance_intervals').upsert(
+            const { error: upsertErr } = await connectDb.from('connect_attendance_intervals').upsert(
               {
                 media_grant_id: grant.id,
                 provider_participant_sid: participantSid,
@@ -939,13 +946,15 @@ export async function processLiveKitWebhook(
               },
               { onConflict: 'media_grant_id,join_event_key' },
             );
+            if (upsertErr) throw new Error(upsertErr.message);
           }
         } else {
-          await connectDb
+          const { error: closeErr } = await connectDb
             .from('connect_attendance_intervals')
             .update({ left_at: occurredAt })
             .eq('media_grant_id', grant.id)
             .is('left_at', null);
+          if (closeErr) throw new Error(closeErr.message);
         }
         await recomputeAttendanceSummary(env, grant.participant_id as string);
       }

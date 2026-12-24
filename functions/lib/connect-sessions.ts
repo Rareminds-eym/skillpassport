@@ -133,24 +133,23 @@ async function getEducatorSessionPermission(
     const roleRaw = String(schEdu.role || '').toLowerCase();
     const roleLabel = roleRaw === 'subject_teacher' ? 'Subject Teacher' : 'Class Teacher';
 
-    const { data: orgUsers } = await supabase
-      .from('users')
-      .select('id')
-      .eq('organizationId', orgId)
-      .limit(50);
+    const { data: orgRow } = await supabase
+      .from('organizations')
+      .select('admin_id')
+      .eq('id', orgId)
+      .maybeSingle();
 
-    const orgUserIds = (orgUsers || []).map((u: { id: string }) => u.id).filter(Boolean);
-    if (orgUserIds.length > 0) {
-      const { data: settingsRows } = await supabase
+    if (orgRow?.admin_id) {
+      const { data: adminSetting } = await supabase
         .from('user_settings')
         .select('privacy_settings')
-        .in('user_id', orgUserIds);
+        .eq('user_id', orgRow.admin_id)
+        .maybeSingle();
 
-      for (const row of settingsRows || []) {
-        const rp = (row?.privacy_settings as { rolePermissions?: Record<string, string[]> } | null)?.rolePermissions;
-        if (rp && Array.isArray(rp[roleLabel])) {
-          return rp[roleLabel].includes('online_sessions_create');
-        }
+      const rp = (adminSetting?.privacy_settings as { rolePermissions?: Record<string, string[]> } | null)
+        ?.rolePermissions;
+      if (rp && Array.isArray(rp[roleLabel])) {
+        return rp[roleLabel].includes('online_sessions_create');
       }
     }
   }
@@ -574,8 +573,22 @@ export async function createConnectSession(
       }
     }
   } catch (err) {
-    // Roll back partially created session on any downstream failure
-    await connectDb.from('connect_sessions').delete().eq('id', session.id);
+    // Roll back child rows first because FKs on connect_sessions use ON DELETE RESTRICT
+    try {
+      const { data: partRows } = await connectDb
+        .from('connect_session_participants')
+        .select('id')
+        .eq('session_id', session.id);
+      const partIds = (partRows || []).map((p: { id: string }) => p.id);
+      if (partIds.length > 0) {
+        await connectDb.from('connect_invitations').delete().in('participant_id', partIds);
+      }
+      await connectDb.from('connect_session_participants').delete().eq('session_id', session.id);
+      await connectDb.from('connect_session_audiences').delete().eq('session_id', session.id);
+      await connectDb.from('connect_sessions').delete().eq('id', session.id);
+    } catch {
+      // Preserve the original failure even if cleanup fails
+    }
     throw err;
   }
 
