@@ -14,12 +14,14 @@ port = 54321
 schemas = [
   "public",
   "graphql_public",
+  "connect",
 ]
 
 # Extra schemas to add to the search_path of every request.
 extra_search_path = [
   "public",
   "extensions",
+  "connect",
 ]
 
 # The maximum number of rows returned from a view, table, or stored procedure.

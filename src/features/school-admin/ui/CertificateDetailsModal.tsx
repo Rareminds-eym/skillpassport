@@ -138,6 +138,10 @@ const CertificateDetailsModal: React.FC<CertificateDetailsModalProps> = ({
     if (authority === 'college_admin' || authority === 'school_admin') {
       return authority;
     }
+    // `certificates` table has no approval_authority column; infer college admin from learner org IDs
+    if (certificate?.learner_college_id && !certificate?.learner_school_id) {
+      return 'college_admin';
+    }
     return 'school_admin'; // Default fallback
   };
 

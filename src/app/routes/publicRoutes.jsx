@@ -18,6 +18,7 @@ const DigitalSharingSettings = lazy(() => import('@/pages/digital-pp/settings/Sh
 const DigitalThemeSettings = lazy(() => import('@/pages/digital-pp/settings/ThemeSettings'));
 
 const CertificateVerify = lazy(() => import("@/pages/verify/CertificateVerify"));
+const SharedConnectRoomPage = lazy(() => import("@/features/connect/ui/SharedConnectRoomPage"));
 const Home = lazy(() => import("@/pages/homepage/Home"));
 const About = lazy(() => import("@/pages/AboutPage"));
 const Contact = lazy(() => import("@/pages/homepage/Contact"));
@@ -170,6 +171,7 @@ export const publicRoutes = [
     <Route path="/network-error" element={<NetworkError />} />
     <Route path="/unauthorized" element={<Unauthorized />} />
     <Route path="/learner/profile/:learnerId" element={<LearnerPublicViewer />} />
+    <Route path="/connect-room" element={<SharedConnectRoomPage />} />
   </Route>,
 
   // Digital Portfolio routes with PortfolioLayout - wrapped with scoped theme provider

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import toast from "react-hot-toast";
 import {
   BellIcon,
   PlusCircleIcon,
@@ -218,6 +219,7 @@ const CircularsManagement: React.FC = () => {
           setError('Failed to update circular');
           logger.error('Error updating circular:', error as Error);
         } else {
+          toast.success('Circular updated successfully');
           await loadCirculars();
           await loadStats();
           setShowCreateModal(false);
@@ -315,6 +317,7 @@ const CircularsManagement: React.FC = () => {
           setError('Failed to delete circular');
           logger.error('Error deleting circular:', error as Error);
         } else {
+          toast.success('Circular deleted successfully');
           await loadCirculars();
           await loadStats();
         }

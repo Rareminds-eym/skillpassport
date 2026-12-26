@@ -7,6 +7,29 @@ import type {UIExam} from '../../model/useExams';
 const exam:UIExam={id:'exam',name:'Term exam',type:'term_exam',grade:'10',academicYear:'2026-2027',startDate:'2026-12-01',endDate:'2026-12-31',status:'draft',createdBy:'admin',createdAt:'',subjects:[{id:'math',name:'Mathematics',totalMarks:100,passingMarks:35,duration:60}],timetable:[],invigilation:[],marks:[]};
 const timetableProps={exam,loadData:vi.fn(async()=>{}),updateExam:vi.fn(),setActiveStep:vi.fn(),createTimetableEntry:vi.fn(),deleteTimetableEntry:vi.fn(),allSchoolRooms:[],rooms:[],getClassRoom:vi.fn(async()=>null)};
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it('highlights that a scheduled draft still needs publication',()=>{
+ const scheduled:UIExam={...exam,timetable:[{id:'session',subjectId:'math',subjectName:'Mathematics',date:'2026-12-07',startTime:'09:00',endTime:'10:00',room:'A1'}]};
+ render(<TimetableStep {...timetableProps} exam={scheduled}/>);
+ expect(screen.getByRole('status')).toHaveTextContent('Action required: publish timetable');
+ expect(screen.getByRole('status')).toHaveTextContent('educators can record exam attendance');
+ expect(screen.getByRole('button',{name:'Publish Timetable'})).toBeEnabled();
+});
+it('explains why publishing is unavailable before scheduling every subject',()=>{
+ render(<TimetableStep {...timetableProps}/>);
+ expect(screen.getByRole('status')).toHaveTextContent('Schedule every subject to enable publishing.');
+ expect(screen.getByRole('button',{name:'Publish Timetable'})).toBeDisabled();
+});
+it('confirms publication and restores the action indicator after editing the schedule',()=>{
+ const scheduled:UIExam={...exam,timetablePublishedAt:'2026-12-01T00:00:00Z',timetable:[{id:'session',subjectId:'math',subjectName:'Mathematics',date:'2026-12-07',startTime:'09:00',endTime:'10:00',room:'A1'}],publishedTimetable:[{id:'session',assessment_id:'exam',course_name:'Mathematics',course_code:'MATH',exam_date:'2026-12-07',start_time:'09:00:00',end_time:'10:00:00',duration_minutes:60,room:'A1',invigilators:[],status:'scheduled'}]};
+ const {rerender}=render(<TimetableStep {...timetableProps} exam={scheduled}/>);
+ expect(screen.getByRole('status')).toHaveTextContent('Timetable published');
+ expect(screen.queryByRole('button',{name:'Publish Changes'})).not.toBeInTheDocument();
+ rerender(<TimetableStep {...timetableProps} exam={{...scheduled,timetable:scheduled.timetable.map(entry=>({...entry,room:'A2'}))}}/>);
+ expect(screen.getByRole('status')).toHaveTextContent('Action required: publish timetable changes');
+ expect(screen.getByRole('status')).toHaveTextContent('Learners still see the last published schedule.');
+ expect(screen.getByRole('button',{name:'Publish Changes'})).toBeEnabled();
+});
+
 it('shows missing timetable fields inline without opening a native alert',()=>{
  const alert=vi.spyOn(window,'alert').mockImplementation(()=>{});render(<TimetableStep {...timetableProps}/>);fireEvent.click(screen.getByRole('button',{name:'Add Entry'}));expect(screen.getByRole('alert')).toHaveTextContent('Please complete: Subject, Date, Start time, End time, Room.');expect(screen.getByLabelText('Date *')).toHaveAttribute('aria-invalid','true');expect(alert).not.toHaveBeenCalled();expect(timetableProps.createTimetableEntry).not.toHaveBeenCalled();
 });

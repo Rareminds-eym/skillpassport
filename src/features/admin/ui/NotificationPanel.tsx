@@ -105,6 +105,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
             case 'class_activity_pending':
             case 'assessment_completed':
             case 'assessment_submitted':
+            case 'exam_attendance_completed':
                 return <AcademicCapIcon className={`${base} text-indigo-500`} />
             case 'approval_required':
             case 'verification_required':
@@ -173,6 +174,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
             'class_activity_pending',
             'assessment_completed',
             'assessment_submitted',
+            'exam_attendance_completed',
             'intervention_response_submitted',
             'intervention_escalated',
         ],

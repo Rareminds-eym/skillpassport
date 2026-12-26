@@ -609,9 +609,9 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const facultyMap = new Map<string, string>();
         for (const f of facultyRes.data || []) {
-          const name = f.users
-            ? `${f.users.firstName || ''} ${f.users.lastName || ''}`.trim() || f.users.email
-            : (f.first_name ? `${f.first_name} ${f.last_name || ''}`.trim() : 'Unknown');
+          const name = `${f.first_name?.trim() || ''} ${f.last_name?.trim() || ''}`.trim()
+            || `${f.users?.firstName?.trim() || ''} ${f.users?.lastName?.trim() || ''}`.trim()
+            || f.users?.email || 'Unknown';
           if (f.id) facultyMap.set(f.id, name);
           if (f.user_id) facultyMap.set(f.user_id, name);
         }
