@@ -1215,6 +1215,7 @@ const LessonPlan: React.FC<LessonPlanProps> = ({
           };
           setLessonPlans([newPlan, ...lessonPlans]);
         }
+        toast.success('Lesson Plan Created Successfully!');
       }
 
       resetForm();
