@@ -17,6 +17,8 @@ const ALLOWED: Record<string, string> = {
   'lib/user-roles.ts': 'display priority for picking a primary role; grants nothing',
   'lib/subscriptions/admin.ts': 'sp-dash subscription admin backend; requires super_admin in the platform org',
   'api/admin/subscriptions/recovery.ts': 'sp-dash subscription admin backend; requires super_admin in the platform org',
+  'lib/connect-live-room.ts': 'room host token for the sp2 actor, which getActorFromUser grants only in the platform org',
+  'lib/connect-policy.ts': 'Connect sp2 actor roles; getActorFromUser grants sp2 only in the configured platform org',
 };
 
 function collect(dir: string): string[] {

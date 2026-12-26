@@ -30,6 +30,7 @@ import {
   type CreateSessionInput,
 } from '../../../lib/connect-sessions';
 import type { PagesEnv, PagesFunction } from '../../../lib/types';
+import { platformOrgId } from '../../../lib/platform-org';
 
 function getSubPath(request: Request): string {
   const url = new URL(request.url);
@@ -100,7 +101,7 @@ function withConnectAuth(handler: ConnectHandler): ConnectHandler {
 const handlePocToken = withConnectAuth(async (context) => {
   const env = context.env as PagesEnv;
   const user = getContextUser(context);
-  if (getActorFromUser(user) !== 'sp2') {
+  if (getActorFromUser(user, env) !== 'sp2') {
     return apiError(403, 'FORBIDDEN', 'POC token endpoint is restricted to platform admins.', context.request);
   }
   if (!isLiveKitConfigured(env)) {
@@ -129,7 +130,7 @@ const handlePocToken = withConnectAuth(async (context) => {
 const handleListOrganizations = withConnectAuth(async (context) => {
   try {
     const user = getContextUser(context);
-    const actor = getActorFromUser(user);
+    const actor = getActorFromUser(user, context.env as PagesEnv);
     if (actor === 'LRN') {
       return apiError(403, 'FORBIDDEN', 'Learners cannot list organizations.', context.request);
     }
@@ -164,7 +165,7 @@ const handleListOrganizations = withConnectAuth(async (context) => {
     if (error) throw new Error(error.message);
     const organizations = (data || []).filter(
       (o: { id: string; name?: string | null; organization_type?: string | null }) =>
-        o.name && o.organization_type !== 'platform' && o.id !== '00000000-0000-0000-0000-000000000001',
+        o.name && o.organization_type !== 'platform' && o.id !== platformOrgId(context.env as PagesEnv),
     );
     return apiSuccess({ organizations }, context.request);
   } catch (err) {
