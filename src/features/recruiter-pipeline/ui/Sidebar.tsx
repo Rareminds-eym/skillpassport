@@ -16,7 +16,8 @@ import {
   EnvelopeIcon,
   RocketLaunchIcon,
   XMarkIcon,
-  ShieldCheckIcon
+  ShieldCheckIcon,
+  VideoCameraIcon
 } from '@heroicons/react/24/outline';
 import { useOrgContext } from '@/entities/recruitment/model/useOrgContext';
 
@@ -38,6 +39,7 @@ const navigationItems = [
   { name: 'Project Hiring', path: '/recruitment/projects', icon: RocketLaunchIcon },
   { name: 'Shortlists', path: '/recruitment/shortlists', icon: BookmarkIcon },
   { name: 'Interviews', path: '/recruitment/interviews', icon: CalendarDaysIcon },
+  { name: 'Online Sessions', path: '/recruitment/online-sessions', icon: VideoCameraIcon },
   { name: 'Offers & Decisions', path: '/recruitment/offers-decisions', icon: DocumentTextIcon },
   { name: 'Verified Work', path: '/recruitment/verified-work', icon: UsersIcon },
   { name: 'Messages', path: '/recruitment/messages', icon: EnvelopeIcon },
