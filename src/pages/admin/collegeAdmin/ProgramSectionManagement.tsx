@@ -134,9 +134,9 @@ const ProgramSectionManagement: FC = () => {
         id: f.user_id || f.id,
         lecturer_id: f.id,
         user_id: f.user_id,
-        name: f.users
-          ? `${f.users.firstName || ''} ${f.users.lastName || ''}`.trim() || f.users.email
-          : (f.first_name ? `${f.first_name} ${f.last_name || ''}`.trim() : 'Unknown'),
+        name: `${f.first_name?.trim() || ''} ${f.last_name?.trim() || ''}`.trim()
+          || `${f.users?.firstName?.trim() || ''} ${f.users?.lastName?.trim() || ''}`.trim()
+          || f.users?.email || 'Unknown',
         email: f.users?.email || f.email || '',
       }));
       setFaculty(transformedFaculty);
@@ -147,14 +147,6 @@ const ProgramSectionManagement: FC = () => {
         if (f.lecturer_id) facultyMap.set(f.lecturer_id, f.name);
         if (f.user_id) facultyMap.set(f.user_id, f.name);
       });
-      (facultyData || []).forEach((f: any) => {
-        const name = f.users
-          ? `${f.users.firstName || ''} ${f.users.lastName || ''}`.trim() || f.users.email
-          : (f.first_name ? `${f.first_name} ${f.last_name || ''}`.trim() : 'Unknown');
-        if (f.id) facultyMap.set(f.id, name);
-        if (f.user_id) facultyMap.set(f.user_id, name);
-      });
-
       if (!sectionsData) {
         setSections([]);
       } else {
