@@ -72,6 +72,11 @@ binding = "EMAIL_SERVICE"
 service = "shared-email-api-dev"
 entrypoint = "EmailService"
 
+[[services]]
+binding = "REALTIME_WORKER"
+service = "realtime-worker-dev"
+entrypoint = "RealtimeWorker"
+
 [[r2_buckets]]
 binding = "R2_BUCKET"
 bucket_name = "skill-echosystem-dev"
@@ -96,6 +101,8 @@ CLOUDFLARE_R2_PUBLIC_URL = "https://storage-sp.rareminds.in"
 # Safe defaults: heal enabled (true). Set to "disabled" to turn off a heal without redeploy (after Flagship) or via dashboard env var.
 HEAL_MODE = "enabled"
 # HEAL_CATEGORIES = '{"heal-user":"enabled","subscription-cache-heal":"enabled","cron-reconcile-heal":"enabled","resilience-breaker":"enabled","ws-reconnect-heal":"enabled"}'
+# LiveKit Cloud WebSocket URL for Connect sessions; set LIVEKIT_API_KEY and LIVEKIT_API_SECRET as Pages secrets.
+LIVEKIT_URL = "wss://skill-echosystem-connect-prv2w8jz.livekit.cloud"
 
 # ============================================================================
 # RUNTIME SECRETS AND EXTERNAL SETTINGS

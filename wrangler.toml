@@ -72,6 +72,11 @@ binding = "EMAIL_SERVICE"
 service = "shared-email-api"
 entrypoint = "EmailService"
 
+[[services]]
+binding = "REALTIME_WORKER"
+service = "realtime-worker"
+entrypoint = "RealtimeWorker"
+
 [[r2_buckets]]
 binding = "R2_BUCKET"
 bucket_name = "skill-echosystem"
@@ -99,6 +104,8 @@ SALES_ENQUIRY_PHONE = "+91 9902326951"
 # Safe defaults: heal enabled (true). Set to "disabled" to turn off a heal without redeploy (after Flagship) or via dashboard env var.
 HEAL_MODE = "enabled"
 # HEAL_CATEGORIES = '{"heal-user":"enabled","subscription-cache-heal":"enabled","cron-reconcile-heal":"enabled","resilience-breaker":"enabled","ws-reconnect-heal":"enabled"}'
+# LiveKit Cloud WebSocket URL for Connect sessions; set LIVEKIT_API_KEY and LIVEKIT_API_SECRET as Pages secrets.
+LIVEKIT_URL = "wss://skill-echosystem-connect-prv2w8jz.livekit.cloud"
 
 # ============================================================================
 # RUNTIME SECRETS AND EXTERNAL SETTINGS
@@ -124,6 +131,7 @@ HEAL_MODE = "enabled"
 # - GROQ_API_KEY (existing alternate transcription provider, only if approved)
 # - ZOHO_WEBHOOK_SECRET (shared secret checked against the `secret` body param
 #   on incoming Zoho Recruit webhook calls, functions/api/integrations/zoho-recruit/webhook.ts)
+# - LIVEKIT_API_KEY, LIVEKIT_API_SECRET (Connect LiveKit room-token signing & webhook verification)
 #
 # Canonical SKILLPASSPORT_PRODUCT_ID and HYBRID_PLAN_ID are named constants in
 # functions/lib/subscription-config.ts, shared by every environment.
