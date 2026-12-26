@@ -32,7 +32,7 @@ CREATE TABLE demo_course_access(learner_id uuid,course_id uuid,is_enabled boolea
 `);
   sql(readFileSync(new URL('../supabase/migrations/20270318000002_course_content_index.sql', import.meta.url), 'utf8'));
   sql(readFileSync(new URL('../supabase/migrations/20270318000008_fix_course_ai_learner_access.sql', import.meta.url), 'utf8'));
-  sql(readFileSync(new URL('../supabase/migrations/20270422000005_admin_course_ai_access.sql', import.meta.url), 'utf8'));
+  sql(readFileSync(new URL('../supabase/migrations/20261226054530_admin_course_ai_access.sql', import.meta.url), 'utf8'));
   sql(`DO $$
 DECLARE u uuid:=gen_random_uuid(); other_user uuid:=gen_random_uuid(); org uuid:=gen_random_uuid(); other_org uuid:=gen_random_uuid(); c uuid:=gen_random_uuid();
 BEGIN
