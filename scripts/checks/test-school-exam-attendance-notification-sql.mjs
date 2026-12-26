@@ -13,6 +13,7 @@ function docker(args, input) {
   return result.stdout;
 }
 const migration = readFileSync(new URL('../../supabase/migrations/20261226051913_school_exam_attendance_completion_notification.sql', import.meta.url), 'utf8');
+const repairMigration = readFileSync(new URL('../../supabase/migrations/20261226062058_fix_school_exam_attendance_notification_role_lookup.sql', import.meta.url), 'utf8');
 let created = false;
 try {
   docker(['createdb', '-U', 'postgres', '--template=template0', database]);
@@ -20,7 +21,8 @@ try {
   const sql = `
 CREATE TABLE public.exam_timetable(id uuid, school_id uuid, assessment_id uuid, subject_id uuid, course_name text, exam_date date, start_time time, end_time time, room text);
 CREATE TABLE public.assessments(id uuid, school_id uuid, is_locked boolean DEFAULT false, is_published boolean DEFAULT false, status text DEFAULT 'draft', timetable_published_at timestamptz, published_timetable jsonb, syllabus_coverage jsonb, target_classes jsonb, assessment_code text);
-CREATE TABLE public.users(id uuid PRIMARY KEY, email text, role text);
+CREATE TABLE public.users(id uuid PRIMARY KEY, email text);
+CREATE TABLE public.user_roles_shadow(user_id uuid, organization_id uuid, role_name text);
 CREATE TABLE public.organizations(id uuid, admin_id uuid, email text, organization_type text);
 CREATE TABLE public.organization_members(user_id uuid, organization_id uuid, status text, role text);
 CREATE TABLE public.school_educators(user_id uuid, school_id uuid, account_status text);
@@ -32,6 +34,8 @@ CREATE TABLE public.notifications(recipient_id uuid REFERENCES public.users(id),
 CREATE UNIQUE INDEX notifications_event_key_unique ON public.notifications(event_key) WHERE event_key IS NOT NULL;
 CREATE FUNCTION public.school_exam_attendance_owner(uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT md5('teacher')::uuid $$;
 ${migration}
+${repairMigration}
+${repairMigration}
 DO $$
 DECLARE
  school uuid:=md5('school')::uuid; other_school uuid:=md5('other-school')::uuid;
@@ -41,9 +45,12 @@ DECLARE
  learner uuid:=md5('learner')::uuid; class uuid:=md5('class')::uuid;
  subject uuid:=md5('subject')::uuid; entries jsonb;
 BEGIN
- INSERT INTO public.users VALUES (teacher,'teacher@test','school_educator'),(admin,'admin@test','school_admin'),
- (member_admin,'member@test','school_admin'),(legacy_admin,'legacy@test','school_admin'),
- (md5('foreign')::uuid,'foreign@test','school_admin'),(md5('inactive')::uuid,'inactive@test','school_admin');
+ INSERT INTO public.users VALUES (teacher,'teacher@test'),(admin,'admin@test'),
+ (member_admin,'member@test'),(legacy_admin,'legacy@test'),
+ (md5('foreign')::uuid,'foreign@test'),(md5('inactive')::uuid,'inactive@test');
+ INSERT INTO public.user_roles_shadow VALUES(member_admin,school,'school_admin'),
+ (md5('inactive')::uuid,school,'school_admin'),(md5('foreign')::uuid,other_school,'school_admin'),
+ (teacher,other_school,'school_admin');
  INSERT INTO public.organizations VALUES(school,admin,'legacy@test','school'),(other_school,md5('foreign')::uuid,'foreign@test','school');
  INSERT INTO public.organization_members VALUES(teacher,school,'active','member'),(admin,school,'active','owner'),
  (member_admin,school,'active','member'),(md5('inactive')::uuid,school,'inactive','admin'),(md5('foreign')::uuid,other_school,'active','admin');
