@@ -12,7 +12,7 @@ function docker(args, input) {
   if (result.error || result.status !== 0) throw new Error(result.error?.message || result.stderr);
   return result.stdout;
 }
-const migration = readFileSync(new URL('../../supabase/migrations/20261226000000_school_exam_attendance_completion_notification.sql', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../../supabase/migrations/20261226051913_school_exam_attendance_completion_notification.sql', import.meta.url), 'utf8');
 let created = false;
 try {
   docker(['createdb', '-U', 'postgres', '--template=template0', database]);
