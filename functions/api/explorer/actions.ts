@@ -1,9 +1,11 @@
-import { withAuth } from '../../lib/auth';
+import { requireRole, withAuth } from '../../lib/auth';
+import { ROLE_CATEGORIES } from '../../lib/roleCategories';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiDbError, apiError } from '../../lib/response';
 
-export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
+// Debug data explorer: platform staff only.
+export const onRequestPost = withAuth(requireRole(ROLE_CATEGORIES.system, async (context: AuthenticatedContext) => {
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
@@ -69,4 +71,4 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     console.error(`[explorer/actions] action=${action}:`, error?.message || error);
     return apiDbError(error, context.request, { startTime });
   }
-});
+}));

@@ -50,23 +50,25 @@ export const ExperienceEditModal = ({ isOpen, onClose, data, onSave }) => (
   />
 );
 
-export const ProjectsEditModal = ({ isOpen, onClose, data, onSave }) => (
+export const ProjectsEditModal = ({ isOpen, onClose, data, onSave, onRefresh }) => (
   <UnifiedProfileEditModal
     isOpen={isOpen}
     onClose={onClose}
     type="projects"
     data={data}
     onSave={onSave}
+    onRefresh={onRefresh}
   />
 );
 
-export const CertificatesEditModal = ({ isOpen, onClose, data, onSave }) => (
+export const CertificatesEditModal = ({ isOpen, onClose, data, onSave, onRefresh }) => (
   <UnifiedProfileEditModal
     isOpen={isOpen}
     onClose={onClose}
     type="certificates"
     data={data}
     onSave={onSave}
+    onRefresh={onRefresh}
   />
 );
 

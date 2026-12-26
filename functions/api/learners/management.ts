@@ -1,7 +1,7 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
-import { ADMIN_ROLES } from '../../lib/roleCategories';
+import { ADMIN_ROLES, ROLE_CATEGORIES } from '../../lib/roleCategories';
 import { getServiceClient } from '../../lib/supabase';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
@@ -25,6 +25,17 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const { action, ...params } = body;
   if (!action) {
     return apiError(400, 'VALIDATION_ERROR', 'action is required', context.request, { startTime });
+  }
+  // Non-staff callers (learner screens) may only act on their own learner record.
+  const staffRoles: readonly string[] = [...ROLE_CATEGORIES.admin, ...ROLE_CATEGORIES.educator, ...ROLE_CATEGORIES.system];
+  if (!user.roles?.some((r: string) => staffRoles.includes(r))) {
+    if (action === 'create-report') return apiError(403, 'FORBIDDEN', 'Staff only', context.request, { startTime });
+    if (params.learnerId && params.learnerId !== user.id) {
+      const { data: own, error: ownError } = await supabase.from('learners').select('id')
+        .eq('id', params.learnerId).eq('user_id', user.id).maybeSingle();
+      if (ownError) return apiError(500, 'INTERNAL_ERROR', 'Unable to verify learner access', context.request, { startTime });
+      if (!own) return apiError(403, 'FORBIDDEN', 'You can only access your own records', context.request, { startTime });
+    }
   }
 
   try {

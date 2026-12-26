@@ -391,29 +391,42 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Project Approvals ──
       case 'get-pending-projects': {
-        const { college_id } = params;
-        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+        // Derive caller's college ID (not from request body)
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
 
         const { data, error } = await supabase
           .from('projects')
-          .select('*, learner:learners!projects_learner_id_fkey(*)')
+          .select('*, learner:learners!projects_learner_id_fkey(*), gallery:gallery_publications(gallery_cover_image, gallery_images, gallery_description, gallery_video_url, gallery_status, enable_gallery, id)')
           .eq('approval_authority', 'college_admin')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
         const filtered = (data || []).filter((p: any) => {
           const l = Array.isArray(p.learner) ? p.learner[0] : p.learner;
-          return l?.university_college_id === college_id || l?.college_id === college_id;
+          return l?.university_college_id === callerCollegeId || l?.college_id === callerCollegeId;
         });
 
         const results = filtered.map((p: any) => {
           const l = Array.isArray(p.learner) ? p.learner[0] : p.learner;
+          const galleryRow = Array.isArray(p.gallery) ? p.gallery[0] : p.gallery;
           return {
             ...p,
             learner_name: l?.name || '',
             learner_email: l?.email || '',
             learner_school_id: l?.school_id || null,
             learner_college_id: l?.university_college_id || l?.college_id || null,
+            // Flatten gallery fields (TSD-1)
+            ...(galleryRow ? {
+              gallery_cover_image: galleryRow.gallery_cover_image ?? null,
+              gallery_images: galleryRow.gallery_images ?? [],
+              gallery_description: galleryRow.gallery_description ?? null,
+              gallery_video_url: galleryRow.gallery_video_url ?? null,
+              gallery_status: galleryRow.gallery_status ?? null,
+              gallery_publication_id: galleryRow.id ?? null,
+            } : {}),
           };
         });
 
@@ -421,23 +434,66 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'approve-project': {
-        const { project_id, approver_id, notes } = params;
+        const { project_id, notes } = params;
         if (!project_id) return apiError(400, 'VALIDATION_ERROR', 'Missing project_id', context.request, { startTime });
 
-        const { data, error } = await supabase
+        // Check if user is college_admin
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
+
+        // Verify project belongs to caller's college
+        const { data: existing, error: fetchErr } = await supabase
           .from('projects')
+          .select('id, learner_id, learner:learners!projects_learner_id_fkey(university_college_id, college_id)')
+          .eq('id', project_id)
+          .maybeSingle();
+        
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Project not found', context.request, { startTime });
+
+        const learner = Array.isArray(existing.learner) ? existing.learner[0] : existing.learner;
+        
+        if (learner?.university_college_id !== callerCollegeId && learner?.college_id !== callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'Project does not belong to your college', context.request, { startTime });
+        }
+
+        // If not already approved, update approval status
+        if ((existing as any).approval_status !== 'approved') {
+          const { error } = await supabase
+            .from('projects')
+            .update({
+              approval_status: 'approved',
+              approved_by: user.id,
+              approved_at: new Date().toISOString(),
+              approval_notes: notes || null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', project_id)
+            .eq('approval_status', 'pending')
+            .select()
+            .single();
+          if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
+        }
+
+        // TSD-1: When institution admin approves, update gallery_publications (must succeed for data consistency)
+        const { error: galleryError } = await supabase.from('gallery_publications')
           .update({
-            approval_status: 'approved',
-            approved_by: approver_id || user.id,
-            approved_at: new Date().toISOString(),
-            approval_notes: notes || null,
+            gallery_status: 'pending',
+            enable_gallery: true,
+            gallery_consent_at: new Date().toISOString(),
+            gallery_consent_by: user.id,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', project_id)
-          .eq('approval_status', 'pending')
-          .select()
-          .single();
-        if (error) return handleApprovalDbError(error, 'project', context.request, { startTime });
+          .eq('content_type', 'project')
+          .eq('project_id', project_id)
+          .eq('gallery_status', 'none');
+        if (galleryError) {
+          console.error(`Gallery promotion failed for project ${project_id}: ${galleryError.message}`);
+          return apiError(500, 'INTERNAL_ERROR', `Project approved but gallery promotion failed: ${galleryError.message}. Please retry the approval.`, context.request, { startTime });
+        }
+
         return apiSuccess({ success: true, message: 'Project approved', project_id }, context.request, { startTime });
       }
 
@@ -465,28 +521,39 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
       // ── Certificate Approvals ──
       case 'get-pending-certificates': {
-        const { college_id } = params;
-        if (!college_id) return apiError(400, 'VALIDATION_ERROR', 'Missing college_id', context.request, { startTime });
+        // Derive caller's college ID (not from request body)
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
 
         const { data, error } = await supabase
           .from('certificates')
-          .select('*, learner:learners!certificates_learner_id_fkey(*)')
+          .select('*, learner:learners!certificates_learner_id_fkey(*), gallery:gallery_publications(gallery_cover_image, gallery_images, gallery_description, gallery_status, enable_gallery, id)')
           .order('created_at', { ascending: false });
         if (error) return apiDbError(error, context.request, { startTime });
 
         const filtered = (data || []).filter((c: CertificateRow) => {
           const l = Array.isArray(c.learner) ? c.learner[0] : c.learner;
-          return l?.university_college_id === college_id || l?.college_id === college_id;
+          return l?.university_college_id === callerCollegeId || l?.college_id === callerCollegeId;
         });
 
         const results = filtered.map((c: CertificateRow) => {
           const l = Array.isArray(c.learner) ? c.learner[0] : c.learner;
+          const galleryRow = Array.isArray((c as any).gallery) ? (c as any).gallery[0] : (c as any).gallery;
           return {
             ...c,
             learner_name: l?.name || '',
             learner_email: l?.email || '',
             learner_school_id: l?.school_id || null,
             learner_college_id: l?.university_college_id || l?.college_id || null,
+            ...(galleryRow ? {
+              gallery_cover_image: galleryRow.gallery_cover_image ?? null,
+              gallery_images: galleryRow.gallery_images ?? [],
+              gallery_description: galleryRow.gallery_description ?? null,
+              gallery_status: galleryRow.gallery_status ?? null,
+              gallery_publication_id: galleryRow.id ?? null,
+            } : {}),
           };
         });
 
@@ -494,23 +561,66 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'approve-certificate': {
-        const { certificate_id, approver_id, notes } = params;
+        const { certificate_id, notes } = params;
         if (!certificate_id) return apiError(400, 'VALIDATION_ERROR', 'Missing certificate_id', context.request, { startTime });
 
-        const { error } = await supabase
+        // Check if user is college_admin
+        const callerCollegeId = await resolveCallerCollegeId(supabase, user);
+        if (!callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'College admin access required', context.request, { startTime });
+        }
+
+        // Verify certificate belongs to caller's college
+        const { data: existing, error: fetchErr } = await supabase
           .from('certificates')
+          .select('id, learner_id, learner:learners!certificates_learner_id_fkey(university_college_id, college_id)')
+          .eq('id', certificate_id)
+          .maybeSingle();
+        
+        if (fetchErr) return apiDbError(fetchErr, context.request, { startTime });
+        if (!existing) return apiError(404, 'NOT_FOUND', 'Certificate not found', context.request, { startTime });
+
+        const learner = Array.isArray(existing.learner) ? existing.learner[0] : existing.learner;
+        
+        if (learner?.university_college_id !== callerCollegeId && learner?.college_id !== callerCollegeId) {
+          return apiError(403, 'FORBIDDEN', 'Certificate does not belong to your college', context.request, { startTime });
+        }
+
+        // If not already approved, update approval status
+        if ((existing as any).approval_status !== 'approved') {
+          const { error } = await supabase
+            .from('certificates')
+            .update({
+              approval_status: 'approved',
+              approved_by: user.id,
+              approved_at: new Date().toISOString(),
+              approval_notes: notes || null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', certificate_id)
+            .eq('approval_status', 'pending')
+            .select()
+            .single();
+          if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
+        }
+
+        // TSD-1: Promote gallery on approval (must succeed for data consistency)
+        const { error: galleryError } = await supabase.from('gallery_publications')
           .update({
-            approval_status: 'approved',
-            approved_by: approver_id || user.id,
-            approved_at: new Date().toISOString(),
-            approval_notes: notes || null,
+            gallery_status: 'pending',
+            enable_gallery: true,
+            gallery_consent_at: new Date().toISOString(),
+            gallery_consent_by: user.id,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', certificate_id)
-          .eq('approval_status', 'pending')
-          .select()
-          .single();
-        if (error) return handleApprovalDbError(error, 'certificate', context.request, { startTime });
+          .eq('content_type', 'certificate')
+          .eq('certificate_id', certificate_id)
+          .eq('gallery_status', 'none');
+        if (galleryError) {
+          console.error(`Gallery promotion failed for certificate ${certificate_id}: ${galleryError.message}`);
+          return apiError(500, 'INTERNAL_ERROR', `Certificate approved but gallery promotion failed: ${galleryError.message}. Please retry the approval.`, context.request, { startTime });
+        }
+
         return apiSuccess({ success: true, message: 'Certificate approved', certificate_id }, context.request, { startTime });
       }
 

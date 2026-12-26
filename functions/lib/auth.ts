@@ -4,7 +4,7 @@ import { createAuth } from "@rareminds-eym/auth-core";
 import { can, type PermissionContextLike } from "@rareminds-eym/entitlements";
 import { createSsoGateway } from "@rareminds-eym/sso-gateway";
 import { APPROVED_ORIGINS } from "./app-origins";
-import { requireAdminRequestFeature } from './admin-gate';
+import { requireAdminRequestFeature, requireInstitutionStaff, requireOwnInstitution } from './admin-gate';
 import { ADMIN_ROLES } from "./roleCategories";
 import { getServiceClient } from "./supabase";
 import type { PagesEnv } from "./types";
@@ -97,6 +97,10 @@ export function withAuth(handler: (context: any) => Response | Promise<Response>
 
       const blocked = requireVerifiedEmail(authedContext.user);
       if (blocked) return blocked;
+      // Suspended, inactive or expired members keep their roles in refreshed tokens; deny them here.
+      if (authedContext.user.membership_status !== 'active') {
+        return Response.json({ error: 'Organization membership is not active', code: 'INACTIVE_MEMBERSHIP' }, { status: 403 });
+      }
       if (authedContext.user.user_metadata?.must_change_password === true) {
         return Response.json({ error: 'Change your temporary password before accessing teaching data',
           code: 'PASSWORD_CHANGE_REQUIRED' }, { status: 403 });
@@ -149,6 +153,11 @@ export function withAuth(handler: (context: any) => Response | Promise<Response>
       } catch {
         // fail-soft
       }
+
+      const staffDenied = await requireInstitutionStaff(env as unknown as PagesEnv, context.request, authedContext.user);
+      if (staffDenied) return staffDenied;
+      const tenantDenied = await requireOwnInstitution(env as unknown as PagesEnv, context.request, authedContext.user);
+      if (tenantDenied) return tenantDenied;
 
       if (/^\/api\/(college-admin|school-admin|university-admin)(\/|$)/.test(new URL(context.request.url).pathname)) {
         const featureDenied = await requireAdminRequestFeature(env as unknown as PagesEnv, context.request, authedContext.user);

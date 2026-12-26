@@ -7,3 +7,12 @@
 
 # Protect the CODEOWNERS file itself
 /.github/CODEOWNERS @gokulrajrz @gokulrajr-r
+
+# Trusted database bootstrap; activate required owner review through approved branch rules.
+/database-ci/ @gokulrajrz @gokulrajr-r
+/.squawk.toml @gokulrajrz @gokulrajr-r
+/scripts/checks/database-* @gokulrajrz @gokulrajr-r
+/scripts/checks/database-tools/ @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-database* @gokulrajrz @gokulrajr-r
+/scripts/checks/validate-sql-encoding.js @gokulrajrz @gokulrajr-r
+/.github/workflows/ @gokulrajrz @gokulrajr-r

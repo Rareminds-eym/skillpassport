@@ -1428,9 +1428,56 @@ const LearnerDashboard = () => {
 
   // Dedicated save handlers for each card type (matching Settings pattern)
 
+  // Sync gallery_publications records after the primary project/certificate list saves
+  const syncGalleryPublications = async (items, buildRequest) => {
+    if (!items.length) return [];
+
+    const settled = await Promise.allSettled(
+      items.map(async (entry) => {
+        const res = await apiPost('/learner-profile/actions', buildRequest(entry));
+        if (res?.success === false || res?.data?.success === false) {
+          throw new Error(res?.error?.message || res?.message || 'Gallery save failed');
+        }
+        return entry;
+      })
+    );
+
+    const failures = [];
+    settled.forEach((outcome, index) => {
+      if (outcome.status === 'rejected') {
+        const item = items[index];
+        console.warn('Gallery save failed for item', item.id, outcome.reason);
+        failures.push(item.title || item.id);
+      }
+    });
+    return failures;
+  };
+
   // Projects save handler
   const handleProjectsSave = async (projectsList) => {
     try {
+      // TSD-1: Capture gallery data BEFORE updateProjects strips unknown fields
+      const galleryMap = {};
+      (projectsList || []).forEach(p => {
+        // Include items that:
+        // 1. Currently have gallery content, OR
+        // 2. Have an existing gallery_publication_id (had gallery before, may be clearing now)
+        const hasCurrentContent = p.galleryCoverImage || p.galleryDescription ||
+          (p.galleryImages && p.galleryImages.length > 0) || p.galleryVideoUrl;
+        const hadGalleryBefore = p.gallery_publication_id || p.enable_gallery;
+        
+        if (p.id && (hasCurrentContent || hadGalleryBefore)) {
+          galleryMap[p.id] = {
+            id: p.id,
+            title: p.title,
+            galleryCoverImage: p.galleryCoverImage || null,
+            galleryImages: Array.isArray(p.galleryImages) ? p.galleryImages : [],
+            galleryDescription: p.galleryDescription || null,
+            galleryVideoUrl: p.galleryVideoUrl || null,
+          };
+        }
+      });
+
       const result = await updateProjects(projectsList);
 
       if (!result) {
@@ -1438,11 +1485,29 @@ const LearnerDashboard = () => {
       }
 
       if (result.success) {
+        // TSD-1: Save gallery_publications for projects that had gallery data
+        const galleryItems = Object.values(galleryMap);
+        const galleryFailures = await syncGalleryPublications(galleryItems, (p) => ({
+          action: 'save-project-with-gallery',
+          projectData: { id: p.id },
+          galleryData: {
+            galleryCoverImage: p.galleryCoverImage,
+            galleryImages: p.galleryImages,
+            galleryDescription: p.galleryDescription,
+            galleryVideoUrl: p.galleryVideoUrl,
+          },
+        }));
+
         // Refresh projects from table
         if (refreshProjects) {
           await refreshProjects();
         }
 
+        if (galleryFailures.length > 0) {
+          const message = `Projects saved, but gallery details failed to save for ${galleryFailures.length} item(s). Please retry.`;
+          toast.error(message);
+          return { success: false, partial: true, error: message };
+        }
 
         return { success: true };
       } else {
@@ -1458,6 +1523,27 @@ const LearnerDashboard = () => {
   // Certificates save handler
   const handleCertificatesSave = async (certificatesList) => {
     try {
+      // TSD-1: Capture gallery data BEFORE updateCertificates strips unknown fields
+      const galleryMap = {};
+      (certificatesList || []).forEach(c => {
+        // Include items that:
+        // 1. Currently have gallery content, OR
+        // 2. Have an existing gallery_publication_id (had gallery before, may be clearing now)
+        const hasCurrentContent = c.galleryCoverImage || c.galleryDescription ||
+          (c.galleryImages && c.galleryImages.length > 0);
+        const hadGalleryBefore = c.gallery_publication_id || c.enable_gallery;
+        
+        if (c.id && (hasCurrentContent || hadGalleryBefore)) {
+          galleryMap[c.id] = {
+            id: c.id,
+            title: c.title,
+            galleryCoverImage: c.galleryCoverImage || null,
+            galleryImages: Array.isArray(c.galleryImages) ? c.galleryImages : [],
+            galleryDescription: c.galleryDescription || null,
+          };
+        }
+      });
+
       const result = await updateCertificates(certificatesList);
 
       if (!result) {
@@ -1465,11 +1551,28 @@ const LearnerDashboard = () => {
       }
 
       if (result.success) {
+        // TSD-1: Save gallery_publications for certificates that had gallery data
+        const galleryItems = Object.values(galleryMap);
+        const galleryFailures = await syncGalleryPublications(galleryItems, (c) => ({
+          action: 'save-certificate-with-gallery',
+          certificateData: { id: c.id },
+          galleryData: {
+            galleryCoverImage: c.galleryCoverImage,
+            galleryImages: c.galleryImages,
+            galleryDescription: c.galleryDescription,
+          },
+        }));
+
         // Refresh certificates from table
         if (refreshCertificates) {
           await refreshCertificates();
         }
 
+        if (galleryFailures.length > 0) {
+          const message = `Certificates saved, but gallery details failed to save for ${galleryFailures.length} item(s). Please retry.`;
+          toast.error(message);
+          return { success: false, partial: true, error: message };
+        }
 
         return { success: true };
       } else {

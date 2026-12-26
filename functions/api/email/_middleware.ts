@@ -22,7 +22,8 @@ export const onRequest: PagesFunction = async (context) => {
     return context.next();
   }
 
-  if (path === '/send' || path === '') {
+  // Relays with caller-chosen recipients and no product caller stay platform-admin only.
+  if (['/send', '', '/invitation', '/countdown', '/send-bulk-countdown'].includes(path)) {
     // The generic relay sends caller-supplied HTML to arbitrary
     // recipients from the platform sender. No product flow uses it;
     // restrict it to platform administrators.

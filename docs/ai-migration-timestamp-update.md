@@ -1,10 +1,10 @@
 # AI migration timestamp update
 
-Seven branch-specific AI migrations were regenerated with Supabase CLI on 2026-12-26. SQL contents and dependency order are unchanged. The new timestamps follow the latest tracked QA migration, 20261226051913_school_exam_attendance_completion_notification.sql.
+Six branch-specific AI migrations were regenerated with Supabase CLI on 2026-12-26. SQL contents and dependency order are unchanged. The new timestamps follow the latest tracked QA migration, 20261226051913_school_exam_attendance_completion_notification.sql.
 
 | Previous filename | CLI-generated filename |
 | --- | --- |
-| 20270422000000_message_notification_delivery_integrity.sql | [20261226054451_message_notification_delivery_integrity.sql](../supabase/migrations/20261226054451_message_notification_delivery_integrity.sql) |
+| 20270422000000_message_notification_delivery_integrity.sql | QA version retained: [20261222000001_message_notification_delivery_integrity.sql](../supabase/migrations/20261222000001_message_notification_delivery_integrity.sql) |
 | 20270422000001_remove_career_ai_quota.sql | [20261226054458_remove_career_ai_quota.sql](../supabase/migrations/20261226054458_remove_career_ai_quota.sql) |
 | 20270422000002_career_ai_turn_intents.sql | [20261226054505_career_ai_turn_intents.sql](../supabase/migrations/20261226054505_career_ai_turn_intents.sql) |
 | 20270422000003_credit_accounts_cache.sql | [20261226054512_credit_accounts_cache.sql](../supabase/migrations/20261226054512_credit_accounts_cache.sql) |
@@ -22,3 +22,5 @@ No database migrations, resets, history repairs or deployments were performed. A
 - All seven SQL blobs match HEAD exactly; new timestamps are unique and follow tracked QA.
 - Wallet SQL suite: 33/33 passed, including SkillPassport cache archive coverage.
 - Course AI database test script syntax and git diff whitespace checks passed. The Docker-based course AI suite was not executed.
+
+Merge resolution: retained QA migration filename and contents for notification delivery integrity; removed the duplicate CLI-renamed copy. The six AI migration timestamps remain unchanged.

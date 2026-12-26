@@ -45,6 +45,29 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+it('categorizes exam attendance completion under Learners and allows marking it read', () => {
+  mocks.items = [{
+    id: 'exam-attendance-notice', recipient_id: 'school-admin', type: 'exam_attendance_completed',
+    title: 'Exam attendance completed',
+    message: 'Mathematics attendance for UNIT-1 has been submitted. Present: 1. Absent: 0.',
+    read: false, school_assessment_id: 'exam', action_url: '/school-admin/academics/exams',
+    created_at: new Date().toISOString(),
+  }];
+  render(<MemoryRouter><NotificationPanel isOpen onClose={mocks.onClose} userId="school-admin" /></MemoryRouter>);
+  expect(screen.getByText('Exam attendance completed')).toBeInTheDocument();
+  expect(screen.getByText(/Mathematics attendance for UNIT-1/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Learners/i }));
+  expect(screen.getByText('Exam attendance completed')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /System/i }));
+  expect(screen.queryByText('Exam attendance completed')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Approvals/i }));
+  expect(screen.queryByText('Exam attendance completed')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Unread/i }));
+  expect(screen.getByText('Exam attendance completed')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }));
+  expect(mocks.markRead).toHaveBeenCalledWith('exam-attendance-notice');
+});
+
 it('renders educator intervention reply notifications under Learners and marks read on navigation', () => {
   render(
     <MemoryRouter>

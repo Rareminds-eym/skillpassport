@@ -1,11 +1,12 @@
 import { withAuth, getContextUser } from '../../lib/auth';
+import { ROLE_CATEGORIES } from '../../lib/roleCategories';
 import { getServiceClient } from '../../lib/supabase';
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import { apiSuccess, apiError } from '../../lib/response';
 
 export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const startTime = Date.now();
-  getContextUser(context);
+  const user = getContextUser(context);
   const env = context.env as Record<string, string>;
   const supabase = getServiceClient(env as any);
 
@@ -19,6 +20,19 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const { action, ...params } = body;
   if (!action) {
     return apiError(400, 'VALIDATION_ERROR', 'action is required', context.request, { startTime });
+  }
+  // Learner screens read only their own pipeline; institution staff may read any learner's.
+  const staffRoles: readonly string[] = [...ROLE_CATEGORIES.admin, ...ROLE_CATEGORIES.educator, ...ROLE_CATEGORIES.system];
+  if (!user.roles?.some((r: string) => staffRoles.includes(r))) {
+    if (params.learnerEmail && String(params.learnerEmail).toLowerCase() !== user.email?.toLowerCase()) {
+      return apiError(403, 'FORBIDDEN', 'You can only view your own applications', context.request, { startTime });
+    }
+    if (params.learnerId && params.learnerId !== user.id) {
+      const { data: own, error: ownError } = await supabase.from('learners').select('id')
+        .eq('id', params.learnerId).eq('user_id', user.id).maybeSingle();
+      if (ownError) return apiError(500, 'DB_ERROR', 'Unable to verify learner access', context.request, { startTime });
+      if (!own) return apiError(403, 'FORBIDDEN', 'You can only view your own applications', context.request, { startTime });
+    }
   }
 
   try {
