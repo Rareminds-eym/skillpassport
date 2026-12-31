@@ -147,14 +147,14 @@ test('historical encoding exceptions remain bounded and new files have no allowa
  assert.equal(BASELINE[path],1);assert.equal(badLines('SELECT 1;').length,0);
 });
 test('workflow contract keeps merge-candidate and trusted-source checks mandatory',()=>{
- const workflow=readFileSync(new URL('../../database-ci/consumer-workflow.yml',import.meta.url),'utf8');
+ const workflow=readFileSync(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8');
  for(const name of ['migration-validation','seed-validation','squawk-validation','database-execution'])assert.ok(workflow.includes(`check: ${name}`));
  assert.match(workflow,/merge_group:/);assert.match(workflow,/ref: \$\{\{ steps.target.outputs.sha \}\}/);
  assert.match(workflow,/node trusted\/scripts\/checks\/database-ci.mjs/);assert.match(workflow,/run: test "\$RESULT" = success/);
  assert.doesNotMatch(workflow,/pull_request_target:|paths-ignore:|continue-on-error:\s*true/);
 });
 test('database jobs run for PR and merge queue events without repeating on pushes',()=>{
- const workflow=readFileSync(new URL('../../database-ci/consumer-workflow.yml',import.meta.url),'utf8');
+ const workflow=readFileSync(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8');
  const validation=workflow.match(/  database-validation:[\s\S]*?(?=\n  database-required:)/)[0];
  const gate=workflow.match(/  database-required:[\s\S]*?(?=\n  [a-z][a-z-]*:|$)/)[0];
  const condition="github.event_name == 'pull_request' || github.event_name == 'merge_group'";
@@ -217,7 +217,7 @@ test('multipart initial snapshots may share a version while incremental duplicat
  assert.ok(validateDatabase({root:r.root,base:r.base,exactBase:true}).errors.some(e=>e.includes('duplicates')));
 });
 test('workflow report distinguishes PASS FAIL BLOCKED and NOT RUN, with an independent fail-closed gate',t=>{
- const workflow=readFileSync(new URL('../../database-ci/consumer-workflow.yml',import.meta.url),'utf8').replaceAll('\r\n','\n');
+ const workflow=readFileSync(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8').replaceAll('\r\n','\n');
  const script=workflow.match(/name: Finalize mandatory validation report[\s\S]*?node --input-type=module -e '([\s\S]*?)'\n/)[1];
  const gate=workflow.match(/name: Require verified validation PASS[\s\S]*?node --input-type=module -e '([\s\S]*?)'\n/)[1];
  const root=mkdtempSync(join(tmpdir(),'sp-report-'));t.after(()=>rmSync(root,{recursive:true,force:true}));const path=join(root,'database-migration-report.json');

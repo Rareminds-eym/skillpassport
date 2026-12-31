@@ -1,5 +1,5 @@
 {
-  "base": "1c3f0d35f68c126008054ed6f7a61bc23e0251ca",
+  "sourceState": "working-tree",
   "status": "PASS",
   "seeds": [
     {
@@ -69,6 +69,9 @@
       "attemptedDirectUpdates": 0
     }
   ],
+  "baseRef": "origin/qa-environment",
+  "base": "1c3f0d35f68c126008054ed6f7a61bc23e0251ca",
+  "candidate": "fc27d4d601bb472aaafda90d78f0707c18548a2a",
   "fresh": "PASS",
   "devHistoricalIssues": {
     "foreignKeys": [

@@ -11,15 +11,24 @@ Do not run `scripts/execute_remote_seeds.py` as part of this validation.
 npm ci --prefix scripts/checks/database-tools --ignore-scripts --no-audit --no-fund
 node --test scripts/checks/validate-database.test.mjs scripts/checks/database-ci.test.mjs
 node --test scripts/checks/database-execution.test.mjs
-node database-ci/audit.mjs --execute
+node database-ci/audit.mjs --base origin/qa-environment --execute
 ```
 
-The last command is a local bootstrap audit against the checked-out commit. It
+The last command audits working-tree SQL against the specified target commit. It
 does **not** establish a trusted target or waive CI's bootstrap requirement.
 `local-execution-report.json` contains sanitized execution results. Never include
 raw PostgreSQL errors/DETAIL, SQL values, seed contents, or connection secrets in
 artifacts. Failed-record counts cover attempts observed by the instrumentation
 before failure, including rolled-back writes; unprocessed records are not counted.
+
+GitHub report generation and enforcement are separate: the finalizer writes a
+versioned report with `status` (PASS, FAIL, BLOCKED or NOT RUN),
+`validationStatus`, actual target/candidate SHAs and prerequisite outcomes. A
+valid validator result is retained under `result`. Missing bootstrap produces
+BLOCKED with validation NOT RUN. Missing/malformed executed-result JSON or a
+commit-identity mismatch produces FAIL. Publishing a report does not pass
+validation: the independent required PASS gate rejects every non-PASS result or
+unsuccessful validation/report step. The aggregate requires the whole matrix.
 
 `DB_BASE_REF=origin/qa-environment` selects a local hook target. On Windows,
 set `$env:DB_BASE_REF='origin/qa-environment'`. Hooks otherwise default to
@@ -54,9 +63,18 @@ lock timeout and a 120-second statement timeout. SQL may tighten these limits.
 Historical dump settings and original migration transaction semantics are
 grandfathered only while their content remains unchanged. Transaction-incompatible
 operations need a separately reviewed execution policy; CI does not silently run
-them without a transaction. Existing schema-only migration policy remains in force.
+them without a transaction. Incremental INSERT and bounded UPDATE migrations are
+supported through an explicit `dataChanges` array on the new migration's checksum
+record. Each entry names `table`, `operation` (`insert` or `update`), `columns`,
+`maxRows` and a meaningful `reason`. SQL must name columns explicitly; hidden
+mutating CTEs and data-copying DDL are rejected. Row budgets run inside the same
+transaction as SQL and migration history. Updates cannot declare primary-key
+changes. Upgrade tests retain original row multiplicities and verify every
+undeclared column; declared inserts cannot delete or replace existing rows.
 
-Squawk 2.75.0 runs only on new migrations. All default rules block. Its package,
+The canonical `.squawk.toml` sets PostgreSQL 17, transaction assumptions, empty
+rule/path exclusion lists, and explicit lock/statement timeout rules. Squawk
+2.75.0 runs only on new migrations. All default rules block. Its package,
 platform binary and integrity are pinned in the dedicated lockfile. Configuration
 comes from the trusted checkout; inline suppressions and candidate configuration
 cannot disable findings. The runner's timeout prefix is also supplied to Squawk.
