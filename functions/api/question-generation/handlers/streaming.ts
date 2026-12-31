@@ -5,6 +5,7 @@ import { apiError } from '../../../lib/response';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import { ownQuestionLearner } from '../../../lib/assessment-question-owner';
 import { deliverGeneratedQuestions } from '../../../lib/assessment-question-safety';
+import { getAttemptProgramKey } from '../../../lib/assessment-program';
 import { generateAptitudeQuestions } from './career-aptitude';
 
 export async function handleStreamingAptitude(request:Request,env:PagesEnv,context?:any):Promise<Response> {
@@ -14,13 +15,15 @@ export async function handleStreamingAptitude(request:Request,env:PagesEnv,conte
  try{body=await request.json();}catch{return apiError(400,'VALIDATION_ERROR','Invalid JSON',request);}
  const {streamId,learnerId,attemptId,questionsPerCategory=5}=body||{};
  if(typeof streamId!=='string'||!streamId)return apiError(400,'VALIDATION_ERROR','Stream ID is required',request);
- try{await ownQuestionLearner(context,learnerId,attemptId);}
+ let ownedLearnerId:string;
+ try{ownedLearnerId=await ownQuestionLearner(context,learnerId,attemptId);}
  catch{return apiError(403,'ACCESS_DENIED','Question attempt access denied',request);}
  const lookup=await createSupabaseAdminClient(env).from('personal_assessment_streams').select('id,grade_level').eq('id',streamId).eq('is_active',true).maybeSingle();
  if(lookup.error||!lookup.data)return apiError(400,'VALIDATION_ERROR','Invalid streamId',request);
  let questions:any[];
  try{
-  const generated=await generateAptitudeQuestions(env,streamId,questionsPerCategory,learnerId,attemptId,lookup.data.grade_level);
+  const programKey=await getAttemptProgramKey(createSupabaseAdminClient(env),ownedLearnerId,streamId,attemptId);
+  const generated=await generateAptitudeQuestions(env,streamId,questionsPerCategory,learnerId,attemptId,lookup.data.grade_level,programKey);
   questions=await deliverGeneratedQuestions(context,{attemptId,streamId,questionType:'aptitude',questions:generated});
  }catch{return apiError(503,'QUESTION_BINDING_UNAVAILABLE','Question generation or version binding unavailable',request);}
  const encoder=new TextEncoder();

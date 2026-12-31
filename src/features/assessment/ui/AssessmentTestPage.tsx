@@ -12,7 +12,7 @@ import {resumeAssessmentSnapshot} from '../model/assessmentSession';
 
 // Services
 import { startAssessment, checkInProgress, abandonAttempt, submitAssessment, analyzeAssessment, StartAssessmentResponse } from '../api/assessmentApiService';
-import { normalizeStreamId } from '../api/careerAssessmentAIService';
+import { resolveCollegeStreamId } from '../lib/collegeStreams';
 
 // Hooks
 import { useLearnerGrade } from '../model/useLearnerGrade';
@@ -102,6 +102,8 @@ const AssessmentTestPage: React.FC = () => {
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [isResumingAdaptive, setIsResumingAdaptive] = useState(false);
   const [aiSectionTimer, setAiSectionTimer] = useState(59);
+  // True after a failed submit, so "Try Again" submits the same answers instead of starting over.
+  const [canRetrySubmit, setCanRetrySubmit] = useState(false);
 
   // Ref to track pending AI section resume position
   // When resuming to an AI section, questions aren't loaded yet so we store the target position here
@@ -122,6 +124,7 @@ const AssessmentTestPage: React.FC = () => {
     useAssessmentStore.getState().bindOwner(user?.id??null);
     operationRef.current++;
     setResumeData(null);
+    setCanRetrySubmit(false);
     setSelectedGrade(null);
     setSelectedStream(null);
     setSelectedCategory(null);
@@ -401,8 +404,7 @@ const AssessmentTestPage: React.FC = () => {
     } else if (gradeLevel === 'college') {
       // College learners skip field selection and start assessment with normalized program stream
       // Use learnerProgram from useLearnerGrade hook (already extracted with priority)
-      const normalizedStream = learnerProgram ? normalizeStreamId(learnerProgram) : 'college';
-      handleStreamSelect(normalizedStream, gradeLevel);
+      handleStreamSelect(resolveCollegeStreamId(learnerProgram), gradeLevel);
     } else {
       // Other grade levels (higher_secondary, after10, after12) need category selection
       setCurrentScreen('category-selection');
@@ -673,6 +675,8 @@ const AssessmentTestPage: React.FC = () => {
   const handleSubmit = useCallback(async (): Promise<void> => {
     if (!store.attemptId) return;
 
+    setCanRetrySubmit(true);
+    store.setError(null);
     store.setStatus('submitting');
     store.setLoading(true);
 
@@ -728,14 +732,13 @@ const AssessmentTestPage: React.FC = () => {
 
         const analyzeResult = await analyzeAssessment(store.attemptId, store.gradeLevel);
 
-        if (analyzeResult.success) {
-          store.setStatus('completed');
-          // Go straight to the results page (no intermediate "complete" screen)
-          navigate(`/learner/assessment/result?attemptId=${store.attemptId}`);
-        } else {
-          store.setError(analyzeResult.error || 'Failed to analyze assessment');
-          setCurrentScreen('error');
+        if (!analyzeResult.success) {
+          console.error('[AssessmentTestPage] Report failed after submit:', analyzeResult.error);
         }
+        // The answers are submitted either way. If the report failed, the results page can
+        // retry it; going back to the start would ask the learner to pay for a retake.
+        store.setStatus('completed');
+        navigate(`/learner/assessment/result?attemptId=${store.attemptId}`);
       } else {
         store.setError(result.error || 'Failed to submit assessment');
         setCurrentScreen('error');
@@ -836,13 +839,15 @@ const AssessmentTestPage: React.FC = () => {
     const shouldRunTimer = isAdaptive
       && currentScreen === 'assessment'
       && !showSectionIntro
+      && !adaptiveHook.loading
+      && !adaptiveHook.error
       && adaptiveHook.currentQuestion;
 
     if (shouldRunTimer) {
       const timer = setInterval(() => {
         if (adaptiveTimerRef.current <= 1) {
-          // Time's up — submit selected answer or default to A, then reset timer
-          const answerToSubmit = (selectedAnswer || 'A') as 'A' | 'B' | 'C' | 'D';
+          // Time's up: submit the selected answer, or 'X' (not answered), then reset the timer
+          const answerToSubmit = (selectedAnswer || 'X') as 'A' | 'B' | 'C' | 'D' | 'X';
           adaptiveHook.submitAnswer(answerToSubmit);
           if (selectedAnswer) setSelectedAnswer(null);
           setAdaptiveTimer(ADAPTIVE_QUESTION_SECONDS);
@@ -853,7 +858,7 @@ const AssessmentTestPage: React.FC = () => {
 
       return () => clearInterval(timer);
     }
-  }, [store.currentSectionIndex, currentScreen, showSectionIntro, adaptiveHook.currentQuestion, store.sections, selectedAnswer, ADAPTIVE_QUESTION_SECONDS]);
+  }, [store.currentSectionIndex, currentScreen, showSectionIntro, adaptiveHook.currentQuestion, adaptiveHook.loading, adaptiveHook.error, store.sections, selectedAnswer, ADAPTIVE_QUESTION_SECONDS]);
 
   // Adaptive elapsed time tracker (counts up for total time spent)
   useEffect(() => {
@@ -1078,14 +1083,6 @@ const AssessmentTestPage: React.FC = () => {
       return null;
     }
 
-    // If adaptive but no session loaded yet, also reset (adaptive state wasn't persisted on resume)
-    if (isAdaptive && !store.adaptiveSessionId) {
-      const firstSectionWithQuestions = store.sections.findIndex(s => s.questions?.length > 0);
-      if (firstSectionWithQuestions === -1) return null;
-      store.setCurrentQuestion(firstSectionWithQuestions, 0);
-      return null;
-    }
-
     const currentQuestion = currentSection.questions[store.currentQuestionIndex];
     if (isAdaptiveSection(currentSection)) {
       // Show error if exists
@@ -1099,8 +1096,8 @@ const AssessmentTestPage: React.FC = () => {
                 <p className="text-gray-600 mb-4">{adaptiveHook.error}</p>
                 <Button
                   onClick={() => {
-                    adaptiveHook.clearError();
-                    adaptiveHook.reset();
+                    setSelectedAnswer(null);
+                    void adaptiveHook.retry();
                   }}
                   className="w-full bg-blue-600 hover:bg-blue-700"
                 >
@@ -1112,9 +1109,9 @@ const AssessmentTestPage: React.FC = () => {
         );
       }
 
-      // If no question yet, return early (shouldn't happen in normal flow)
-      if (!adaptiveHook.currentQuestion) {
-        return null;
+      // The test is still starting, or is being reloaded after an error
+      if (!store.adaptiveSessionId || !adaptiveHook.currentQuestion) {
+        return <LoadingScreen message="Loading your next question..." />;
       }
 
       return (
@@ -1282,7 +1279,10 @@ const AssessmentTestPage: React.FC = () => {
     return (
       <ErrorScreen
         message={store.error || 'An error occurred'}
-        onRetry={() => {
+        onRetry={canRetrySubmit ? () => {
+          setCurrentScreen('analyzing');
+          void handleSubmit();
+        } : () => {
           store.reset();
           setCurrentScreen('grade-selection');
           setSelectedGrade(null);

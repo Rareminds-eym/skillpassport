@@ -71,6 +71,38 @@ function attachThinkingStyleValues(
   });
 }
 
+const LEARNER_PLACEHOLDER = 'Learner';
+
+/**
+ * Puts the learner's name in place of the placeholder in every text of an AI report section.
+ * Only the capitalised word is replaced, so "the learner" and object keys stay as they are.
+ */
+export function addLearnerName<T>(content: T, name: string | null | undefined): T {
+  const learnerName = name?.trim();
+  if (!learnerName) return content;
+  const personalise = (value: unknown): unknown => {
+    if (typeof value === 'string') return value.replace(/\b(?:The )?Learner\b/g, () => learnerName);
+    if (Array.isArray(value)) return value.map(personalise);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, personalise(entry)]));
+    }
+    return value;
+  };
+  return personalise(content) as T;
+}
+
+/** The scores are saved but the written report is missing; the result page offers a retry. */
+function reportFailedResponse(attemptId: string): Response {
+  return Response.json(
+    {
+      error: 'Your answers and scores are saved, but we could not finish writing your report. Please try again in a moment.',
+      code: 'REPORT_GENERATION_FAILED',
+      attemptId,
+    },
+    { status: 503 }
+  );
+}
+
 async function tryFetchAdaptiveResults(supabase: any, sessionId: string) {
   const { data: session } = await supabase
     .from('adaptive_aptitude_sessions')
@@ -470,87 +502,74 @@ export async function analyzeMiddleSchool(
       }
     }
 
-    // Step 11: Generate learner and school context for reports
-    let learnerName = 'Learner';
-    let schoolName = 'School';
-
+    // Step 11: Find the learner's name for the report. Without it the report keeps the placeholder.
     const { data: learner } = await supabase
-      .from('users')
-      .select('first_name, last_name')
+      .from('learners')
+      .select('name')
       .eq('id', learnerId)
       .maybeSingle();
 
-    if (learner?.first_name) {
-      learnerName = `${learner.first_name} ${learner.last_name || ''}`.trim();
-    }
-
-    const { data: school } = await supabase
-      .from('schools')
-      .select('name')
-      .eq('id', attempt.school_id)
-      .maybeSingle();
-
-    if (school?.name) {
-      schoolName = school.name;
-    }
-
-    // Step 12: Generate reports using LLM (non-fatal: continues if fails)
+    // Step 12: Generate reports using LLM (the scores above are already saved if this fails)
+    // The AI service gets placeholders, never a child's real name or school; the name is added in Step 13.
     // Generates all 8 outputs: character strengths, capability insights, assessment report, missions, interest worlds, explorer insights, thinking styles, what I have/need
     // Pass aptitude scores so thinking_styles is based on actual problem-solving performance
     const reports = await generateMiddleSchoolReports(
       growthMap,
-      learnerName,
+      LEARNER_PLACEHOLDER,
       attempt.grade_level,
-      schoolName,
+      'School',
       context.env as Record<string, string>,
       adaptiveData  // ← Pass adaptive aptitude data for thinking_styles
     );
 
-    // Step 13: Store reports in gemini_results (non-fatal update)
+    if (!reports) {
+      return reportFailedResponse(attemptId);
+    }
+
+    // Step 13: Store reports in gemini_results
     // Stores complete growthMap (evaluated data) + all LLM-generated insights.
     // what_i_have/what_i_need (BRD FR-33) are deterministic, not LLM-generated —
     // see growthMap.what_i_have/what_i_need_next above (Step 3c).
-    if (reports) {
-      // Attach real Adaptive Aptitude accuracy to each of the 4 Gemini-selected
-      // thinking_styles entries (Gemini chooses which 4 of the 6 legitimate
-      // categories to use; every legitimate title has a real matching subtag,
-      // so all 4 should receive a value here). Gemini's own title/description/
-      // icon output is untouched — this is a pure application-code merge after
-      // generation, not something Gemini is asked to generate or echo.
-      const thinkingStylesWithValues = attachThinkingStyleValues(
-        reports.thinking_styles,
-        adaptiveData?.accuracyBySubtag ?? null
-      );
+    // Attach real Adaptive Aptitude accuracy to each of the 4 Gemini-selected
+    // thinking_styles entries (Gemini chooses which 4 of the 6 legitimate
+    // categories to use; every legitimate title has a real matching subtag,
+    // so all 4 should receive a value here). Gemini's own title/description/
+    // icon output is untouched — this is a pure application-code merge after
+    // generation, not something Gemini is asked to generate or echo.
+    const thinkingStylesWithValues = attachThinkingStyleValues(
+      addLearnerName(reports.thinking_styles, learner?.name),
+      adaptiveData?.accuracyBySubtag ?? null
+    );
 
-      const { error: reportUpdateError } = await supabase
-        .from('personal_assessment_results')
-        .update({
-          gemini_results: {
-            ...growthMap,
-            character_strengths_descriptions: reports.character_strengths_descriptions,
-            capability_insights: reports.capability_insights,
-            assessmentReport: reports.assessmentReport,
-            mission_recommendations: reports.mission_recommendations,
-            my_interest_worlds: reports.my_interest_worlds,
-            explorer_insights: reports.explorer_insights,
-            thinking_styles: thinkingStylesWithValues,
-            // Deterministic, evidence-derived values — NOT Gemini output. Gemini was
-            // previously asked to compute these itself and frequently echoed the
-            // prompt's own illustrative example values instead of this learner's
-            // real scores (e.g. always "Social / SQ": 4.5, "Communication": 4.2).
-            // growthMap.what_i_have / what_i_need_next are already computed above
-            // (Step 3c) directly from this learner's real capability_wheel scores.
-            what_i_have: growthMap.what_i_have,
-            what_i_need: growthMap.what_i_need_next,
-            stage_guidance: reports.stage_guidance,
-          },
-        })
-        .eq('attempt_id', attemptId);
+    const { error: reportUpdateError } = await supabase
+      .from('personal_assessment_results')
+      .update({
+        gemini_results: {
+          ...growthMap,
+          // No name here: its tags are labels such as "Determined Learner".
+          character_strengths_descriptions: reports.character_strengths_descriptions,
+          capability_insights: addLearnerName(reports.capability_insights, learner?.name),
+          assessmentReport: addLearnerName(reports.assessmentReport, learner?.name),
+          mission_recommendations: addLearnerName(reports.mission_recommendations, learner?.name),
+          my_interest_worlds: addLearnerName(reports.my_interest_worlds, learner?.name),
+          explorer_insights: addLearnerName(reports.explorer_insights, learner?.name),
+          thinking_styles: thinkingStylesWithValues,
+          // Deterministic, evidence-derived values — NOT Gemini output. Gemini was
+          // previously asked to compute these itself and frequently echoed the
+          // prompt's own illustrative example values instead of this learner's
+          // real scores (e.g. always "Social / SQ": 4.5, "Communication": 4.2).
+          // growthMap.what_i_have / what_i_need_next are already computed above
+          // (Step 3c) directly from this learner's real capability_wheel scores.
+          what_i_have: growthMap.what_i_have,
+          what_i_need: growthMap.what_i_need_next,
+          stage_guidance: addLearnerName(reports.stage_guidance, learner?.name),
+        },
+      })
+      .eq('attempt_id', attemptId);
 
-      if (reportUpdateError) {
-        console.error('[MIDDLE-SCHOOL-ANALYSIS] Failed to store reports:', reportUpdateError.message);
-        // Non-fatal — continue even if report storage fails
-      }
+    if (reportUpdateError) {
+      console.error('[MIDDLE-SCHOOL-ANALYSIS] Failed to store reports:', reportUpdateError.message);
+      return reportFailedResponse(attemptId);
     }
 
     return Response.json(
@@ -564,7 +583,7 @@ export async function analyzeMiddleSchool(
         aptitudeOverall,
         adaptiveSessionId: resolvedSessionId,
         profileSnapshot,
-        reportsGenerated: !!reports,
+        reportsGenerated: true,
       },
       { status: 200 }
     );

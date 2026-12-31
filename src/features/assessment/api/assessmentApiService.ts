@@ -116,6 +116,13 @@ export interface UpdateProgressResponse {
   userMessage?: string;
 }
 
+/** Assessment endpoints put the readable reason in `error`; `message` is extra detail. */
+function errorText(body: unknown, fallback: string): string {
+  const { error, message } = (body ?? {}) as { error?: unknown; message?: unknown };
+  if (typeof error === 'string' && error) return error;
+  return typeof message === 'string' && message ? message : fallback;
+}
+
 // ============================================================================
 // ASSESSMENT LIFECYCLE
 // ============================================================================
@@ -149,7 +156,7 @@ export async function startAssessment(request: StartAssessmentRequest): Promise<
       const error = await response.json().catch(() => ({ message: 'Unknown error' }));
       return {
         success: false,
-        error: error.message || 'Failed to start assessment'
+        error: errorText(error, 'Failed to start assessment')
       };
     }
 
@@ -258,7 +265,7 @@ export async function submitAssessment(request: SubmitAssessmentRequest): Promis
       const error = await response.json().catch(() => ({ message: 'Unknown error' }));
       return {
         success: false,
-        error: error.message || 'Failed to submit assessment'
+        error: errorText(error, 'Failed to submit assessment')
       };
     }
 
@@ -373,7 +380,7 @@ export async function analyzeAssessment(attemptId: string, gradeLevel: string): 
       const error = await response.json().catch(() => ({ message: 'Unknown error' }));
       return {
         success: false,
-        error: error.message || 'Failed to analyze assessment'
+        error: errorText(error, 'Failed to analyze assessment')
       };
     }
 
@@ -502,7 +509,7 @@ export async function retryClusterGeneration(attemptId: string, gradeLevel: stri
       const error = await response.json().catch(() => ({ message: 'Unknown error' }));
       return {
         success: false,
-        error: error.message || 'Failed to retry cluster generation'
+        error: errorText(error, 'Could not create your report')
       };
     }
 

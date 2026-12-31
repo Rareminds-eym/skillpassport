@@ -53,7 +53,8 @@ export async function loadSectionsWithQuestions(
         .from('personal_assessment_sections')
         .select('*')
         .eq('is_active', true)
-        .in('name', ['riasec', 'bigfive', 'values', 'employability']);
+        .in('name', ['riasec', 'bigfive', 'values', 'employability'])
+        .order('order_number', { ascending: true });
 
       if (useGeneralSections) {
         standardQuery = standardQuery.eq('grade_level', 'general');

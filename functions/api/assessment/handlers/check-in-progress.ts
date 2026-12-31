@@ -44,6 +44,23 @@ const createEmptyResponse = (): CheckInProgressResult => ({
   isAdaptiveInProgress: false
 });
 
+/**
+ * Saved positions are section indexes. Attempts started before the section order was fixed may
+ * point past a section the learner never saw, so go back to the first unanswered question
+ * before the saved section. Returns null when nothing before it is missing.
+ */
+export function firstUnansweredBefore(
+  sections: Array<{ questions?: Array<{ id: string }> }> | null,
+  answers: Record<string, unknown>,
+  savedSectionIndex: number
+): { sectionIndex: number; questionIndex: number } | null {
+  for (let sectionIndex = 0; sectionIndex < Math.min(savedSectionIndex, sections?.length ?? 0); sectionIndex++) {
+    const questionIndex = (sections![sectionIndex].questions ?? []).findIndex(({ id }) => answers[id] == null);
+    if (questionIndex !== -1) return { sectionIndex, questionIndex };
+  }
+  return null;
+}
+
 export async function checkInProgressHandler(context: AuthenticatedPagesContext) {
   const user = context.data.user;
   const env = context.env as Record<string, string>;
@@ -154,6 +171,11 @@ export async function checkInProgressHandler(context: AuthenticatedPagesContext)
       // sections stays null — frontend error guard in handleResumeAssessment handles this
     }
 
+    // Once the adaptive test is linked, every earlier section was already completed.
+    const missed = attempt.adaptive_aptitude_session_id
+      ? null
+      : firstUnansweredBefore(sections, attempt.all_responses || {}, attempt.current_section_index || 0);
+
     // Step 5: Build response with context
     const result: CheckInProgressResult = {
       success: true,
@@ -162,12 +184,10 @@ export async function checkInProgressHandler(context: AuthenticatedPagesContext)
       answers: attempt.all_responses || {},
       all_responses: attempt.all_responses || {},
       // If adaptive is in progress, return adaptive position; otherwise regular position
-      currentSectionIndex: isAdaptiveInProgress
-        ? attempt.current_section_index || 0
-        : attempt.current_section_index || 0,
+      currentSectionIndex: missed?.sectionIndex ?? (attempt.current_section_index || 0),
       currentQuestionIndex: isAdaptiveInProgress
         ? (adaptiveSessionData?.currentQuestionIndex || 0)
-        : attempt.current_question_index || 0,
+        : missed?.questionIndex ?? (attempt.current_question_index || 0),
       gradeLevel: attempt.grade_level || null,
       streamId: attempt.stream_id || null,
       stream_id: attempt.stream_id || null,

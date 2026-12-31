@@ -15,6 +15,9 @@ import { transformAssessmentResults } from '../api/assessmentResultTransformer';
  * No direct Supabase calls, no AI regeneration.
  */
 
+/** Grades whose report is created by /api/assessment/analyze, so it can be retried from here. */
+const REPORT_RETRY_GRADES = new Set(['middle', 'college']);
+
 // ===== TYPE DEFINITIONS =====
 
 interface LearnerInfo {
@@ -221,6 +224,17 @@ export const useAssessmentResults = (): UseAssessmentResultsReturn => {
         return;
       }
 
+      // Submitting saves an empty report that analysis fills in. For these grades an empty one
+      // means analysis failed, so offer a retry instead of showing a blank report.
+      const reportMissing = REPORT_RETRY_GRADES.has(payload.attempt?.gradeLevel ?? '')
+        && Object.keys(payload.result.gemini_results ?? {}).length === 0;
+      if (reportMissing) {
+        setResults(null);
+        setIsClusterGenerationFailed(true);
+        setError('Your answers are saved, but your report is not ready yet. Try again to create it. This can take a minute.');
+        return;
+      }
+
       const transformed = transformAssessmentResults(payload.result) as TransformedResults;
       transformed.gemini_results = payload.result.gemini_results || null;
       transformed.attempt_data = payload.attempt || null;
@@ -265,6 +279,7 @@ export const useAssessmentResults = (): UseAssessmentResultsReturn => {
 
     try {
       setIsClusterRetry(true);
+      setLoading(true);
       setError(null);
 
       // Call the cluster generation retry API
@@ -275,11 +290,12 @@ export const useAssessmentResults = (): UseAssessmentResultsReturn => {
         await new Promise(resolve => setTimeout(resolve, 1000));
         await loadResults(true);
       } else {
-        setError(`Retry failed: ${result.error || 'Unknown error'}`);
+        setError(result.error || 'We could not create your report. Please try again in a moment.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cluster retry failed. Please try again.');
     } finally {
+      setLoading(false);
       setIsClusterRetry(false);
     }
   }, [attemptId, gradeLevel, loadResults]);

@@ -1050,7 +1050,7 @@ const AssessmentResult = () => {
                 title="Something Went Wrong"
                 message={typeof error === 'string' ? error : error?.error || error?.message || 'We encountered an issue analyzing your assessment. Please try again.'}
                 onRetry={isClusterGenerationFailed ? handleClusterRetry : handleRetry}
-                onBackToDashboard={() => navigate('/learner/assessment/test')}
+                onBackToDashboard={() => navigate('/learner/dashboard')}
                 showContactSupport={false}
             />
         );

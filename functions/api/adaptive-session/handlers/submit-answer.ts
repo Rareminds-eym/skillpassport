@@ -62,8 +62,9 @@ export const submitAnswerHandler: PagesFunction = async (context) => {
       return apiError(400,'VALIDATION_ERROR','Invalid question or response time',request);
 
     // Validate selectedAnswer
-    if (!['A', 'B', 'C', 'D'].includes(selectedAnswer)) {
-      return apiError(400, 'VALIDATION_ERROR', 'Invalid selectedAnswer. Must be one of: A, B, C, D', request);
+    // 'X' = time ran out with nothing selected. It never matches an answer key, so it is incorrect.
+    if (!['A', 'B', 'C', 'D', 'X'].includes(selectedAnswer)) {
+      return apiError(400, 'VALIDATION_ERROR', 'Invalid selectedAnswer. Must be one of: A, B, C, D, X', request);
     }
 
     console.log('📝 [SubmitAnswerHandler] submitAnswer called:', {

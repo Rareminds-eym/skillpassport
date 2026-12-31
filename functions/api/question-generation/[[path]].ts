@@ -24,6 +24,7 @@ import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../li
 import { createLogger } from '../../lib/logger';
 import { createSupabaseAdminClient } from '../../lib/supabase';
 import { ownQuestionLearner } from '../../lib/assessment-question-owner';
+import { getAttemptProgramKey } from '../../lib/assessment-program';
 import { deliverGeneratedQuestions, sanitizeLearnerQuestions } from '../../lib/assessment-question-safety';
 
 const logger = createLogger('question-generation');
@@ -125,9 +126,11 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
           console.log(`ℹ️ gradeLevel reconciled to stream catalog value: requested=${requestedGradeLevel}, effective=${gradeLevel}`);
         }
 
-        try { await ownQuestionLearner(authContext,learnerId,attemptId); }
+        let ownedLearnerId: string;
+        try { ownedLearnerId = await ownQuestionLearner(authContext,learnerId,attemptId); }
         catch { return apiError(403,'ACCESS_DENIED','Question attempt access denied',request); }
-        const result = await generateAptitudeQuestions(env as unknown as PagesEnv, streamId, questionsPerCategory, learnerId, attemptId, gradeLevel);
+        const programKey = await getAttemptProgramKey(createSupabaseAdminClient(env as unknown as PagesEnv), ownedLearnerId, streamId, attemptId);
+        const result = await generateAptitudeQuestions(env as unknown as PagesEnv, streamId, questionsPerCategory, learnerId, attemptId, gradeLevel, programKey);
         console.log(`✅ Aptitude generation complete: ${result?.length || 0} questions`);
         // Wrap in {questions: [...]} format for frontend compatibility
         let questions;
@@ -182,9 +185,11 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
           return apiError(400, 'VALIDATION_ERROR', 'Topics are required for learners below 11th grade', request);
         }
 
-        try { await ownQuestionLearner(authContext,learnerId,attemptId); }
+        let ownedLearnerId: string;
+        try { ownedLearnerId = await ownQuestionLearner(authContext,learnerId,attemptId); }
         catch { return apiError(403,'ACCESS_DENIED','Question attempt access denied',request); }
-        const result = await generateKnowledgeQuestions(env as unknown as PagesEnv, streamId, streamName, topics, questionCount, learnerId, attemptId, gradeLevel, isCollegeLearner);
+        const programKey = await getAttemptProgramKey(createSupabaseAdminClient(env as unknown as PagesEnv), ownedLearnerId, streamId, attemptId);
+        const result = await generateKnowledgeQuestions(env as unknown as PagesEnv, streamId, programKey || streamName, topics, questionCount, learnerId, attemptId, gradeLevel, isCollegeLearner, programKey);
         console.log(`✅ Knowledge generation complete: ${result?.length || 0} questions`);
         // Wrap in {questions: [...]} format for frontend compatibility
         let questions;

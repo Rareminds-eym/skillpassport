@@ -51,7 +51,7 @@ export function dbResponseToResponse(dbResponse: Record<string, unknown>): Respo
     id: dbResponse.id as string,
     sessionId: dbResponse.session_id as string,
     questionId: dbResponse.question_id as string,
-    selectedAnswer: dbResponse.selected_answer as 'A' | 'B' | 'C' | 'D',
+    selectedAnswer: dbResponse.selected_answer as 'A' | 'B' | 'C' | 'D' | 'X',
     isCorrect: dbResponse.is_correct as boolean,
     responseTimeMs: dbResponse.response_time_ms as number,
     difficultyAtTime: dbResponse.difficulty_at_time as DifficultyLevel,

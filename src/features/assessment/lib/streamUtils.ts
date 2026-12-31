@@ -42,6 +42,7 @@ export function normalizeStreamId(programName: string | null | undefined): strin
     // MCA (Postgraduate Computer Applications)
     // ============================================================
     'master of computer applications': 'mca',
+    'master of computer application': 'mca',
     'mca': 'mca',
     // ============================================================
     // M.Com (Postgraduate Commerce)
@@ -49,6 +50,23 @@ export function normalizeStreamId(programName: string | null | undefined): strin
     'master of commerce': 'mcom',
     'm.com': 'mcom',
     'mcom': 'mcom',
+    // General engineering and science degrees with no branch given
+    'bs': 'bsc',
+    'b.a': 'ba',
+    'be': 'engineering',
+    'b.e': 'engineering',
+    'b.e.': 'engineering',
+    'bachelor of engineering': 'engineering',
+    'bachelor of technology': 'engineering',
+    'me': 'mtech',
+    'm.e': 'mtech',
+    'm.e.': 'mtech',
+    'm.tech': 'mtech',
+    'master of engineering': 'mtech',
+    'master of technology': 'mtech',
+    'm.sc': 'msc',
+    'master of science': 'msc',
+    'master of computer science': 'msc_cs',
     // B.Tech variations -> short keys
     'bachelor of technology in electronics': 'btech_ece',
     'bachelor of technology in electronics and communication': 'btech_ece',
@@ -283,11 +301,14 @@ export function normalizeStreamId(programName: string | null | undefined): strin
     return programMappings[normalized];
   }
 
-  // Try partial matching
-  for (const [key, value] of Object.entries(programMappings)) {
-    if (normalized.includes(key) || key.includes(normalized)) {
-      return value;
-    }
+  // Try partial matching. The longest name wins, so "MBA Marketing 2026" is not read as plain MBA,
+  // and short codes must be whole words, so "ME" does not match inside "Commerce".
+  const partialMatch = Object.keys(programMappings)
+    .filter((key) => key.length > 5 && normalized.includes(key))
+    .sort((a, b) => b.length - a.length)[0]
+    ?? normalized.split(/[^a-z.]+/).find((word) => word.length > 2 && programMappings[word]);
+  if (partialMatch) {
+    return programMappings[partialMatch];
   }
 
   // Fallback based on keywords - use short IDs

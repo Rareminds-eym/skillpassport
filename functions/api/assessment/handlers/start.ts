@@ -14,6 +14,7 @@ import { validateLearnerData, validateAttemptData } from '../utils/validation';
 import { dbAttemptToAssessmentAttempt } from '../utils/converters';
 import { loadSectionsWithQuestions } from '../utils/question-loader';
 import { createLogger } from '../../../lib/logger';
+import { MULTI_PROGRAM_STREAM, toProgramKey } from '../../../lib/assessment-program';
 
 const logger = createLogger('StartHandler');
 
@@ -58,6 +59,8 @@ function buildLearnerContext(
     degreeLevel,
     specialization: learner?.specialization || null,
     selectedStream: streamId || null,
+    // Fixed for the whole attempt, so its question set stays the same if the profile changes.
+    ...(streamId === MULTI_PROGRAM_STREAM ? { programKey: toProgramKey(programName, degreeLevel) } : {}),
   };
 }
 

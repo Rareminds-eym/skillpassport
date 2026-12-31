@@ -78,7 +78,8 @@ export async function generateAptitudeQuestions(
     questionsPerCategory: number = 5,
     learnerId?: string,
     attemptId?: string,
-    gradeLevel?: string
+    gradeLevel?: string,
+    programKey = ''
 ) {
     console.log('🧠 ============================================');
     console.log('🧠 APTITUDE QUESTION GENERATION STARTED');
@@ -106,6 +107,7 @@ export async function generateAptitudeQuestions(
             .eq('stream_id', streamId)
             .eq('grade_level', gradeLevel)
             .eq('question_type', 'aptitude')
+            .eq('program_key', programKey)
             .eq('is_active', true)
             .is('learner_id', null)
             .order('created_at', { ascending: true })
@@ -149,7 +151,11 @@ export async function generateAptitudeQuestions(
         else if (streamId.includes('art') || streamId.includes('ba')) contextKey = 'arts';
         else contextKey = 'college';
     }
-    const streamContext = !isAfter10 ? (STREAM_CONTEXTS[contextKey] || STREAM_CONTEXTS.college || STREAM_CONTEXTS.general) : null;
+    const baseContext = !isAfter10 ? (STREAM_CONTEXTS[contextKey] || STREAM_CONTEXTS.college || STREAM_CONTEXTS.general) : null;
+    // The college stream serves many programs, so tell the AI which one this set is for.
+    const streamContext = baseContext && programKey
+        ? { ...baseContext, name: programKey, context: `${baseContext.context} Use scenarios from the "${programKey}" program.` }
+        : baseContext;
 
     const allGeneratedQuestions: any[] = [];
     const batchSize = Math.ceil(totalQuestions / 2);
@@ -603,7 +609,8 @@ IMPORTANT: Avoid these words that suggest images: "shown below", "shown above", 
             p_grade_level: gradeLevel,
             p_question_type: 'aptitude',
             p_questions: processedQuestions,
-            p_learner_id: learnerId || null
+            p_learner_id: learnerId || null,
+            p_program_key: programKey
         });
 
         if (error) {

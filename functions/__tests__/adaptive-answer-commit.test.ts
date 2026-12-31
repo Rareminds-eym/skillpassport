@@ -25,6 +25,11 @@ describe('adaptive answer atomic commit contract',()=>{
   m.rpc.mockResolvedValue({data:{recorded:true,replayed:true,isCorrect:true,previousDifficulty:3,session:{...m.session,current_question_index:1,questions_answered:1,correct_answers:1}}});
   const response=await submitAnswerHandler(context(body));expect(response.status).toBe(200);expect(m.rpc).toHaveBeenCalledOnce();expect(JSON.stringify(await response.json())).toContain('"replayed":true');
  });
+ it('should commit X when time ran out and reject any other letter',async()=>{
+  expect((await submitAnswerHandler(context({...body,selectedAnswer:'X'}))).status).toBe(200);
+  expect(m.rpc).toHaveBeenLastCalledWith('commit_owned_adaptive_answer',expect.objectContaining({p_answer:'X',p_read_only:false}));
+  m.rpc.mockClear();expect((await submitAnswerHandler(context({...body,selectedAnswer:'E'}))).status).toBe(400);expect(m.rpc).not.toHaveBeenCalled();
+ });
  it('rejects a different pool question before commit',async()=>{
   expect((await submitAnswerHandler(context({...body,questionId:'second'}))).status).toBe(404);
   expect(m.rpc).toHaveBeenCalledOnce();expect(m.rpc.mock.calls[0][1].p_read_only).toBe(true);expect(m.insert).not.toHaveBeenCalled();

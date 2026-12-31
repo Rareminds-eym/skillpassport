@@ -116,7 +116,8 @@ export const initializeHandler: PagesFunction = async (context) => {
 
         const result: InitializeTestResult = {
           session: sessionObj,
-          firstQuestion: currentPhaseQuestions[0] || null,
+          // Null between phases; the client then asks for the next question.
+          firstQuestion: currentPhaseQuestions[session.current_question_index] || null,
         };
 
         // Use the standard apiSuccess envelope so the whole adaptive-session

@@ -70,6 +70,13 @@ export function useAdaptiveAptitude(options: UseAdaptiveAptitudeOptions) {
 
       store.initializeAdaptiveSession(result.session, result.firstQuestion);
 
+      // A reused session can be between phases, with no current question yet.
+      if (!result.firstQuestion) {
+        const next = await AdaptiveAptitudeApiService.getNextQuestion(result.session.id);
+        if (!isCurrent()) return null;
+        if (next.question) store.setAdaptiveCurrentQuestion(next.question);
+      }
+
       logger.info('✅ [startTest] Store initialized with session', {
         sessionId: result.session.id,
         phase: result.session.currentPhase,
@@ -210,9 +217,54 @@ export function useAdaptiveAptitude(options: UseAdaptiveAptitudeOptions) {
     }
   }, [store, onError, completeTest]);
 
-  // SUBMIT ANSWER
+  // RETRY AFTER AN ERROR
+  // Reloads the saved session so the learner continues at the question the server expects next,
+  // even if the last answer was saved but its response was lost.
+  const retry = useCallback(async (): Promise<void> => {
+    if (!isCurrent()) return;
+    const sessionId = store.adaptiveSessionId;
+    if (!sessionId) {
+      await startTest();
+      return;
+    }
+
+    try {
+      store.setLoading(true);
+      store.setError(null);
+      // An error also stops answer saving; later sections need it back on.
+      store.setStatus('inProgress');
+      const resumed = await AdaptiveAptitudeApiService.resumeTest(sessionId);
+      if (!isCurrent()) return;
+
+      if (resumed.isTestComplete) {
+        await completeTest();
+        return;
+      }
+      if (resumed.currentQuestion) {
+        store.initializeAdaptiveSession(resumed.session, resumed.currentQuestion);
+        return;
+      }
+      // Between phases there is no current question yet; the server prepares the next one.
+      store.updateAdaptiveProgress(
+        resumed.session.questionsAnswered,
+        resumed.session.correctAnswers,
+        store.adaptiveAbilityEstimate
+      );
+      await loadNextQuestion();
+    } catch (error) {
+      if (!isCurrent()) return;
+      const err = error instanceof Error ? error : new Error('Failed to reload the test');
+      logger.error('[retry] Failed to reload the adaptive session', { error: err.message });
+      store.setError(err.message);
+      onError?.(err);
+    } finally {
+      if (isCurrent()) store.setLoading(false);
+    }
+  }, [store, onError, startTest, completeTest, loadNextQuestion]);
+
+  // SUBMIT ANSWER ('X' = time ran out with nothing selected)
   const submitAnswer = useCallback(
-    async (selectedAnswer: 'A' | 'B' | 'C' | 'D'): Promise<AnswerResult | null> => {
+    async (selectedAnswer: 'A' | 'B' | 'C' | 'D' | 'X'): Promise<AnswerResult | null> => {
       if(!isCurrent())return null;
       try {
         if (!store.adaptiveSessionId || !store.adaptiveCurrentQuestion) {
@@ -334,6 +386,7 @@ export function useAdaptiveAptitude(options: UseAdaptiveAptitudeOptions) {
     submitAnswer,
     loadNextQuestion,
     completeTest,
+    retry,
     clearError,
     reset,
   };

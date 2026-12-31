@@ -116,7 +116,7 @@ export interface Response {
   questionId: string;
   
   /** The answer selected by the learner */
-  selectedAnswer: 'A' | 'B' | 'C' | 'D';
+  selectedAnswer: 'A' | 'B' | 'C' | 'D' | 'X';
   
   /** Whether the answer was correct */
   isCorrect: boolean;
@@ -478,7 +478,7 @@ export interface InitializeTestResult {
 export interface SubmitAnswerOptions {
   sessionId: string;
   questionId: string;
-  selectedAnswer: 'A' | 'B' | 'C' | 'D';
+  selectedAnswer: 'A' | 'B' | 'C' | 'D' | 'X';
   responseTimeMs: number;
 }
 

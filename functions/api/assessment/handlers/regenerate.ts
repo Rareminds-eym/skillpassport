@@ -1,8 +1,9 @@
 /**
  * Handles POST /api/assessment/regenerate
  *
- * Deletes the existing result for an owned attempt, then runs the normal
- * analysis endpoint again so the report is rebuilt from the attempt data.
+ * Runs the normal analysis again for an owned, submitted attempt and overwrites its result.
+ * The old result is not deleted first: deleting it reopens the attempt (database trigger),
+ * which grading then rejects, and it would lose the old report if the new one fails.
  */
 
 import { getServiceClient } from '../../../lib/supabase';
@@ -50,19 +51,6 @@ export async function regenerateHandler(context: AuthenticatedContext) {
       return Response.json({ error: 'Attempt not found' }, { status: 404 });
     }
 
-    const { error: deleteError } = await supabase
-      .from('personal_assessment_results')
-      .delete()
-      .eq('attempt_id', attemptId)
-      .eq('learner_id', learnerData.id);
-
-    if (deleteError) {
-      return Response.json(
-        { error: 'Failed to delete existing result', message: deleteError.message },
-        { status: 500 }
-      );
-    }
-
     const headers = new Headers(context.request.headers);
     headers.delete('content-length');
 
@@ -75,51 +63,10 @@ export async function regenerateHandler(context: AuthenticatedContext) {
       }),
     });
 
-    const analysisResponse = await analyzeHandler({
+    return await analyzeHandler({
       ...context,
       request: regenerateRequest,
     });
-
-    if (!analysisResponse.ok) {
-      return analysisResponse;
-    }
-
-    const completedAt = new Date().toISOString();
-
-    const { error: resultStatusError } = await supabase
-      .from('personal_assessment_results')
-      .update({
-        status: 'completed',
-        updated_at: completedAt,
-      })
-      .eq('attempt_id', attemptId)
-      .eq('learner_id', learnerData.id);
-
-    if (resultStatusError) {
-      return Response.json(
-        { error: 'Failed to mark regenerated result completed', message: resultStatusError.message },
-        { status: 500 }
-      );
-    }
-
-    const { error: attemptStatusError } = await supabase
-      .from('personal_assessment_attempts')
-      .update({
-        status: 'completed',
-        completed_at: completedAt,
-        updated_at: completedAt,
-      })
-      .eq('id', attemptId)
-      .eq('learner_id', learnerData.id);
-
-    if (attemptStatusError) {
-      return Response.json(
-        { error: 'Failed to mark assessment attempt completed', message: attemptStatusError.message },
-        { status: 500 }
-      );
-    }
-
-    return analysisResponse;
   } catch (error) {
     return Response.json(
       {

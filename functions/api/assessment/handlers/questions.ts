@@ -12,6 +12,7 @@ import {
 } from '../services/core/assessment-repository';
 import { getServiceClient } from '../../../lib/supabase';
 import { ownQuestionLearner } from '../../../lib/assessment-question-owner';
+import { getAttemptProgramKey } from '../../../lib/assessment-program';
 import { sanitizeLearnerQuestions } from '../../../lib/assessment-question-safety';
 
 // Matches personal_assessment_streams' grade_level CHECK constraint - the column can
@@ -72,7 +73,8 @@ export async function handleGetSavedQuestions(request: Request, ctx: RequestCont
     );
   }
 
-  try { await ownQuestionLearner(ctx, learnerId); }
+  let ownedLearnerId: string;
+  try { ownedLearnerId = await ownQuestionLearner(ctx, learnerId); }
   catch { return Response.json({ success: false, error: 'Question cache access denied' }, { status: 403 }); }
 
   const streamGradeCheck = await validateStreamGrade(ctx.env, streamId);
@@ -85,7 +87,8 @@ export async function handleGetSavedQuestions(request: Request, ctx: RequestCont
   const effectiveGradeLevel = streamGradeCheck.effectiveGradeLevel!;
 
   try {
-    const questions = await getSavedQuestionsForLearner(ctx.env, learnerId, streamId, questionType, effectiveGradeLevel);
+    const programKey = await getAttemptProgramKey(getServiceClient(ctx.env as any), ownedLearnerId, streamId);
+    const questions = await getSavedQuestionsForLearner(ctx.env, learnerId, streamId, questionType, effectiveGradeLevel, programKey);
 
     return new Response(
       JSON.stringify({

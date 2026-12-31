@@ -769,22 +769,15 @@ export async function analyzeCollege(
         .update(geminiUpdate)
         .eq('attempt_id', attemptId);
       if (geminiUpdateError) {
-        console.error('[ANALYZE-COLLEGE] Failed to store gemini_results:', geminiUpdateError.message);
+        throw new Error(`Failed to store the report: ${geminiUpdateError.message}`);
       }
 
       // Step 19: Capabilities now loaded lazily on frontend when user clicks Courses page
     } catch (clusterError) {
-      // Clustering failed — delete incomplete result and return error for frontend to retry
+      // Keep the scores and the submitted attempt. Deleting the result would reopen the attempt
+      // (database trigger), and a reopened attempt can never be graded, so every retry would fail.
+      // gemini_results stays empty, which is how the result page knows the report is missing.
       console.error('[ANALYZE-COLLEGE] Career cluster generation failed:', clusterError);
-
-      const { error: deleteError } = await supabase
-        .from('personal_assessment_results')
-        .delete()
-        .eq('attempt_id', attemptId);
-
-      if (deleteError) {
-        console.error('[ANALYZE-COLLEGE] Failed to delete incomplete result:', deleteError.message);
-      }
 
       return Response.json(
         {

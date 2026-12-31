@@ -53,10 +53,14 @@ export async function analyzeHandler(context: AuthenticatedContext) {
     // Ownership and the canonical grade are required even when the caller
     // supplies a grade. A request field cannot redirect another attempt.
     const { data: ownedAttempt, error: attemptError } = await supabase.from('personal_assessment_attempts')
-      .select('id,grade_level').eq('id', attemptId).eq('learner_id', learnerId).maybeSingle();
+      .select('id,grade_level,status').eq('id', attemptId).eq('learner_id', learnerId).maybeSingle();
     if (attemptError || !ownedAttempt) return Response.json({ error: 'Attempt not found' }, { status: 404 });
     if (gradeLevel && gradeLevel !== ownedAttempt.grade_level) return Response.json({ error: 'Assessment grade mismatch' }, { status: 400 });
     gradeLevel = ownedAttempt.grade_level;
+    // Grading only accepts submitted attempts, so stop before paying for an AI report.
+    if (ownedAttempt.status !== 'completed') {
+      return Response.json({ error: 'Please submit the assessment before generating the report.', code: 'ATTEMPT_NOT_SUBMITTED' }, { status: 409 });
+    }
     const withGrading = async (analysis: Promise<Response>) => {
       const response = await analysis;
       if (!response.ok) return response;

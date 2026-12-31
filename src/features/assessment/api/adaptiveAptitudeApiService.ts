@@ -47,7 +47,8 @@ export interface InitializeTestResult {
 export interface SubmitAnswerOptions {
   sessionId: string;
   questionId: string;
-  selectedAnswer: 'A' | 'B' | 'C' | 'D';
+  /** 'X' = time ran out with nothing selected. */
+  selectedAnswer: 'A' | 'B' | 'C' | 'D' | 'X';
   responseTimeMs: number;
 }
 

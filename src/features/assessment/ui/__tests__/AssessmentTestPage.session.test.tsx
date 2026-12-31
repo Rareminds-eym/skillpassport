@@ -1,9 +1,9 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
-const mocks=vi.hoisted(()=>({user:{id:'owner',email:'owner@example.test'},start:vi.fn(),check:vi.fn(),resume:vi.fn(),ai:vi.fn(),sync:vi.fn(),legacySubmit:vi.fn()}));
+const mocks=vi.hoisted(()=>({user:{id:'owner',email:'owner@example.test'},start:vi.fn(),check:vi.fn(),resume:vi.fn(),ai:vi.fn(),sync:vi.fn(),legacySubmit:vi.fn(),submit:vi.fn(),analyze:vi.fn(),navigate:vi.fn()}));
 vi.mock('@/shared/model/authStore',()=>({useUser:()=>mocks.user}));
-vi.mock('react-router-dom',()=>({useNavigate:()=>vi.fn()}));
-vi.mock('../../api/assessmentApiService',()=>({startAssessment:mocks.start,checkInProgress:mocks.check,abandonAttempt:vi.fn(),saveResponse:vi.fn(),submitAssessment:vi.fn(),analyzeAssessment:vi.fn()}));
+vi.mock('react-router-dom',()=>({useNavigate:()=>mocks.navigate}));
+vi.mock('../../api/assessmentApiService',()=>({startAssessment:mocks.start,checkInProgress:mocks.check,abandonAttempt:vi.fn(),saveResponse:vi.fn(),submitAssessment:mocks.submit,analyzeAssessment:mocks.analyze}));
 vi.mock('../../api/adaptiveAptitudeApiService',()=>({default:{resumeTest:mocks.resume},linkSessionToAttempt:vi.fn()}));
 vi.mock('../../api/careerAssessmentAIService',()=>({normalizeStreamId:()=> 'bca'}));
 vi.mock('../../model/useLearnerGrade',()=>({useLearnerGrade:()=>({learnerId:'learner',learnerProgram:'BCA',loading:false})}));
@@ -16,7 +16,7 @@ vi.mock('../screens/SectionIntroScreen',()=>({SectionIntroScreen:({gradeLevel,on
 vi.mock('../layout/QuestionLayout',()=>({QuestionLayout:({children,elapsedTime,perQuestionTimer,onNext}:any)=><div><output data-testid="elapsed">{elapsedTime}</output><output data-testid="timer">{perQuestionTimer}</output><button onClick={onNext}>Next</button>{children}</div>}));
 vi.mock('../layout/ProgressHeader',()=>({ProgressHeader:()=>null}));
 vi.mock('../questions/QuestionRenderer',()=>({QuestionRenderer:({question,answer}:any)=><div>{question.id}:{answer}</div>}));
-vi.mock('../screens/ErrorScreen',()=>({ErrorScreen:()=> <div>Assessment error</div>}));
+vi.mock('../screens/ErrorScreen',()=>({ErrorScreen:({onRetry}:any)=> <div>Assessment error<button onClick={onRetry}>Try Again</button></div>}));
 import AssessmentTestPage from '../AssessmentTestPage';
 import {useAssessmentStore as store} from '../../model/assessmentStore';
 const sections=(name='interest')=>[{id:name,name,title:name,questions:[{id:'q1'},{id:'q2'},{id:'q3'}]}];
@@ -31,7 +31,7 @@ describe('active assessment page session integration',()=>{
   mocks.start.mockResolvedValue({success:true,isResumed:false,attemptId:'new',attempt:{id:'new',grade_level:'after12',stream_id:null},sections:sections()});
   fireEvent.click(screen.getByText('Choose college'));await screen.findByText('Start after12');
   expect(store.getState()).toMatchObject({attemptId:'new',gradeLevel:'after12',streamId:null,answers:{},adaptiveSessionId:null,resultId:null});
-  expect(mocks.start).toHaveBeenCalledWith({gradeLevel:'college',streamId:'bca',specialization:'Data Science'});
+  expect(mocks.start).toHaveBeenCalledWith({gradeLevel:'college',streamId:'college',specialization:'Data Science'});
   expect(sessionStorage.getItem('pending_specialization')).toBeNull();
   expect(mocks.ai).toHaveBeenLastCalledWith(expect.objectContaining({gradeLevel:'after12',attemptId:'new'}));
  });
@@ -111,4 +111,28 @@ it('surfaces a failed final snapshot instead of marking a legacy assessment comp
   fireEvent.click(screen.getByText('Next'));
   await screen.findByText('Assessment error');
   expect(store.getState()).toMatchObject({status:'error',error:'Final answer snapshot unavailable'});
+});
+
+describe.each(['middle','college'])('finishing the %s assessment',grade=>{
+ const finish=async()=>{
+  mocks.check.mockResolvedValue({...snapshot(),gradeLevel:grade,currentQuestionIndex:2,answers:{q3:'B'}});
+  render(<AssessmentTestPage/>);
+  fireEvent.click(await screen.findByText('Resume saved'));await screen.findByText('q3:B');
+  fireEvent.click(screen.getByText('Next'));
+ };
+ it('should open the results page, not the start, when only the report failed',async()=>{
+  mocks.submit.mockResolvedValue({success:true});mocks.analyze.mockResolvedValue({success:false,error:'AI unavailable'});
+  await finish();
+  await waitFor(()=>expect(mocks.navigate).toHaveBeenCalledWith('/learner/assessment/result?attemptId=owned'));
+  expect(screen.queryByText('Assessment error')).toBeNull();expect(mocks.start).not.toHaveBeenCalled();
+ });
+ it('should submit the same answers again when the submit failed',async()=>{
+  mocks.submit.mockResolvedValueOnce({success:false,error:'Offline'}).mockResolvedValue({success:true});mocks.analyze.mockResolvedValue({success:true});
+  await finish();
+  fireEvent.click(await screen.findByText('Try Again'));
+  await waitFor(()=>expect(mocks.navigate).toHaveBeenCalledWith('/learner/assessment/result?attemptId=owned'));
+  expect(mocks.submit).toHaveBeenCalledTimes(2);
+  expect(mocks.submit).toHaveBeenLastCalledWith({attemptId:'owned',answers:{q3:'B'}});
+  expect(mocks.start).not.toHaveBeenCalled();
+ });
 });

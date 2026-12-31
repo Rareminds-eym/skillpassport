@@ -62,7 +62,8 @@ export async function generateKnowledgeQuestions(
     learnerId?: string,
     attemptId?: string,
     gradeLevel?: string,
-    isCollegeLearner?: boolean
+    isCollegeLearner?: boolean,
+    programKey = ''
 ) {
     const requestedQuestionCount = questionCount;
     questionCount = STREAM_KNOWLEDGE_QUESTION_COUNT;
@@ -102,6 +103,7 @@ export async function generateKnowledgeQuestions(
             .eq('stream_id', streamId)
             .eq('grade_level', gradeLevel)
             .eq('question_type', 'knowledge')
+            .eq('program_key', programKey)
             .eq('is_active', true)
             .is('learner_id', null)
             .order('created_at', { ascending: true })
@@ -590,7 +592,8 @@ Generate ONLY valid JSON with no markdown.`;
             p_grade_level: gradeLevel,
             p_question_type: 'knowledge',
             p_questions: processedQuestions,
-            p_learner_id: learnerId || null
+            p_learner_id: learnerId || null,
+            p_program_key: programKey
         });
 
         if (error) {

@@ -34,7 +34,7 @@ interface Question {
  * Get the shared canonical question set for a stream+grade+type combination
  * (for resume functionality, and as the pre-generation cache check).
  *
- * Identity is (stream_id, grade_level, question_type) - NOT learner_id. Shared
+ * Identity is (stream_id, grade_level, question_type, program_key) - NOT learner_id. Shared
  * canonical rows (see get_or_create_shared_questions(),
  * supabase/migrations/20260907044042_get_or_create_shared_questions.sql) are
  * written with learner_id = NULL, so a learner_id-based lookup could never find
@@ -46,7 +46,8 @@ export async function getSavedQuestionsForLearner(
   learnerId: string,
   streamId: string,
   questionType: QuestionType,
-  gradeLevel: string
+  gradeLevel: string,
+  programKey = ''
 ): Promise<Question[] | null> {
   if (!gradeLevel) {
     console.log('⚠️ getSavedQuestionsForLearner: No gradeLevel provided');
@@ -69,6 +70,7 @@ export async function getSavedQuestionsForLearner(
       .eq('stream_id', streamId)
       .eq('grade_level', gradeLevel)
       .eq('question_type', questionType)
+      .eq('program_key', programKey)
       .is('learner_id', null)
       .eq('is_active', true)
       .order('created_at', { ascending: true })
