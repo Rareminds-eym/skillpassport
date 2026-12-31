@@ -46,18 +46,19 @@ export function cliTimestampProblem(timestamp, addedAtMs) {
   if (timestamp.slice(10) === '0000' || /^00000\d$/.test(timestamp.slice(8))) return 'timestamp is a round time';
   return null;
 }
-function sqlTokens(sql) {
+function sqlTokens(sql, comments) {
   const tokens = [];
   for (let i = 0; i < sql.length;) {
     if (/\s/.test(sql[i])) { i++; continue; }
-    if (sql.startsWith('--', i)) { const end = sql.indexOf('\n', i); i = end < 0 ? sql.length : end; continue; }
+    if (sql.startsWith('--', i)) { const end = sql.indexOf('\n', i); comments?.push(sql.slice(i,end < 0 ? undefined : end)); i = end < 0 ? sql.length : end; continue; }
     if (sql.startsWith('/*', i)) {
-      let depth = 1; i += 2;
+      const start = i; let depth = 1; i += 2;
       while (i < sql.length && depth) {
         if (sql.startsWith('/*', i)) { depth++; i += 2; }
         else if (sql.startsWith('*/', i)) { depth--; i += 2; }
         else i++;
       }
+      comments?.push(sql.slice(start,i));
       continue;
     }
     const start = i;
@@ -85,6 +86,10 @@ function sqlTokens(sql) {
     else { tokens.push({ kind: 'symbol', text: sql[i++] }); }
   }
   return tokens;
+}
+
+export function sqlComments(sql) {
+  const comments = []; sqlTokens(sql, comments); return comments;
 }
 
 export function migrationDataCommands(sql) {
@@ -173,7 +178,7 @@ export function fileAddedAt(git, path) {
   if (git(['status', '--porcelain', '--untracked-files=all', '--', path])) return Date.now();
   throw new Error(`${path}: cannot find the commit that added this migration. Fetch full history (actions/checkout fetch-depth: 0).`);
 }
-export function validateDatabase({ root = process.cwd(), base = 'origin/dev', exactBase = false } = {}) {
+export function validateDatabase({ root = process.cwd(), base = 'origin/dev', exactBase = false, allowDataMigrations = false } = {}) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }).trim();
   if (git(['rev-parse', '--is-shallow-repository']) === 'true') {
     throw new Error('Shallow clone: migration history checks need full history (actions/checkout fetch-depth: 0).');
@@ -203,9 +208,11 @@ export function validateDatabase({ root = process.cwd(), base = 'origin/dev', ex
         if (!sql.trim()) errors.push(`${path}: empty SQL file.`);
       } catch { errors.push(`${path}: invalid UTF-8 SQL.`); }
     }
-    if (migration && !baseline.has(path)) {
+    // Preserve QA's existing schema-only gate until a caller also performs the
+    // stronger PG17 policy, explicit data scopes and transaction/upgrade checks.
+    if (migration && !baseline.has(path) && !allowDataMigrations) {
       const commands = migrationDataCommands(readFileSync(join(root, path), 'utf8'));
-      if (commands.length) errors.push(`${path}: data manipulation (${commands.join(', ')}) belongs in seed files, not migrations. Keep migrations schema-only.`);
+      if (commands.length) errors.push(`${path}: data manipulation (${commands.join(', ')}) requires the trusted incremental-data validator. QA's standalone migration check remains schema-only.`);
     }
     const pattern = migration ? /^(\d{14})_[a-z0-9]+(?:_[a-z0-9]+)*\.sql$/ : /^(\d{14})_seed_[a-z0-9]+(?:_[a-z0-9]+)*\.sql$/;
     const match = basename(path).match(pattern);

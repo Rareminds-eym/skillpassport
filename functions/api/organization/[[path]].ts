@@ -25,13 +25,12 @@ export async function onRequest(context: { request: Request; env: Record<string,
     return apiSuccess({ status: 'ok', service: 'organization', timestamp: new Date().toISOString() }, context.request);
   }
 
-  // POST handlers include signup flow actions (createLocalOrganization,
-  // createOrganizationRecruitmentSettings) that must work immediately after SSO
-  // signup when the JWT still has is_email_verified: false. Use
-  // withAuthAllowUnverified so these succeed — the user is redirected to
-  // /verify-email immediately after signup completes.
+  // Signup-flow actions must work right after SSO signup, while the JWT still
+  // has is_email_verified: false. Every other action gets the full withAuth chain.
   if (method === 'POST') {
-    return handlePostRequest(context as AuthenticatedContext);
+    const body = await context.request.clone().json().catch(() => null) as { action?: unknown } | null;
+    const signupFlow = typeof body?.action === 'string' && SIGNUP_FLOW_ACTIONS.has(body.action);
+    return (signupFlow ? handleSignupFlowPost : handlePostRequest)(context as AuthenticatedContext);
   }
 
   // GET handlers are read-only data access — require full auth (email verified)
@@ -49,7 +48,14 @@ export async function onRequest(context: { request: Request; env: Record<string,
   return apiMethodNotAllowed(context.request);
 }
 
-const handlePostRequest = withAuthAllowUnverified(async (context: AuthenticatedContext) => {
+const SIGNUP_FLOW_ACTIONS = new Set(['createLocalOrganization', 'updateOrganization',
+  'createOrganizationRecruitmentSettings', 'createOrganization', 'acceptInvitation']);
+
+const handleSignupFlowPost = withAuthAllowUnverified(async (context: AuthenticatedContext) => {
+  return handleOrganizationPost(context);
+});
+
+const handlePostRequest = withAuth(async (context: AuthenticatedContext) => {
   return handleOrganizationPost(context);
 });
 

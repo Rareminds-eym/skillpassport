@@ -1,7 +1,6 @@
 import { useAuthStore } from '@/shared/model/authStore';
 import { AlertCircle, CheckCircle, FileText, Shield, Upload, X } from "lucide-react";
 import React, { lazy, Suspense, useState } from "react";
-import RoleDebugger from '@/features/debug/ui/RoleDebugger';
 import PageLoader from '@/shared/ui/PageLoader';
 
 import { useUserRole } from "@/entities/user";
@@ -595,7 +594,6 @@ const TeacherOnboardingPage: React.FC = () => {
             </p>
           </div>
         </div>
-        <RoleDebugger />
       </>
     );
   }

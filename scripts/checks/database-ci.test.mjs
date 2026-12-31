@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, rmdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sqlPolicy, timeoutMs } from './database-policy.mjs';
-import { atomicSql, squawk } from './database-ci.mjs';
+import { atomicSql, squawk, squawkSql } from './database-ci.mjs';
+import { migrationDataPlan } from './database-data-changes.mjs';
+import { inspectTrustedBootstrap, inspectLockedDependencies, TRUSTED_FILES } from './database-bootstrap.mjs';
 import { verifyIntegrity, sqlSha256, seedPlan, MANIFEST } from './database-integrity.mjs';
 import { validateDatabase } from './validate-database.js';
 import { parallelConflicts, migrationVersions } from './database-concurrency.mjs';
@@ -59,6 +61,7 @@ test('seeds allow inserts/upserts, deny DDL, opaque calls and personal data', as
   assert.deepEqual(await sqlPolicy("SELECT setval(pg_get_serial_sequence('public.test','id'),(SELECT max(id) FROM public.test),true);",{seed:true}),[]);
   assert.ok((await sqlPolicy("SELECT setval('supabase_functions.hooks_id_seq',1);",{seed:true})).length);
   assert.ok((await sqlPolicy("SELECT public.setval('public.test_id_seq',1);",{seed:true})).length);
+  assert.ok((await sqlPolicy("SELECT setval('supabase_functions.hooks_id_seq',1);")).some(error=>error.includes('public table/sequence')));
 });
 test('bounded timeout conversion', () => { assert.equal(timeoutMs('2min'),120000); assert.equal(timeoutMs('500ms'),500); assert.ok(Number.isNaN(timeoutMs('forever'))); });
 test('runner owns transaction, preserving UTF-8 and quoted semicolons', async () => {
@@ -144,11 +147,23 @@ test('historical encoding exceptions remain bounded and new files have no allowa
  assert.equal(BASELINE[path],1);assert.equal(badLines('SELECT 1;').length,0);
 });
 test('workflow contract keeps merge-candidate and trusted-source checks mandatory',()=>{
- const workflow=readFileSync(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8');
+ const workflow=readFileSync(new URL('../../database-ci/consumer-workflow.yml',import.meta.url),'utf8');
  for(const name of ['migration-validation','seed-validation','squawk-validation','database-execution'])assert.ok(workflow.includes(`check: ${name}`));
  assert.match(workflow,/merge_group:/);assert.match(workflow,/ref: \$\{\{ steps.target.outputs.sha \}\}/);
  assert.match(workflow,/node trusted\/scripts\/checks\/database-ci.mjs/);assert.match(workflow,/run: test "\$RESULT" = success/);
  assert.doesNotMatch(workflow,/pull_request_target:|paths-ignore:|continue-on-error:\s*true/);
+});
+test('database jobs run for PR and merge queue events without repeating on pushes',()=>{
+ const workflow=readFileSync(new URL('../../database-ci/consumer-workflow.yml',import.meta.url),'utf8');
+ const validation=workflow.match(/  database-validation:[\s\S]*?(?=\n  database-required:)/)[0];
+ const gate=workflow.match(/  database-required:[\s\S]*?(?=\n  [a-z][a-z-]*:|$)/)[0];
+ const condition="github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+ assert.ok(validation.includes(`    if: ${condition}`));
+ assert.ok(gate.includes(`    if: always() && (${condition})`));
+ for(const event of ['pull_request','merge_group','push','workflow_dispatch']){
+  const evaluate=expression=>Function('github',`return (${expression})`)({event_name:event});
+  assert.equal(evaluate(condition),['pull_request','merge_group'].includes(event));
+ }
 });
 test('hooks validate index content and multiple outgoing refs independently of the working tree',t=>{
  const r=repository(t),path='supabase/migrations/20200101010102_next.sql',sql='CREATE TABLE public.next(id bigint);';
@@ -201,17 +216,88 @@ test('multipart initial snapshots may share a version while incremental duplicat
  writeFileSync(join(r.root,'supabase/seed/dev/20200101010203_seed_incremental.sql'),'SELECT 1;');
  assert.ok(validateDatabase({root:r.root,base:r.base,exactBase:true}).errors.some(e=>e.includes('duplicates')));
 });
-test('workflow finalizer reports missing validation as BLOCKED and accepts only PASS',t=>{
- const workflow=readFileSync(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8').replaceAll('\r\n','\n');
+test('workflow report distinguishes PASS FAIL BLOCKED and NOT RUN, with an independent fail-closed gate',t=>{
+ const workflow=readFileSync(new URL('../../database-ci/consumer-workflow.yml',import.meta.url),'utf8').replaceAll('\r\n','\n');
  const script=workflow.match(/name: Finalize mandatory validation report[\s\S]*?node --input-type=module -e '([\s\S]*?)'\n/)[1];
+ const gate=workflow.match(/name: Require verified validation PASS[\s\S]*?node --input-type=module -e '([\s\S]*?)'\n/)[1];
  const root=mkdtempSync(join(tmpdir(),'sp-report-'));t.after(()=>rmSync(root,{recursive:true,force:true}));const path=join(root,'database-migration-report.json');
- const run=()=>execFileSync(process.execPath,['--input-type=module','--eval',script],{cwd:root,env:{...process.env,MODE:'migration'},stdio:['ignore','pipe','pipe']});
- assert.throws(run);assert.equal(JSON.parse(readFileSync(path)).status,'BLOCKED');
- writeFileSync(path,JSON.stringify({status:'FAIL'}));assert.throws(run);
- writeFileSync(path,JSON.stringify({status:'PASS'}));assert.doesNotThrow(run);
+ const defaults={MODE:'migration',TARGET_SHA:'a'.repeat(40),CANDIDATE_SHA:'b'.repeat(40),BOOTSTRAP_OUTCOME:'success',DEPENDENCIES_OUTCOME:'success',VALIDATOR_TESTS_OUTCOME:'success',POSTGRES_TESTS_OUTCOME:'skipped',CONFLICTS_OUTCOME:'success',VALIDATION_OUTCOME:'success',EVENT_NAME:'pull_request',REPORT_OUTCOME:'success'};
+ const run=(code,env={})=>execFileSync(process.execPath,['--input-type=module','--eval',code],{cwd:root,env:{...process.env,...defaults,...env},stdio:['ignore','pipe','pipe']});
+ const source=(overrides={})=>writeFileSync(path,JSON.stringify({mode:'migration',base:defaults.TARGET_SHA,candidate:defaults.CANDIDATE_SHA,status:'PASS',...overrides}));
+ const result=()=>JSON.parse(readFileSync(path));
+ run(script,{BOOTSTRAP_OUTCOME:'failure',VALIDATION_OUTCOME:'skipped'});assert.equal(result().status,'BLOCKED');assert.equal(result().validationStatus,'NOT RUN');assert.throws(()=>run(gate));
+ rmSync(path);run(script,{VALIDATION_OUTCOME:'skipped'});assert.equal(result().status,'NOT RUN');assert.throws(()=>run(gate));
+ source();run(script);assert.equal(result().status,'PASS');assert.doesNotThrow(()=>run(gate));
+ source({status:'FAIL'});run(script,{VALIDATION_OUTCOME:'failure'});assert.equal(result().status,'FAIL');assert.throws(()=>run(gate));
+ source();run(script,{VALIDATION_OUTCOME:'failure'});assert.equal(result().status,'FAIL');assert.throws(()=>run(gate));
+ source();run(script,{VALIDATOR_TESTS_OUTCOME:'skipped'});assert.equal(result().status,'BLOCKED');assert.throws(()=>run(gate));
+ source();run(script,{CONFLICTS_OUTCOME:'failure'});assert.equal(result().status,'BLOCKED');assert.throws(()=>run(gate));
+ for(const content of ['{bad json',JSON.stringify({status:'PASS'}),JSON.stringify({mode:'migration',status:'PASS',base:'c'.repeat(40),candidate:defaults.CANDIDATE_SHA})]){writeFileSync(path,content);run(script);assert.equal(result().status,'FAIL');assert.throws(()=>run(gate));}
+ rmSync(path);run(script);assert.equal(result().status,'FAIL');assert.throws(()=>run(gate));
+ assert.throws(()=>run(script,{MODE:''}));
+ source();run(script);assert.throws(()=>run(gate,{REPORT_OUTCOME:'failure'}));
 });
 test('seed DML policy also inspects data-changing CTEs',async()=>{
  assert.ok((await sqlPolicy('WITH erased AS (DELETE FROM public.test RETURNING *) SELECT * FROM erased;',{seed:true})).length);
  assert.ok((await sqlPolicy('WITH changed AS (UPDATE public.test SET name=1 RETURNING *) SELECT * FROM changed;',{seed:true})).length);
  assert.deepEqual(await sqlPolicy('WITH changed AS (UPDATE public.test SET name=1 WHERE id=1 RETURNING *) SELECT * FROM changed;',{seed:true}),[]);
+});
+test('incremental data scopes permit bounded writes and reject undeclared or hidden changes',async()=>{
+ const sql="UPDATE public.records SET name='backfilled' WHERE id=1; INSERT INTO public.records(id,name) VALUES(2,'incremental');";
+ const declarations=[{table:'public.records',operation:'update',columns:['name'],maxRows:1,reason:'Backfill a specifically selected legacy record.'},{table:'public.records',operation:'insert',columns:['id','name'],maxRows:1,reason:'Insert the reference record needed for this schema change.'}];
+ assert.deepEqual((await migrationDataPlan(sql,declarations)).errors,[]);
+ assert.ok((await migrationDataPlan(sql)).errors.length);
+ assert.ok((await migrationDataPlan(sql,[{...declarations[0],columns:['other']}])).errors.some(e=>e.includes('outside')));
+ assert.ok((await migrationDataPlan(sql,[{...declarations[0],maxRows:0}])).errors.length);
+ assert.ok((await migrationDataPlan(sql,[...declarations,declarations[0]])).errors.some(e=>e.includes('Duplicate')));
+ assert.ok((await migrationDataPlan('DELETE FROM public.records WHERE id=1;',declarations)).errors.length);
+ assert.ok((await migrationDataPlan("WITH changed AS (UPDATE public.records SET name='x' WHERE id=1 RETURNING *) SELECT * FROM changed;",[declarations[0]])).errors.some(e=>e.includes('mutating CTEs')));
+ assert.ok((await migrationDataPlan('CREATE TABLE public.dump AS SELECT * FROM public.records;')).errors.length);
+ assert.deepEqual((await migrationDataPlan('CREATE TABLE public.empty AS SELECT * FROM public.records WITH NO DATA;')).errors,[]);
+});
+test('Squawk uses canonical PG17 transaction config and blocks real suppression directives',t=>{
+ const config=readFileSync(new URL('../../.squawk.toml',import.meta.url),'utf8');
+ assert.match(config,/pg_version\s*=\s*"17\.0"/);assert.match(config,/assume_in_transaction\s*=\s*true/);
+ assert.match(config,/excluded_rules\s*=\s*\[\]/);assert.match(config,/excluded_paths\s*=\s*\[\]/);
+ assert.doesNotThrow(()=>squawkSql('CREATE TABLE public.safe(id bigint);','new.sql'));
+ assert.doesNotThrow(()=>squawkSql("CREATE TABLE public.safe(description text DEFAULT '-- squawk-ignore-file');",'new.sql'));
+ for(const directive of ['-- squawk-ignore-file','-- squawk-ignore require-concurrent-index-creation','-- squawk-disable-assume-in-transaction'])assert.throws(()=>squawkSql(`${directive}\nCREATE INDEX ix ON public.records(id);`,'new.sql'),/suppression/);
+ assert.throws(()=>squawkSql('CREATE INDEX CONCURRENTLY ix ON public.records(id);','new.sql'));
+ const root=mkdtempSync(join(tmpdir(),'sp-squawk-config-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ writeFileSync(join(root,'.squawk.toml'),'excluded_rules=["require-concurrent-index-creation"]');mkdirSync(join(root,'supabase/migrations'),{recursive:true});writeFileSync(join(root,'supabase/migrations/unsafe.sql'),'CREATE INDEX ix ON public.records(id);');
+ assert.throws(()=>squawk(root,['supabase/migrations/unsafe.sql']),error=>error.status===1);
+});
+test('trusted bootstrap requires the entire contract and never falls back to candidate files',t=>{
+ const root=mkdtempSync(join(tmpdir(),'sp-bootstrap-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ assert.equal(inspectTrustedBootstrap(root).status,'BLOCKED');
+ for(const path of TRUSTED_FILES){mkdirSync(join(root,path,'..'),{recursive:true});writeFileSync(join(root,path),'reviewed target file');}
+ assert.equal(inspectTrustedBootstrap(root).status,'PASS');
+ rmSync(join(root,'.squawk.toml'));assert.deepEqual(inspectTrustedBootstrap(root).missing,['.squawk.toml']);
+ writeFileSync(join(root,'.squawk.toml'),'reviewed config');
+ const tools=join(root,'scripts/checks/database-tools'),alternate=join(root,'alternate-tools');
+ rmSync(join(tools,'package.json'));rmSync(join(tools,'package-lock.json'));rmdirSync(tools);
+ mkdirSync(alternate);writeFileSync(join(alternate,'package.json'),'untrusted candidate');writeFileSync(join(alternate,'package-lock.json'),'untrusted candidate');symlinkSync(alternate,tools,'junction');
+ assert.ok(inspectTrustedBootstrap(root).missing.includes('scripts/checks/database-tools/package.json'));
+});
+test('mandatory CI has no bootstrap bypass mode and local audits refuse GitHub execution',t=>{
+ const r=repository(t),script=fileURLToPath(new URL('./database-ci.mjs',import.meta.url));
+ assert.throws(()=>execFileSync(process.execPath,[script,'bootstrap-audit',r.root,r.base],{cwd:r.root,stdio:['ignore','pipe','pipe']}));
+ const audit=fileURLToPath(new URL('../../database-ci/audit.mjs',import.meta.url));
+ assert.throws(()=>execFileSync(process.execPath,[audit],{cwd:r.root,env:{...process.env,GITHUB_ACTIONS:'true'},stdio:['ignore','pipe','pipe']}));
+ assert.match(JSON.parse(readFileSync(join(r.root,'database-ci/local-execution-report.json'))).error,/cannot substitute/);
+});
+test('bootstrap rejects missing malformed mutable and mismatched dependency locks',t=>{
+ const root=mkdtempSync(join(tmpdir(),'sp-lock-bootstrap-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'scripts/checks/database-tools'),{recursive:true});const manifestPath=join(root,'scripts/checks/database-tools/package.json'),lockPath=join(root,'scripts/checks/database-tools/package-lock.json');
+ assert.equal(inspectLockedDependencies(root).status,'BLOCKED');writeFileSync(manifestPath,'{');writeFileSync(lockPath,'{}');assert.equal(inspectLockedDependencies(root).status,'BLOCKED');
+ const manifest=JSON.parse(readFileSync(new URL('./database-tools/package.json',import.meta.url))),lock=JSON.parse(readFileSync(new URL('./database-tools/package-lock.json',import.meta.url)));
+ const save=()=>{writeFileSync(manifestPath,JSON.stringify(manifest));writeFileSync(lockPath,JSON.stringify(lock));};save();assert.equal(inspectLockedDependencies(root).status,'PASS');
+ manifest.dependencies['squawk-cli']='^2.75.0';save();assert.equal(inspectLockedDependencies(root).status,'BLOCKED');manifest.dependencies['squawk-cli']='2.75.0';
+ lock.packages['node_modules/squawk-cli'].version='2.74.0';save();assert.equal(inspectLockedDependencies(root).status,'BLOCKED');
+ lock.packages['node_modules/squawk-cli'].version='2.75.0';delete lock.packages['node_modules/squawk-cli'].integrity;save();assert.equal(inspectLockedDependencies(root).status,'BLOCKED');
+});
+
+test('privilege and row-security weakening statements require review',async()=>{
+ for(const sql of ['ALTER TABLE public.records DISABLE ROW LEVEL SECURITY;','ALTER TABLE public.records NO FORCE ROW LEVEL SECURITY;','ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;','ALTER FUNCTION public.example() SECURITY DEFINER;']) assert.ok((await sqlPolicy(sql)).length,sql);
+ for(const sql of ['ALTER TABLE public.records ENABLE ROW LEVEL SECURITY;','ALTER TABLE public.records FORCE ROW LEVEL SECURITY;','ALTER FUNCTION public.example() SECURITY INVOKER;']) assert.deepEqual(await sqlPolicy(sql),[],sql);
 });

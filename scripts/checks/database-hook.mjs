@@ -5,9 +5,11 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sqlPolicy } from './database-policy.mjs';
 import { badLines } from './validate-sql-encoding.js';
-import { validTimestamp, cliTimestampProblem, migrationDataCommands, sameSnapshotParts } from './validate-database.js';
+import { validTimestamp, cliTimestampProblem, sameSnapshotParts } from './validate-database.js';
 import { sqlSha256, MANIFEST } from './database-integrity.mjs';
 import { reviewedErrors } from './database-review-policy.mjs';
+import { migrationDataPlan } from './database-data-changes.mjs';
+import { squawkSql } from './database-ci.mjs';
 
 const git = args => execFileSync('git',args,{maxBuffer:256*1024*1024,stdio:['ignore','pipe','pipe']});
 const text = args => git(args).toString('utf8').trim();
@@ -48,7 +50,10 @@ export async function check(ref, base) {
     try {sql=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch {errors.push(`${path}: invalid UTF-8.`);continue;}
     if(badLines(sql).length) errors.push(`${path}: SQL encoding check failed.`);
     for(const error of reviewedErrors(path,bytes,await sqlPolicy(sql,{seed:!migration}),reviewPolicy)) errors.push(`${path}: ${error}`);
-    if(migration && migrationDataCommands(sql).length) errors.push(`${path}: existing schema-only migration policy forbids DML.`);
+    if(migration) {
+      for(const error of (await migrationDataPlan(sql,manifest?.files[path]?.dataChanges)).errors) errors.push(`${path}: ${error}`);
+      try { squawkSql(sql,path); } catch { errors.push(`${path}: pinned Squawk validation failed; use the shared local/CI configuration.`); }
+    }
     if(manifest?.files[path]?.sha256!==sqlSha256(bytes)) errors.push(`${path}: staged checksum missing or stale.`);
   }
   return errors;

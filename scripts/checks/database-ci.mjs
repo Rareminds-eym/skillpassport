@@ -3,7 +3,7 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { parse } from './database-tools/node_modules/libpg-query/wasm/index.js';
-import { validateDatabase } from './validate-database.js';
+import { validateDatabase, sqlComments } from './validate-database.js';
 import { checkEncoding } from './validate-sql-encoding.js';
 import { verifyIntegrity, seedPlan, gitAt, sha256 } from './database-integrity.mjs';
 import { sqlPolicy } from './database-policy.mjs';
@@ -12,10 +12,12 @@ import { sequenceIssues, foreignKeyIssues } from './database-state.mjs';
 import { startSeedMetrics, readSeedMetrics, stopSeedMetrics } from './database-seed-metrics.mjs';
 import { reviewedErrors } from './database-review-policy.mjs';
 import { historicalIssuesAllowed } from './database-historical-policy.mjs';
+import { migrationDataPlan, migrationSql, beginDataPreservation, verifyDataPreservation, endDataPreservation } from './database-data-changes.mjs';
 
 export async function atomicSql(sql) {
   const parsed = await parse(sql);
   const pieces = [];
+  const bytes = Buffer.from(sql);
   for (const item of parsed.stmts) {
     if (item.stmt.TransactionStmt) {
       if (!['TRANS_STMT_BEGIN', 'TRANS_STMT_COMMIT'].includes(item.stmt.TransactionStmt.kind)) throw new Error('Unsupported transaction control.');
@@ -23,7 +25,7 @@ export async function atomicSql(sql) {
     }
     const start = item.stmt_location ?? 0;
     // PostgreSQL locations are UTF-8 BYTE offsets, not JavaScript string offsets.
-    pieces.push(Buffer.from(sql).subarray(start, item.stmt_len ? start + item.stmt_len : undefined).toString('utf8') + ';');
+    pieces.push(bytes.subarray(start, item.stmt_len ? start + item.stmt_len : undefined).toString('utf8') + ';');
   }
   return pieces.join('\n');
 }
@@ -31,7 +33,7 @@ export async function atomicSql(sql) {
 export async function staticChecks(root, base, { bootstrap = false, mode = 'all' } = {}) {
   const integrity = verifyIntegrity(root, base, { requireTrusted: !bootstrap });
   if (integrity.errors.length) return { ...integrity, added: [], errors: integrity.errors };
-  const errors = [...integrity.errors, ...validateDatabase({ root, base, exactBase: true }).errors, ...checkEncoding(root).errors.map(e => `${e.split(':')[0]}: encoding check failed (content suppressed).`)];
+  const errors = [...integrity.errors, ...validateDatabase({ root, base, exactBase: true, allowDataMigrations: true }).errors, ...checkEncoding(root).errors.map(e => `${e.split(':')[0]}: encoding check failed (content suppressed).`)];
   for (const env of ['dev', 'production']) {
     try { seedPlan(integrity.manifest, env); } catch (error) { errors.push(`${env}: ${error.message}`); }
   }
@@ -44,24 +46,29 @@ export async function staticChecks(root, base, { bootstrap = false, mode = 'all'
     const policy = JSON.parse(readFileSync(new URL('../../database-ci/reviewed-exceptions.json', import.meta.url), 'utf8'));
     const findings = await sqlPolicy(sql, { seed: path.startsWith('supabase/seed/') });
     for (const message of reviewedErrors(path, readFileSync(join(root, path)), findings, policy)) errors.push(`${path}: ${message}`);
+    if (path.startsWith('supabase/migrations/')) for (const message of (await migrationDataPlan(sql, integrity.manifest.files[path].dataChanges)).errors) errors.push(`${path}: ${message}`);
   }
   return { ...integrity, added, errors };
 }
 
-export function squawk(root, paths) {
+export function squawkSql(sql, path) {
   const binary = fileURLToPath(new URL('./database-tools/node_modules/squawk-cli/js/bin/squawk', import.meta.url));
   const version = execFileSync(process.execPath, [binary, '--version'], { encoding: 'utf8' }).trim();
   if (version !== 'squawk 2.75.0') throw new Error('Unexpected Squawk version.');
-  // No candidate config discovery, inline suppressions, or command-line rule exclusions.
+  if (sqlComments(sql).some(comment => /\bsquawk(?:\s*:|-ignore(?:-file)?\b|-disable-assume-in-transaction\b)/i.test(comment))) throw new Error(`${path}: inline Squawk suppression needs a reviewed trusted policy.`);
+  const config = fileURLToPath(new URL('../../.squawk.toml', import.meta.url));
+  execFileSync(process.execPath, [binary, '--config', config, '--stdin-filepath', path], { input: `SET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '120s';\n${sql}`, stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
+export function squawk(root, paths) {
+  // New migration selection is identical locally and in CI. Historical files
+  // are excluded by trusted Git history, never by a broad configuration glob.
   for (const path of paths.filter(p => p.startsWith('supabase/migrations/'))) {
-    const sql = readFileSync(join(root, path), 'utf8');
-    if (/squawk\s*:/i.test(sql)) throw new Error(`${path}: inline Squawk suppression needs a reviewed trusted policy.`);
-    const config = fileURLToPath(new URL('../../database-ci/squawk.toml', import.meta.url));
-    execFileSync(process.execPath, [binary, '--config', config, '--pg-version=17.0', '--assume-in-transaction', '--stdin-filepath', path], { input: `SET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '120s';\n${sql}`, stdio: ['pipe', 'pipe', 'pipe'] });
+    squawkSql(readFileSync(join(root, path), 'utf8'), path);
   }
 }
 
-export async function migrate(db, database, root, paths, trustedPaths = []) {
+export async function migrate(db, database, root, paths, trustedPaths = [], policies = {}) {
   const applied = db.query(database, 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version;').split('\n').filter(Boolean);
   const expected = paths.map(p => p.split('/').at(-1).split('_')[0]);
   if (applied.some((version, index) => version !== expected[index])) throw new Error('Migration history is not a complete ordered prefix.');
@@ -74,7 +81,7 @@ export async function migrate(db, database, root, paths, trustedPaths = []) {
       db.file(database, join(root, path));
       db.query(database, `INSERT INTO supabase_migrations.schema_migrations(version) VALUES ('${version}');`);
     } else {
-      const sql = await atomicSql(readFileSync(join(root, path), 'utf8'));
+      const sql = await migrationSql(readFileSync(join(root, path), 'utf8'), policies[path]?.dataChanges);
       db.sql(database, `${sql}\nINSERT INTO supabase_migrations.schema_migrations(version) VALUES ('${version}');`);
     }
     executed++;
@@ -90,8 +97,9 @@ export async function execution(root, base, result, report) {
     await db.start();
     const migrations = result.paths.filter(p => p.startsWith('supabase/migrations/')).sort();
     db.create('ci_fresh');
-    await migrate(db, 'ci_fresh', root, migrations, result.basePaths);
-    if (await migrate(db, 'ci_fresh', root, migrations, result.basePaths) !== 0) throw new Error('Migration rerun was not a no-op.');
+    await migrate(db, 'ci_fresh', root, migrations, result.basePaths, result.manifest.files);
+    if (await migrate(db, 'ci_fresh', root, migrations, result.basePaths, result.manifest.files) !== 0) throw new Error('Migration rerun was not a no-op.');
+    if (db.query('ci_fresh', 'SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready;') !== '0' || foreignKeyIssues(db, 'ci_fresh').length || sequenceIssues(db, 'ci_fresh').length) throw new Error('Fresh migration chain has an invalid index, foreign key or sequence.');
     report.fresh = 'PASS';
     console.log('Fresh migration chain and engine rerun: PASS');
     // Target SQL must come from the target commit, not candidate copies.
@@ -103,7 +111,7 @@ export async function execution(root, base, result, report) {
       console.log(`Testing isolated ${environment} snapshot and upgrade.`);
       db.create(database);
       const historical = migrations.filter(p => result.basePaths.includes(p));
-      await migrate(db, database, root, historical, result.basePaths);
+      await migrate(db, database, root, historical, result.basePaths, result.manifest.files);
       const plan = seedPlan(result.manifest, environment);
       for (const path of plan.filter(p => result.basePaths.includes(p))) await executeSeed(db, database, root, path, result, report);
       const beforeFK = foreignKeyIssues(db, database);
@@ -112,11 +120,14 @@ export async function execution(root, base, result, report) {
       // Historical exceptions must be explicitly reviewed; never silently accept or fix them.
       const historicalPolicy = JSON.parse(readFileSync(new URL('../../database-ci/historical-exceptions.json', import.meta.url), 'utf8'));
       if (!historicalIssuesAllowed(environment, result.manifest, { foreignKeys: beforeFK, sequences: beforeSequences }, historicalPolicy)) throw new Error(`${environment}: unapproved historical seed integrity violations.`);
-      const beforeData = captureData(db, database);
-      await migrate(db, database, root, migrations, result.basePaths);
-      if (JSON.stringify(captureData(db, database, beforeData)) !== JSON.stringify(beforeData)) throw new Error(`${environment}: migration changed existing rows/columns under the schema-only policy.`);
+      const changes = migrations.filter(path => !result.basePaths.includes(path)).flatMap(path => result.manifest.files[path].dataChanges ?? []);
+      const snapshot = beginDataPreservation(db, database, changes);
+      try {
+        await migrate(db, database, root, migrations, result.basePaths, result.manifest.files);
+        verifyDataPreservation(db, database, snapshot);
+      } finally { endDataPreservation(db, database, snapshot); }
       for (const path of plan.filter(p => !result.basePaths.includes(p))) await executeSeed(db, database, root, path, result, report);
-      if (await migrate(db, database, root, migrations, result.basePaths) !== 0) throw new Error('Upgrade migration rerun was not a no-op.');
+      if (await migrate(db, database, root, migrations, result.basePaths, result.manifest.files) !== 0) throw new Error('Upgrade migration rerun was not a no-op.');
       if (db.query(database, 'SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready;') !== '0') throw new Error('Invalid or unfinished index.');
       if (JSON.stringify(foreignKeyIssues(db, database)) !== JSON.stringify(beforeFK) || JSON.stringify(sequenceIssues(db, database)) !== JSON.stringify(beforeSequences)) throw new Error('New foreign key or sequence integrity violation.');
       report[environment] = 'PASS';
@@ -182,11 +193,11 @@ export function captureData(db, database, original) {
 
 async function main() {
   const [mode, candidate, base] = process.argv.slice(2);
-  if (!['migration', 'seed', 'squawk', 'execution', 'bootstrap-audit'].includes(mode) || !candidate || !/^[a-f0-9]{40}$/.test(base ?? '')) throw new Error('Usage: database-ci.mjs migration|seed|squawk|execution|bootstrap-audit <candidate-root> <target-sha>');
+  if (!['migration', 'seed', 'squawk', 'execution'].includes(mode) || !candidate || !/^[a-f0-9]{40}$/.test(base ?? '')) throw new Error('Usage: database-ci.mjs migration|seed|squawk|execution <candidate-root> <target-sha>');
   const root = resolve(candidate);
   const report = { mode, base, candidate: gitAt(root)(['rev-parse', 'HEAD']).toString().trim(), status: 'FAIL', seeds: [] };
   try {
-    const result = await staticChecks(root, base, { bootstrap: mode === 'bootstrap-audit', mode });
+    const result = await staticChecks(root, base, { mode });
     if (result.errors.length) throw new Error(result.errors.join('\n'));
     if (mode === 'squawk') squawk(root, result.added);
     if (mode === 'execution') await execution(root, base, result, report);

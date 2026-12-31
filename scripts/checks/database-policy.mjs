@@ -1,7 +1,7 @@
 import { parse } from './database-tools/node_modules/libpg-query/wasm/index.js';
 
 const INTERNAL = new Set(['auth', 'storage', 'realtime', 'vault', 'extensions', 'supabase_migrations', 'supabase_functions', 'pg_catalog', 'information_schema']);
-const BLOCKED = new Set(['DropdbStmt', 'CreatedbStmt', 'DropRoleStmt', 'CreateRoleStmt', 'AlterRoleStmt', 'AlterRoleSetStmt', 'AlterSystemStmt', 'TruncateStmt', 'CopyStmt', 'GrantRoleStmt', 'GrantStmt', 'DoStmt', 'CallStmt', 'LoadStmt', 'CreateSubscriptionStmt', 'AlterSubscriptionStmt', 'DropSubscriptionStmt', 'CreateEventTrigStmt', 'CreateForeignServerStmt', 'CreateUserMappingStmt']);
+const BLOCKED = new Set(['DropdbStmt', 'CreatedbStmt', 'DropRoleStmt', 'CreateRoleStmt', 'AlterRoleStmt', 'AlterRoleSetStmt', 'AlterSystemStmt', 'TruncateStmt', 'CopyStmt', 'GrantRoleStmt', 'GrantStmt', 'DoStmt', 'CallStmt', 'LoadStmt', 'CreateSubscriptionStmt', 'AlterSubscriptionStmt', 'DropSubscriptionStmt', 'CreateEventTrigStmt', 'CreateForeignServerStmt', 'CreateUserMappingStmt', 'AlterDefaultPrivilegesStmt']);
 const NON_TRANSACTIONAL = new Set(['VacuumStmt', 'ReindexStmt', 'CheckPointStmt', 'AlterDatabaseStmt', 'AlterDatabaseSetStmt', 'AlterTableSpaceOptionsStmt', 'CreateTableSpaceStmt', 'DropTableSpaceStmt', 'DiscardStmt']);
 const SEED_ALLOWED = new Set(['InsertStmt', 'SelectStmt', 'UpdateStmt', 'TransactionStmt']);
 export const DEFAULT_TIMEOUTS = { lock_timeout: 5000, statement_timeout: 120000 };
@@ -32,6 +32,8 @@ export async function sqlPolicy(sql, { seed = false, depth = 0 } = {}) {
     if (type === 'UpdateStmt' && !value.whereClause) errors.add('Unrestricted UPDATE requires schema-owner review.');
     if (type === 'DeleteStmt') errors.add('DELETE requires schema-owner review.');
     if (type === 'DropStmt' || type === 'AlterTableStmt' && value.cmds?.some(c => /Drop|AlterColumnType|DisableTrig|SetIdentity/.test(c.AlterTableCmd?.subtype))) errors.add('Destructive schema change requires schema-owner review.');
+    if (type === 'AlterTableStmt' && value.cmds?.some(c => ['AT_DisableRowSecurity', 'AT_NoForceRowSecurity'].includes(c.AlterTableCmd?.subtype))) errors.add('Weakening row security requires schema-owner review.');
+    if (type === 'AlterFunctionStmt' && value.actions?.some(a => a.DefElem?.defname === 'security' && a.DefElem?.arg?.Boolean?.boolval)) errors.add('SECURITY DEFINER alterations require schema-owner review.');
     if (type === 'VariableSetStmt') {
       const name = value.name;
       const limit = DEFAULT_TIMEOUTS[name];
@@ -56,7 +58,7 @@ export async function sqlPolicy(sql, { seed = false, depth = 0 } = {}) {
         const name = names.at(-1)?.toLowerCase();
         if (!seed && depth === 0 && type === 'SelectStmt' && !['current_setting', 'version', 'current_database', 'to_regclass', 'to_regprocedure'].includes(name)) errors.add('Opaque top-level function execution requires schema-owner review.');
         if (seed && (!['setval', 'pg_get_serial_sequence', 'max', 'min', 'coalesce', 'greatest', 'least'].includes(name) || names.length > 1 && names[0] !== 'pg_catalog')) errors.add('Seeds may call only approved pure functions and setval; opaque function execution requires review.');
-        if (seed && ['setval', 'pg_get_serial_sequence'].includes(name)) {
+        if (['setval', 'pg_get_serial_sequence'].includes(name)) {
           let arg = node.args?.[0];
           if (name === 'setval' && arg?.FuncCall?.funcname?.at(-1)?.String?.sval === 'pg_get_serial_sequence') arg = arg.FuncCall.args?.[0];
           const target = (arg?.A_Const ?? arg?.TypeCast?.arg?.A_Const)?.sval?.sval;

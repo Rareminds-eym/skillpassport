@@ -3,6 +3,7 @@ import { getContextUser } from '../../auth';
 import { apiError, apiSuccess } from '../../response';
 import { getServiceClient } from '../../supabase';
 import { safeParseFloat } from '../../numbers';
+import { ADMIN_ROLES } from '../../roleCategories';
 
 export async function handleAddonAnalytics(context: AuthenticatedContext): Promise<Response> {
   const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
@@ -16,8 +17,7 @@ export async function handleAddonAnalytics(context: AuthenticatedContext): Promi
 
     const checkIsAdmin = async () => {
       // Admin-category roles from the verified JWT (admin_users retired, L7).
-      const adminRoles = ['admin', 'company_admin', 'owner', 'school_admin', 'college_admin', 'university_admin', 'super_admin', 'rm_admin', 'rm_manager'];
-      return (user.roles ?? []).some((r: string) => adminRoles.includes(r));
+      return (user.roles ?? []).some((r: string) => (ADMIN_ROLES as readonly string[]).includes(r));
     };
 
     if (action !== 'trackEvent') {

@@ -16,6 +16,7 @@ import {
   PhotoIcon,
   SparklesIcon,
   UserGroupIcon,
+  VideoCameraIcon,
 } from '@heroicons/react/24/outline';
 import * as React from 'react';
 import { useState } from 'react';
@@ -69,6 +70,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     {title:"Classroom Management",key:"management",items:[
       {name:"Learners",path:"/educator/learners",icon:UserGroupIcon},
       {name:"Mark Attendance",path:"/educator/mark-attendance",icon:ClipboardDocumentCheckIcon},
+      {name:"Online Sessions",path:"/educator/online-sessions",icon:VideoCameraIcon},
       {name:"Courses",path:"/educator/browse-courses",icon:BookOpenIcon},
     ]},
     {title:"Learning & Evaluation",key:"learning",items:[
@@ -90,6 +92,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         ),
         { name: "TimeTable", path: "/educator/my-timetable", icon: AcademicCapIcon },
         { name: "Mark Attendance", path: "/educator/mark-attendance", icon: ClipboardDocumentCheckIcon },
+        { name: "Online Sessions", path: "/educator/online-sessions", icon: VideoCameraIcon },
         { name: "Assessment Results", path: "/educator/assessment-results", icon: ClipboardDocumentListIcon },
         // { name: "Courses", path: "/educator/courses", icon: BookOpenIcon },
         { name: "Courses", path: "/educator/browse-courses", icon: BookOpenIcon },

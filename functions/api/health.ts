@@ -1,3 +1,4 @@
+// @public-endpoint: Liveness probe; returns no user data.
 import { apiSuccess } from '../lib/response';
 import { getServiceClient } from '../lib/supabase';
 import { createLogger } from '../lib/logger';

@@ -48,10 +48,13 @@ import {
 
 
 
-type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library';
+type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library' | 'online-session';
 type TimetableViewType = 'week' | 'day';
 const SchoolCoursesTab = React.lazy(() => import('./tabs/SchoolCoursesTab'));
 const MyBooksTab = React.lazy(() => import('./tabs/MyBooksTab'));
+const ConnectSessionsPanel = React.lazy(() =>
+  import('@/features/connect/ui/ConnectSessionsPanel').then((m) => ({ default: m.ConnectSessionsPanel }))
+);
 
 /**
  * SchoolMyClass - Optimized Main Container Component
@@ -307,6 +310,15 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
           )}
           {activeTab === 'library' && (
             <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>
+          )}
+          {activeTab === 'online-session' && (
+            <React.Suspense fallback={<OverviewSkeletonLoader />}>
+              <ConnectSessionsPanel
+                title="Online Session"
+                subtitle="Join your live classroom meets and webinars"
+                readOnly={true}
+              />
+            </React.Suspense>
           )}
           {hasClassAssigned && activeTab === 'overview' && (
             (overviewHook.loading || assignmentsHook.loading) ? <OverviewSkeletonLoader /> : (

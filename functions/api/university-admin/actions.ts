@@ -21,8 +21,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   // PII reads and course writes are administrator-only; curriculum/catalog
   // reads stay available to the educator/learner surfaces that use them.
   const roles: readonly string[] = user.roles ?? [];
-  const isAdminUser = roles.some((role: string) =>
-    (ADMIN_ROLES as readonly string[]).includes(role) || role === 'super_admin' || role === 'rm_admin');
+  const isAdminUser = roles.some((role: string) => (ADMIN_ROLES as readonly string[]).includes(role));
   const ADMIN_ONLY_ACTIONS = new Set([
     'list-assessment-results', 'list-learners-by-ids', 'list-digital-portfolios', 'list-organizations-by-type',
   ]);

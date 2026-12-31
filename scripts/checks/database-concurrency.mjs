@@ -29,7 +29,7 @@ async function main() {
   const request=async path=>{
     let next=`https://api.github.com${path}`;const all=[];
     while(next) {
-      const response=await fetch(next,{headers:{Authorization:`Bearer ${process.env.GITHUB_TOKEN}`,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});
+      const response=await fetch(next,{signal: AbortSignal.timeout(15000),headers:{Authorization:`Bearer ${process.env.GITHUB_TOKEN}`,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});
       if(!response.ok)throw new Error(`Parallel PR audit HTTP ${response.status}.`);
       all.push(...await response.json());
       next=response.headers.get('link')?.match(/<([^>]+)>; rel="next"/)?.[1];

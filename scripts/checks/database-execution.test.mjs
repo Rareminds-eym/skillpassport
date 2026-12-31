@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { DisposablePostgres } from './database-container.mjs';
 import { migrate, atomicSql, executeSeed, captureData } from './database-ci.mjs';
 import { sequenceIssues, foreignKeyIssues } from './database-state.mjs';
+import { migrationDataPlan, beginDataPreservation, verifyDataPreservation, endDataPreservation } from './database-data-changes.mjs';
 
 const db = new DisposablePostgres();
 before(async () => { await db.start(); db.create('ci_tests'); });
-after(() => db.close());
+after(() => { db.close(); assert.throws(()=>db.docker(['inspect',db.name])); });
 test('PostgreSQL 17 and custom SSO helpers without GoTrue', () => {
   assert.equal(db.query('ci_tests','SHOW server_version_num;').slice(0,2),'17');
   assert.equal(db.query('ci_tests',`BEGIN; SET LOCAL request.jwt.claims='{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}'; SELECT auth.jwt()->>'role'; ROLLBACK;`),'authenticated');
@@ -100,4 +101,27 @@ test('seed runner distinguishes one-time snapshots from repeatable increments an
   assert.equal(report.seeds.at(-1).failed,1);assert.equal(report.seeds.at(-1).skipped,0);
   writeFileSync(join(root,increment),"UPDATE public.seed_test SET name=name||'x' WHERE id=2;");
   await assert.rejects(executeSeed(db,'ci_dev',root,increment,result,report),/Repeatable/);
+});
+test('incremental data migrations preserve undeclared data, enforce row budgets and rerun as a no-op',async t=>{
+ db.create('ci_data_upgrade');
+ const root=mkdtempSync(join(tmpdir(),'sp-data-upgrade-'));t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'supabase/migrations'),{recursive:true});
+ const initial='supabase/migrations/20200101010101_initial.sql',backfill='supabase/migrations/20200101010102_backfill.sql';
+ writeFileSync(join(root,initial),'CREATE TABLE public.records(id bigint PRIMARY KEY,name text,keep text);');
+ await migrate(db,'ci_data_upgrade',root,[initial]);db.sql('ci_data_upgrade',"INSERT INTO public.records VALUES(1,'legacy','retain'),(2,'legacy','retain');");
+ const dataChanges=[{table:'public.records',operation:'update',columns:['name'],maxRows:1,reason:'Backfill the selected legacy name for this schema upgrade.'},{table:'public.records',operation:'insert',columns:['id','name','keep'],maxRows:1,reason:'Create one reference row required for the upgraded schema.'}];
+ const sql="BEGIN; UPDATE public.records SET name='backfilled' WHERE id=1; INSERT INTO public.records(id,name,keep) VALUES(3,'new','retain'); COMMIT;";
+ assert.deepEqual((await migrationDataPlan(sql,dataChanges)).errors,[]);writeFileSync(join(root,backfill),sql);
+ const policies={[backfill]:{dataChanges}},snapshot=beginDataPreservation(db,'ci_data_upgrade',dataChanges);
+ try {assert.equal(await migrate(db,'ci_data_upgrade',root,[initial,backfill],[],policies),1);assert.doesNotThrow(()=>verifyDataPreservation(db,'ci_data_upgrade',snapshot));}finally{endDataPreservation(db,'ci_data_upgrade',snapshot);}
+ assert.equal(db.query('ci_data_upgrade','SELECT name FROM public.records WHERE id=1;'),'backfilled');
+ assert.equal(await migrate(db,'ci_data_upgrade',root,[initial,backfill],[],policies),0);
+ const unsafe='supabase/migrations/20200101010103_over_budget.sql';writeFileSync(join(root,unsafe),"ALTER TABLE public.records ADD COLUMN must_rollback text; UPDATE public.records SET name='too-many' WHERE id>0;");
+ await assert.rejects(migrate(db,'ci_data_upgrade',root,[initial,backfill,unsafe],[],{...policies,[unsafe]:{dataChanges:[dataChanges[0]]}}));
+ assert.equal(db.query('ci_data_upgrade','SELECT count(*) FROM supabase_migrations.schema_migrations;'),'2');
+ assert.equal(db.query('ci_data_upgrade',"SELECT count(*) FROM public.records WHERE name='too-many';"),'0');
+ assert.equal(db.query('ci_data_upgrade',"SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='records' AND column_name='must_rollback';"),'0');
+ const protectedSnapshot=beginDataPreservation(db,'ci_data_upgrade',dataChanges);
+ try {db.sql('ci_data_upgrade',"UPDATE public.records SET keep='unexpected' WHERE id=1;");assert.throws(()=>verifyDataPreservation(db,'ci_data_upgrade',protectedSnapshot));}finally{endDataPreservation(db,'ci_data_upgrade',protectedSnapshot);}
+ assert.throws(()=>beginDataPreservation(db,'ci_data_upgrade',[{...dataChanges[0],columns:['id']}]),/Disposable PostgreSQL/);
+ assert.equal(db.query('ci_data_upgrade',"SELECT count(*) FROM pg_namespace WHERE nspname LIKE '__ci_preserve_%';"),'0');
 });
