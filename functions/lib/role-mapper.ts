@@ -6,13 +6,10 @@
 
 // SSO roles that map to Skillpassport organization_members roles
 const SSO_TO_ORG_MEMBER_ROLE: Record<string, 'owner' | 'admin' | 'member'> = {
-  // Super admin / owner
-  'super_admin': 'owner',
+  // Owner
   'owner': 'owner',
 
   // Admin roles
-  'rm_admin': 'admin',
-  'rm_manager': 'admin',
   'company_admin': 'admin',
   'university_admin': 'admin',
   'college_admin': 'admin',

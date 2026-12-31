@@ -97,7 +97,8 @@ const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '../../../');
 const SRC_ROOT = path.join(PROJECT_ROOT, 'src');
 
-const MIGRATION_REL = 'supabase/migrations/20260603000005_reconcile_users_role_rls_policies.sql';
+// Squashed into the 2026-12 baseline; the original is kept in the pre-baseline archive.
+const MIGRATION_REL = 'supabase/migrations_archive/pre-baseline-20261212/20260603000005_reconcile_users_role_rls_policies.sql';
 const FRONTEND_CLIENT_REL = 'src/shared/api/supabaseClient.ts';
 const SERVICE_CLIENT_REL = 'functions/lib/supabase.ts';
 

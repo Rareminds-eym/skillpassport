@@ -90,6 +90,13 @@ const PUBLIC_ALLOWLIST = new Set<string>([
     'api/fetch-certificate/[[path]].ts',
     'api/sync/check-user.ts',
     'api/internal/lte/v1/index.ts',
+    'api/health.ts',
+    'api/promos/validate.ts',
+    'api/public-gallery/index.ts',
+    'api/public-gallery/asset.ts',
+    'api/public/shortlist.ts',
+    'api/email/sales-enquiry.ts',
+    'api/oauth/google/[[path]].ts',
 ]);
 
 /**
@@ -107,7 +114,6 @@ const ROUTER_PARENT_ALLOWLIST = new Set<string>([
     'api/educator/[[path]].ts',
     'api/events/[[path]].ts',
     'api/exams/[[path]].ts',
-    'api/explorer/[[path]].ts',
     'api/kpi-dashboard/[[path]].ts',
     'api/learner-activity/[[path]].ts',
     'api/learner-dashboard-widgets/[[path]].ts',
@@ -128,14 +134,9 @@ const ROUTER_PARENT_ALLOWLIST = new Set<string>([
     'api/ai-tutor/handlers/get-learner-type.ts',
     'api/course/handlers/ai-video-summarizer.ts',
     // email routes guarded by api/email/_middleware.ts
-    'api/email/countdown.ts',
     'api/email/download-receipt/[orderId].ts',
     'api/email/event/confirmation.ts',
     'api/email/event/otp.ts',
-    'api/email/index.ts',
-    'api/email/invitation.ts',
-    'api/email/send-bulk-countdown.ts',
-    'api/email/send.ts',
     'api/email/verification.ts',
     'api/internal/maintenance/update/index.ts',
     'api/internal/webhooks/payment.ts',
@@ -156,6 +157,8 @@ const BARE_EXPORT_RE = /export\s*\{([^}]*)\}\s*;/g;
 const IMPORT_RE = /import\s+([^;]*?)\s+from\s+['"]([^'"]+)['"]/g;
 const WITHAUTH_RE = /\bwithAuth(?:AllowUnverified)?\s*\(/;
 const PUBLIC_MARKER_RE = /@public-endpoint:/;
+/** Non-withAuth guards: the subscription endpoint wrappers (token verified inside) and shared-secret/HMAC checks for internal callers. */
+const SELF_GUARD_RE = /\bsubscription(?:Consumer|Admin)Endpoint\s*\(|\bverifyWebhookSecret\s*\(|\bsafeEqual\s*\(|\b[A-Z_]*INTERNAL_(?:WEBHOOK_SECRET|SECRET|API_KEY)\b|crypto\.subtle\.verify\(\s*'HMAC'/;
 
 /** Remove block and line comments so `withAuth(` in a comment is not mistaken for a guard. */
 function stripComments(src: string): string {
@@ -284,7 +287,16 @@ function guardedByParent(h: HandlerFile, all: HandlerFile[]): { parent: string; 
     return null;
 }
 
-type Category = 'guarded' | 'public' | 'router-or-parent';
+/** F applies its own non-withAuth guard, or re-exports / references a handler from a module that does. */
+function selfGuarded(h: HandlerFile, srcOf: (abs: string) => string): boolean {
+    if (SELF_GUARD_RE.test(h.code)) return true;
+    const reexports = [...h.code.matchAll(new RegExp(REEXPORT_FROM_RE.source, 'g'))].map((m) => resolveImport(h.abs, m[2]));
+    const referenced = h.imports.filter((im) => im.locals.some((local) => new RegExp(`\\b${local}\\b`).test(h.code.replace(im.raw, ''))))
+        .map((im) => im.target);
+    return [...reexports, ...referenced].some((target) => !!target && SELF_GUARD_RE.test(stripComments(srcOf(target))));
+}
+
+type Category = 'guarded' | 'public' | 'router-or-parent' | 'self-guarded';
 interface Classification { category: Category | 'VIOLATION'; detail: string; }
 
 describe('CC-2 / Property 6: every exported Function handler is guarded or explicitly public', () => {
@@ -309,6 +321,7 @@ describe('CC-2 / Property 6: every exported Function handler is guarded or expli
         if (ROUTER_PARENT_ALLOWLIST.has(h.rel)) {
             return { category: 'router-or-parent', detail: 'allowlisted router or parent-guarded handler' };
         }
+        if (selfGuarded(h, srcOf)) return { category: 'self-guarded', detail: 'subscription endpoint or shared-secret guard' };
         return { category: 'VIOLATION', detail: 'no withAuth wrapper, no @public-endpoint marker, not a known delegating router/sub-handler' };
     }
 
@@ -329,7 +342,7 @@ describe('CC-2 / Property 6: every exported Function handler is guarded or expli
         for (const h of handlers) classifications.set(h.rel, classify(h));
         publicMarked = handlers.filter((h) => hasPublicMarker(h)).map((h) => h.rel).sort();
 
-        const counts = { guarded: 0, public: 0, 'router-or-parent': 0, VIOLATION: 0 } as Record<string, number>;
+        const counts = { guarded: 0, public: 0, 'router-or-parent': 0, 'self-guarded': 0, VIOLATION: 0 } as Record<string, number>;
         for (const c of classifications.values()) counts[c.category]++;
         // eslint-disable-next-line no-console
         console.log(
@@ -338,6 +351,7 @@ describe('CC-2 / Property 6: every exported Function handler is guarded or expli
             `  guarded (withAuth): ${counts.guarded}\n` +
             `  public (annotated): ${counts.public}\n` +
             `  router/parent-guarded: ${counts['router-or-parent']}\n` +
+            `  self-guarded (subscription/shared secret): ${counts['self-guarded']}\n` +
             `  VIOLATIONS: ${counts.VIOLATION}\n` +
             `=== end sweep ===\n`,
         );
@@ -442,7 +456,7 @@ describe('CC-2 / Property 6: every exported Function handler is guarded or expli
         fc.assert(
             fc.property(fc.constantFrom(...handlers), (h) => {
                 const c = classifications.get(h.rel)!;
-                return c.category === 'guarded' || c.category === 'public' || c.category === 'router-or-parent';
+                return c.category === 'guarded' || c.category === 'public' || c.category === 'router-or-parent' || c.category === 'self-guarded';
             }),
             { numRuns: Math.min(50, handlers.length) },
         );

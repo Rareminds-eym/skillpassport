@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 
-import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
 
 const logger = getLogger('puter-demo');
@@ -277,12 +276,6 @@ const renderMessageContent = (content: unknown): string => {
   return String(content);
 };
 
-interface TableData {
-  name: string;
-  count: number;
-  sample: any[];
-  columns: string[];
-}
 
 const PuterDemo = () => {
   // Chat state
@@ -296,9 +289,6 @@ const PuterDemo = () => {
   const [authLoading, setAuthLoading] = useState(false);
   const [puterUsage, setPuterUsage] = useState<Record<string, unknown> | null>(null);
   
-  // Database state
-  const [tables, setTables] = useState<TableData[]>([]);
-  const [loadingTables, setLoadingTables] = useState(true);
   
   // Image generation state
   const [imagePrompt, setImagePrompt] = useState('');
@@ -331,7 +321,7 @@ const PuterDemo = () => {
   const [isDownloading, setIsDownloading] = useState(false);
   
   // UI state
-  const [activeTab, setActiveTab] = useState<'chat' | 'database' | 'image'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'image'>('chat');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const downloadMenuRef = useRef<HTMLDivElement>(null);
 
@@ -438,28 +428,6 @@ const PuterDemo = () => {
     }
   };
 
-  // Fetch database tables
-  useEffect(() => {
-    const fetchTables = async () => {
-      setLoadingTables(true);
-      try {
-        const result = await apiPost('/explorer/actions', { action: 'table-samples' });
-        const tablesData = result?.data as Record<string, any> | undefined;
-        const results: TableData[] = tablesData
-          ? Object.entries(tablesData).map(([name, info]: [string, any]) => ({
-              name, count: info.count, sample: info.sample, columns: info.columns,
-            }))
-          : [];
-        setTables(results);
-      } catch (error) {
-        logger.error('Error fetching tables', error as Error);
-      } finally {
-        setLoadingTables(false);
-      }
-    };
-    fetchTables();
-  }, []);
-
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
@@ -484,10 +452,7 @@ const PuterDemo = () => {
     setLoading(true);
 
     try {
-      const dbContext = tables.length > 0 
-        ? `\n\nDatabase Context:\n${tables.map(t => `- ${t.name}: [${t.columns.join(', ')}]`).join('\n')}`
-        : '';
-      const prompt = `You are a helpful AI assistant. ${dbContext}\n\nUser: ${input}`;
+      const prompt = `You are a helpful AI assistant.\n\nUser: ${input}`;
       const response = await window.puter.ai.chat(prompt, { model: 'gpt-4o-mini' });
       const responseText = extractAIResponse(response);
       setMessages(prev => [...prev, { role: 'assistant', content: responseText, timestamp: new Date() }]);
@@ -1028,14 +993,6 @@ showpage
             }`}
           >
             🎨 Image Generation
-          </button>
-          <button
-            onClick={() => setActiveTab('database')}
-            className={`px-4 py-2 rounded-lg font-medium transition-all ${
-              activeTab === 'database' ? 'bg-purple-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
-            }`}
-          >
-            🗄️ Database
           </button>
         </div>
 
@@ -1665,63 +1622,6 @@ showpage
                 </div>
               </div>
             )}
-          </div>
-        )}
-
-        {/* Database Tab */}
-        {activeTab === 'database' && (
-          <div className="bg-gray-800/50 backdrop-blur-sm rounded-2xl border border-gray-700 overflow-hidden">
-            <div className="p-4 border-b border-gray-700">
-              <h2 className="text-xl font-semibold text-white">🗄️ Supabase Database</h2>
-              <p className="text-gray-400 text-sm mt-1">Live data from your database</p>
-            </div>
-
-            <div className="p-4 space-y-4 max-h-[600px] overflow-y-auto">
-              {loadingTables ? (
-                <div className="text-center py-8">
-                  <div className="animate-spin w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full mx-auto mb-2" />
-                  <p className="text-gray-400">Loading tables...</p>
-                </div>
-              ) : tables.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  <p>No tables found or connection error</p>
-                </div>
-              ) : (
-                tables.map((table) => (
-                  <div key={table.name} className="bg-gray-700/50 rounded-xl p-4">
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-lg font-semibold text-white capitalize">📊 {table.name}</h3>
-                      <span className="text-xs bg-purple-500/20 text-purple-300 px-2 py-1 rounded-full">
-                        {table.count} rows
-                      </span>
-                    </div>
-                    <div className="text-xs text-gray-400 mb-2">Columns: {table.columns.join(', ')}</div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="border-b border-gray-600">
-                            {table.columns.slice(0, 4).map((col) => (
-                              <th key={col} className="text-left py-2 px-2 text-gray-300 font-medium">{col}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {table.sample.map((row, idx) => (
-                            <tr key={idx} className="border-b border-gray-600/50">
-                              {table.columns.slice(0, 4).map((col) => (
-                                <td key={col} className="py-2 px-2 text-gray-400 truncate max-w-[150px]">
-                                  {String(row[col] || '-').substring(0, 30)}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
           </div>
         )}
 

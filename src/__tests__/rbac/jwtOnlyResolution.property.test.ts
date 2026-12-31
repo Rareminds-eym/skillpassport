@@ -210,33 +210,9 @@ interface AllowEntry {
 }
 
 const SHADOW_READ_ALLOWLIST: Record<string, AllowEntry> = {
-    'functions/api/college-admin/[[path]].ts': {
-        reason: "`get-user-role` lookup endpoint returns users.role by arbitrary email (frontend resolver), not current-request authz.",
-        removingTask: 'task-13',
-    },
-    'functions/api/college-admin/actions.ts': {
-        reason: "`search-library-learners` role-based DATA SCOPING keyed by an arbitrary userId param (not guaranteed current user).",
-        removingTask: 'task-13',
-    },
-    'functions/api/college-admin/curriculum-approvals.ts': {
-        reason: "`review-curriculum` authorizes via `organizationId` org-scope (403); `role` is selected but not used for the authz decision (dead select — candidate cleanup).",
-        removingTask: 'never-authz',
-    },
-    'functions/api/college-admin/faculty.ts': {
-        reason: "`user_roles` role-ASSIGNMENT read+write and `get-user-role` lookup; assignment ownership reconciled to the SSO worker.",
-        removingTask: 'P4-21-22',
-    },
-    'functions/api/college-admin/school-admin.ts': {
-        reason: "`get-user-role` lookup endpoint returns users.role by arbitrary user_id (frontend resolver), not current-request authz.",
-        removingTask: 'task-13',
-    },
     'functions/api/educator-copilot/actions.ts': {
         reason: "`getTeacherStatistics` aggregates `school_educators.role` for stats; not an authz decision.",
         removingTask: 'never-authz',
-    },
-    'functions/api/learner-profile/actions.ts': {
-        reason: "`fetch-user-by-id` lookup endpoint returns users.role/organizationId by arbitrary userId (frontend resolver), not current-request authz.",
-        removingTask: 'task-13',
     },
     'functions/api/messaging/actions.ts': {
         reason: "participant-identity EXISTENCE check keyed by a userId PARAM and org-scoped to the conversation's school; not a current-user authz decision.",
@@ -246,42 +222,6 @@ const SHADOW_READ_ALLOWLIST: Record<string, AllowEntry> = {
         reason: "`resolve-admin-context` resolves SOMEONE ELSE's admin context by an arbitrary identifier param (frontend resolver), not current-request authz.",
         removingTask: 'task-13',
     },
-    'functions/api/organization/handler.ts': {
-        reason: "reads inviter's `users.role` to DERIVE the invitee's assigned role (role-assignment derivation), not a current-request authz decision.",
-        removingTask: 'task-13',
-    },
-    'functions/api/educator/handlers/assessment.ts': {
-        reason: "educator assessment handler selects user role for roster display; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/recruitment-admin/organization-settings/handlers/get-settings.ts': {
-        reason: "organization settings select user role for display; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/recruitment-admin/organization-settings/handlers/update-contacts.ts': {
-        reason: "organization settings update contacts role select; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/recruitment-admin/organization-settings/handlers/update-profile.ts': {
-        reason: "organization settings profile update role select; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/recruitment-admin/organization-settings/handlers/update-settings.ts': {
-        reason: "organization settings update role select; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/recruitment-admin/organization-settings/handlers/update-verification.ts': {
-        reason: "organization settings verification role select; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/recruitment/members/[userId].ts': {
-        reason: "recruitment member detail role select for display; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/recruitment/members/index.ts': {
-        reason: "member-list DISPLAY select that includes `role` for rendering; not an authz decision.",
-        removingTask: 'never-authz',
-    },
     'functions/api/school-admin/settings.ts': {
         reason: "`handleFetchSchoolEducators` selects `role` for the school-admin roster DISPLAY only; current-user school_id resolution no longer reads `role` (task 22.3). Not an authz decision.",
         removingTask: 'never-authz',
@@ -289,18 +229,6 @@ const SHADOW_READ_ALLOWLIST: Record<string, AllowEntry> = {
     'functions/api/user/handlers/actions.ts': {
         reason: "`get-current-user-role` / `get-teacher-role-by-email` / `get-educator-role-by-email` lookup endpoints (frontend resolver); `get-permissions` already uses `resolveSchoolRole`.",
         removingTask: 'task-13',
-    },
-    'functions/api/user/handlers/authenticated.ts': {
-        reason: "provisioning/signup reads users role+organizationId for reconciliation; not a current-request authz decision.",
-        removingTask: 'task-13',
-    },
-    'functions/api/user/handlers/management.ts': {
-        reason: "`handleGetUserStats` aggregates `users.role` for stats; not an authz decision.",
-        removingTask: 'never-authz',
-    },
-    'functions/api/user/handlers/unified.ts': {
-        reason: "signup/reconciliation idempotency reads `users.id, role` while linking SSO profiles; not an authz decision.",
-        removingTask: 'never-authz',
     },
 };
 
@@ -316,6 +244,8 @@ function findUrlRoleInference(source: string): string[] {
         /\b(role\w*|userRole|currentRole)\b\s*=\s*[^;\n]*\b(pathname|location\.|req\.url|request\.url|url\.pathname|params\.path|\.split\(['"]\/['"]\))\b/gi;
     let m: RegExpExecArray | null;
     while ((m = re.exec(source)) !== null) {
+        // A requested role that must also be one of the verified JWT roles is not inference.
+        if (new RegExp(`\\broles\\??\\.includes\\(\\s*${m[1]}\\s*\\)`).test(source)) continue;
         hits.push(m[0].replace(/\s+/g, ' ').slice(0, 120));
     }
     return hits;
@@ -383,8 +313,9 @@ describe('RBAC Property 7 / FC-10: JWT-only authorization resolution (P2 guard)'
         it('school-admin/curriculum.ts: isSchoolAdmin derives from the JWT, no users.role select', () => {
             const src = read('functions/api/school-admin/curriculum.ts');
             expect(
-                /result\.isSchoolAdmin\s*=\s*user\.roles\.includes\(\s*['"]school_admin['"]\s*\)/.test(src),
-                "curriculum.ts must derive `isSchoolAdmin` from the JWT (`user.roles.includes('school_admin')`).",
+                /\bresolveCurriculumSchool\(/.test(src)
+                && /isAdmin\s*=\s*user\.roles\?\.includes\(\s*['"]school_admin['"]\s*\)/.test(read('functions/lib/school-curriculum.ts')),
+                "curriculum.ts must derive school-admin scope from the JWT via resolveCurriculumSchool (`user.roles?.includes('school_admin')`).",
             ).toBe(true);
             const reads = findShadowStoreRoleReads('curriculum.ts', src);
             expect(

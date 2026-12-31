@@ -1,5 +1,6 @@
 import type { VerifiedAuthUser } from '@rareminds-eym/auth-core';
 import { getServiceClient } from './supabase';
+import { platformOrgId } from './platform-org';
 
 /** A delegated employee grant allows ONLY the scoped teaching API, not general educator/billing APIs. */
 /** Educators and platform trainers, including accounts provisioned in assigned-trainer portal mode. */
@@ -8,9 +9,11 @@ export function isTeachingStaff(user: Pick<VerifiedAuthUser, 'roles' | 'user_met
 }
 export async function guardExternalTeachingRequest(user: VerifiedAuthUser, env: any, request: Request): Promise<Response | null> {
   if (!isTeachingStaff(user)) return null;
+  const platformOrg = platformOrgId(env);
+  if (!platformOrg) return Response.json({ error: 'Educator access could not be verified', code: 'TEACHING_ACCESS_UNAVAILABLE' }, { status: 503 });
   const { data: staff, error } = await getServiceClient(env).from('organization_staff')
     .select('id, account_status, metadata').eq('user_id', user.sub)
-    .eq('organization_id', '00000000-0000-0000-0000-000000000001').maybeSingle();
+    .eq('organization_id', platformOrg).maybeSingle();
   if (error) return Response.json({ error: 'Educator access could not be verified', code: 'TEACHING_ACCESS_UNAVAILABLE' }, { status: 503 });
   if (!staff) {
     return user.user_metadata?.portal_mode === 'assigned_trainer'

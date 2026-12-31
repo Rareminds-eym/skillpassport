@@ -160,7 +160,7 @@ export async function requireAdminRequestFeature(
 
 const STAFF_API = /^\/api\/((college|school|university)-admin|placement|class-management|kpi-dashboard|admin-notifications)(\/|$)/;
 const INSTITUTION_TYPES = ['college', 'school', 'university'];
-const STAFF_ROLES: readonly string[] = ['college_admin', 'school_admin', 'university_admin', ...ROLE_CATEGORIES.educator, ...ROLE_CATEGORIES.system];
+const STAFF_ROLES: readonly string[] = ['college_admin', 'school_admin', 'university_admin', ...ROLE_CATEGORIES.educator];
 // The only staff-API modules learner and recruiter screens call. '*' modules authorize their own
 // records; the listed classes actions are re-checked against the caller's own learner row below.
 const NON_STAFF_MODULES: Record<string, '*' | readonly string[]> = {
@@ -262,7 +262,7 @@ export async function requireOwnInstitution(
   const url = new URL(request.url);
   if (!STAFF_API.test(url.pathname)) return null;
   const roles = user.roles ?? [];
-  if (!roles.some(role => SCOPED_ROLES.includes(role)) || roles.some(role => (ROLE_CATEGORIES.system as readonly string[]).includes(role))) return null;
+  if (!roles.some(role => SCOPED_ROLES.includes(role))) return null;
   const params = await requestParams(request);
   const sources = [params, params.data && typeof params.data === 'object' && !Array.isArray(params.data) ? params.data : {}];
   const named = [...new Set(sources.flatMap(source => TENANT_KEYS.map(key => source[key])).filter(

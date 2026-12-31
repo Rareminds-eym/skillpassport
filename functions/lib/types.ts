@@ -64,6 +64,8 @@ export type PagesEnv = {
   LTE_INTERNAL_SECRET?: string;
   /** Managed catalogue origin supplied by the deployment's Wrangler variables. */
   SP_DASH_CATALOG_URL?: string;
+  /** Rareminds platform organization; only its super_admins may use the sp-dash subscription admin API. */
+  PLATFORM_ORG_ID?: string;
   /**
    * Cookie domain for refresh-token scoping across subdomains.
    * Production: ".rareminds.in"  →  __Secure-refresh_token; Domain=.rareminds.in

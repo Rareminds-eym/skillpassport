@@ -55,9 +55,4 @@ describe('RBAC remediation', () => {
     await onRequest(post('/api/learners', { id: 'own', bio: 'x' }));
     expect(state.calls).toContain('learners.or(["user_id.eq.11111111-1111-4111-8111-111111111111"])');
   });
-  it('keeps the debug explorer for platform staff only', async () => {
-    state.user = user(['college_admin']);
-    const { onRequestPost } = await import('../api/explorer/actions');
-    expect((await onRequestPost(post('/api/explorer/actions', { action: 'table-samples' }))).status).toBe(403);
-  });
 });
