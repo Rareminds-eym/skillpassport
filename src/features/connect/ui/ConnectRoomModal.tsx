@@ -309,7 +309,11 @@ export const ConnectRoomModal: React.FC<ConnectRoomModalProps> = ({
 
             <div className="space-y-2">
               {participants
-                .filter((p) => p.role === 'learner' || p.role === 'attendee')
+                .filter(
+                  (p) =>
+                    (p.role === 'learner' || p.role === 'attendee') &&
+                    (p.grant_state === 'admitted' || Boolean(p.connect_attendance_summary?.first_join)),
+                )
                 .map((p) => (
                   <div key={p.id} className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs">
                     <div className="mb-2 flex items-center justify-between">
