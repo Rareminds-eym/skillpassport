@@ -11,6 +11,8 @@
 
 # Runtime environment tag
 ENVIRONMENT=development
+# Rareminds platform organization (sp-dash subscription admin API)
+PLATFORM_ORG_ID=00000000-0000-0000-0000-000000000001
 
 # Origin used for links in emails (footers, invitation and registration links).
 # Local `pages:dev` otherwise inherits the production APP_URL from wrangler.toml.

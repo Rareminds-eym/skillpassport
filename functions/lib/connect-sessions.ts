@@ -5,9 +5,11 @@ import {
   evaluateTargetPolicy,
   isAdminPolicyActor,
   mapRoleToPolicyActor,
+  SP2_ROLES,
   type PolicyActor,
 } from './connect-policy';
 import type { PagesEnv } from './types';
+import { platformOrgId } from './platform-org';
 
 export interface AuthUserLike {
   id: string;
@@ -16,10 +18,18 @@ export interface AuthUserLike {
   roles?: readonly string[];
   organizationId?: string | null;
   organization_id?: string | null;
+  /** Verified token organization. */
+  org_id?: string | null;
 }
 
-export function getActorFromUser(user: AuthUserLike): PolicyActor {
-  return mapRoleToPolicyActor(user.roles?.length ? user.roles : user.role);
+/** Platform staff are sp2 only in the platform organization; elsewhere their other roles decide. */
+export function getActorFromUser(user: AuthUserLike, env: { PLATFORM_ORG_ID?: unknown }): PolicyActor {
+  const roles = user.roles?.length ? user.roles : user.role ? [user.role] : [];
+  const actor = mapRoleToPolicyActor(roles);
+  if (actor !== 'sp2') return actor;
+  const platform = platformOrgId(env);
+  if (platform && user.org_id?.toLowerCase() === platform) return 'sp2';
+  return mapRoleToPolicyActor(roles.filter((role) => !SP2_ROLES.includes(String(role).toLowerCase())));
 }
 
 export interface AudienceTargetInput {
@@ -194,7 +204,7 @@ export async function createConnectSession(
   user: AuthUserLike,
   input: CreateSessionInput,
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const orgId = await resolveUserOrgId(env, user);
 
   if (!orgId) {
@@ -425,7 +435,7 @@ export async function createConnectSession(
         approval_status: string;
       }>) {
         if (aud.approval_status !== 'approved') continue;
-        if (aud.target_org_id === '00000000-0000-0000-0000-000000000001') continue;
+        if (aud.target_org_id === platformOrgId(env)) continue;
 
         if (aud.group_type === 'school_class' && aud.group_key) {
           const { data: lrns } = await supabase
@@ -631,7 +641,7 @@ export async function createConnectSession(
 }
 
 export async function listConnectSessions(env: PagesEnv, user: AuthUserLike) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const orgId = await resolveUserOrgId(env, user);
   const supabase = getServiceClient(env);
   const connectDb = supabase;
@@ -685,9 +695,8 @@ export async function listConnectSessions(env: PagesEnv, user: AuthUserLike) {
   );
   const sessionIds = new Set<string>(participantSessionIds);
 
-  const audienceOrgIds = orgId
-    ? Array.from(new Set([orgId, '00000000-0000-0000-0000-000000000001']))
-    : ['00000000-0000-0000-0000-000000000001'];
+  const platformOrg = platformOrgId(env);
+  const audienceOrgIds = [...new Set([orgId, platformOrg].filter((id): id is string => !!id))];
 
   const { data: audRows } = await connectDb
     .from('connect_session_audiences')
@@ -736,7 +745,7 @@ export async function listConnectSessions(env: PagesEnv, user: AuthUserLike) {
     if (row.group_type === 'invite_only' && !isAdminPolicyActor(actor)) {
       continue;
     }
-    if (actor === 'LRN' && row.target_org_id !== '00000000-0000-0000-0000-000000000001') {
+    if (actor === 'LRN' && row.target_org_id !== platformOrg) {
       const matchesGroup =
         row.group_type === 'org' ||
         (row.group_type === 'school_class' && learnerClassId && row.group_key === learnerClassId) ||
@@ -779,7 +788,7 @@ export async function getAcademicOptions(
   user: AuthUserLike,
   requestedOrgId?: string | null,
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const ownOrgId = await resolveUserOrgId(env, user);
   const supabase = getServiceClient(env);
 
@@ -1015,7 +1024,7 @@ export async function cancelConnectSession(
 }
 
 export async function listPendingApprovals(env: PagesEnv, user: AuthUserLike) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   if (!isAdminPolicyActor(actor)) throw new Error('FORBIDDEN');
 
   const orgId = await resolveUserOrgId(env, user);
@@ -1051,7 +1060,7 @@ export async function decideAudienceApproval(
   decision: 'approved' | 'rejected',
   reason?: string,
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   if (!isAdminPolicyActor(actor)) throw new Error('FORBIDDEN');
 
   const orgId = await resolveUserOrgId(env, user);
@@ -1098,7 +1107,7 @@ export async function decideAudienceApproval(
 }
 
 export async function getModePolicies(env: PagesEnv, user: AuthUserLike, orgIdParam?: string | null) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const userOrgId = await resolveUserOrgId(env, user);
   const targetOrgId = actor === 'sp2' && orgIdParam ? orgIdParam : userOrgId;
   if (!targetOrgId) throw new Error('MISSING_ORGANIZATION');
@@ -1123,7 +1132,7 @@ export async function updateModePolicyFlag(
   user: AuthUserLike,
   input: { orgId?: string; mode: 'classroom' | 'webinar'; enabled: boolean },
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   if (!isAdminPolicyActor(actor)) throw new Error('FORBIDDEN');
 
   const userOrgId = await resolveUserOrgId(env, user);
@@ -1170,7 +1179,7 @@ export async function listEligibleUsers(
     q?: string | null;
   },
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   if (actor === 'LRN') throw new Error('FORBIDDEN');
   const userOrgId = await resolveUserOrgId(env, user);
   const targetOrgId = actor === 'sp2' && params.orgId ? params.orgId : userOrgId;
@@ -1283,7 +1292,7 @@ export async function sendSessionInvitations(
   sessionId: string,
   input: { userIds: string[]; expiresAt: string },
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   if (actor === 'LRN') throw new Error('FORBIDDEN');
 
   const connectDb = getServiceClient(env);

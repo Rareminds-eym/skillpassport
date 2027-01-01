@@ -1,3 +1,4 @@
+// @public-endpoint: Public gallery of approved, consented publications with non-PII display fields.
 /**
  * Public Gallery Showcase Endpoint
  *

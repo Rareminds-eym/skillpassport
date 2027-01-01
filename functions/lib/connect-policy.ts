@@ -1,5 +1,7 @@
 export type PolicyActor = 'sp2' | 'SCH' | 'COL' | 'UNI' | 'REC' | 'EDU' | 'LRN';
 export type PolicyDecision = 'S' | 'A' | 'DENY';
+/** Platform staff roles; they act as sp2 only inside the platform organization (see getActorFromUser). */
+export const SP2_ROLES: readonly string[] = ['super_admin', 'platform_admin', 'rm_admin', 'sp2'];
 
 const MATRIX: Record<PolicyActor, Record<PolicyActor, PolicyDecision>> = {
   sp2: { sp2: 'S', SCH: 'S', COL: 'S', UNI: 'S', REC: 'S', EDU: 'S', LRN: 'S' },
@@ -22,7 +24,7 @@ export function mapRoleToPolicyActor(roleInput?: string | readonly string[] | nu
       : [];
 
   const normalized = list.map((r) => String(r).toLowerCase());
-  if (normalized.some((r) => r === 'super_admin' || r === 'platform_admin' || r === 'rm_admin' || r === 'sp2')) return 'sp2';
+  if (normalized.some((r) => SP2_ROLES.includes(r))) return 'sp2';
   if (normalized.some((r) => r.includes('university') && r.includes('admin'))) return 'UNI';
   if (normalized.some((r) => r.includes('college') && r.includes('admin'))) return 'COL';
   if (normalized.some((r) => r.includes('school') && r.includes('admin'))) return 'SCH';

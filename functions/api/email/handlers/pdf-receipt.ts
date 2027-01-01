@@ -9,7 +9,6 @@ import type { Env } from '../../../lib/types';
 import type { PreRegistration } from '../types';
 import { corsHeaders } from '../../../lib/cors';
 import { apiError } from '../../../lib/response';
-import { ROLE_CATEGORIES } from '../../../lib/roleCategories';
 import { getPreRegistrationByOrderId } from '../services/database';
 
 interface ReceiptRequestUser {
@@ -45,14 +44,12 @@ export async function handlePDFReceipt(
     }
 
     // Receipts contain personal/payment data: only the registration owner
-    // (matching account email) or a platform administrator may download.
-    // Order IDs are widely shared identifiers, not credentials.
-    const roles: readonly string[] = user?.roles ?? [];
-    const isPlatformAdmin = roles.some((role) => (ROLE_CATEGORIES.system as readonly string[]).includes(role));
+    // (matching account email) may download. Order IDs are widely shared
+    // identifiers, not credentials.
     const ownsReceipt = !!user?.email
       && !!data.email
       && user.email.toLowerCase() === data.email.toLowerCase();
-    if (!isPlatformAdmin && !ownsReceipt) {
+    if (!ownsReceipt) {
       return apiError(403, 'FORBIDDEN', 'You can only download your own receipts');
     }
 

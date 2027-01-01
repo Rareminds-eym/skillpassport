@@ -13,7 +13,6 @@ vi.mock('@/entities/user/lib/teacherValidation', () => ({ validateDocument: () =
 vi.mock('@/shared/model/authStore', () => ({ useUser: () => ({ id: 'admin' }), useAuthStore: { getState: () => ({ user: { id: 'admin' } }) } }));
 vi.mock('@/shared/api/apiClient', () => ({ apiPost: vi.fn() }));
 vi.mock('@/shared/api', () => ({ storageService: {} }));
-vi.mock('@/features/debug/ui/RoleDebugger', () => ({ default: () => null }));
 vi.mock('../TeacherBulkImport', () => ({ default: () => <div data-testid="teacher-bulk-import">bulk view</div> }));
 
 import TeacherOnboarding from '../TeacherOnboarding';

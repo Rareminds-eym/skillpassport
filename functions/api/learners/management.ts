@@ -27,7 +27,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
     return apiError(400, 'VALIDATION_ERROR', 'action is required', context.request, { startTime });
   }
   // Non-staff callers (learner screens) may only act on their own learner record.
-  const staffRoles: readonly string[] = [...ROLE_CATEGORIES.admin, ...ROLE_CATEGORIES.educator, ...ROLE_CATEGORIES.system];
+  const staffRoles: readonly string[] = [...ROLE_CATEGORIES.admin, ...ROLE_CATEGORIES.educator];
   if (!user.roles?.some((r: string) => staffRoles.includes(r))) {
     if (action === 'create-report') return apiError(403, 'FORBIDDEN', 'Staff only', context.request, { startTime });
     if (params.learnerId && params.learnerId !== user.id) {
