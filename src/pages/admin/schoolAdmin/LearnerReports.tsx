@@ -13,6 +13,7 @@ import { getLogger } from '@/shared/config/logging';
 import { apiPost } from '@/shared/api/apiClient';
 import { attendanceService, learnerReportService } from '@/features/learner-profile/api';
 import { useAuthStore } from '@/shared/model/authStore';
+import { SHOW_ATTENDANCE_THRESHOLD } from '@/shared/config/attendanceThreshold';
 
 
 interface LearnerReportData {
@@ -319,7 +320,7 @@ const LearnerReports: React.FC = () => {
                     <div className="w-full bg-gray-200 rounded-full h-1.5 mt-1">
                       <div
                         className={`h-1.5 rounded-full ${
-                          learner.attendancePercentage >= 75 ? 'bg-green-600' : 'bg-red-600'
+                          !SHOW_ATTENDANCE_THRESHOLD ? 'bg-indigo-600' : learner.attendancePercentage >= 75 ? 'bg-green-600' : 'bg-red-600'
                         }`}
                         style={{ width: `${learner.attendancePercentage}%` }}
                       ></div>

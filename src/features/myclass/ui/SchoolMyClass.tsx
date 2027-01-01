@@ -48,10 +48,12 @@ import {
 
 
 
-type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library' | 'online-session';
+type TabType = 'overview' | 'courses' | 'assignments' | 'timetable' | 'classmates' | 'curriculars' | 'exams' | 'results' | 'library' | 'online-session' | 'attendance' | 'leave';
 type TimetableViewType = 'week' | 'day';
 const SchoolCoursesTab = React.lazy(() => import('./tabs/SchoolCoursesTab'));
 const MyBooksTab = React.lazy(() => import('./tabs/MyBooksTab'));
+const AttendanceLeaveTab = React.lazy(() => import('./tabs/AttendanceLeaveTab'));
+const AttendanceHistoryTab = React.lazy(() => import('./tabs/AttendanceHistoryTab'));
 const ConnectSessionsPanel = React.lazy(() =>
   import('@/features/connect/ui/ConnectSessionsPanel').then((m) => ({ default: m.ConnectSessionsPanel }))
 );
@@ -80,10 +82,10 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
 
   // UI State
   const { search, key: locationKey } = useLocation();
-  const [activeTab, setActiveTab] = useState<TabType>(() => { const tab = new URLSearchParams(search).get('tab'); return tab === 'exams' || tab === 'results' ? tab : 'overview'; });
+  const [activeTab, setActiveTab] = useState<TabType>(() => { const tab = new URLSearchParams(search).get('tab'); return tab === 'exams' || tab === 'results' || tab === 'attendance' || tab === 'leave' ? tab : 'overview'; });
   useEffect(() => {
     const tab = new URLSearchParams(search).get('tab');
-    if (tab === 'exams' || tab === 'results') setActiveTab(tab);
+    if (tab === 'exams' || tab === 'results' || tab === 'attendance' || tab === 'leave') setActiveTab(tab);
   }, [search, locationKey]);
   const [timetableView, setTimetableView] = useState<TimetableViewType>('week');
   const [selectedDay, setSelectedDay] = useState<number>(new Date().getDay() || 1);
@@ -307,6 +309,12 @@ const SchoolMyClass: React.FC<SchoolMyClassProps> = ({ hasClassAssigned = true }
         <div className={activeTab === 'exams' || activeTab === 'results' ? 'min-w-0' : `bg-white rounded-xl shadow-sm border border-gray-200 ${activeTab === 'courses' ? '' : 'p-4 sm:p-6'}`}>
           {activeTab === 'courses' && (
             <React.Suspense fallback={<SchoolCoursesSkeleton />}><SchoolCoursesTab /></React.Suspense>
+          )}
+          {activeTab === 'attendance' && (
+            <React.Suspense fallback={<OverviewSkeletonLoader />}><AttendanceHistoryTab /></React.Suspense>
+          )}
+          {activeTab === 'leave' && (
+            <React.Suspense fallback={<OverviewSkeletonLoader />}><AttendanceLeaveTab /></React.Suspense>
           )}
           {activeTab === 'library' && (
             <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>

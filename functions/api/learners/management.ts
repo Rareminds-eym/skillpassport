@@ -175,6 +175,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       }
 
       case 'check-attendance-alerts': {
+        if (!isAdmin) return apiError(403, 'FORBIDDEN', 'Admin only', context.request, { startTime });
         const { error } = await supabase.rpc('check_attendance_alerts');
         if (error) return apiDbError(error, context.request, { startTime });
         return apiSuccess({ success: true }, context.request, { startTime });

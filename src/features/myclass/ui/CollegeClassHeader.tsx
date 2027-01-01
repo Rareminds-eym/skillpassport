@@ -76,7 +76,7 @@ const CollegeClassHeader: React.FC<CollegeClassHeaderProps> = ({ classInfo }) =>
             <p className="text-xs text-gray-500 mb-1">Learners</p>
             <p className="text-sm font-semibold text-gray-900">
               {classInfo.current_learners}
-              {classInfo.max_learners && classInfo.max_learners > 0 && `/${classInfo.max_learners}`}
+              {(classInfo.max_learners ?? 0) > 0 && `/${classInfo.max_learners}`}
             </p>
           </div>
         </div>

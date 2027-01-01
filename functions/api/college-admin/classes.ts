@@ -5,6 +5,7 @@ import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../li
 import { apiSuccess, apiDbError, apiError, apiMethodNotAllowed } from '../../lib/response';
 import { createLogger } from '../../lib/logger';
 import { aiSubmissionFiles } from './utils/ai-submission-files';
+import { ownInstitutions } from '../../lib/admin-gate';
 
 type EducatorType = 'school' | 'college';
 
@@ -1631,11 +1632,20 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!learnerId) return apiError(400, 'VALIDATION_ERROR', 'Missing learnerId', context.request, { startTime });
         const { data: learner, error: learnerError } = await supabase
           .from('learners')
-          .select('id, program_id, semester, section, college_class_id, college_id, program_section_id')
+          .select('id, user_id, program_id, semester, section, college_class_id, college_id, school_id, universityId, university_college_id, program_section_id')
           .eq('id', learnerId)
           .maybeSingle();
         if (learnerError) return apiDbError(learnerError, context.request, { startTime });
         if (!learner) return apiSuccess(null, context.request, { startTime });
+        // Anyone may read their own class details; staff only those of learners in their own institution.
+        if (learner.user_id !== user.id) {
+          const own = await ownInstitutions(supabase, user);
+          if (!own) return apiError(503, 'SERVICE_UNAVAILABLE', 'Unable to verify organization access. Please retry.', context.request, { startTime });
+          const institutions = [learner.college_id, learner.school_id, learner.universityId, learner.university_college_id];
+          if (!institutions.some(id => id && own.has(id))) {
+            return apiError(403, 'FORBIDDEN', 'This organization is outside your access', context.request, { startTime });
+          }
+        }
         const { data: program } = await supabase
           .from('programs')
           .select('id, name, code, department_id, degree_level')
@@ -1660,6 +1670,21 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .maybeSingle();
           if (collegeClass) classInfo = collegeClass;
         }
+        // Most college learners are not linked to a college_classes row, so count who shares their section
+        // (or, with no section record, their program, semester and section letter).
+        let learnerCount: number = classInfo?.current_learners || 0;
+        if (!learnerCount && (learner.program_section_id || (learner.program_id && learner.semester && learner.college_id))) {
+          let countQuery = supabase.from('learners').select('id', { count: 'exact', head: true }).not('is_deleted', 'is', true);
+          if (learner.program_section_id) {
+            countQuery = countQuery.eq('program_section_id', learner.program_section_id);
+          } else {
+            countQuery = countQuery.eq('college_id', learner.college_id).eq('program_id', learner.program_id).eq('semester', learner.semester);
+            countQuery = learner.section ? countQuery.eq('section', learner.section) : countQuery.is('section', null);
+          }
+          const { count, error: countError } = await countQuery;
+          if (countError) return apiDbError(countError, context.request, { startTime });
+          learnerCount = count ?? 0;
+        }
         return apiSuccess({
           id: learner.id,
           program_id: learner.program_id,
@@ -1670,7 +1695,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           section: learner.section || null,
           academic_year: await getCollegeLearnerAcademicYear(supabase, learner, program?.department_id) || '',
           college_name: college?.name || '',
-          current_learners: classInfo?.current_learners || 0,
+          current_learners: learnerCount,
           max_learners: classInfo?.max_learners || 0,
           college_id: learner.college_id,
           program_section_id: learner.program_section_id,

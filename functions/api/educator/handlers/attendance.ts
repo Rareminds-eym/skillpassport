@@ -3,6 +3,11 @@ import { getContextUser } from '../../../lib/auth';
 import { createLogger } from '../../../lib/logger';
 import { apiDbError, apiError, apiSuccess } from '../../../lib/response';
 import { getServiceClient } from '../../../lib/supabase';
+import {
+  authorizeSchoolSlot, buildCollegeRecords, callAttendanceRpc, getCollegeRoster, getSchoolRoster, MarkingError,
+  markingErrorResponse, normalizeMarks, requireDate, requireUuid, resolveCollegeTarget, resolveSchoolPeriodTarget,
+} from '../../../lib/attendance-marking';
+import { correctionOutcomes, createCorrectionRequest, pendingCorrectionIds } from '../../../lib/attendance-corrections';
 
 
 
@@ -282,40 +287,109 @@ export async function handleGetLearnersByProgramSection(params: any, context: Au
   return apiSuccess({ learners: learners || [] }, context.request, { startTime });
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Marking (PRD v1.2). The old delete-then-insert paths are replaced by the database functions, which check
+// state, date and roster completeness in one transaction. Identity comes from the token. The roster is read
+// on the server. Fields such as educatorUserId, schoolId, learner names or sessionUpdateData sent by the
+// screen are ignored. Scope: period registers and regular college sessions; daily and AM/PM wait for Q18.
+// ---------------------------------------------------------------------------------------------------
+
+function markingFailure(error: unknown, context: AuthenticatedContext, startTime: number) {
+  return markingErrorResponse(error, context.request, startTime) ?? apiDbError(error, context.request, { startTime });
+}
+
+/** Creates the period register for a slot and date if needed, opens it, and returns the roster and any draft. */
+export async function handleOpenSchoolRegister(params: any, context: AuthenticatedContext, startTime: number) {
+  const supabase = getSub(context);
+  const user = getContextUser(context);
+  try {
+    const target = await resolveSchoolPeriodTarget(supabase, user.id, params);
+    await callAttendanceRpc(supabase, 'open_register', { p_kind: 'school', p_id: target.registerId, p_actor: user.id });
+    const register = await supabase.from('attendance_registers').select('id, state, draft_marks, register_date').eq('id', target.registerId).maybeSingle();
+    if (register.error) throw register.error;
+    const learners = await getSchoolRoster(supabase, target.classId);
+    const existing = await supabase.from('attendance_records').select('learner_id, status, time_in, remarks').eq('register_id', target.registerId);
+    if (existing.error) throw existing.error;
+    return apiSuccess({ register: register.data, learners, existingRecords: existing.data ?? [] }, context.request, { startTime });
+  } catch (error) {
+    return markingFailure(error, context, startTime);
+  }
+}
+
+/** Opens a regular college session and returns the roster and any draft. */
+export async function handleOpenCollegeSession(params: any, context: AuthenticatedContext, startTime: number) {
+  const supabase = getSub(context);
+  const user = getContextUser(context);
+  try {
+    const target = await resolveCollegeTarget(supabase, user.id, params.sessionId);
+    await callAttendanceRpc(supabase, 'open_register', { p_kind: 'college', p_id: target.session.id, p_actor: user.id });
+    const session = await supabase.from('college_attendance_sessions').select('id, state, draft_marks, date').eq('id', target.session.id).maybeSingle();
+    if (session.error) throw session.error;
+    const learners = await getCollegeRoster(supabase, target.session);
+    const existing = await supabase.from('college_attendance_records').select('learner_id, status, time_in, remarks').eq('session_id', target.session.id);
+    if (existing.error) throw existing.error;
+    return apiSuccess({ register: session.data, learners, existingRecords: existing.data ?? [] }, context.request, { startTime });
+  } catch (error) {
+    return markingFailure(error, context, startTime);
+  }
+}
+
+/** Saves partial marks as a draft. Drafts never reach reports. Send sessionId (college) or registerId / slotId + selectedDate (school). */
+export async function handleSaveAttendanceDraft(params: any, context: AuthenticatedContext, startTime: number) {
+  const supabase = getSub(context);
+  const user = getContextUser(context);
+  try {
+    const marks = normalizeMarks(params.marks);
+    if (params.sessionId !== undefined && params.sessionId !== null) {
+      const target = await resolveCollegeTarget(supabase, user.id, params.sessionId);
+      await callAttendanceRpc(supabase, 'open_register', { p_kind: 'college', p_id: target.session.id, p_actor: user.id });
+      const saved = await callAttendanceRpc(supabase, 'save_attendance_draft', { p_kind: 'college', p_id: target.session.id, p_marks: marks, p_actor: user.id });
+      return apiSuccess(saved, context.request, { startTime });
+    }
+    const target = await resolveSchoolPeriodTarget(supabase, user.id, params);
+    await callAttendanceRpc(supabase, 'open_register', { p_kind: 'school', p_id: target.registerId, p_actor: user.id });
+    const saved = await callAttendanceRpc(supabase, 'save_attendance_draft', { p_kind: 'school', p_id: target.registerId, p_marks: marks, p_actor: user.id });
+    return apiSuccess(saved, context.request, { startTime });
+  } catch (error) {
+    return markingFailure(error, context, startTime);
+  }
+}
+
+/** Throws away the saved draft of a register or session the caller is assigned to; it goes back to open, unmarked. Same ids as save. */
+export async function handleDiscardAttendanceDraft(params: any, context: AuthenticatedContext, startTime: number) {
+  const supabase = getSub(context);
+  const user = getContextUser(context);
+  try {
+    if (params.sessionId !== undefined && params.sessionId !== null) {
+      const target = await resolveCollegeTarget(supabase, user.id, params.sessionId);
+      const result = await callAttendanceRpc(supabase, 'discard_attendance_draft', { p_kind: 'college', p_id: target.session.id, p_actor: user.id });
+      return apiSuccess(result, context.request, { startTime });
+    }
+    const target = await resolveSchoolPeriodTarget(supabase, user.id, params);
+    const result = await callAttendanceRpc(supabase, 'discard_attendance_draft', { p_kind: 'school', p_id: target.registerId, p_actor: user.id });
+    return apiSuccess(result, context.request, { startTime });
+  } catch (error) {
+    return markingFailure(error, context, startTime);
+  }
+}
+
+/** Submits a period register. Send registerId, or slotId + selectedDate (the shape the screen uses today). */
 export async function handleSubmitSchoolAttendance(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
-  const { schoolId, educatorUserId, selectedDate, slotId, records } = params;
-  if (!schoolId || !educatorUserId || !selectedDate || !slotId || !records || !Array.isArray(records)) {
-    return apiError(400, 'VALIDATION_ERROR', 'Missing required parameters', context.request, { startTime });
+  const user = getContextUser(context);
+  try {
+    const marks = normalizeMarks(params.records);
+    const target = await resolveSchoolPeriodTarget(supabase, user.id, params);
+    const roster = await getSchoolRoster(supabase, target.classId);
+    await callAttendanceRpc(supabase, 'open_register', { p_kind: 'school', p_id: target.registerId, p_actor: user.id });
+    const result = await callAttendanceRpc<{ counts: Record<string, number> }>(supabase, 'submit_school_register', {
+      p_register_id: target.registerId, p_records: marks, p_expected_ids: roster.map(l => l.id),
+      p_actor: user.id, p_educator_id: target.educatorId,
+    });
+    return apiSuccess({ submitted: true, registerId: target.registerId, counts: result?.counts }, context.request, { startTime });
+  } catch (error) {
+    return markingFailure(error, context, startTime);
   }
-
-  await supabase
-    .from('attendance_records')
-    .delete().is('assessment_id',null)
-    .eq('school_id', schoolId)
-    .eq('date', selectedDate)
-    .eq('slot_id', slotId);
-
-  const recordsToInsert = records.map((record: any) => ({
-    learner_id: record.learner_id,
-    school_id: schoolId,
-    date: selectedDate,
-    status: record.status,
-    time_in: record.time_in || null,
-    time_out: null,
-    marked_by: educatorUserId,
-    remarks: record.remarks || null,
-    mode: 'manual',
-    otp_verified: false,
-    slot_id: slotId,
-  }));
-
-  const { error: insertError } = await supabase
-    .from('attendance_records')
-    .insert(recordsToInsert);
-
-  if (insertError) return apiDbError(insertError, context.request, { startTime });
-  return apiSuccess({ submitted: true }, context.request, { startTime });
 }
 
 export async function handleGetProgramDetails(params: any, context: AuthenticatedContext, startTime: number) {
@@ -351,35 +425,23 @@ export async function handleGetFacultyName(params: any, context: AuthenticatedCo
   return apiSuccess(facultyData, context.request, { startTime });
 }
 
+/** Submits a regular college session taught by the caller. Rows are built on the server from the session and the roster. */
 export async function handleSubmitCollegeAttendance(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
-  const { sessionId, selectedDate, records, sessionUpdateData } = params;
-  if (!sessionId || !selectedDate || !records || !Array.isArray(records)) {
-    return apiError(400, 'VALIDATION_ERROR', 'Missing required parameters', context.request, { startTime });
+  const user = getContextUser(context);
+  try {
+    const marks = normalizeMarks(params.records);
+    const target = await resolveCollegeTarget(supabase, user.id, params.sessionId);
+    const roster = await getCollegeRoster(supabase, target.session);
+    await callAttendanceRpc(supabase, 'open_register', { p_kind: 'college', p_id: target.session.id, p_actor: user.id });
+    const result = await callAttendanceRpc<{ counts: Record<string, number> }>(supabase, 'submit_college_session', {
+      p_session_id: target.session.id, p_records: buildCollegeRecords(marks, roster),
+      p_expected_ids: roster.map(l => l.id), p_actor: user.id,
+    });
+    return apiSuccess({ submitted: true, counts: result?.counts }, context.request, { startTime });
+  } catch (error) {
+    return markingFailure(error, context, startTime);
   }
-
-  await supabase
-    .from('college_attendance_records')
-    .delete()
-    .eq('session_id', sessionId)
-    .eq('date', selectedDate);
-
-  const { error: recordsError } = await supabase
-    .from('college_attendance_records')
-    .insert(records);
-
-  if (recordsError) return apiDbError(recordsError, context.request, { startTime });
-
-  if (sessionUpdateData) {
-    const { error: sessionUpdateError } = await supabase
-      .from('college_attendance_sessions')
-      .update(sessionUpdateData)
-      .eq('id', sessionId);
-
-    if (sessionUpdateError) return apiDbError(sessionUpdateError, context.request, { startTime });
-  }
-
-  return apiSuccess({ submitted: true }, context.request, { startTime });
 }
 
 export async function handleGetTimetableSlotId(params: any, context: AuthenticatedContext, startTime: number) {
@@ -597,32 +659,44 @@ export async function handleProcessSchoolSlots(params: any, context: Authenticat
   }
 }
 
+/**
+ * Read-only view of a period's class list and saved marks (used to show a submitted or locked register).
+ * Only an educator who may work with this slot on this date can read it. The school comes from the educator's
+ * own record, never from the request, and the class must be the slot's class.
+ */
 export async function handleStartSchoolAttendanceSession(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
-  const { schoolId, slotId, classId, selectedDate } = params;
-  if (!schoolId || !slotId || !classId) return apiError(400, 'VALIDATION_ERROR', 'Missing required parameters', context.request, { startTime });
+  const user = getContextUser(context);
 
   try {
-    const { data: classlearners } = await supabase
+    const slotId = requireUuid(params?.slotId, 'slotId');
+    const classId = requireUuid(params?.classId, 'classId');
+    const selectedDate = requireDate(params?.selectedDate);
+    const { educator, slot } = await authorizeSchoolSlot(supabase, user.id, slotId, selectedDate);
+    if (slot.class_id !== classId) throw new MarkingError(403, 'FORBIDDEN', 'This class does not belong to the slot');
+
+    const { data: classlearners, error: classError } = await supabase
       .from('learners')
       .select('id')
-      .eq('school_class_id', classId)
+      .eq('school_class_id', slot.class_id)
       .eq('is_deleted', false);
+    if (classError) return apiDbError(classError, context.request, { startTime });
 
     const classLearnerIds = classlearners?.map(s => s.id) || [];
 
-    const { data: existingRecords } = await supabase
+    const { data: existingRecords, error: recordsError } = await supabase
       .from('attendance_records')
       .select('*').is('assessment_id',null)
-      .eq('school_id', schoolId)
+      .eq('school_id', educator.school_id)
       .eq('date', selectedDate)
-      .eq('slot_id', slotId)
+      .eq('slot_id', slot.id)
       .in('learner_id', classLearnerIds);
+    if (recordsError) return apiDbError(recordsError, context.request, { startTime });
 
     const { data: learners, error } = await supabase
       .from('learners')
       .select('id, name, roll_number, grade, section, profilePicture')
-      .eq('school_class_id', classId)
+      .eq('school_class_id', slot.class_id)
       .eq('is_deleted', false)
       .order('roll_number');
 
@@ -631,64 +705,105 @@ export async function handleStartSchoolAttendanceSession(params: any, context: A
     return apiSuccess({
       learners: learners || [],
       existingRecords: existingRecords || [],
+      pendingCorrectionRecordIds: await pendingCorrectionIds(supabase, 'school', (existingRecords || []).map((r: any) => r.id)),
+      correctionOutcomes: await correctionOutcomes(supabase, 'school', (existingRecords || []).map((r: any) => r.id)),
       isSubmitted: (existingRecords && existingRecords.length > 0)
     }, context.request, { startTime });
   } catch (error) {
-    return apiDbError(error, context.request, { startTime });
+    return markingFailure(error, context, startTime);
   }
 }
 
+/**
+ * An educator asks for a correction to a SUBMITTED mark of their own register or session (PRD 9.1). Only the proposed
+ * status and the reason are taken from the request; the original value is read from the record. The request waits for
+ * an admin, who is never the requester. Send kind ('school' or 'college'), recordId, newStatus and reason.
+ */
+export async function handleRequestAttendanceCorrection(params: any, context: AuthenticatedContext, startTime: number) {
+  const supabase = getSub(context);
+  const user = getContextUser(context);
+  try {
+    const recordId = requireUuid(params?.recordId, 'recordId');
+    if (params?.kind !== 'school' && params?.kind !== 'college') throw new MarkingError(400, 'VALIDATION_ERROR', 'kind must be school or college');
+    const asked = { newStatus: params.newStatus, reason: params.reason, evidenceRef: params.evidenceRef };
+
+    if (params.kind === 'college') {
+      const record = await supabase.from('college_attendance_records').select('id, status, decision_code, session_id').eq('id', recordId).maybeSingle();
+      if (record.error) throw record.error;
+      if (!record.data) throw new MarkingError(404, 'NOT_FOUND', 'Attendance record not found');
+      // Same check as marking: the lecturer the session belongs to.
+      const { session } = await resolveCollegeTarget(supabase, user.id, record.data.session_id);
+      const correction = await createCorrectionRequest(supabase, 'college_record_id', {
+        id: record.data.id, status: record.data.status ?? null, decision: record.data.decision_code ?? null,
+        registerId: session.id, registerState: session.state ?? null,
+      }, asked, user.id);
+      return apiSuccess({ correction }, context.request, { startTime });
+    }
+
+    const record = await supabase.from('attendance_records').select('id, status, decision_code, register_id').eq('id', recordId).maybeSingle();
+    if (record.error) throw record.error;
+    if (!record.data) throw new MarkingError(404, 'NOT_FOUND', 'Attendance record not found');
+    if (!record.data.register_id) throw new MarkingError(403, 'FORBIDDEN', 'This record does not belong to a register you are assigned to');
+    const register = await supabase.from('attendance_registers').select('id, state, slot_id, class_id, register_date').eq('id', record.data.register_id).maybeSingle();
+    if (register.error) throw register.error;
+    if (!register.data || !register.data.slot_id) throw new MarkingError(403, 'FORBIDDEN', 'This record does not belong to a register you are assigned to');
+    // Same check as marking: the slot's educator, or an assignment to the class that covers the date.
+    const { slot } = await authorizeSchoolSlot(supabase, user.id, register.data.slot_id, register.data.register_date);
+    if (slot.class_id !== register.data.class_id) throw new MarkingError(403, 'FORBIDDEN', 'This register is outside your assignment');
+    const correction = await createCorrectionRequest(supabase, 'school_record_id', {
+      id: record.data.id, status: record.data.status ?? null, decision: record.data.decision_code ?? null,
+      registerId: register.data.id, registerState: register.data.state ?? null,
+    }, asked, user.id);
+    return apiSuccess({ correction }, context.request, { startTime });
+  } catch (error) {
+    return markingFailure(error, context, startTime);
+  }
+}
+
+/**
+ * Read-only view of a college session's class list and saved marks (used to show a submitted or locked session).
+ * Only the lecturer the session belongs to can read it, with the same check as marking. The session date comes from
+ * the session itself; the date and class sent by the screen are not used.
+ */
 export async function handleStartCollegeAttendanceSession(params: any, context: AuthenticatedContext, startTime: number) {
   const supabase = getSub(context);
-  const { sessionId, classId, selectedDate } = params;
-  if (!sessionId || !classId) return apiError(400, 'VALIDATION_ERROR', 'Missing required parameters', context.request, { startTime });
+  const user = getContextUser(context);
+  let sessionId: string | undefined;
 
   try {
-    const { data: existingRecords } = await supabase
+    sessionId = requireUuid(params?.sessionId, 'sessionId');
+    const { session } = await resolveCollegeTarget(supabase, user.id, sessionId);
+
+    const { data: existingRecords, error: recordsError } = await supabase
       .from('college_attendance_records')
       .select('*')
-      .eq('session_id', sessionId)
-      .eq('date', selectedDate);
+      .eq('session_id', session.id)
+      .eq('date', session.date);
+    if (recordsError) return apiDbError(recordsError, context.request, { startTime });
 
     logger.debug('college_existing_records_fetched', {
       sessionId,
       count: existingRecords?.length || 0,
     });
 
-    // Get session details to find program information
-    const { data: session, error: sessionError } = await supabase
-      .from('college_attendance_sessions')
-      .select('program_name, semester, section')
-      .eq('id', sessionId)
-      .single();
+    // The session must say which program it is for.
+    let programId: string | null = session.program_id ?? null;
+    if (!programId) {
+      if (!session.program_name) {
+        logger.error('college_session_missing_program', new Error('Session missing program_name'), { sessionId, session });
+        return apiError(400, 'VALIDATION_ERROR', 'Session is missing program information', context.request, { startTime });
+      }
+      const { data: program, error: programError } = await supabase
+        .from('programs')
+        .select('id')
+        .eq('name', session.program_name)
+        .maybeSingle();
 
-    if (!session) {
-      logger.error('college_session_not_found', sessionError, { sessionId });
-      return apiError(404, 'NOT_FOUND', 'Session not found', context.request, { startTime });
-    }
-
-    // Validate that session has required program information
-    if (!session.program_name) {
-      logger.error('college_session_missing_program', new Error('Session missing program_name'), { 
-        sessionId, 
-        session 
-      });
-      return apiError(400, 'VALIDATION_ERROR', 'Session is missing program information', context.request, { startTime });
-    }
-
-    // Look up program_id from program_name
-    const { data: program, error: programError } = await supabase
-      .from('programs')
-      .select('id')
-      .eq('name', session.program_name)
-      .maybeSingle();
-
-    if (!program) {
-      logger.error('college_program_not_found', programError, {
-        sessionId,
-        programName: session.program_name,
-      });
-      return apiError(404, 'NOT_FOUND', `Program not found: ${session.program_name}`, context.request, { startTime });
+      if (!program) {
+        logger.error('college_program_not_found', programError, { sessionId, programName: session.program_name });
+        return apiError(404, 'NOT_FOUND', `Program not found: ${session.program_name}`, context.request, { startTime });
+      }
+      programId = program.id;
     }
 
     // Now query learners using the correct program_id
@@ -696,18 +811,20 @@ export async function handleStartCollegeAttendanceSession(params: any, context: 
       .from('learners')
       .select('id, name, roll_number, grade, section, profilePicture')
       .eq('is_deleted', false)
-      .eq('program_id', program.id)
+      .eq('program_id', programId)
       .eq('semester', session.semester)
       .eq('section', session.section)
       .order('roll_number');
 
     if (learnersError) {
-      logger.error('college_learners_fetch_failed', learnersError, { sessionId, programId: program.id });
+      logger.error('college_learners_fetch_failed', learnersError, { sessionId, programId });
       return apiDbError(learnersError, context.request, { startTime });
     }
 
     const result = {
       existingRecords: existingRecords || [],
+      pendingCorrectionRecordIds: await pendingCorrectionIds(supabase, 'college', (existingRecords || []).map((r: any) => r.id)),
+      correctionOutcomes: await correctionOutcomes(supabase, 'college', (existingRecords || []).map((r: any) => r.id)),
       isSubmitted: (existingRecords && existingRecords.length > 0),
       learners: (learners || []).map((s: any) => ({
         id: s.id,
@@ -720,7 +837,7 @@ export async function handleStartCollegeAttendanceSession(params: any, context: 
     };
     return apiSuccess(result, context.request, { startTime });
   } catch (error) {
-    logger.error('college_attendance_session_start_exception', error, { sessionId });
-    return apiDbError(error, context.request, { startTime });
+    if (!(error instanceof MarkingError)) logger.error('college_attendance_session_start_exception', error, { sessionId });
+    return markingFailure(error, context, startTime);
   }
 }

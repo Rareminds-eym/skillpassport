@@ -1,6 +1,6 @@
 import { useAuthStore } from '@/shared/model/authStore';
 import React, { useState, useEffect } from 'react';
-import { Users, Target, FileText, BookOpen, Loader2, AlertCircle, X, Upload, Paperclip, Link as LinkIcon, Library, UserCheck, Video } from 'lucide-react';
+import { Users, Target, FileText, BookOpen, Loader2, AlertCircle, X, Upload, Paperclip, Link as LinkIcon, Library, UserCheck, Video, CalendarDays, CalendarCheck } from 'lucide-react';
 import CollegeCoursesTab from './tabs/CollegeCoursesTab';
 import { LibrarySkeletonLoader, MentorSkeletonLoader } from './modals/SkeletonLoaders';
 import { useSearchParams } from 'react-router-dom';
@@ -39,9 +39,11 @@ import {
 import { Assignment } from '@/features/myclass';
 
 import { useUser } from '@/shared/model/authStore';
-type CollegeTabType = 'overview' | 'courses' | 'classmates' | 'assignments' | 'library' | 'mentor' | 'online-session';
+type CollegeTabType = 'overview' | 'courses' | 'classmates' | 'assignments' | 'library' | 'mentor' | 'online-session' | 'attendance' | 'leave';
 const MyBooksTab = React.lazy(() => import('./tabs/MyBooksTab'));
 const MentorTab = React.lazy(() => import('./tabs/MentorTab'));
+const AttendanceLeaveTab = React.lazy(() => import('./tabs/AttendanceLeaveTab'));
+const AttendanceHistoryTab = React.lazy(() => import('./tabs/AttendanceHistoryTab'));
 const ConnectSessionsPanel = React.lazy(() =>
   import('@/features/connect/ui/ConnectSessionsPanel').then((m) => ({ default: m.ConnectSessionsPanel }))
 );
@@ -64,7 +66,7 @@ const CollegeMyClass: React.FC = () => {
   // State management
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const activeTab: CollegeTabType = ['courses', 'classmates', 'assignments', 'library', 'mentor', 'online-session'].includes(requestedTab || '') ? requestedTab as CollegeTabType : 'overview';
+  const activeTab: CollegeTabType = ['courses', 'classmates', 'assignments', 'library', 'mentor', 'online-session', 'attendance', 'leave'].includes(requestedTab || '') ? requestedTab as CollegeTabType : 'overview';
   const setActiveTab = (tab: CollegeTabType) => {
     const next = new URLSearchParams(searchParams);
     if (tab === 'overview') next.delete('tab'); else next.set('tab', tab);
@@ -597,6 +599,8 @@ const CollegeMyClass: React.FC = () => {
                 <option value="library">My Books</option>
                 <option value="mentor">Mentor</option>
                 <option value="online-session">Online Session</option>
+                <option value="attendance">Attendance</option>
+                <option value="leave">Request Leave</option>
               </select>
             </div>
 
@@ -609,7 +613,9 @@ const CollegeMyClass: React.FC = () => {
                 { id: 'assignments', label: 'Assignments', icon: FileText },
                 { id: 'library', label: 'My Books', icon: Library },
                 { id: 'mentor', label: 'Mentor', icon: UserCheck },
-                { id: 'online-session', label: 'Online Session', icon: Video }
+                { id: 'online-session', label: 'Online Session', icon: Video },
+                { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
+                { id: 'leave', label: 'Request Leave', icon: CalendarDays }
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -632,6 +638,8 @@ const CollegeMyClass: React.FC = () => {
             {activeTab === 'courses' && <CollegeCoursesTab />}
             {activeTab === 'library' && <React.Suspense fallback={<LibrarySkeletonLoader />}><MyBooksTab /></React.Suspense>}
             {activeTab === 'mentor' && <React.Suspense fallback={<MentorSkeletonLoader />}><MentorTab /></React.Suspense>}
+            {activeTab === 'attendance' && <React.Suspense fallback={<LibrarySkeletonLoader />}><AttendanceHistoryTab /></React.Suspense>}
+            {activeTab === 'leave' && <React.Suspense fallback={<LibrarySkeletonLoader />}><AttendanceLeaveTab /></React.Suspense>}
             {activeTab === 'online-session' && (
               <React.Suspense fallback={<LibrarySkeletonLoader />}>
                 <ConnectSessionsPanel

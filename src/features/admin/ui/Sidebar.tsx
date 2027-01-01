@@ -128,7 +128,16 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Attendance & Reports",
               path: "/school-admin/learners/attendance-reports",
               icon: ChartBarIcon,
-              disabled: true,
+            },
+            {
+              name: "Attendance Corrections",
+              path: "/school-admin/learners/attendance-corrections",
+              icon: ClipboardDocumentListIcon,
+            },
+            {
+              name: "Attendance Leave",
+              path: "/school-admin/learners/attendance-leave",
+              icon: ClipboardDocumentListIcon,
             },
             {
               name: "Assessment Results",
@@ -591,7 +600,21 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
             name: "Attendance Policies",
             path: "/college-admin/learners/attendance-policies",
             icon: ClipboardDocumentListIcon,
-            disabled: true,
+          },
+          {
+            name: "Attendance Corrections",
+            path: "/college-admin/learners/attendance-corrections",
+            icon: ClipboardDocumentListIcon,
+          },
+          {
+            name: "Attendance Registers",
+            path: "/college-admin/learners/attendance-registers",
+            icon: ClipboardDocumentListIcon,
+          },
+          {
+            name: "Attendance Leave",
+            path: "/college-admin/learners/attendance-leave",
+            icon: ClipboardDocumentListIcon,
           },
 
           {

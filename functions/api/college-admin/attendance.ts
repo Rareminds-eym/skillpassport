@@ -7,8 +7,12 @@ import { legacyTeachingClient } from '../../lib/legacy-teaching-client';
 const getServiceClient = (env: Parameters<typeof getUnscopedServiceClient>[0]) => legacyTeachingClient(getUnscopedServiceClient(env));
 import { createLogger } from '../../lib/logger';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
+import { buildCollegeRecords, callAttendanceRpc, getCollegeRoster, markingErrorResponse, normalizeMarks } from '../../lib/attendance-marking';
 
 const logger = createLogger('college-admin-attendance');
+// No minimum percentage is approved yet (D-03, D-04): no low-attendance count or alert until then.
+// The screens have the same switch in src/shared/config/attendanceThreshold.ts.
+const SHOW_ATTENDANCE_THRESHOLD: boolean = false;
 
 /**
  * Escape special characters in SQL LIKE patterns to prevent injection.
@@ -288,6 +292,21 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const { action } = body;
   const startTime = Date.now();
 
+  // Attendance lookups must be limited to a college the caller administers: the college id in the request is not trusted.
+  const refuseOutsideCollege = async (collegeId: unknown) => {
+    if (typeof collegeId !== 'string' || !collegeId) return apiError(400, 'VALIDATION_ERROR', 'Missing collegeId', context.request);
+    const permission = await rawDb.rpc('external_teaching_college_admin', { p_actor: getContextUser(context).id, p_college: collegeId });
+    if (permission.error || permission.data !== true) return apiError(403, 'FORBIDDEN', 'College administration required', context.request);
+    return null;
+  };
+
+  // Programs and program sections have no college column; they belong to a college through its departments.
+  const collegeDepartmentIds = async (collegeId: string): Promise<string[]> => {
+    const departments = await supabase.from('departments').select('id').eq('college_id', collegeId);
+    if (departments.error) throw departments.error;
+    return (departments.data || []).map((d: any) => d.id);
+  };
+
   try {
     // Bulk operations alone may include trainer sessions after an explicit college-admin check.
     // Other legacy routes retain their existing delegated-session isolation.
@@ -359,6 +378,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ─────────────────────────────────────────────────
       case 'get-subject-groups': {
         const { collegeId, searchQuery, filters, dateRange, currentPage, itemsPerPage } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         let query = supabase
           .from('college_subject_attendance_summary')
@@ -447,6 +468,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ─────────────────────────────────────────────────
       case 'get-analytics': {
         const { collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         const last30Days = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
@@ -477,7 +500,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
         const totalPresent = sessions.reduce((acc: number, s: any) => acc + (s.present_count || 0), 0);
         const totalAbsent = sessions.reduce((acc: number, s: any) => acc + (s.absent_count || 0), 0);
-        const lowAttendanceSessions = sessions.filter((s: any) => (s.attendance_percentage || 0) < 75).length;
+        const lowAttendanceSessions = SHOW_ATTENDANCE_THRESHOLD ? sessions.filter((s: any) => (s.attendance_percentage || 0) < 75).length : 0;
 
         return apiSuccess({
           totalSessions,
@@ -495,6 +518,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ─────────────────────────────────────────────────
       case 'get-department-stats': {
         const { collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         const last30Days = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
@@ -537,6 +562,8 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // ─────────────────────────────────────────────────
       case 'get-weekly-trend': {
         const { collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         // Always show current week Monday-Sunday
         const today = new Date();
@@ -703,11 +730,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Fetch attendance records by subject name
       // ─────────────────────────────────────────────────
       case 'get-attendance-records': {
-        const { subjectName } = body;
+        const { subjectName, collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         const { data, error } = await supabase
           .from('college_attendance_records')
           .select('*')
+          .eq('college_id', collegeId)
           .eq('subject_name', subjectName);
 
         if (error) return apiDbError(error, context.request, { startTime });
@@ -740,11 +770,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Get learner count for a specific class
       // ─────────────────────────────────────────────────
       case 'get-learner-count': {
-        const { department, course, semester, section } = body;
+        const { department, course, semester, section, collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         const { data, error } = await supabase
           .from('program_sections_view')
           .select('max_learners')
+          .in('department_id', await collegeDepartmentIds(collegeId as string))
           .eq('department_name', department)
           .eq('program_name', course)
           .eq('semester', parseInt(semester, 10))
@@ -761,11 +794,14 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Get sessions for a subject group (handleViewDetails)
       // ─────────────────────────────────────────────────
       case 'get-sessions': {
-        const { subjectGroup } = body;
+        const { subjectGroup, collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         const { data, error } = await supabase
           .from('college_attendance_sessions')
           .select('*')
+          .eq('college_id', collegeId)
           .eq('subject_name', subjectGroup.subject)
           .eq('department_name', subjectGroup.department)
           .eq('program_name', subjectGroup.course)
@@ -804,7 +840,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Get learners for a specific subject group
       // ─────────────────────────────────────────────────
       case 'get-subject-learners': {
-        const { department, course, semester, section, program_id: programIdParam, session_id: sessionIdParam } = body;
+        const { department, course, semester, section, program_id: programIdParam, session_id: sessionIdParam, collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
+        const departmentIds = await collegeDepartmentIds(collegeId as string);
 
         // Prefer an exact program_id (duplicate program names exist when
         // specializations differ — a name lookup hits maybeSingle PGRST116).
@@ -812,12 +851,15 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         if (!programId && typeof sessionIdParam === 'string' && sessionIdParam) {
           // Pre-linkage sessions: recover the program from the session row,
           // else from its imported records (which snapshot program_id).
-          const { data: sess } = await supabase
+          const { data: sess, error: sessionError } = await supabase
             .from('college_attendance_sessions')
             .select('program_id')
             .eq('id', sessionIdParam)
+            .eq('college_id', collegeId)
             .maybeSingle();
-          if (sess && (sess as any).program_id) {
+          if (sessionError) return apiDbError(sessionError, context.request, { startTime });
+          if (!sess) return apiError(404, 'NOT_FOUND', 'Attendance session not found', context.request, { startTime });
+          if ((sess as any).program_id) {
             programId = (sess as any).program_id;
           } else {
             const { data: recProgs } = await supabase
@@ -835,6 +877,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
             .from('programs')
             .select('id')
             .eq('name', course)
+            .in('department_id', departmentIds)
             .limit(2);
 
           if (programError) return apiDbError(programError, context.request, { startTime });
@@ -848,6 +891,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
 
           programId = programRows[0].id;
         }
+
+        // The program id can come from the request or an old record, so check it belongs to this college.
+        const { data: ownProgram, error: ownProgramError } = await supabase
+          .from('programs')
+          .select('id')
+          .eq('id', programId)
+          .in('department_id', departmentIds)
+          .maybeSingle();
+        if (ownProgramError) return apiDbError(ownProgramError, context.request, { startTime });
+        if (!ownProgram) return apiError(404, 'NOT_FOUND', 'Program not found in this college', context.request, { startTime });
 
         // Fetch learners matching the criteria
         const { data: learnersData, error: learnersError } = await supabase
@@ -878,13 +931,16 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       // Delete sessions for a subject group
       // ─────────────────────────────────────────────────
       case 'delete-sessions': {
-        const { subjectGroup } = body;
+        const { subjectGroup, collegeId } = body;
+        const refused = await refuseOutsideCollege(collegeId);
+        if (refused) return refused;
 
         // Educator attendance history is retained separately: refusing here
         // beats a raw FK violation from ON DELETE RESTRICT.
         const { data: doomed, error: lookupError } = await supabase
           .from('college_attendance_sessions')
           .select('id')
+          .eq('college_id', collegeId)
           .eq('subject_name', subjectGroup.subject)
           .eq('department_name', subjectGroup.department)
           .eq('program_name', subjectGroup.course)
@@ -905,6 +961,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         const { error } = await supabase
           .from('college_attendance_sessions')
           .delete()
+          .eq('college_id', collegeId)
           .eq('subject_name', subjectGroup.subject)
           .eq('department_name', subjectGroup.department)
           .eq('program_name', subjectGroup.course)
@@ -1138,7 +1195,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           const attendancePercentage = (rpcData as Record<string, unknown> | null)?.attendance_percentage as number | undefined;
           const session = result.session;
 
-          if (typeof attendancePercentage === 'number' && attendancePercentage < 75) {
+          if (SHOW_ATTENDANCE_THRESHOLD && typeof attendancePercentage === 'number' && attendancePercentage < 75) {
             context.waitUntil(publishErpNotification(importDb, context.env, 'low_attendance', {
               college_id: session.college_id,
               subject_name: session.subject_name,
@@ -1550,6 +1607,31 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         }
         if (sessionRow.locked_at) {
           return apiError(409, 'CONFLICT', 'Session is locked — attendance cannot be changed', context.request, { startTime });
+        }
+
+        // Regular college sessions use the same database function as the educator screen: one transaction, a complete
+        // roster read on the server, and no re-submit after submission (a correction is used instead).
+        // Platform-staff (trainer) sessions keep the old path below: their roster source is not decided yet.
+        if (sessionRow.instructor_source === 'legacy_college') {
+          try {
+            const marks = normalizeMarks(records);
+            const roster = await getCollegeRoster(importDb, sessionRow);
+            await callAttendanceRpc(importDb, 'open_register', { p_kind: 'college', p_id: sessionId, p_actor: user.id });
+            const result = await callAttendanceRpc<{ counts?: Record<string, number> }>(importDb, 'submit_college_session', {
+              p_session_id: sessionId, p_records: buildCollegeRecords(marks, roster),
+              p_expected_ids: roster.map(learner => learner.id), p_actor: user.id,
+            });
+            const { data: summary } = await importDb.from('college_attendance_sessions').select('attendance_percentage').eq('id', sessionId).maybeSingle();
+            const counts = result?.counts ?? {};
+            return apiSuccess({
+              saved: true, present: counts.present ?? 0, absent: counts.absent ?? 0, late: counts.late ?? 0,
+              excused: counts.excused ?? 0, total: counts.total ?? 0, attendance_percentage: summary?.attendance_percentage ?? 0,
+            }, context.request, { startTime });
+          } catch (error) {
+            const failure = markingErrorResponse(error, context.request, startTime);
+            if (failure) return failure;
+            throw error;
+          }
         }
 
         // Check for existing records so we know whether to INSERT or UPDATE.
