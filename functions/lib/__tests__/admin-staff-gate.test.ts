@@ -26,8 +26,12 @@ describe('institution staff gate', () => {
   it.each(['/api/college-admin/marks', '/api/college-admin', '/api/school-admin/actions', '/api/university-admin/actions',
     '/api/placement/actions', '/api/class-management/actions', '/api/kpi-dashboard/actions', '/api/admin-notifications'])
     ('denies a learner on %s', async path => { expect(await status(path, ['learner'])).toBe(403); });
-  it.each([['college_admin'], ['school_admin'], ['university_admin'], ['college_educator'], ['educator'], ['super_admin']])
+  it.each([['college_admin'], ['school_admin'], ['university_admin'], ['college_educator'], ['educator']])
     ('allows staff role %s', async role => { expect(await status('/api/college-admin/finance', [role])).toBe('allowed'); });
+  it.each([['super_admin'], ['rm_admin'], ['rm_manager']])
+    ('denies platform role %s (no platform admin in SkillPassport)', async role => {
+      expect(await status('/api/college-admin/finance', [role])).toBe(403);
+    });
   it('allows owner/admin only inside an institution organization', async () => {
     state.orgType = 'college';
     expect(await status('/api/college-admin/finance', ['owner'])).toBe('allowed');
@@ -63,6 +67,9 @@ describe('own institution check', () => {
     expect(await tenant(['college_admin'], { college_id: OTHER })).toBe(403);
     expect(await tenant(['school_admin'], { action: 'x', data: { school_id: OTHER } })).toBe(403);
   });
+  it('gives platform roles no tenant exemption', async () => {
+    expect(await tenant(['super_admin', 'college_admin'], { college_id: OTHER })).toBe(403);
+  });
   it('allows an institution the admin owns or is an active member of', async () => {
     state.rows = { organizations: [{ id: OTHER }], organization_members: [] };
     expect(await tenant(['college_admin'], { collegeId: OTHER })).toBe('allowed');
@@ -74,9 +81,8 @@ describe('own institution check', () => {
     expect(await tenant(['university_admin'], { college_id: OTHER })).toBe('allowed');
     expect(await tenant(['university_admin'], { college_id: '44444444-4444-4444-8444-444444444444' })).toBe(403);
   });
-  it('leaves educators, recruiters, platform staff and other APIs to their existing checks', async () => {
-    for (const roles of [['owner'], ['super_admin', 'college_admin']])
-      expect(await tenant(roles, { college_id: OTHER })).toBe('allowed');
+  it('leaves recruiters and other APIs to their existing checks', async () => {
+    expect(await tenant(['owner'], { college_id: OTHER })).toBe('allowed');
     expect(await tenant(['college_admin'], { college_id: OTHER }, '/api/learners/profile')).toBe('allowed');
   });
 });

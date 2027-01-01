@@ -1,3 +1,4 @@
+// @public-endpoint: Public sales enquiry form (listed in api/email/_middleware.ts PUBLIC_POST_ROUTES).
 /**
  * Sales Enquiry Email Endpoint
  * POST /api/email/sales-enquiry

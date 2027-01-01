@@ -8,8 +8,8 @@ export const onRequestPost = withAuth(async context => {
   try { operation = parseTeachingRequest(await context.request.json()); }
   catch { return apiError(400,'VALIDATION_ERROR','Invalid teaching request',context.request); }
   const user=getContextUser(context);
-  const adminRoles=['admin','super_admin','rm_admin','rm_manager'];
-  if (PLATFORM_TEACHING_ADMIN_ACTIONS.has(operation.action) && !user.roles?.some(role=>adminRoles.includes(role))) {
+  // Platform teaching administration lives in sp-dash, not SkillPassport.
+  if (PLATFORM_TEACHING_ADMIN_ACTIONS.has(operation.action)) {
     return apiError(403,'FORBIDDEN','Platform administration required',context.request);
   }
   const db=getServiceClient(context.env);

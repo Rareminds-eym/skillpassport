@@ -270,16 +270,6 @@ export class MemberInvitationService {
     }
   }
 
-  async expireOldInvitations(): Promise<number> {
-    try {
-      const result = await apiPost<{ count: number }>('/organization', { action: 'expireOldInvitations' });
-      return result.data.count;
-    } catch (error) {
-      logger.error('Error expiring old invitations', error as Error);
-      throw error;
-    }
-  }
-
   private mapToOrganizationInvitation(data: any): OrganizationInvitation {
     return {
       id: data.id,

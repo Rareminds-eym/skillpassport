@@ -28,19 +28,19 @@ export const onRequest = withAuth(async (context: AuthenticatedContext) => {
   const supabase = getServiceClient(env as any);
 
   try {
-    // Fetch user's organization from organization_members table.
-    // Only an active membership counts (M18 adjunct) — suspended membership
-    // must not grant org-scoped access. limit(1) + newest-first ordering so
-    // .maybeSingle() can never synthesize PGRST116 when the user holds
-    // multiple memberships.
-    const { data: memberData, error } = await supabase
-      .from('organization_members')
-      .select('organization_id, status')
-      .eq('user_id', user.id)
-      .eq('status', 'active')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // The organization comes from the verified token; the caller must hold an
+    // active membership there (M18 adjunct — suspended membership grants nothing).
+    const tokenOrgId = (user as { org_id?: string }).org_id;
+    const { data: memberData, error } = tokenOrgId
+      ? await supabase
+        .from('organization_members')
+        .select('organization_id')
+        .eq('user_id', user.id)
+        .eq('organization_id', tokenOrgId)
+        .eq('status', 'active')
+        .limit(1)
+        .maybeSingle()
+      : { data: null, error: null };
 
     if (error || !memberData?.organization_id) {
       console.error('[recruiter-middleware] Failed to get organization:', {

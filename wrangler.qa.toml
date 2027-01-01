@@ -80,6 +80,11 @@ binding = "EMAIL_SERVICE"
 service = "shared-email-api-qa"
 entrypoint = "EmailService"
 
+[[services]]
+binding = "REALTIME_WORKER"
+service = "realtime-worker-qa"
+entrypoint = "RealtimeWorker"
+
 [[r2_buckets]]
 binding = "R2_BUCKET"
 bucket_name = "skill-echosystem-qa"
@@ -89,6 +94,8 @@ bucket_name = "skill-echosystem-qa"
 # ============================================================================
 
 [vars]
+# Rareminds platform organization (same id as sp-dash PLATFORM_ORG_ID and sso-worker).
+PLATFORM_ORG_ID = "00000000-0000-0000-0000-000000000001"
 # Must match EMBEDDING_SERVICE output; each job vector is independently verified.
 MATCHING_EMBEDDING_MODEL = "google/gemini-embedding-2-preview"
 ENVIRONMENT = "qa"
@@ -106,6 +113,8 @@ CLOUDFLARE_R2_PUBLIC_URL = "https://pub-176f337757224f949d0424ba3b13223f.r2.dev"
 # Safe defaults: heal enabled (true). Set to "disabled" to turn off a heal without redeploy (after Flagship) or via dashboard env var.
 HEAL_MODE = "enabled"
 # HEAL_CATEGORIES = '{"heal-user":"enabled","subscription-cache-heal":"enabled","cron-reconcile-heal":"enabled","resilience-breaker":"enabled","ws-reconnect-heal":"enabled"}'
+# LiveKit Cloud WebSocket URL for Connect sessions; set LIVEKIT_API_KEY and LIVEKIT_API_SECRET as Pages secrets.
+LIVEKIT_URL = "wss://skill-echosystem-connect-prv2w8jz.livekit.cloud"
 
 # ============================================================================
 # RUNTIME SECRETS AND EXTERNAL SETTINGS

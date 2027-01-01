@@ -186,7 +186,7 @@ describe('customer and administrative catalog route integration', () => {
         listPublishedSubscriptionPlans: owner, listPublishedCatalogForAdministration: owner,
         getUserById: async () => ({ id: actor, is_blocked: false, is_email_verified: true }),
         getUserMemberships: async () => ({ memberships: [{ org_id: platform, status: 'active', roles: ['super_admin'] }] }),
-      } },
+      }, PLATFORM_ORG_ID: platform },
     } as never);
     const response = await run();
     expect(response.status).toBe(200);

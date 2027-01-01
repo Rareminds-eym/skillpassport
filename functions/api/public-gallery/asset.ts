@@ -1,3 +1,4 @@
+// @public-endpoint: Streams only files linked to approved, consented gallery publications.
 /**
  * Public Gallery Asset Proxy
  *

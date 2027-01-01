@@ -10,6 +10,7 @@ import {
 } from './connect-livekit';
 import { isAdminPolicyActor } from './connect-policy';
 import { getActorFromUser, type AuthUserLike } from './connect-sessions';
+import { platformOrgId } from './platform-org';
 import type { PagesEnv } from './types';
 
 const PROVIDER_PROJECT = 'livekit-cloud';
@@ -104,7 +105,7 @@ export async function startConnectSession(
   sessionId: string,
 ) {
   const connectDb = getServiceClient(env).schema('connect');
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
 
   const { data: session } = await connectDb
     .from('connect_sessions')
@@ -321,7 +322,7 @@ export async function joinConnectSession(
   sessionId: string,
 ) {
   const connectDb = getServiceClient(env).schema('connect');
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const orgId = await resolveUserOrgId(env, user);
 
   const { data: session } = await connectDb
@@ -371,9 +372,8 @@ export async function joinConnectSession(
       throw new Error('FORBIDDEN');
     }
 
-    const audienceOrgIds = orgId
-      ? Array.from(new Set([orgId, '00000000-0000-0000-0000-000000000001']))
-      : ['00000000-0000-0000-0000-000000000001'];
+    const platformOrg = platformOrgId(env);
+    const audienceOrgIds = [...new Set([orgId, platformOrg].filter((id): id is string => !!id))];
 
     const { data: approvedAud } = await connectDb
       .from('connect_session_audiences')
@@ -412,7 +412,7 @@ export async function joinConnectSession(
       }
       allowed = (approvedAud || []).some(
         (row: { target_org_id: string; group_type: string; group_key: string }) =>
-          row.target_org_id === '00000000-0000-0000-0000-000000000001' ||
+          row.target_org_id === platformOrg ||
           row.group_type === 'org' ||
           (row.group_type === 'school_class' && lrn?.school_class_id && row.group_key === lrn.school_class_id) ||
           (row.group_type === 'program_section' &&
@@ -587,7 +587,7 @@ export async function endConnectSession(
   sessionId: string,
 ) {
   const connectDb = getServiceClient(env).schema('connect');
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
 
   const { data: session } = await connectDb
     .from('connect_sessions')
@@ -1230,7 +1230,7 @@ export async function getSessionAttendance(
   user: AuthUserLike,
   sessionId: string,
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const orgId = await resolveUserOrgId(env, user);
   const connectDb = getServiceClient(env).schema('connect');
 
