@@ -151,11 +151,6 @@ export type PagesEnv = {
   CLOUDFLARE_R2_PUBLIC_URL?: string;
   R2_BUCKET?: R2Bucket;
 
-  // LiveKit Cloud (SkillEcosystem Connect)
-  LIVEKIT_URL?: string;
-  LIVEKIT_API_KEY?: string;
-  LIVEKIT_API_SECRET?: string;
-
   // KV Cache namespace removed - dependency eliminated
 };
 

@@ -38,9 +38,6 @@ export function getConnectRoomTokenSecret(env: PagesEnv): string | undefined {
   if (env.LTE_INTERNAL_SECRET?.trim()) {
     return `connect-room-token:${env.LTE_INTERNAL_SECRET.trim()}`;
   }
-  if (env.LIVEKIT_API_SECRET?.trim()) {
-    return `connect-room-token:${env.LIVEKIT_API_SECRET.trim()}`;
-  }
   return undefined;
 }
 
