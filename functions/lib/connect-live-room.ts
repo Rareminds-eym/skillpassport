@@ -102,7 +102,7 @@ export async function startConnectSession(
   sessionId: string,
 ) {
   const connectDb = getServiceClient(env);
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
 
   const { data: session } = await connectDb
     .from('connect_sessions')
@@ -319,7 +319,7 @@ export async function joinConnectSession(
   sessionId: string,
 ) {
   const connectDb = getServiceClient(env);
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const orgId = await resolveUserOrgId(env, user);
 
   const { data: session } = await connectDb
@@ -584,7 +584,7 @@ export async function endConnectSession(
   sessionId: string,
 ) {
   const connectDb = getServiceClient(env);
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
 
   const { data: session } = await connectDb
     .from('connect_sessions')

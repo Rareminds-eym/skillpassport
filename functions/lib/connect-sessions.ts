@@ -932,7 +932,7 @@ export async function cancelConnectSession(
 ) {
   const supabase = getServiceClient(env);
   const connectDb = supabase;
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
 
   const { data: session } = await connectDb
     .from('connect_sessions')
@@ -1456,7 +1456,7 @@ export async function listMyInvitations(env: PagesEnv, user: AuthUserLike) {
 }
 
 export async function listSessionInvitations(env: PagesEnv, user: AuthUserLike, sessionId: string) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const connectDb = getServiceClient(env);
 
   const { data: session } = await connectDb
@@ -1495,7 +1495,7 @@ export async function decideSessionInvitation(
   inviteId: string,
   input: { action: 'accept' | 'decline' | 'revoke'; expectedVersion?: number },
 ) {
-  const actor = getActorFromUser(user);
+  const actor = getActorFromUser(user, env);
   const connectDb = getServiceClient(env);
 
   const { data: inv } = await connectDb

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Video, Play, Users, CheckCircle2, XCircle, Plus, RefreshCw, ShieldCheck, UserPlus, Calendar, Clock, Sparkles } from 'lucide-react';
+import { Video, Play, Users, CheckCircle2, XCircle, Plus, RefreshCw, UserPlus, Calendar, Clock, Sparkles } from 'lucide-react';
 import {
   connectApi,
   type ConnectAcademicOptions,
@@ -528,15 +528,6 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
     }
   };
 
-  const handleToggleClassroomAccess = async () => {
-    try {
-      await connectApi.updateModePolicy({ mode: 'classroom', enabled: !classroomEnabled });
-      setClassroomEnabled((v) => !v);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update educator access');
-    }
-  };
-
   const handleApproval = async (audienceId: string, decision: 'approved' | 'rejected') => {
     try {
       await connectApi.decideApproval(audienceId, decision);
@@ -555,19 +546,6 @@ export const ConnectSessionsPanel: React.FC<ConnectSessionsPanelProps> = ({
           <p className="text-sm text-gray-500">{subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canManageModeFlag && (
-            <button
-              type="button"
-              onClick={handleToggleClassroomAccess}
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium ${classroomEnabled
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-gray-200 bg-gray-50 text-gray-700'
-                }`}
-            >
-              <ShieldCheck className="h-4 w-4" />
-              Educator Classroom Access: {classroomEnabled ? 'ON' : 'OFF'}
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void loadAll()}
