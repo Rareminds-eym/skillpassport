@@ -77,7 +77,7 @@ async function ensureApprovedPolicy(
   actorUserId: string,
 ): Promise<string> {
   const supabase = getServiceClient(env);
-  const connectDb = supabase.schema('connect');
+  const connectDb = supabase;
 
   const { data: existing } = await connectDb
     .from('connect_policy_versions')
@@ -156,7 +156,7 @@ async function getEducatorSessionPermission(
 
   // 2. Fallback / College Educator: check connect_mode_flags for the organization
   const { data: flag } = await supabase
-    .schema('connect')
+
     .from('connect_mode_flags')
     .select('enabled')
     .eq('org_id', orgId)
@@ -213,7 +213,7 @@ export async function createConnectSession(
 
   // Prevent overlapping scheduled/live sessions by the same host (does not block after ended/cancelled)
   const { data: overlapping } = await getServiceClient(env)
-    .schema('connect')
+
     .from('connect_sessions')
     .select('id, title')
     .eq('created_by', user.id)
@@ -258,7 +258,7 @@ export async function createConnectSession(
 
   const affiliatedOrgIds = actor === 'UNI' ? await getAffiliatedCollegeIds(env, orgId) : [];
 
-  const connectDb = supabase.schema('connect');
+  const connectDb = supabase;
 
   const { data: session, error: sessionErr } = await connectDb
     .from('connect_sessions')
@@ -353,8 +353,8 @@ export async function createConnectSession(
     const audienceRows = audiences.map((aud) => {
       const effectiveTarget =
         input.mode === 'classroom' &&
-        aud.targetOrgId === orgId &&
-        (aud.groupType === 'school_class' || aud.groupType === 'program_section' || aud.groupType === 'department')
+          aud.targetOrgId === orgId &&
+          (aud.groupType === 'school_class' || aud.groupType === 'program_section' || aud.groupType === 'department')
           ? 'LRN'
           : aud.targetType || 'COL';
       const decision = evaluateTargetPolicy({
@@ -634,7 +634,7 @@ export async function listConnectSessions(env: PagesEnv, user: AuthUserLike) {
   const actor = getActorFromUser(user);
   const orgId = await resolveUserOrgId(env, user);
   const supabase = getServiceClient(env);
-  const connectDb = supabase.schema('connect');
+  const connectDb = supabase;
 
   if (actor === 'sp2') {
     const { data, error } = await connectDb
@@ -922,7 +922,7 @@ export async function cancelConnectSession(
   reason?: string,
 ) {
   const supabase = getServiceClient(env);
-  const connectDb = supabase.schema('connect');
+  const connectDb = supabase;
   const actor = getActorFromUser(user);
 
   const { data: session } = await connectDb
@@ -1019,7 +1019,7 @@ export async function listPendingApprovals(env: PagesEnv, user: AuthUserLike) {
   if (!isAdminPolicyActor(actor)) throw new Error('FORBIDDEN');
 
   const orgId = await resolveUserOrgId(env, user);
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
 
   let query = connectDb
     .from('connect_session_audiences')
@@ -1055,7 +1055,7 @@ export async function decideAudienceApproval(
   if (!isAdminPolicyActor(actor)) throw new Error('FORBIDDEN');
 
   const orgId = await resolveUserOrgId(env, user);
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
 
   const { data: aud } = await connectDb
     .from('connect_session_audiences')
@@ -1109,7 +1109,7 @@ export async function getModePolicies(env: PagesEnv, user: AuthUserLike, orgIdPa
   }
 
   const { data, error } = await getServiceClient(env)
-    .schema('connect')
+
     .from('connect_mode_flags')
     .select('*')
     .eq('org_id', targetOrgId);
@@ -1130,7 +1130,7 @@ export async function updateModePolicyFlag(
   const targetOrgId = actor === 'sp2' && input.orgId ? input.orgId : userOrgId;
   if (!targetOrgId) throw new Error('MISSING_ORGANIZATION');
 
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const { data, error } = await connectDb
     .from('connect_mode_flags')
     .upsert(
@@ -1286,7 +1286,7 @@ export async function sendSessionInvitations(
   const actor = getActorFromUser(user);
   if (actor === 'LRN') throw new Error('FORBIDDEN');
 
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const { data: session } = await connectDb
     .from('connect_sessions')
     .select('id, sponsor_ref, created_by, connect_policy_versions(mode)')
@@ -1413,7 +1413,7 @@ export async function sendSessionInvitations(
 }
 
 export async function listMyInvitations(env: PagesEnv, user: AuthUserLike) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const { data: parts } = await connectDb
     .from('connect_session_participants')
     .select('id, session_id, connect_sessions(id, title, scheduled_start, scheduled_end, state, connect_policy_versions(mode))')
@@ -1448,7 +1448,7 @@ export async function listMyInvitations(env: PagesEnv, user: AuthUserLike) {
 
 export async function listSessionInvitations(env: PagesEnv, user: AuthUserLike, sessionId: string) {
   const actor = getActorFromUser(user);
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
 
   const { data: session } = await connectDb
     .from('connect_sessions')
@@ -1487,7 +1487,7 @@ export async function decideSessionInvitation(
   input: { action: 'accept' | 'decline' | 'revoke'; expectedVersion?: number },
 ) {
   const actor = getActorFromUser(user);
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
 
   const { data: inv } = await connectDb
     .from('connect_invitations')
