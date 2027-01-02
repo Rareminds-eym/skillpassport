@@ -54,6 +54,14 @@ export async function callAttendanceRpc<T = any>(db: SupabaseClient, name: strin
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_MARKS = 2000;
+// HH:MM or HH:MM:SS, as the time inputs and the database send it.
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?$/;
+
+function requireTime(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '') return null;
+  if (!TIME_RE.test(value)) throw new MarkingError(400, 'VALIDATION_ERROR', 'timeIn must be a time such as 09:30');
+  return value;
+}
 
 export function requireUuid(value: unknown, label: string): string {
   if (typeof value !== 'string' || !UUID_RE.test(value)) throw new MarkingError(400, 'VALIDATION_ERROR', `${label} must be a valid id`);
@@ -86,7 +94,7 @@ export function normalizeMarks(records: unknown): Mark[] {
     return {
       learner_id: requireUuid(row.learnerId ?? row.learner_id, 'learnerId'),
       status: typeof status === 'string' ? status : null,
-      time_in: typeof (row.timeIn ?? row.time_in) === 'string' ? (row.timeIn ?? row.time_in) : null,
+      time_in: requireTime(row.timeIn ?? row.time_in),
       remarks: typeof row.remarks === 'string' ? row.remarks : null,
     };
   });
@@ -106,10 +114,13 @@ export async function getCollegeRoster(db: SupabaseClient, session: Record<strin
   let programId: string | null = session.program_id ?? null;
   if (!programId) {
     if (!session.program_name) throw new MarkingError(400, 'VALIDATION_ERROR', 'The session has no program');
-    const { data, error } = await db.from('programs').select('id').eq('name', session.program_name).maybeSingle();
+    // Program names repeat across colleges, so only this college's programs are searched.
+    const { data, error } = await db.from('programs').select('id, departments!inner(college_id)')
+      .eq('name', session.program_name).eq('departments.college_id', session.college_id).limit(2);
     if (error) throw error;
-    if (!data) throw new MarkingError(404, 'NOT_FOUND', 'Program not found for this session');
-    programId = data.id;
+    if (!data?.length) throw new MarkingError(404, 'NOT_FOUND', 'Program not found for this session');
+    if (data.length > 1) throw new MarkingError(409, 'CONFLICT', `More than one program is named '${session.program_name}'. Create the session again from Program & Sections.`);
+    programId = data[0].id;
   }
   const { data, error } = await db.from('learners').select('id, name, roll_number')
     .eq('is_deleted', false).eq('program_id', programId).eq('semester', session.semester).eq('section', session.section)
