@@ -75,7 +75,6 @@ entrypoint = "EmailService"
 [[services]]
 binding = "REALTIME_WORKER"
 service = "realtime-worker"
-entrypoint = "RealtimeWorker"
 
 [[r2_buckets]]
 binding = "R2_BUCKET"
