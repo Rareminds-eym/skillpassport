@@ -217,7 +217,7 @@ const TENANT_KEYS = ['college_id', 'collegeId', 'school_id', 'schoolId', 'org_id
 const unavailable = (request: Request) => apiError(503, 'SERVICE_UNAVAILABLE', 'Unable to verify organization access. Please retry.', request);
 
 /** Token org, orgs the caller administers, belongs to or teaches at, plus a university's affiliated colleges. */
-async function ownInstitutions(db: SupabaseClient, user: { sub: string; org_id?: string; roles?: readonly string[] }): Promise<Set<string> | null> {
+export async function ownInstitutions(db: SupabaseClient, user: { sub: string; org_id?: string; roles?: readonly string[] }): Promise<Set<string> | null> {
   const [owned, member, lecturer, teacher] = await Promise.all([
     db.from('organizations').select('id').eq('admin_id', user.sub),
     db.from('organization_members').select('organization_id').eq('user_id', user.sub).eq('status', 'active'),
