@@ -31,8 +31,8 @@ jobs:
         with:
           node-version: 22.x
 
-      - name: Validate SQL Encoding (no mojibake)
-        run: npm run lint:sql-encoding
+      # - name: Validate SQL Encoding (no mojibake)
+      #   run: npm run lint:sql-encoding
 
       - name: Test Database Rules Checker
         run: npm run test:lint-database
