@@ -94,6 +94,8 @@ export const learnerRoutes = (
     <Route path="subscription/add-ons" element={<AddOns />} />
     <Route path="analytics" element={<LearnerAnalytics />} />
     <Route path="my-class" element={<MyClass />} />
+    {/* The leave screen is a My Class tab now; keep the old address working. */}
+    <Route path="attendance-leave" element={<Navigate to="/learner/my-class?tab=leave" replace />} />
       <Route path="my-class/courses/:curriculumId" element={<CollegeCourse />} />
     <Route path="assignments" element={<Navigate to="/learner/my-class" replace />} />
     <Route path="clubs" element={<Clubs />} />

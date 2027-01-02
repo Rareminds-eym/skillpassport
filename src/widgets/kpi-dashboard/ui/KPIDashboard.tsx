@@ -19,6 +19,7 @@ import { KPICard } from '@/features/analytics'
 import type { KPIDashboardProps, KPIData } from '..'
 
 import { getLogger } from '@/shared/config/logging';
+import { SHOW_ATTENDANCE_THRESHOLD } from '@/shared/config/attendanceThreshold';
 
 const logger = getLogger('kpi-dashboard');
 
@@ -129,6 +130,7 @@ const KPIDashboardComponent: React.FC<KPIDashboardProps> = ({
         value={`${kpiData?.attendanceToday || 0}%`}
         icon={<ClipboardDocumentCheckIcon className="h-6 w-6" />}
         color={
+          !SHOW_ATTENDANCE_THRESHOLD ? 'blue' :
           (kpiData?.attendanceToday || 0) >= 90 ? 'green' :
           (kpiData?.attendanceToday || 0) >= 75 ? 'yellow' : 'red'
         }

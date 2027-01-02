@@ -33,7 +33,9 @@ export default function CollegeTrainingAttendance({collegeId,initialSessionId,ed
   }catch(e){setError(e instanceof Error?e.message:'Attendance could not be saved.');}finally{setBusy(false);}}
   const learnerRow=(l:any)=><label key={l.learner_id} className="flex flex-col sm:flex-row justify-between gap-2 border-b py-2">{l.learner_name} ({l.roll_number})<select aria-label={`Attendance for ${l.learner_name}`} value={marks[l.learner_id]||''} onChange={e=>setMarks(prev=>({...prev,[l.learner_id]:e.target.value}))} className="rounded border p-2"><option value="">Unmarked</option>{['present','absent','late','excused'].map(s=><option key={s}>{s}</option>)}</select></label>;
   const first=rosters?.[0];
-  const closed=!rosters||(groupId?rosters.every((r:any)=>r.session.status==='cancelled'||!!r.session.locked_at):first.session.status==='cancelled'||!!first.session.locked_at);
+  // An educator cannot save again once the register is submitted; the server refuses it too.
+  const submittedByEducator=(s:any)=>educator&&s.status==='completed';
+  const closed=!rosters||(groupId?rosters.every((r:any)=>r.session.status==='cancelled'||!!r.session.locked_at)||rosters.some((r:any)=>submittedByEducator(r.session)):first.session.status==='cancelled'||!!first.session.locked_at||submittedByEducator(first.session));
   return <section className="my-6 rounded-xl border bg-white p-4 space-y-3"><h2 className="text-lg font-semibold">Training course attendance</h2>
     <label className="block">Scheduled class<select aria-label="Training attendance session" value={event?event.key:sessionId} onChange={e=>setSessionId(e.target.value)} className="mt-1 w-full rounded border p-2"><option value="">Select a training class</option>{events.map(ev=><option key={ev.key} value={ev.key}>{eventSessionLabel(ev,singleLabel)}</option>)}</select></label>
     {error&&<p role="alert" className="text-red-700">{error}</p>}

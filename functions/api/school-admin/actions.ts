@@ -5,6 +5,7 @@ import { getServiceClient } from '../../lib/supabase';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../lib/course-catalog';
 import { CurricularAccessError, resolveCurricularScope } from '../../lib/curricular-access';
 import { readAllRows } from '../../lib/read-all-rows';
+import { staffNames } from '../../lib/attendance-history';
 import { publishErpNotification } from '../../lib/college-erp-notifications';
 import { COMPETITION_SCORE_ERROR, isValidCompetitionScore } from '../../../src/shared/lib/validation/competitionScore';
 import { validateCompetitionSchedule } from '../../../shared/competitionSchedule';
@@ -401,18 +402,17 @@ async function handleFetchAttendance(supabase: any, context: AuthenticatedContex
   const { schoolId } = body;
   if (!schoolId) return apiError(400, 'VALIDATION_ERROR', 'schoolId is required', context.request);
 
-  const safeStartDate = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const { data, error } = await supabase.from('attendance_records').select('*').is('assessment_id',null).eq('school_id', schoolId).gte('date', safeStartDate).order('date', { ascending: false });
-  if (error) throw error;
-
-  const { data: learnersData } = await supabase.from('learners').select('id, name, roll_number, grade, section').eq('school_id', schoolId);
+  // The whole history, read in pages: one request stops at the server's row limit.
+  const data = await readAllRows<any>(supabase.from('attendance_records').select('*').is('assessment_id',null).eq('school_id', schoolId).order('date', { ascending: false }).order('id'));
+  const learnersData = await readAllRows<any>(supabase.from('learners').select('id, name, roll_number, grade, section').eq('school_id', schoolId).order('id'));
+  const markers = await staffNames(supabase, data.map((record: any) => record.marked_by));
 
   const learnerMap = new Map();
-  (learnersData || []).forEach((s: any) => learnerMap.set(s.id, s));
+  learnersData.forEach((s: any) => learnerMap.set(s.id, s));
 
-  const records = (data || []).map((record: any) => {
+  const records = data.map((record: any) => {
     const learner = learnerMap.get(record.learner_id);
-    return { id: record.id, learnerId: record.learner_id, learnerName: learner?.name || 'Unknown', rollNumber: learner?.roll_number || 'N/A', class: learner?.grade || 'N/A', section: learner?.section || 'N/A', date: record.date, status: record.status, timeIn: record.time_in, timeOut: record.time_out, remarks: record.remarks, teacher: 'Teacher', source: record.mode || 'manual' };
+    return { id: record.id, learnerId: record.learner_id, learnerName: learner?.name || 'Unknown', rollNumber: learner?.roll_number || 'N/A', class: learner?.grade || 'N/A', section: learner?.section || 'N/A', date: record.date, status: record.status, timeIn: record.time_in, timeOut: record.time_out, remarks: record.remarks, teacher: record.marked_by ? markers[record.marked_by] ?? 'Unknown' : 'Not recorded', source: record.mode || 'manual' };
   });
 
   return apiSuccess(records, context.request);
