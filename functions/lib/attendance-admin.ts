@@ -158,7 +158,14 @@ export async function handleAttendanceAdminRequest(context: AuthenticatedContext
       case 'cancel-register': {
         const reg = await loadRegister(params.registerId);
         const reason = requiredText(params.reason, 'reason', 500);
-        const result = await callAttendanceRpc(db, 'cancel_register', { p_kind: kind, p_id: reg.id, p_actor: user.id, p_reason: reason });
+        let result: Record<string, unknown>;
+        try {
+          result = await callAttendanceRpc(db, 'cancel_register', { p_kind: kind, p_id: reg.id, p_actor: user.id, p_reason: reason });
+        } catch (error) {
+          // The database refuses to cancel one session of a combined class on its own.
+          if (!/belongs to a combined class/.test((error as { message?: string }).message ?? '')) throw error;
+          throw new MarkingError(409, 'COMBINED_CLASS', 'This session belongs to a combined class, so it cannot be cancelled on its own. Cancel the combined class as a group.');
+        }
         return apiSuccess({ registerId: reg.id, ...result }, request, { startTime });
       }
 
