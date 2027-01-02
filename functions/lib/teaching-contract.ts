@@ -35,6 +35,7 @@ const schemas: Record<string, z.ZodTypeAny> = {
   session_roster: z.object({ sessionId: id }),
   mark_learners: z.object({ sessionId: id, version, attendanceRevision: z.number().int().nonnegative(),
     records: z.array(z.object({ learnerId: id, status: z.enum(['present','absent','late','excused']) })).min(1).max(1000) }),
+  request_correction: z.object({ sessionId: id, recordId: id, newStatus: attendanceStatus, reason, evidenceRef: z.string().trim().max(500).optional() }),
   mark_staff: z.object({ sessionId: id, version, status: z.enum(['present','absent','late','excused']), reason }),
   cancel_session: z.object({ sessionId: id, version, reason }),
   replace: z.object({ sessionId: id, version, mappingId: id, reason }),
