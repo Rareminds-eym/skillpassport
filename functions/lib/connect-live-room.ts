@@ -39,9 +39,6 @@ export function getConnectRoomTokenSecret(env: PagesEnv): string | undefined {
   if (env.LTE_INTERNAL_SECRET?.trim()) {
     return `connect-room-token:${env.LTE_INTERNAL_SECRET.trim()}`;
   }
-  if (env.LIVEKIT_API_SECRET?.trim()) {
-    return `connect-room-token:${env.LIVEKIT_API_SECRET.trim()}`;
-  }
   return undefined;
 }
 
@@ -104,7 +101,7 @@ export async function startConnectSession(
   user: AuthUserLike,
   sessionId: string,
 ) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const actor = getActorFromUser(user, env);
 
   const { data: session } = await connectDb
@@ -321,7 +318,7 @@ export async function joinConnectSession(
   user: AuthUserLike,
   sessionId: string,
 ) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const actor = getActorFromUser(user, env);
   const orgId = await resolveUserOrgId(env, user);
 
@@ -562,11 +559,11 @@ export async function joinConnectSession(
   const roomToken =
     actor === 'sp2' && roomTokenSecret
       ? await signConnectRoomToken(roomTokenSecret, {
-          userId: user.id,
-          email: user.email || undefined,
-          roles: Array.isArray(user.roles) && user.roles.length ? user.roles : ['super_admin'],
-          sessionId,
-        })
+        userId: user.id,
+        email: user.email || undefined,
+        roles: Array.isArray(user.roles) && user.roles.length ? user.roles : ['super_admin'],
+        sessionId,
+      })
       : undefined;
 
   return {
@@ -586,7 +583,7 @@ export async function endConnectSession(
   user: AuthUserLike,
   sessionId: string,
 ) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const actor = getActorFromUser(user, env);
 
   const { data: session } = await connectDb
@@ -749,7 +746,7 @@ export async function leaveConnectSession(
   user: AuthUserLike,
   sessionId: string,
 ) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const { data: participant } = await connectDb
     .from('connect_session_participants')
     .select('id')
@@ -789,7 +786,7 @@ export async function updateStageGrant(
     reason?: string;
   },
 ) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const { data: session } = await connectDb
     .from('connect_sessions')
     .select('id, state, provider_room_name, created_by')
@@ -983,7 +980,7 @@ function mergeConnectedSeconds(intervals: Array<{ joined_at: string; left_at: st
 }
 
 async function recomputeAttendanceSummary(env: PagesEnv, participantId: string) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const { data: grants } = await connectDb
     .from('connect_media_grants')
     .select('id')
@@ -1027,7 +1024,7 @@ async function reconcileExpiredStageGrantsForParticipant(
   participantId: string,
   providerIdentity: string,
 ) {
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
   const nowIso = new Date().toISOString();
 
   const { data: expiredRows } = await connectDb
@@ -1076,7 +1073,7 @@ export async function processLiveKitWebhook(
   authHeader: string | null,
 ) {
   const event = await verifyLiveKitWebhook(env, rawBody, authHeader);
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
 
   const eventId = event.id || `${event.event}:${event.createdAt?.toString() || Date.now()}`;
   const occurredAt = event.createdAt
@@ -1122,9 +1119,9 @@ export async function processLiveKitWebhook(
     const leaseExpired = existingEvent.lease_expires_at
       ? new Date(existingEvent.lease_expires_at).getTime() <= Date.now()
       : Boolean(
-          existingEvent.received_at &&
-            Date.now() - new Date(existingEvent.received_at).getTime() > 60_000,
-        );
+        existingEvent.received_at &&
+        Date.now() - new Date(existingEvent.received_at).getTime() > 60_000,
+      );
     const isStaleProcessing = existingEvent.state === 'processing' && leaseExpired;
 
     if (existingEvent.state !== 'failed' && !isStaleProcessing) {
@@ -1232,7 +1229,7 @@ export async function getSessionAttendance(
 ) {
   const actor = getActorFromUser(user, env);
   const orgId = await resolveUserOrgId(env, user);
-  const connectDb = getServiceClient(env).schema('connect');
+  const connectDb = getServiceClient(env);
 
   const { data: session } = await connectDb
     .from('connect_sessions')
