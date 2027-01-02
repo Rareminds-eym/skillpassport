@@ -1,4 +1,4 @@
-import { createSupabaseClient, getServiceClient } from '../../lib/supabase'
+import { getServiceClient } from '../../lib/supabase'
 import type { PagesEnv, PagesFunction } from '../../lib/types'
 import { jsonResponse } from '../../lib/response'
 
@@ -48,7 +48,7 @@ export const onRequestGet: PagesFunction<PagesEnv> = async (context) => {
         return jsonResponse(await cached.json(), 200, NO_STORE)
       }
 
-      const { data, error } = await createSupabaseClient(env)
+      const { data, error } = await getServiceClient(env)
         .from('app_config')
         .select('value')
         .eq('key', MAINTENANCE_MODE_KEY)

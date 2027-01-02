@@ -7,6 +7,7 @@
 
 import { PASSWORD_MIN } from '@/shared/constants';
 import { apiPost, apiPut } from '@/shared/api/apiClient';
+import { updatePassword } from '@/entities/user/api/mutations';
 import { SETTINGS_ERROR_CODES } from '@/shared/lib/settingsErrorHandler';
 
 /**
@@ -358,7 +359,6 @@ export const updatelearnerSettings = async (email, updates) => {
  */
 export const updatelearnerPassword = async (email, currentPassword, newPassword) => {
   try {
-    const { updatePassword } = await import('@/entities/user/api/mutations');
     await updatePassword(newPassword, currentPassword);
     return { success: true, message: 'Password updated successfully!' };
   } catch (err) {

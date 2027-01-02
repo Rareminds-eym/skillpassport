@@ -34,7 +34,7 @@ export interface CatalogInventoryBinding {
 /** Read only this application's explicitly configured owner database. */
 export function catalogInventoryDatabase(env: PagesEnv): SupabaseClient {
   const url = env.SUPABASE_URL;
-  const key = env.SUPABASE_SERVICE_ROLE_KEY;
+  const key = env.SUPABASE_SECRET_KEY;
   if (!url || url !== url.trim() || !key || key !== key.trim()) throw new Error('Application catalog database is not configured');
   const target = new URL(url);
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash) {

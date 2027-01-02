@@ -11,6 +11,9 @@ const RECRUITER_ROLES = ["recruiter", "company_admin", "owner"];
 const RecruiterProfile = lazy(() => import("@/pages/recruiter/Profile"));
 const RecruiterSettings = lazy(() => import("@/pages/recruiter/Settings"));
 const Overview = lazy(() => import("@/pages/recruiter/Overview"));
+const ConnectSessionsPanel = lazy(() =>
+  import("@/features/connect/ui/ConnectSessionsPanel").then((m) => ({ default: m.ConnectSessionsPanel }))
+);
 const Requisitions = lazy(() => import("@/pages/recruiter/Requisitions"));
 const ApplicantsList = lazy(() => import("@/pages/recruiter/ApplicantsList"));
 const TalentPool = lazy(() => import("@/pages/recruiter/TalentPool"));
@@ -133,6 +136,17 @@ export const recruiterRoutes = (
     <Route path="pipelines" element={<Pipelines />} />
     <Route path="shortlists" element={<Shortlists />} />
     <Route path="interviews" element={<Interviews />} />
+    <Route
+      path="online-sessions"
+      element={
+        <ConnectSessionsPanel
+          title="Recruiter Online Sessions"
+          subtitle="Create recruitment webinars/meets and track candidate attendance"
+          defaultMode="webinar"
+          hideParticipantSelection={true}
+        />
+      }
+    />
     <Route path="offers-decisions" element={<OffersDecisions />} />
     <Route path="verified-work" element={<VerifiedWork />} />
     <Route path="analytics" element={<Analytics />} />

@@ -209,7 +209,6 @@ const UnifiedLogin = () => {
       await login(state.email, state.password);
       console.log('[UnifiedLogin] ✓ Login successful');
 
-      const { useAuthStore } = await import('@/shared/model/authStore');
 
       // CRITICAL FIX: Check if user just completed invitation signup
       const invitationJustAccepted = sessionStorage.getItem('invitation_just_accepted');

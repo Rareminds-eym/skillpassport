@@ -2,8 +2,7 @@
 import json, os, sys, time, urllib.request
 
 SB = os.environ.get("SUPABASE_URL", "http://127.0.0.1:54321").rstrip("/")
-SVC = os.environ.get("SUPABASE_SERVICE_ROLE_KEY",
-       "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU")
+SVC = os.environ.get("SUPABASE_SECRET_KEY") or sys.exit("SUPABASE_SECRET_KEY is required")
 EMB = os.environ.get("EMBEDDING_API_URL", "http://127.0.0.1:9004").rstrip("/")
 EKEY = os.environ.get("EMBEDDING_API_KEY", "ew-local-api-key-change-me-32chars-min")
 
@@ -23,7 +22,7 @@ if "--limit" in sys.argv:
 def sb_get(path):
     req = urllib.request.Request(
         SB + "/rest/v1" + path,
-        headers={"apikey": SVC, "Authorization": "Bearer " + SVC}
+        headers={"apikey": SVC}
     )
     return json.load(urllib.request.urlopen(req))
 
@@ -33,7 +32,7 @@ def sb_upsert(rows):
     req = urllib.request.Request(
         SB + "/rest/v1/embeddings?on_conflict=entity_type,entity_id",
         data=body, method="POST",
-        headers={"apikey": SVC, "Authorization": "Bearer " + SVC,
+        headers={"apikey": SVC,
                  "Content-Type": "application/json",
                  "Prefer": "resolution=merge-duplicates,return=minimal"}
     )

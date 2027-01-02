@@ -24,7 +24,7 @@ import { normalizeOrgBillingCycle } from '../../../api/payments/lib/orgPricing';
 
 export async function handleVerifyBundlePayment(context: AuthenticatedContext): Promise<Response> {
   const user = getContextUser(context);
-  const env = context.env as unknown as PaymentWorkerEnv & { SSO_SERVICE: Fetcher; SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as unknown as PaymentWorkerEnv & { SSO_SERVICE: Fetcher; SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
 
   try {
     // Parse request body

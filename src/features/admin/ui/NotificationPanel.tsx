@@ -1,4 +1,5 @@
 import { CurriculumNotificationLink } from '@/features/notifications/ui/CurriculumNotificationLink';
+import { MessageNotificationLink } from '@/features/notifications/ui/MessageNotificationLink';
 import React, { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom';
 import {
@@ -104,6 +105,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
             case 'class_activity_pending':
             case 'assessment_completed':
             case 'assessment_submitted':
+            case 'exam_attendance_completed':
                 return <AcademicCapIcon className={`${base} text-indigo-500`} />
             case 'approval_required':
             case 'verification_required':
@@ -172,6 +174,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
             'class_activity_pending',
             'assessment_completed',
             'assessment_submitted',
+            'exam_attendance_completed',
             'intervention_response_submitted',
             'intervention_escalated',
         ],
@@ -349,6 +352,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({
                                         </p>
 
                                         <CurriculumNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
+                                        <MessageNotificationLink notification={notification} markRead={markRead} onClose={onClose} />
                                         {['intervention_response_submitted', 'intervention_escalated'].includes(notification.type) && (
                                             <Link
                                                 to={notification.action_url || '/college-admin/mentors'}

@@ -3,10 +3,8 @@ import { apiGet } from '@/shared/api/apiClient';
 import { retryClusterGeneration, completeAttempt as finalizeOwnReport } from './assessmentApiService';
 /**
  * Assessment Service
- * Handles all database operations for the assessment system
+ * Handles assessment data through the authenticated Pages Functions API
  */
-
-import { supabase } from '@/shared/api/supabaseClient';
 import {getOwnAssessmentLearner} from './learnerContext';
 import {fetchOwnAssessmentRecord, fetchOwnAssessmentPages, patchOwnAssessment, saveOwnAssessmentResponse, createOwnAssessmentAttempt} from './assessmentRecords';
 import { calculateStreamRecommendations } from '../lib/streamMatchingEngine';
@@ -110,34 +108,21 @@ const mapGradeLevelToDatabase = (gradeLevel) => {
  * @param {string} gradeLevel - Grade level filter: 'middle', 'highschool', 'higher_secondary', or 'after12'
  */
 export const fetchSections = async (gradeLevel = null) => {
-  let query = supabase
-    .from('personal_assessment_sections')
-    .select('*')
-    .eq('is_active', true);
-
-  // Filter by grade level if provided (with mapping)
-  if (gradeLevel) {
-    const dbGradeLevel = mapGradeLevelToDatabase(gradeLevel);
-    query = query.eq('grade_level', dbGradeLevel);
-  }
-
-  const { data, error } = await query.order('order_number');
-
-  if (error) throw error;
-  return data;
+  const params = new URLSearchParams();
+  if (gradeLevel) params.set('gradeLevel', mapGradeLevelToDatabase(gradeLevel));
+  const query = params.size ? `?${params}` : '';
+  const response = await apiGet(`/assessment-sections${query}`);
+  if (!Array.isArray(response.sections)) throw new Error('Assessment sections unavailable');
+  return response.sections;
 };
 
 /**
  * Fetch all available streams
  */
 export const fetchStreams = async () => {
-  const { data, error } = await supabase
-    .from('personal_assessment_streams')
-    .select('*')
-    .eq('is_active', true);
-
-  if (error) throw error;
-  return data;
+  const response = await apiGet('/assessment-streams');
+  if (!Array.isArray(response.streams)) throw new Error('Assessment streams unavailable');
+  return response.streams;
 };
 
 /**

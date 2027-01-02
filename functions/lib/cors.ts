@@ -24,6 +24,10 @@ const ALLOWED_ORIGINS = [
   'https://app.skillpassport.rareminds.in',
   // Production — LTE (needed for silent-sso and cross-origin auth calls)
   'https://lte.rareminds.in',
+  // Production & QA — Rareminds Website (Learner Showcase Gallery)
+  'https://rareminds.in',
+  'https://www.rareminds.in',
+  'https://rareminds-qa.pages.dev',
 ];
 
 /**

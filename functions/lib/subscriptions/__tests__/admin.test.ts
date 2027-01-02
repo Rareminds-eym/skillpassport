@@ -34,10 +34,10 @@ const sso = { getUserById: vi.fn(), getUserMemberships: vi.fn(), getSubscription
   prepareSubscriptionPlanPublication: vi.fn(), publishSubscriptionPlanRevision: vi.fn() };
 let transport = vi.fn<typeof fetch>();
 // The unit test stubs signed authentication only. It does not certify JWT verification or deployed bindings.
-function run(handler: PagesFunction, query = '', body?: string, bearer = true, contentType = 'application/json') {
+function run(handler: PagesFunction, query = '', body?: string, bearer = true, contentType = 'application/json', envOverride: Record<string, unknown> = {}) {
   return handler({ request: new Request(`https://owner.example.invalid/api/admin/subscriptions/test${query}`, {
     method: body === undefined ? 'GET' : 'POST', headers: { ...(bearer ? { authorization: 'Bearer synthetic-token' } : {}), 'content-type': contentType }, body,
-  }), env: { SSO_SERVICE: sso, SKILLPASSPORT_PRODUCT_ID: product, SUPABASE_URL: 'https://app.example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-key' },
+  }), env: { SSO_SERVICE: sso, SKILLPASSPORT_PRODUCT_ID: product, SUPABASE_URL: 'https://app.example.invalid', SUPABASE_SECRET_KEY: 'synthetic-key', PLATFORM_ORG_ID: platform, ...envOverride },
   data: {}, params: {}, waitUntil: vi.fn(), next: vi.fn() } as unknown as Parameters<PagesFunction>[0]);
 }
 beforeEach(() => {
@@ -100,6 +100,15 @@ describe('SkillPassport subscription owner endpoint contracts', () => {
     const response = await run(drafts, '', JSON.stringify({ bundle: bundle() }));
     expect(response.status).toBe(200); expect(await response.json()).toEqual(receipt());
     expect(sso.stageSubscriptionPlanRevisionBundle).toHaveBeenCalledExactlyOnceWith('synthetic-token', bundle(), product, [{ key: 'ai', type: 'metered' }]);
+  });
+  it.each([[undefined], [''], ['not-a-uuid']])('is unavailable when PLATFORM_ORG_ID is %j, before auth or data IO', async (value) => {
+    expect((await run(catalog, '', undefined, true, 'application/json', { PLATFORM_ORG_ID: value })).status).toBe(503);
+    expect(sso.getUserById).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
+  });
+  it('denies a super_admin of an organization other than the configured platform', async () => {
+    auth.user = { ...auth.user, org_id: actor };
+    expect((await run(catalog)).status).toBe(403);
+    expect(transport).not.toHaveBeenCalled();
   });
   it('denies cookie-only requests before live or data IO', async () => {
     expect((await run(catalog, '', undefined, false)).status).toBe(401);

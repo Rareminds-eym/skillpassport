@@ -59,7 +59,7 @@ Verify certificate authenticity.
 ## Environment Variables
 
 - `SUPABASE_URL` - Supabase project URL
-- `SUPABASE_SERVICE_ROLE_KEY` - Supabase service role key
+- `SUPABASE_SECRET_KEY` - Supabase service role key
 - `R2_BUCKET_NAME` - R2 bucket for certificates
 - `R2_ACCOUNT_ID` - Cloudflare R2 account ID
 - `R2_ACCESS_KEY_ID` - R2 access key

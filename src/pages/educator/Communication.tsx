@@ -13,23 +13,22 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { CheckIcon } from '@heroicons/react/24/solid';
-import { 
-  useMutation, 
-  useQuery, 
-  useQueryClient, 
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
 } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
-import {  
+import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
-  useState,   
+  useState,
 } from 'react';
 import type { FormEvent } from 'react';
 import toast from 'react-hot-toast';
 import { useLocation, useSearchParams } from 'react-router-dom';
-import { useNotificationBroadcast } from '@/features/broadcast';
 import type { Conversation } from '@/features/messaging';
 import {
   DeleteConversationModal,
@@ -40,6 +39,7 @@ import {
   useTypingIndicator,
 } from '@/features/messaging';
 import { apiPost } from '@/shared/api/apiClient';
+import { useNotificationConversation } from '@/shared/chat-ui/useNotificationConversation';
 import MessageService from '@/shared/api/messageService';
 import { getLogger } from '@/shared/config/logging';
 import { useRealtimePresence } from '@/shared/lib/hooks';
@@ -434,6 +434,8 @@ const Communication = () => {
       ? (showArchived ? archivedAdminConversations : activeAdminConversations)
       : [];
 
+  useNotificationConversation(searchParams.get('conversation'), conversations, setSelectedConversationId);
+
   const loadingConversations = activeTab === 'learners'
     ? (showArchived ? loadingArchivedlearners : loadingActivelearners)
     : activeTab === 'admin'
@@ -494,12 +496,6 @@ const Communication = () => {
     enabled: !!selectedConversationId && !!userAuthId && !!educatorData
   });
 
-  // Notification broadcasts
-  const { sendNotification } = useNotificationBroadcast({
-    userId: userAuthId || '',
-    showToast: true,
-    enabled: !!userAuthId && !!educatorData
-  });
 
   // Close dropdown when clicking outside
   const handleClickOutside = useCallback((event: MouseEvent) => {
@@ -1045,17 +1041,6 @@ const Communication = () => {
           }
         });
 
-        // Send notification to learner
-        try {
-          await sendNotification(currentChat.learnerId, {
-            title: 'New Message from Educator',
-            message: messageInput.length > 50 ? `${messageInput.substring(0, 50)}...` : messageInput,
-            type: 'message',
-            link: `/learner/messages?tab=educators&conversation=${selectedConversationId}`
-          });
-        } catch (error) {
-          logger.warn('Failed to send notification to learner', { error: error instanceof Error ? error.message : String(error) });
-        }
       } else {
         // Send message to school admin using adminUserId already resolved during conversation fetch
         let adminUserId = currentChat.adminUserId;
@@ -1084,17 +1069,6 @@ const Communication = () => {
           messageText: messageInput,
         });
 
-        // Send notification to school admin
-        try {
-          await sendNotification(adminUserId, {
-            title: 'New Message from Educator',
-            message: messageInput.length > 50 ? `${messageInput.substring(0, 50)}...` : messageInput,
-            type: 'message',
-            link: `/admin/school/educator-communication?conversation=${selectedConversationId}`
-          });
-        } catch (error) {
-          logger.warn('Failed to send notification to admin', { error: error instanceof Error ? error.message : String(error) });
-        }
       }
 
       setMessageInput('');
@@ -1102,7 +1076,7 @@ const Communication = () => {
     } catch (error) {
       logger.error('Error sending message:', error);
     }
-  }, [messageInput, currentChat, userAuthId, sendMessage, sendNotification, selectedConversationId, setTyping, activeTab]);
+  }, [messageInput, currentChat, userAuthId, sendMessage, selectedConversationId, setTyping, activeTab]);
 
   // Handle typing in input
   const handleInputChange = useCallback((value: string) => {

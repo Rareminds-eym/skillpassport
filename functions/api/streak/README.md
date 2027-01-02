@@ -94,7 +94,7 @@ Reset user's streak (admin only).
 ## Environment Variables
 
 - `SUPABASE_URL` - Supabase project URL
-- `SUPABASE_SERVICE_ROLE_KEY` - Supabase service role key
+- `SUPABASE_SECRET_KEY` - Supabase service role key
 
 ## Business Logic
 

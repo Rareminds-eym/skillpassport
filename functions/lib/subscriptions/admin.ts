@@ -3,6 +3,7 @@ import { SKILLPASSPORT_PRODUCT_ID } from '../subscription-config';
 import { z } from 'zod';
 import { getAuthInstance } from '../auth';
 import { getAuthToken } from '../supabase';
+import { platformOrgId } from '../platform-org';
 import type { PagesFunction } from '../types';
 import { applicationFeatureDefinition, catalogInventoryDatabase, loadSubscriptionCatalogInventory, readApplicationFeatureInventory } from './catalog-inventory';
 import { loadPlanAuthoringContext } from './authoring-context';
@@ -14,7 +15,6 @@ import { administrationCatalogSchema, verifyPublishedTermsAgainstProjections } f
 export type SubscriptionAdminOperation = 'catalog' | 'context' | 'creditContext' | 'drafts' | 'publications'
   | 'installation' | 'availability' | 'retirement' | 'published';
 const catalogCommands: readonly SubscriptionAdminOperation[] = ['installation', 'availability', 'retirement'];
-const platform = '00000000-0000-0000-0000-000000000001';
 const reference = z.string().uuid();
 const publicationRequest = z.object({ planId: reference, revisionId: reference,
   expectedPreviousRevisionId: reference.nullable() }).strict();
@@ -29,6 +29,9 @@ export function subscriptionAdminEndpoint(operation: SubscriptionAdminOperation)
   return async context => {
     try {
       if (context.request.method !== (operation === 'drafts' || operation === 'publications' || catalogCommands.includes(operation) ? 'POST' : 'GET')) return failure(405);
+      // The platform organization is deployment configuration; without it nobody is a platform owner.
+      const platform = platformOrgId(context.env);
+      if (!platform) return failure(503);
       // This server-to-server contract accepts explicit bearer authority only, never ambient cookies.
       const token = getAuthToken(context.request);
       if (!token) return failure(401);
@@ -39,7 +42,7 @@ export function subscriptionAdminEndpoint(operation: SubscriptionAdminOperation)
           const claims = z.object({ sub: reference, org_id: reference,
             membership_status: z.literal('active'), roles: z.array(z.string()),
             is_email_verified: z.literal(true), user_metadata: z.record(z.unknown()).nullish() }).passthrough().safeParse(user);
-          if (!claims.success || claims.data.org_id !== platform || !claims.data.roles.includes('super_admin')
+          if (!claims.success || claims.data.org_id.toLowerCase() !== platform || !claims.data.roles.includes('super_admin')
             || claims.data.user_metadata?.must_change_password === true) return failure(403);
           const sso = context.env.SSO_SERVICE;
           if (!sso) return failure(503);
@@ -48,7 +51,7 @@ export function subscriptionAdminEndpoint(operation: SubscriptionAdminOperation)
           ]);
           if (!identity || identity.id !== claims.data.sub || identity.is_blocked !== false
             || identity.is_email_verified !== true || identity.user_metadata?.must_change_password === true
-            || !memberships?.memberships?.some(row => row.org_id === platform && row.status === 'active'
+            || !memberships?.memberships?.some(row => row.org_id?.toLowerCase() === platform && row.status === 'active'
               && Array.isArray(row.roles) && row.roles.includes('super_admin'))) return failure(403);
 
           const product = reference.parse(SKILLPASSPORT_PRODUCT_ID).toLowerCase();

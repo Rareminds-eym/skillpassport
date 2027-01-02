@@ -78,13 +78,17 @@ it('resend/cancel invitation require organization admin and preserve the token f
   expect(fake.rows('organization_invitations')[0].invitation_token).not.toBe('tok-1');
 });
 
-it('expireOldInvitations is platform-admin only', async () => {
-  fake.seed('organization_invitations', [{
-    id: 'inv-1', organization_id: 'org-1', status: 'pending', invitee_role: 'learner', expires_at: '2000-01-01T00:00:00Z',
-  }]);
-  expect((await handleOrganizationPost(context({ action: 'expireOldInvitations' }, ADMIN))).status).toBe(403);
-  expect((await handleOrganizationPost(context({ action: 'expireOldInvitations' }, { sub: 'boss', roles: ['super_admin'] }))).status).toBe(200);
-  expect(fake.rows('organization_invitations')[0].status).toBe('expired');
+it.each(['expireOldInvitations', 'updateMemberRole'])('%s is no longer an organization action', async (action) => {
+  const boss: CtxUser = { sub: 'boss', roles: ['super_admin'], org_id: 'org-1' };
+  const response = await handleOrganizationPost(context({ action, organizationId: 'org-1', targetUserId: 'u2', addRoles: ['super_admin'] }, boss));
+  expect(response.status).toBe(400);
+});
+it('platform roles get no organization-admin bypass', async () => {
+  seedOrg();
+  const boss: CtxUser = { sub: 'boss', roles: ['super_admin', 'rm_admin'] };
+  expect((await handleOrganizationPost(context({ action: 'updateOrganization', id: 'org-1', name: 'Hacked' }, boss))).status).toBe(403);
+  expect((await handleOrganizationGet(get('/api/organization?action=getOrganizationByAdminId&adminId=owner-1', boss))).status).toBe(403);
+  expect((await handleOrganizationGet(get('/api/organization?action=getUserEntitlements&userId=user-1', boss))).status).toBe(403);
 });
 
 it('createPool counts seats already allocated to sibling pools', async () => {
@@ -140,7 +144,7 @@ it('grantEntitlement validates feature catalog and target membership, derives gr
   expect(fake.rows('user_entitlements')[0]).toMatchObject({ user_id: 'admin', granted_by: 'admin' });
 });
 
-it('getUserEntitlements is self-or-platform only', async () => {
+it('getUserEntitlements is self only', async () => {
   fake.seed('user_entitlements', [{ user_id: 'user-1', feature_key: 'career_ai', is_active: true }]);
   expect((await handleOrganizationGet(get('/api/organization?action=getUserEntitlements&userId=user-1', { sub: 'outsider' }))).status).toBe(403);
   expect((await handleOrganizationGet(get('/api/organization?action=getUserEntitlements&userId=user-1', { sub: 'user-1' }))).status).toBe(200);
@@ -160,14 +164,14 @@ it('createLocalOrganization requires the caller organization claim or admin righ
   expect(rpc).toHaveBeenCalledTimes(1);
 });
 
-it('getOrganizations scopes non-platform callers to their administered/claimed orgs', async () => {
+it('getOrganizations scopes every caller, including platform roles, to their administered/claimed orgs', async () => {
   const me = '11111111-1111-1111-1111-111111111111';
   const mine = '22222222-2222-2222-2222-222222222222';
   fake.seed('organizations', [
     { id: mine, name: 'Mine', admin_id: me },
     { id: '33333333-3333-3333-3333-333333333333', name: 'Theirs', admin_id: '99999999-9999-9999-9999-999999999999' },
   ]);
-  const response = await handleOrganizationGet(get('/api/organization?action=getOrganizations', { sub: me, org_id: mine }));
+  const response = await handleOrganizationGet(get('/api/organization?action=getOrganizations', { sub: me, org_id: mine, roles: ['super_admin'] }));
   expect(response.status).toBe(200);
   const data = (await response.json() as { data: Array<{ id: string }> }).data;
   expect(data.map((row) => row.id)).toEqual([mine]);

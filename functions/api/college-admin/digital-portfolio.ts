@@ -7,8 +7,7 @@ import { requireSubscriptionAccess } from '../../shared/lib/subscription-access'
 
 /** Portfolio reviewers are administrators; learners only ever access their own videos. */
 function isPortfolioReviewer(user: any): boolean {
-  return !!user?.roles?.some((role: string) =>
-    (ADMIN_ROLES as readonly string[]).includes(role) || role === 'super_admin' || role === 'rm_admin');
+  return !!user?.roles?.some((role: string) => (ADMIN_ROLES as readonly string[]).includes(role));
 }
 
 async function canAccessLearner(supabase: any, user: any, learnerId: string): Promise<boolean> {

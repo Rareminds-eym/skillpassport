@@ -25,7 +25,7 @@ test('local variables preserve JSON keyrings and multiline credentials through d
 
 function configurations() {
   return {
-    'sp-dash': { SKILLPASSPORT_SUPABASE_URL:'http://127.0.0.1:54321', ZOHO_EXECUTION_ENABLED:'false', ZOHO_DISCOVERY_ENABLED:'false' },
+    'sp-dash': { SUPABASE_URL:'http://127.0.0.1:54321', ZOHO_EXECUTION_ENABLED:'false', ZOHO_DISCOVERY_ENABLED:'false' },
     'sso-worker': { SUPABASE_URL:'http://127.0.0.1:54331', ZOHO_CANDIDATE_PROVISIONING_ENABLED:'false' },
     skillpassport: { SUPABASE_URL:'http://127.0.0.1:54321', INTERNAL_WEBHOOK_SECRET:'local-test', ZOHO_PROJECTION_DELIVERY_ENABLED:'false', GOOGLE_OAUTH_ENABLED:'false' },
     'auth-sync-consumer': { SKILLPASSPORT_SYNC_URL:'http://127.0.0.1:8898', SYNC_API_SECRET:'local-test' },

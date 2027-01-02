@@ -70,11 +70,11 @@ suite('opt-in canonical SSO → existing auth-sync → Pages → independent SQL
     bridge.rpc.mockImplementation((fn, args = {}) => fixture.canonical.rpc(fn, args));
     bridge.appDb.mockImplementation(applicationDb);
     canonicalEnv = {
-      ENVIRONMENT:'development', SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SERVICE_ROLE_KEY: 'synthetic',
+      ENVIRONMENT:'development', SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SECRET_KEY: 'synthetic',
       SYNC_QUEUE: { send: async (event: { type: string; payload: Reference }) => { events.push(event); } },
       ZOHO_CONTROL_PLANE: { validateProjectionReceipt: readback, validateOperation: async () => ({ allowed: true }),
         candidateProjectionCapabilities: () => candidateProjectionCapabilities({ ENVIRONMENT:'development',
-          SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SERVICE_ROLE_KEY: 'synthetic' }, applicationDb) },
+          SUPABASE_URL: 'http://127.0.0.1:1', SUPABASE_SECRET_KEY: 'synthetic' }, applicationDb) },
       EMAIL_QUEUE: { send: emailTrap }, EMAIL_SERVICE: { sendEmail: emailTrap }, EMAIL_WORKER: { fetch: emailTrap },
     } as unknown as SsoEnv;
     applicationEnv = {

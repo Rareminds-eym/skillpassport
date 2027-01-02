@@ -37,6 +37,16 @@ const APPLICATION_STATUSES = [
   'offer_received', 'accepted', 'rejected', 'withdrawn',
 ] as const;
 
+// College admins track learner applications, not employer-internal recruitment data.
+const COLLEGE_APPLICATION_FIELDS = ['id', 'learner_id', 'opportunity_id', 'application_status',
+  'applied_at', 'updated_at', 'viewed_at', 'interview_scheduled_at'] as const;
+const COLLEGE_OPPORTUNITY_FIELDS = ['id', 'title', 'job_title', 'company_name', 'department',
+  'employment_type', 'location', 'mode', 'salary_range_min', 'salary_range_max', 'stipend_or_salary',
+  'experience_required', 'skills_required', 'description', 'deadline', 'is_active', 'created_at'] as const;
+function collegeFields(row: Record<string, unknown>, fields: readonly string[]) {
+  return Object.fromEntries(fields.filter(field => Object.hasOwn(row, field)).map(field => [field, row[field]]));
+}
+
 export const onRequest = async (context: any) => {
   if (context.request.method === 'GET') return onRequestGet(context);
   if (context.request.method === 'POST') return onRequestPost(context);
@@ -288,8 +298,8 @@ async function loadGatedShortlist(
   return { id: rawId, row, error: null };
 }
 
-async function recruiterProfiles(context: AuthenticatedContext, database: ReturnType<typeof getServiceClient>, rows: readonly Record<string, unknown>[]) {
-  const user = getContextUser(context), organizationId = await getActiveOrgId(database, user);
+async function recruiterProfiles(context: AuthenticatedContext, database: ReturnType<typeof getServiceClient>, rows: readonly Record<string, unknown>[], resolvedOrganizationId?: string) {
+  const user = getContextUser(context), organizationId = resolvedOrganizationId ?? await getActiveOrgId(database, user);
   if (!organizationId) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
   const access = await verifyOrgPermission(database, user, organizationId, 'recruitment.candidates_view');
   if (!access.allowed) return apiError(403, 'FORBIDDEN', 'Candidate viewing permission is required', context.request);
@@ -503,7 +513,7 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
   const subject = learner ? { kind: 'user' as const, id: user.id } : organizationId ? { kind: 'organization' as const, id: organizationId } : null;
   if (!subject) return apiError(403, 'FORBIDDEN', 'An active recruitment organization is required', context.request);
   const readActions = new Set(['can-proceed-pipeline', 'get-opportunities-stats', 'get-placement-stats', 'get-application-resume',
-    'has-applied', 'get-learner-applications', 'get-learner-application-stats', 'get-all-applications', 'get-application-stats',
+    'has-applied', 'get-learner-applications', 'get-learner-application-stats', 'get-all-applications', 'get-application', 'get-application-stats',
     'get-recent-applications', 'get-all-applicants', 'get-applicant-stats', 'get-companies-with-applications',
     'get-pipeline-data-for-application', 'check-openings-available', 'get-opportunity-with-openings', 'get-interviews',
     'get-interview-by-id', 'get-interviews-for-learner', 'get-upcoming-interviews', 'get-pending-scorecards', 'get-reminder-history',
@@ -1011,39 +1021,102 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       return apiSuccess({ stats }, context.request);
     }
 
+    case 'get-application':
     case 'get-all-applications': {
-      const { status, date_from, date_to, search, company_name, department, employment_type, college_id } = body;
+      const singleApplication = action === 'get-application';
+      const page = z.object({
+        limit: z.number().int().min(1).max(100).default(100),
+        cursor: z.object({
+          appliedAt: z.string().datetime({ offset: true }),
+          id: z.string().uuid(),
+        }).optional(),
+        // Reject obsolete offset requests rather than returning the first page again.
+        offset: z.literal(0).optional(),
+      }).safeParse(body);
+      if (!page.success) return apiError(400, 'VALIDATION_ERROR', 'Use a limit from 1 to 100 and a valid application cursor.', context.request);
+      const { limit, cursor } = page.data;
+      if (singleApplication && !z.string().uuid().safeParse(body.id).success) {
+        return apiError(400, 'VALIDATION_ERROR', 'A valid application ID is required.', context.request);
+      }
+      const { status, date_from, date_to, search, company_name, department, employment_type, college_id: requestedCollegeId } = body;
       // 🔒 ORG SCOPING (OWASP API1): applied_jobs carries learner PII; listable
       // rows are only those whose opportunity belongs to the caller's active
       // organization. Empty org ⇒ empty list (never a cross-org dump).
       const user = getContextUser(context);
-      const scope = await resolveOrgScopeInfo(supabase, user);
-      if (!scope.oppIds || scope.oppIds.length === 0) {
-        return apiSuccess({ applications: [] }, context.request);
+      const college_id = requestedCollegeId ?? (singleApplication && user.roles?.includes('college_admin') ? organizationId : undefined);
+      const emptyResult = () => apiSuccess(singleApplication ? { application: null } : { applications: [], nextCursor: null }, context.request);
+      // A college owns no opportunities, so its admin is scoped by their OWN college's learners instead.
+      // Both conditions come from the verified token, never from client input: the requested college must
+      // be the caller's active org, and the caller must hold college_admin. Any other college_id stays a
+      // plain post-filter inside the org scope below.
+      const collegeAdminView = typeof college_id === 'string' && college_id.length > 0
+        && organizationId === college_id && user.roles?.includes('college_admin') === true;
+      if (collegeAdminView) {
+        // A global role and active-org claim do not prove college administration.
+        const { data: colleges, error: collegeError } = await supabase.from('organizations')
+          .select('id, admin_id').eq('id', college_id).eq('organization_type', 'college').limit(1);
+        if (collegeError) return apiDbError(collegeError, context.request);
+        const college = colleges?.[0];
+        if (!college) return apiError(403, 'FORBIDDEN', 'College administrator access is required.', context.request);
+        // Preserve primary-admin access for legacy colleges without membership rows.
+        if (college.admin_id !== user.id) {
+          const { data: memberships, error: membershipError } = await supabase.from('organization_members')
+            .select('organization_id').eq('organization_id', college.id).eq('user_id', user.id)
+            .eq('status', 'active').in('role', ['owner', 'admin']).limit(1);
+          if (membershipError) return apiDbError(membershipError, context.request);
+          if (!memberships?.length) return apiError(403, 'FORBIDDEN', 'College administrator access is required.', context.request);
+        }
       }
-      let query = supabase.from('applied_jobs').select('*').in('opportunity_id', scope.oppIds).order('applied_at', { ascending: false });
+      // Scope recruiter applications in the database instead of enumerating all
+      // organization opportunities into an unbounded, potentially truncated IN list.
+      if (!collegeAdminView && !organizationId) return emptyResult();
+      let query: any = collegeAdminView
+        ? supabase.from('applied_jobs').select(`${COLLEGE_APPLICATION_FIELDS.join(',')},college_scope:learners!fk_applied_jobs_learner!inner(college_id)`).eq('college_scope.college_id', college_id)
+        : supabase.from('applied_jobs').select('*,opportunity_scope:opportunities!fk_applied_jobs_opportunity!inner(organization_id)')
+          .eq('opportunity_scope.organization_id', organizationId);
+      query = query.order('applied_at', { ascending: false }).order('id', { ascending: false });
+      if (singleApplication) query = query.eq('id', body.id);
+      if (!singleApplication && cursor) {
+        // Preserve timestamp precision from PostgreSQL, including microseconds.
+        const timestamp = JSON.stringify(cursor.appliedAt);
+        query = query.or(`applied_at.lt.${timestamp},and(applied_at.eq.${timestamp},id.lt.${cursor.id})`);
+      }
       if (status) query = query.eq('application_status', status);
       if (date_from) query = query.gte('applied_at', date_from);
       if (date_to) query = query.lte('applied_at', date_to);
-      const { data: appliedJobs, error: appliedJobsError } = await query;
+      const { data: appliedRows, error: appliedJobsError } = await query.limit(singleApplication ? 1 : limit);
       if (appliedJobsError) return apiDbError(appliedJobsError, context.request);
-      if (!appliedJobs || appliedJobs.length === 0) return apiSuccess({ applications: [] }, context.request);
+      // Use the last raw row even if post-filters remove all visible matches.
+      const lastRow = appliedRows?.[appliedRows.length - 1];
+      const nextCursor = !singleApplication && appliedRows?.length === limit
+        ? { appliedAt: lastRow.applied_at, id: lastRow.id } : null;
+      const appliedJobs = collegeAdminView
+        ? (appliedRows || []).map((job: Record<string, unknown>) => collegeFields(job, COLLEGE_APPLICATION_FIELDS))
+        : (appliedRows || []).map(({ opportunity_scope: _scope, ...job }: Record<string, unknown>) => job);
+      if (!appliedJobs || appliedJobs.length === 0) return emptyResult();
 
       const learnerIds = [...new Set(appliedJobs.map(job => job.learner_id))];
       const opportunityIds = [...new Set(appliedJobs.map(job => job.opportunity_id))];
 
-      const [{ data: learnerRows, error: learnerError }, { data: opportunities }] = await Promise.all([
+      const [{ data: learnerRows, error: learnerError }, { data: opportunityRows, error: opportunityError }] = await Promise.all([
         supabase.from('zoho_recruiter_learners').select('id, user_id, name, email, contact_number, university, universityId, branch_field, course_name, college_school_name, district_name, currentCgpa, expectedGraduationDate, approval_status, college_id').in('id', learnerIds),
-        supabase.from('opportunities').select('*').in('id', opportunityIds),
+        supabase.from('opportunities').select(collegeAdminView ? COLLEGE_OPPORTUNITY_FIELDS.join(',') : '*').in('id', opportunityIds),
       ]);
       if (learnerError) return apiDbError(learnerError, context.request);
-      const learners = await recruiterProfiles(context, supabase, learnerRows || []);
+      if (opportunityError) return apiDbError(opportunityError, context.request);
+      const opportunities = collegeAdminView
+        ? (opportunityRows || []).map((row: Record<string, unknown>) => collegeFields(row, COLLEGE_OPPORTUNITY_FIELDS))
+        : opportunityRows;
+      // College admin: these are the admin's own college learners (guaranteed by the scope above), so the
+      // recruiter candidate-view permission and contact redaction do not apply.
+      const learners = collegeAdminView ? ((learnerRows || []) as any[]) : await recruiterProfiles(context, supabase, learnerRows || [], organizationId!);
       if (learners instanceof Response) return learners;
 
       const companyNames = [...new Set((opportunities || []).map(o => o.company_name).filter(Boolean))];
       let companies: any[] = [];
       if (companyNames.length > 0) {
-        const { data: companiesData } = await supabase.from('companies').select('id, name, industry, companySize, hqCity, hqState, website, accountStatus').in('name', companyNames);
+        const { data: companiesData, error: companyError } = await supabase.from('companies').select('id, name, industry, companySize, hqCity, hqState, website, accountStatus').in('name', companyNames);
+        if (companyError) return apiDbError(companyError, context.request);
         companies = companiesData || [];
       }
 
@@ -1077,9 +1150,11 @@ const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
       if (company_name) result = result.filter(a => a.opportunity?.company_name === company_name);
       if (department) result = result.filter(a => a.learner?.branch_field === department || a.learner?.course_name === department || a.opportunity?.department === department);
       if (employment_type) result = result.filter(a => a.opportunity?.employment_type === employment_type);
-      if (college_id) result = result.filter(a => a.learner?.college_id === college_id);
+      // College-admin rows are already scoped by the base learners join. The
+      // recruiter view can omit private profiles and must not undo that result.
+      if (college_id && !collegeAdminView) result = result.filter(a => a.learner?.college_id === college_id);
 
-      return apiSuccess({ applications: result }, context.request);
+      return apiSuccess(singleApplication ? { application: result[0] || null } : { applications: result, nextCursor }, context.request);
     }
 
     case 'get-application-stats': {

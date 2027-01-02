@@ -14,6 +14,8 @@ import { sendOtp, verifyOtp as verifyOtpApi } from '@/features/auth/api/otpServi
 import { INVALID_SIGNUP_PROMO, validateSignupPromo } from '@/features/auth/api/validateSignupPromo';
 // @ts-ignore - JS module without types
 import { DatePicker } from '@/features/subscription';
+import { subscriptionExecutionService } from '@/features/subscription/api/subscriptionExecutionService';
+import { getRouteForRole } from '@/features/auth/lib/roleBasedRouter';
 import { ssoClient, SsoWorkflowError } from '@/shared/api/ssoClient';
 import { apiPost } from '@/shared/api/apiClient';
 import { PASSWORD_MIN } from '@/shared/constants';
@@ -1014,7 +1016,6 @@ const UnifiedSignup = () => {
         // A plan chosen before signup is preselected in the published catalog by its revision only;
         // the owner quote, not a client-carried plan object, sets the price.
         // Redirect to subscription plans page to choose a plan
-        const { subscriptionExecutionService } = await import('@/features/subscription/api/subscriptionExecutionService');
         let hasCoverage = true;
         try {
           const discovery = await subscriptionExecutionService.discover();
@@ -1031,7 +1032,6 @@ const UnifiedSignup = () => {
           if (normalizedReferralCode) {
             sessionStorage.setItem('pending_referral_code', normalizedReferralCode);
           }
-          const { getRouteForRole } = await import('@/features/auth/lib/roleBasedRouter');
           navigate(getRouteForRole(state.selectedRole === 'recruiter_admin' ? 'recruiter' : state.selectedRole!), { replace: true });
           return;
         }

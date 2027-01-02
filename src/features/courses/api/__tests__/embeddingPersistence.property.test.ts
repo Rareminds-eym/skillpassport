@@ -10,15 +10,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fc from 'fast-check';
-import { supabase } from '@/shared/api/supabaseClient';
+// Database stand-in for the persistence contract; the browser has no Supabase client.
+const supabase = { from: vi.fn(), rpc: vi.fn() };
 
-// Mock supabase client
-vi.mock('@/shared/api/supabaseClient', () => ({
-  supabase: {
-    from: vi.fn(),
-    rpc: vi.fn()
-  }
-}));
 
 // Constants
 const EMBEDDING_DIMENSION = 768;

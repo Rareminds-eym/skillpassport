@@ -102,7 +102,6 @@ const actionMap: Record<string, ActionHandler> = {
   'list-school-educators': (params, context, startTime) => educatorInfoHandlers.handleListSchoolEducators(params, context!, startTime!),
   'get-college-lecturer-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetCollegeLecturerByUserId(params, context!, startTime!),
   'fetch-college-lecturer-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetCollegeLecturerByUserId(params, context!, startTime!),
-  'get-university-educator-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetUniversityEducatorByUserId(params, context!, startTime!),
   'list-organizations': (params, context, startTime) => educatorInfoHandlers.handleListOrganizations(params, context!, startTime!),
   'save-educator-profile': (params, context, startTime) => educatorInfoHandlers.handleSaveEducatorProfile(params, context!, startTime!),
   'update-educator-media': (params, context, startTime) => educatorInfoHandlers.handleUpdateEducatorMedia(params, context!, startTime!),

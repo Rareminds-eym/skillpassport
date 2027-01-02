@@ -1,10 +1,10 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PagesEnv } from '../../lib/types';
+import { isValidOrganizationPhone, normalizeOrganizationPhone, ORGANIZATION_PHONE_ERROR } from '../../../src/shared/lib/organizationPhone';
 import { getContextUser, hasPermission } from '../../lib/auth';
 import { pickPrimaryRole } from '../../lib/user-roles';
 import { apiDbError, apiError, apiSuccess } from '../../lib/response';
-import { ROLE_CATEGORIES } from '../../lib/roleCategories';
 import { getServiceClient } from '../../lib/supabase';
 import { createLogger } from '../../lib/logger';
 import { authorizeSeatMemberRemoval, authorizeSeatOrganization, seatRpcError } from '../../lib/seat-access';
@@ -15,13 +15,12 @@ import {
   ssoCreateMembership,
   ssoGetUserMemberships,
   ssoListRoles,
-  ssoRemoveMembershipRole,
 } from '../../lib/sso-client';
 
 const logger = createLogger('organization-handler');
 
 function getSupabase(context: AuthenticatedContext) {
-  const env = context.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
   return getServiceClient(env);
 }
 
@@ -82,15 +81,9 @@ function isAdmin(role: string): boolean {
   return role === 'owner' || role === 'admin';
 }
 
-/** Platform/system admins may administer any organization profile. */
-function isPlatformAdmin(context: AuthenticatedContext): boolean {
-  const roles = getContextUser(context).roles ?? [];
-  return roles.some((role: string) => (ROLE_CATEGORIES.system as readonly string[]).includes(role));
-}
-
 /**
- * Requires the caller to administer the organization: platform admin, the
- * organization's recorded admin, or an owner/admin member. When the org row
+ * Requires the caller to administer the organization: the organization's
+ * recorded admin, or an owner/admin member. When the org row
  * does not exist yet (local-org creation right after SSO signup), the
  * caller's own organization claim is accepted instead. Returns an error
  * response, or null when authorized.
@@ -99,7 +92,6 @@ async function requireOrganizationAdmin(context: AuthenticatedContext, organizat
   if (!organizationId || typeof organizationId !== 'string') {
     return apiError(400, 'VALIDATION_ERROR', 'organizationId is required', context.request);
   }
-  if (isPlatformAdmin(context)) return null;
   const supabase = getSupabase(context);
   const userId = getUserId(context);
   const membership = await verifyOrgMembership(supabase, userId, organizationId);
@@ -605,7 +597,9 @@ async function getInvitationByToken(context: AuthenticatedContext) {
 
   const { data, error } = await supabase.from('organization_invitations').select('*').eq('invitation_token', token).single();
   if (error) return apiSuccess(null, context.request);
-  return apiSuccess(data, context.request);
+  const organization = await supabase.from('organizations').select('name').eq('id', data.organization_id).maybeSingle();
+  if (organization.error) throw organization.error;
+  return apiSuccess({ ...data, organization_name: organization.data?.name ?? null }, context.request);
 }
 
 async function getInvitationStats(context: AuthenticatedContext) {
@@ -651,19 +645,6 @@ async function searchOrganizationsHandler(context: AuthenticatedContext) {
   return apiSuccess(data || [], context.request);
 }
 
-async function expireOldInvitations(context: AuthenticatedContext) {
-  if (!isPlatformAdmin(context)) {
-    return apiError(403, 'FORBIDDEN', 'Platform administrator access required', context.request);
-  }
-  const supabase = getSupabase(context);
-  const { data, error } = await supabase.from('organization_invitations').update({ status: 'expired', updated_at: new Date().toISOString() }).eq('status', 'pending').lt('expires_at', new Date().toISOString()).select();
-  if (error) throw error;
-  return apiSuccess({ count: data?.length || 0 }, context.request);
-}
-
-// ============================================================================
-// Organization CRUD
-// ============================================================================
 
 async function createOrganizationHandler(context: AuthenticatedContext, body: any) {
   const env = context.env as PagesEnv;
@@ -706,11 +687,14 @@ async function createOrganizationHandler(context: AuthenticatedContext, body: an
     for (const field of ['address', 'city', 'state', 'country', 'phone', 'email', 'website']) {
       if (orgFields[field] !== undefined) {
         if (typeof orgFields[field] !== 'string') return apiError(400, 'VALIDATION_ERROR', `${field} must be text`, context.request);
-        profile[field] = orgFields[field].trim();
+        profile[field] = field === 'phone' ? normalizeOrganizationPhone(orgFields[field]) : orgFields[field].trim();
       }
     }
     if ((profile.name as string).length < 3 || (profile.name as string).length > 200 || !profile.city || !profile.state) {
       return apiError(400, 'VALIDATION_ERROR', 'Institution name, city and state are required', context.request);
+    }
+    if (typeof profile.phone === 'string' && !isValidOrganizationPhone(profile.phone)) {
+      return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
     }
     const saveProfile = async (id: string) => {
       const { error } = await getSupabase(context).from('organizations').upsert({
@@ -806,6 +790,28 @@ async function updateOrganizationHandler(context: AuthenticatedContext, body: an
   delete safeUpdates.created_by;
   delete safeUpdates.created_at;
   delete safeUpdates.deleted_at;
+
+  if (Object.prototype.hasOwnProperty.call(safeUpdates, 'phone')) {
+    // The phone is optional; null is another way to clear it.
+    if (safeUpdates.phone === null) safeUpdates.phone = '';
+    if (typeof safeUpdates.phone !== 'string') {
+      return apiError(400, 'VALIDATION_ERROR', 'phone must be text', context.request);
+    }
+    const normalizedPhone = normalizeOrganizationPhone(safeUpdates.phone);
+    if (isValidOrganizationPhone(normalizedPhone)) {
+      safeUpdates.phone = normalizedPhone;
+    } else {
+      const { data: existingOrg, error: phoneLookupError } = await supabase.from('organizations')
+        .select('phone').eq('id', id).maybeSingle();
+      if (phoneLookupError) return apiDbError(phoneLookupError, context.request);
+      if (!existingOrg) return apiError(404, 'NOT_FOUND', 'Organization not found', context.request);
+      if (safeUpdates.phone !== existingOrg.phone) {
+        return apiError(400, 'VALIDATION_ERROR', ORGANIZATION_PHONE_ERROR, context.request);
+      }
+      // Preserve an unchanged legacy value without writing it back over newer data.
+      delete safeUpdates.phone;
+    }
+  }
 
   if (safeUpdates.metadata && typeof safeUpdates.metadata === 'object' && !Array.isArray(safeUpdates.metadata)) {
     const { data: existingOrg, error: existingError } = await supabase
@@ -928,7 +934,7 @@ async function getOrganizationByAdminIdHandler(context: AuthenticatedContext) {
   if (!adminId) {
     return apiError(400, 'VALIDATION_ERROR', 'adminId is required', context.request);
   }
-  if (adminId !== getUserId(context) && !isPlatformAdmin(context)) {
+  if (adminId !== getUserId(context)) {
     return apiError(403, 'FORBIDDEN', 'You can only look up your own organizations', context.request);
   }
 
@@ -1010,16 +1016,14 @@ async function getOrganizationsHandler(context: AuthenticatedContext) {
   const searchTerm = url.searchParams.get('searchTerm');
 
   let query = supabase.from('organizations').select('*').order('name');
-  if (!isPlatformAdmin(context)) {
-    // Non-platform callers only ever see organizations they administer or
-    // belong to via their organization claim — never the full registry.
-    const callerId = getUserId(context);
-    const orgClaim = (getContextUser(context) as { org_id?: string }).org_id;
-    if (orgClaim && /^[0-9a-fA-F-]{36}$/.test(orgClaim) && /^[0-9a-fA-F-]{36}$/.test(callerId)) {
-      query = query.or(`admin_id.eq.${callerId},id.eq.${orgClaim}`);
-    } else {
-      query = query.eq('admin_id', callerId);
-    }
+  // Callers only ever see organizations they administer or belong to via
+  // their organization claim — never the full registry.
+  const callerId = getUserId(context);
+  const orgClaim = (getContextUser(context) as { org_id?: string }).org_id;
+  if (orgClaim && /^[0-9a-fA-F-]{36}$/.test(orgClaim) && /^[0-9a-fA-F-]{36}$/.test(callerId)) {
+    query = query.or(`admin_id.eq.${callerId},id.eq.${orgClaim}`);
+  } else {
+    query = query.eq('admin_id', callerId);
   }
   if (orgType) query = query.eq('organization_type', orgType);
   if (adminId) query = query.eq('admin_id', adminId);
@@ -1269,7 +1273,7 @@ async function getUserEntitlementsHandler(context: AuthenticatedContext) {
   const url = new URL(context.request.url);
   const userId = url.searchParams.get('userId');
   if (!userId) return apiError(400, 'VALIDATION_ERROR', 'userId is required', context.request);
-  if (userId !== getUserId(context) && !isPlatformAdmin(context)) {
+  if (userId !== getUserId(context)) {
     return apiError(403, 'FORBIDDEN', 'You can only read your own entitlements', context.request);
   }
 
@@ -1413,61 +1417,6 @@ async function getOrganizationEntitlementStatsHandler(context: AuthenticatedCont
 // Subscription Operations
 // ============================================================================
 
-async function updateMemberRoleHandler(context: AuthenticatedContext, body: any) {
-  const env = context.env as PagesEnv;
-  if (!env.SSO_SERVICE) {
-    return apiError(500, 'SERVICE_UNAVAILABLE', 'SSO service not configured', context.request);
-  }
-  const user = getContextUser(context);
-  // Authorization: permission-based (member.role_assign from the verified JWT),
-  // plus an active SSO membership in the target organization. The SSO role
-  // RPCs themselves are trusted-binding only, so enforcement lives here.
-  if (!hasPermission(user, 'member.role_assign')) {
-    return apiError(403, 'FORBIDDEN', 'Insufficient permissions. Admin role required to assign member roles.', context.request);
-  }
-  const { organizationId, targetUserId, addRoles, removeRoles } = body ?? {};
-  const validRoleList = (v: unknown) => Array.isArray(v) && v.every((r) => typeof r === 'string' && r.length > 0);
-  if (typeof organizationId !== 'string' || !organizationId
-    || typeof targetUserId !== 'string' || !targetUserId
-    || (addRoles !== undefined && !validRoleList(addRoles))
-    || (removeRoles !== undefined && !validRoleList(removeRoles))
-    || !((addRoles?.length) || (removeRoles?.length))) {
-    return apiError(400, 'VALIDATION_ERROR', 'Valid organizationId, targetUserId and addRoles/removeRoles are required.', context.request);
-  }
-  if (targetUserId === user.id) {
-    return apiError(403, 'FORBIDDEN', 'You cannot modify your own roles.', context.request);
-  }
-  if ((removeRoles ?? []).includes('owner')) {
-    return apiError(400, 'VALIDATION_ERROR', 'The owner role cannot be removed via this endpoint.', context.request);
-  }
-
-  const { memberships: callerMemberships } = await ssoGetUserMemberships(env as never, user.id);
-  const callerActive = callerMemberships?.some((m: any) => m.org_id === organizationId && m.status === 'active');
-  if (!callerActive) {
-    return apiError(403, 'FORBIDDEN', 'Not a member of this organization', context.request);
-  }
-  const { memberships: targetMemberships } = await ssoGetUserMemberships(env as never, targetUserId);
-  const target = targetMemberships?.find((m: any) => m.org_id === organizationId && m.status === 'active');
-  if (!target) {
-    return apiError(404, 'NOT_FOUND', 'Target user has no active membership in this organization', context.request);
-  }
-
-  const { roles: allRoles } = await ssoListRoles(env as never);
-  const roleByName = new Map<string, { id: string }>((allRoles || []).map((r: any) => [r.name, r]));
-  for (const name of [...(addRoles ?? []), ...(removeRoles ?? [])]) {
-    if (!roleByName.has(name)) {
-      return apiError(400, 'VALIDATION_ERROR', `Unknown role: ${name}`, context.request);
-    }
-  }
-  for (const name of addRoles ?? []) {
-    await ssoAssignMembershipRole(env as never, { membership_id: target.id, role_id: roleByName.get(name)!.id });
-  }
-  for (const name of removeRoles ?? []) {
-    await ssoRemoveMembershipRole(env as never, { membership_id: target.id, role_id: roleByName.get(name)!.id });
-  }
-  return apiSuccess({ membershipId: target.id, added: addRoles ?? [], removed: removeRoles ?? [] }, context.request);
-}
-
 async function removeMemberHandler(context: AuthenticatedContext, body: Record<string, string>) {
   const supabase = getSupabase(context);
   const denied = await authorizeSeatOrganization(supabase, getUserId(context), body.organizationId, context.request);
@@ -1516,7 +1465,6 @@ export async function handleOrganizationPost(context: AuthenticatedContext): Pro
       case 'resendInvitation': return await resendInvitation(context, body);
       case 'cancelInvitation': return await cancelInvitation(context, body);
       case 'acceptInvitation': return await acceptInvitation(context, body);
-      case 'expireOldInvitations': return await expireOldInvitations(context);
 
       // Organization CRUD
       case 'createOrganization': return await createOrganizationHandler(context, body);
@@ -1527,7 +1475,6 @@ export async function handleOrganizationPost(context: AuthenticatedContext): Pro
 
       // Member operations
       case 'removeMember': return await removeMemberHandler(context, body);
-      case 'updateMemberRole': return await updateMemberRoleHandler(context, body);
 
       // Entitlements
       case 'grantEntitlement': return await grantEntitlement(context, body);

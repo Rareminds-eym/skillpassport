@@ -23,7 +23,6 @@ import { DeleteConversationModal } from '@/features/messaging';
 import { useUser } from '@/shared/model/authStore';
 
 import { useEducatorMessages, useConversationActions, useTypingIndicator } from '@/features/messaging';
-import { useNotificationBroadcast } from '@/features/broadcast';
 import { useRealtimePresence } from '@/shared/lib/hooks';
 import { apiPost } from '@/shared/api/apiClient';
 import MessageService from '@/shared/api/messageService';
@@ -179,12 +178,6 @@ const AdminCommunication = () => {
     enabled: !!selectedConversationId && !!educatorId
   });
 
-  // Notification broadcasts
-  const { sendNotification } = useNotificationBroadcast({
-    userId: educatorId || '',
-    showToast: true,
-    enabled: !!educatorId
-  });
 
   // Handle new conversation creation
   const handleNewConversation = useCallback(async (subject: string) => {
@@ -473,24 +466,13 @@ const AdminCommunication = () => {
         messageText: messageInput,
       });
 
-      // Send notification to school admin
-      try {
-        await sendNotification(schoolAdmin.user_id, {
-          title: 'New Message from Educator',
-          message: messageInput.length > 50 ? messageInput.substring(0, 50) + '...' : messageInput,
-          type: 'message',
-          link: `/admin/school/communication?conversation=${selectedConversationId}`
-        });
-      } catch (notifError) {
-        // Silent fail
-      }
 
       setMessageInput('');
       setTyping(false);
     } catch (error) {
       logger.error('Error sending message', error);
     }
-  }, [messageInput, currentChat, educatorId, sendMessage, sendNotification, selectedConversationId, setTyping]);
+  }, [messageInput, currentChat, educatorId, sendMessage, selectedConversationId, setTyping]);
 
   // Handle typing in input
   const handleInputChange = useCallback((value: string) => {

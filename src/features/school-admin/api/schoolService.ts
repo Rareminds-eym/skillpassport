@@ -1,6 +1,7 @@
 
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
+import { useAuthStore } from '@/shared/model/authStore';
 
 const logger = getLogger('school-service');
 
@@ -10,7 +11,6 @@ export const createSchool = async (schoolData: any, userId: string | null = null
   try {
     let uid = userId;
     if (!uid) {
-      const { useAuthStore } = await import('@/shared/model/authStore');
       const user = useAuthStore.getState().user;
       if (user) uid = user.id;
     }

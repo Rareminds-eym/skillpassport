@@ -110,16 +110,6 @@ export const logActivity = async (
   });
 };
 
-export const resetUserPassword = async (userId: string, newPassword: string): Promise<void> => {
-  const res = (await apiPost('/auth/admin-reset-password', {
-    user_id: userId,
-    new_password: newPassword
-  })) as any;
-  if (!res.success) {
-    throw new Error(res.error || 'Failed to reset password');
-  }
-};
-
 export const updatePassword = async (newPassword: string, currentPassword?: string): Promise<void> => {
   if (!currentPassword) {
     throw new Error('Current password is required to change password');

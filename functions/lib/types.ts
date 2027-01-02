@@ -18,6 +18,32 @@ import type {
 /**
  * Standard environment variables available to all Pages Functions
  */
+export interface RealtimeWorkerRpc {
+  issueConnectionTicket?(userId: string): Promise<{ ticket: string; expiresAt: number }>;
+  createLiveKitRoom(input: {
+    roomName: string;
+    maxParticipants?: number;
+    emptyTimeoutSeconds?: number;
+  }): Promise<{ sid?: string; name?: string }>;
+  closeLiveKitRoom(roomName: string): Promise<void>;
+  mintLiveKitToken(input: {
+    roomName: string;
+    identity: string;
+    name?: string;
+    isHost?: boolean;
+    canPublish?: boolean;
+    canPublishSources?: Array<'camera' | 'microphone' | 'screen_share'>;
+    ttlSeconds?: number;
+  }): Promise<{ serverUrl: string; participantToken: string; expiresAt: string }>;
+  updateLiveKitParticipantPermissions(input: {
+    roomName: string;
+    identity: string;
+    canPublish: boolean;
+    canPublishSources?: Array<'camera' | 'microphone' | 'screen_share'>;
+  }): Promise<{ ok: true }>;
+  verifyLiveKitWebhook(rawBody: string, authHeader: string | null): Promise<Record<string, any>>;
+}
+
 export type PagesEnv = {
   /** Sales enquiry recipient and published phone (owner configuration; required for sales enquiries). */
   SALES_ENQUIRY_EMAIL?: string;
@@ -38,6 +64,8 @@ export type PagesEnv = {
   LTE_INTERNAL_SECRET?: string;
   /** Managed catalogue origin supplied by the deployment's Wrangler variables. */
   SP_DASH_CATALOG_URL?: string;
+  /** Rareminds platform organization; only its super_admins may use the sp-dash subscription admin API. */
+  PLATFORM_ORG_ID?: string;
   /**
    * Cookie domain for refresh-token scoping across subdomains.
    * Production: ".rareminds.in"  →  __Secure-refresh_token; Domain=.rareminds.in
@@ -55,12 +83,8 @@ export type PagesEnv = {
 
   // Supabase configuration
   SUPABASE_URL?: string;
-  /** Existing database URL fallback; SUPABASE_URL takes precedence. */
-  VITE_SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
-  /** Existing shared client's configuration alias, declared for its established use. */
-  VITE_SUPABASE_ANON_KEY?: string;
-  SUPABASE_SERVICE_ROLE_KEY?: string;
+  /** Secret API key (`sb_secret_...`); runs as `service_role`, bypasses RLS. Server-only. */
+  SUPABASE_SECRET_KEY?: string;
 
   // Payment Worker configuration
   INTERNAL_WEBHOOK_SECRET?: string;
@@ -94,6 +118,8 @@ export type PagesEnv = {
   // Realtime Worker configuration
   /** Cloudflare Durable Object binding to RealtimeHub (hosted in realtime-worker) */
   REALTIME_HUB?: DurableObjectNamespace;
+  /** Cloudflare Service Binding to realtime-worker */
+  REALTIME_WORKER?: RealtimeWorkerRpc;
   /** Cloudflare Queue producer for realtime events */
   REALTIME_EVENTS_QUEUE?: RealtimeEventsQueue;
 

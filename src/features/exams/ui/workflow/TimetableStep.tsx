@@ -224,11 +224,19 @@ const TimetableStep: React.FC<TimetableStepProps> = ({
         <span className="text-sm font-medium text-gray-600">{exam.timetable.length} / {exam.subjects.length} scheduled</span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 p-4">
-        <div><p className="text-sm font-medium text-gray-900">{published ? hasChanges ? 'Unpublished timetable changes' : 'Timetable published' : 'Timetable draft'}</p>
-          <p className="mt-1 text-sm text-gray-500">{published ? hasChanges ? 'Learners still see the last published schedule. Publish changes to update it.' : 'Learners can view this schedule in My Class > Exams.' : 'Learners cannot see this schedule until you publish it.'}</p>
-          <p className="mt-1 text-xs text-gray-500">Marks entry opens after the last published session ends (IST).</p></div>
-        {exam.status !== 'published' && hasChanges && <button type="button" disabled={!examReadiness(exam).timetableComplete || publishing} onClick={()=>{setPublishError('');setNotificationStatus('loading');setPublishPreview(true);}} className="min-h-11 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white disabled:bg-gray-300">{published?'Publish Changes':'Publish Timetable'}</button>}
+      <div className={`flex flex-wrap items-start justify-between gap-4 rounded-lg border p-4 sm:items-center ${hasChanges ? 'border-amber-200 bg-amber-50' : 'border-green-200 bg-green-50'}`}>
+        <div role="status" className="flex min-w-0 flex-1 items-start gap-3">
+          {hasChanges
+            ? <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            : <CheckCircleIcon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-green-700" />}
+          <div>
+            <p className={`text-sm font-semibold ${hasChanges ? 'text-amber-900' : 'text-green-900'}`}>{hasChanges ? published ? 'Action required: publish timetable changes' : 'Action required: publish timetable' : 'Timetable published'}</p>
+            <p className={`mt-1 text-sm ${hasChanges ? 'text-amber-800' : 'text-green-800'}`}>{published ? hasChanges ? 'Learners still see the last published schedule. Publish changes to update it.' : 'Learners can view this schedule in My Class > Exams.' : 'Publish this timetable so learners can see the schedule and educators can record exam attendance.'}</p>
+            {hasChanges && !examReadiness(exam).timetableComplete && <p className="mt-1 text-sm font-medium text-amber-900">Schedule every subject to enable publishing.</p>}
+            <p className={`mt-1 text-xs ${hasChanges ? 'text-amber-800' : 'text-green-800'}`}>Marks entry opens after the last published session ends (IST).</p>
+          </div>
+        </div>
+        {exam.status !== 'published' && hasChanges && <button type="button" disabled={!examReadiness(exam).timetableComplete || publishing} onClick={()=>{setPublishError('');setNotificationStatus('loading');setPublishPreview(true);}} className="min-h-11 w-full shrink-0 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 disabled:bg-gray-300 sm:w-auto">{published?'Publish Changes':'Publish Timetable'}</button>}
       </div>
       <ModalWrapper title={published?'Publish timetable changes':'Publish exam timetable'} subtitle="Review the dates, times and rooms before publishing." isOpen={publishPreview} onClose={()=>{if(!publishing)setPublishPreview(false);}} size="4xl">
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-gray-200 pb-4">

@@ -18,7 +18,7 @@ import { CancelAddonSchema, validateBody } from '../../validation';
 
 export async function handleCancelAddon(context: AuthenticatedContext): Promise<Response> {
   const startTime = Date.now();
-  const env = context.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
 
   try {
     // --- Input validation ---

@@ -153,6 +153,25 @@ const ProjectsTab = ({
                         </Badge>
                       )}
 
+                      {/* Gallery Status Badges (TSD-1) */}
+                      {project.gallery_status === 'pending' && (
+                        <Badge className="bg-blue-100 text-blue-700 border-blue-200 flex items-center gap-1">
+                          <Globe className="w-3 h-3" />
+                          Gallery Pending
+                        </Badge>
+                      )}
+                      {project.gallery_status === 'approved' && (
+                        <Badge className="bg-purple-100 text-purple-700 border-purple-200 flex items-center gap-1">
+                          <CheckCircle className="w-3 h-3" />
+                          Gallery Approved
+                        </Badge>
+                      )}
+                      {project.gallery_status === 'withdrawn' && (
+                        <Badge className="bg-gray-100 text-gray-500 border-gray-200 flex items-center gap-1">
+                          Withdrawn
+                        </Badge>
+                      )}
+
                       <Button
                         variant="ghost"
                         size="sm"

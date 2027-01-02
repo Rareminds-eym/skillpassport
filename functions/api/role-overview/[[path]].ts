@@ -71,7 +71,7 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
 
       console.log(`[Storage] Retrieving: ${roleName} for attempt ${attemptId}`);
 
-      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
         return apiError(500, 'INTERNAL_ERROR', 'Supabase not configured', request);
       }
 
@@ -137,7 +137,7 @@ export const onRequest: PagesFunction<PagesEnv> = async (context) => {
 
       console.log(`[Storage] Storing: ${body.roleName} for attempt ${body.attemptId}`);
 
-      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
         return apiError(500, 'INTERNAL_ERROR', 'Supabase not configured', request);
       }
 

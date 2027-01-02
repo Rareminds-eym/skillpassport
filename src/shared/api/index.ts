@@ -32,4 +32,3 @@ export * from './storageService';
 // Import them directly from their feature locations
 
 export { apiGet } from './apiClient';
-export { supabase } from './supabaseClient';

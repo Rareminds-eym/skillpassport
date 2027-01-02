@@ -1,5 +1,5 @@
 import type { AuthenticatedPagesContext as AuthenticatedContext } from '../../lib/types';
-import { requireAdmin, withAuth } from '../../lib/auth';
+import { getContextUser, requireAdmin, withAuth } from '../../lib/auth';
 import { apiError, apiSuccess } from '../../lib/response';
 import { getServiceClient } from '../../lib/supabase';
 
@@ -36,6 +36,9 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
     }
 
     if (subPath === 'roles') {
+      // Role settings belong to the caller's organization; there is no shared default.
+      const orgId = getContextUser(context).org_id;
+      if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
       // P4 task 20.3: read the role key from the app-owned `role_code` column
       // (FK → school_internal_roles.code) instead of the legacy `role_type`
       // (`user_role` enum). Correct once Expand (20.1) + backfill (20.2) are
@@ -47,11 +50,13 @@ export const onRequestGet = withAuth(async (context: AuthenticatedContext) => {
         supabase
           .from('college_role_module_permissions')
           .select('role_code, college_setting_modules!inner(id, module_name), college_setting_permissions!inner(id, permission_name)')
-          .in('role_code', ['college_admin', 'college_educator']),
+          .in('role_code', ['college_admin', 'college_educator'])
+          .eq('organization_id', orgId),
         supabase
           .from('college_role_scope_rules')
           .select('role_code, scope_type, scope_value')
           .in('role_code', ['college_admin', 'college_educator'])
+          .eq('organization_id', orgId)
       ]);
 
       if (permResult.error) throw permResult.error;
@@ -147,6 +152,8 @@ export const onRequestPost = withAuth(requireAdmin(async (context: Authenticated
       if (!roleType) {
         return apiError(400, 'VALIDATION_ERROR', 'roleType is required', context.request);
       }
+      const orgId = getContextUser(context).org_id;
+      if (!orgId) return apiError(403, 'FORBIDDEN', 'An active organization is required', context.request);
 
       // P4 task 22.2 — single-key WRITE path (role_code only).
       // ────────────────────────────────────────────────────────────────────
@@ -168,8 +175,8 @@ export const onRequestPost = withAuth(requireAdmin(async (context: Authenticated
       // the role so the re-insert cannot collide on the replacement
       // UNIQUE(role_code, …) constraints (added in migration 20260603000007).
       const [deletePermResult, deleteScopeResult] = await Promise.all([
-        supabase.from('college_role_module_permissions').delete().eq('role_code', roleType),
-        supabase.from('college_role_scope_rules').delete().eq('role_code', roleType),
+        supabase.from('college_role_module_permissions').delete().eq('role_code', roleType).eq('organization_id', orgId),
+        supabase.from('college_role_scope_rules').delete().eq('role_code', roleType).eq('organization_id', orgId),
       ]);
 
       if (deletePermResult.error) throw deletePermResult.error;
@@ -190,7 +197,7 @@ export const onRequestPost = withAuth(requireAdmin(async (context: Authenticated
             const permId = permMap.get(permName);
             if (permId) {
               // role_code is the sole role key (role_type dropped in 20260603000007).
-              newPermissions.push({ role_code: roleType, module_id: moduleId, permission_id: permId });
+              newPermissions.push({ organization_id: orgId, role_code: roleType, module_id: moduleId, permission_id: permId });
             }
           }
         }
@@ -201,7 +208,7 @@ export const onRequestPost = withAuth(requireAdmin(async (context: Authenticated
         for (const sr of scopeRules) {
           for (const value of (sr.values || [])) {
             // role_code is the sole role key (role_type dropped in 20260603000007).
-            newScopeRules.push({ role_code: roleType, scope_type: sr.type, scope_value: value });
+            newScopeRules.push({ organization_id: orgId, role_code: roleType, scope_type: sr.type, scope_value: value });
           }
         }
       }

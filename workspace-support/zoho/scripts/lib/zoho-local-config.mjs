@@ -33,7 +33,7 @@ export function isLocalDatabaseUrl(value) {
 /** Validate every input before any network probe or configuration write. */
 export function planLocalEnable(configurations) {
   for (const [repo, env] of Object.entries(configurations)) {
-    const urls = ['SUPABASE_URL', 'SKILLPASSPORT_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'].filter(key => env[key]);
+    const urls = ['SUPABASE_URL'].filter(key => env[key]);
     if ((repo !== 'auth-sync-consumer' && !urls.length) || urls.some(key => !isLocalDatabaseUrl(env[key])))
       throw new Error('Nonlocal database rejected: ' + repo);
     if (Object.keys(env).some(key => /^(EMAIL_|SMTP_|RESEND_|SENDGRID_)/.test(key)))

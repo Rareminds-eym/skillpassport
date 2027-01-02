@@ -4,9 +4,9 @@ import { apiPost } from '@/shared/api/apiClient';
 const logger = getLogger('applicationTrackingService');
 
 export interface ApplicationTrackingData {
-  id: number;
+  id: string;
   learner_id: string;
-  opportunity_id: number;
+  opportunity_id: string;
   application_status: 'applied' | 'viewed' | 'under_review' | 'interview_scheduled' | 'interviewed' | 'offer_received' | 'accepted' | 'rejected' | 'withdrawn';
   applied_at: string;
   updated_at: string;
@@ -33,7 +33,7 @@ export interface ApplicationTrackingData {
   };
   
   opportunity?: {
-    id: number;
+    id: string;
     title: string;
     job_title: string;
     company_name: string;
@@ -92,15 +92,57 @@ class ApplicationTrackingService {
   /**
    * Get all applications with learner, opportunity, and company details
    */
-  async getAllApplications(filters: ApplicationFilters = {}): Promise<ApplicationTrackingData[]> {
+  async getAllApplications(
+    filters: ApplicationFilters = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ApplicationTrackingData[]> {
+    const signal = options.signal;
+    const timeoutMessage = 'Application loading timed out before the full list could be loaded. Please try again.';
+    const cancelledMessage = 'Application loading was cancelled before the full list could be loaded.';
+    const deadline = Date.now() + 30_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     try {
-      // First get applied jobs
-      const response: any = await apiPost('/opportunities', { action: 'get-all-applications', ...filters });
-      if (response?.error) throw new Error(response.error.message);
-      return response?.data?.applications || [];
+      if (signal?.aborted) throw new Error(cancelledMessage);
+      // apiPost has no transport-abort option. Stop waiting and scheduling pages;
+      // at most the one already in-flight request can finish in the background.
+      const stopped = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(timeoutMessage)), 30_000);
+        onAbort = () => reject(new Error(cancelledMessage));
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      // Keep the complete-list contract used by filtering, counts and exports,
+      // while bounding each database query and its related enrichment requests.
+      const applications: ApplicationTrackingData[] = [];
+      let cursor: { appliedAt: string; id: string } | undefined;
+      const seenCursors = new Set<string>();
+      for (let page = 0; page < 200; page++) {
+        if (signal?.aborted) throw new Error(cancelledMessage);
+        if (Date.now() >= deadline) throw new Error(timeoutMessage);
+        const response = await Promise.race([apiPost<{
+          data?: { applications: ApplicationTrackingData[]; nextCursor?: { appliedAt: string; id: string } | null };
+          error?: { message: string };
+        }>('/opportunities', { action: 'get-all-applications', ...filters, limit: 100, ...(cursor ? { cursor } : {}) }), stopped]);
+        if (signal?.aborted) throw new Error(cancelledMessage);
+        if (Date.now() >= deadline) throw new Error(timeoutMessage);
+        if (response?.error) throw new Error(response.error.message);
+        applications.push(...(response?.data?.applications || []));
+        const nextCursor = response?.data?.nextCursor;
+        if (nextCursor == null) return applications;
+        const key = JSON.stringify(nextCursor);
+        if (!nextCursor.appliedAt || !nextCursor.id || seenCursors.has(key)) {
+          throw new Error('Invalid application pagination response.');
+        }
+        seenCursors.add(key);
+        cursor = nextCursor;
+      }
+      throw new Error('Application loading reached the request limit before the full list could be loaded.');
     } catch (error) {
       logger.error('Failed to fetch all applications', error as Error);
       throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
   }
 
@@ -126,7 +168,7 @@ class ApplicationTrackingService {
    * Update application status
    */
   async updateApplicationStatus(
-    applicationId: number, 
+    applicationId: string,
     status: string, 
     notes?: string
   ): Promise<ApplicationTrackingData> {
@@ -134,11 +176,16 @@ class ApplicationTrackingService {
       const response: any = await apiPost('/opportunities', { action: 'update-application-status', id: applicationId, status, notes });
       if (response?.error) throw new Error(response.error.message);
 
-      // Return the updated application with joined data
-      const applications = await this.getAllApplications();
-      const updatedApplication = applications.find(app => app.id === applicationId);
-      
-      return updatedApplication || response?.data?.application;
+      // The write is committed. Refreshing joined details is best-effort and
+      // must not turn a successful status update into a reported write failure.
+      const savedApplication = response?.data?.application;
+      try {
+        const updatedApplication = await this.getApplicationById(applicationId);
+        return updatedApplication || savedApplication;
+      } catch (refreshError) {
+        logger.error('Application status saved, but refreshing its details failed', refreshError as Error);
+        return savedApplication;
+      }
     } catch (error) {
       logger.error('Failed to update application status', error as Error);
       throw error;
@@ -149,7 +196,7 @@ class ApplicationTrackingService {
    * Bulk update application statuses
    */
   async bulkUpdateApplications(
-    applicationIds: number[], 
+    applicationIds: string[],
     status: string, 
     notes?: string
   ): Promise<ApplicationTrackingData[]> {
@@ -203,7 +250,7 @@ class ApplicationTrackingService {
   /**
    * Get pipeline data for a specific application
    */
-  async getPipelineDataForApplication(learnerId: string, opportunityId: number): Promise<any> {
+  async getPipelineDataForApplication(learnerId: string, opportunityId: string): Promise<any> {
     try {
       const response: any = await apiPost('/opportunities', { action: 'get-pipeline-data-for-application', learner_id: learnerId, opportunity_id: opportunityId });
       if (response?.error) return null;
@@ -217,10 +264,13 @@ class ApplicationTrackingService {
   /**
    * Get application by ID with full details
    */
-  async getApplicationById(id: number): Promise<ApplicationTrackingData | null> {
+  async getApplicationById(id: string): Promise<ApplicationTrackingData | null> {
     try {
-      const applications = await this.getAllApplications();
-      return applications.find(app => app.id === id) || null;
+      const response = await apiPost<{ data?: { application: ApplicationTrackingData | null }; error?: { message: string } }>(
+        '/opportunities', { action: 'get-application', id },
+      );
+      if (response?.error) throw new Error(response.error.message);
+      return response?.data?.application || null;
     } catch (error) {
       logger.error('Failed to get application by ID', error as Error);
       throw error;

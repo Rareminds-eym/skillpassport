@@ -92,7 +92,7 @@ it.skipIf(process.env.COURSE_CATALOG_LOCAL_TEST !== '1')('college-admin returns 
   const env = parse(readFileSync('../sp-dash-2/.env.local'));
   const url = env.SKILLPASSPORT_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL;
   if (!['localhost', '127.0.0.1'].includes(new URL(url).hostname)) throw new Error('Local database required');
-  const db = createClient(url, env.SKILLPASSPORT_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  const db = createClient(url, env.SKILLPASSPORT_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
   mocks.from.mockImplementation(db.from.bind(db));
   const response = await college({ request: new Request('http://localhost:8788/api/college-admin/actions', {
     method: 'POST', body: JSON.stringify({ action: 'get-browse-courses' }),
