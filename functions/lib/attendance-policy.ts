@@ -82,6 +82,9 @@ const RULE_LIMITS = {
   },
 } as const;
 
+// Other keys are kept as they are, so only the total size is limited.
+const MAX_RULES_LENGTH = 5000;
+
 function checkRuleValues(statusRules: Record<string, unknown> | null, lockRules: Record<string, unknown> | null): string | null {
   const groups = { status_rules: statusRules, lock_rules: lockRules } as const;
   for (const group of ['status_rules', 'lock_rules'] as const) {
@@ -158,6 +161,9 @@ export function validatePolicyInput(params: Record<string, any>): { ok: true; va
   if ((statusRules !== null && !isPlainObject(statusRules)) || (lockRules !== null && !isPlainObject(lockRules))) {
     return { ok: false, message: 'status_rules and lock_rules must be objects' };
   }
+  if (JSON.stringify([statusRules, lockRules]).length > MAX_RULES_LENGTH) {
+    return { ok: false, message: 'status_rules and lock_rules are too large' };
+  }
   const ruleProblem = checkRuleValues(statusRules, lockRules);
   if (ruleProblem) return { ok: false, message: ruleProblem };
 
@@ -233,6 +239,10 @@ export async function handleAttendancePolicyRequest(context: AuthenticatedContex
   const startTime = Date.now();
   const request = context.request;
   const user = getContextUser(context as any);
+  // The routes check this too. Repeated here so the handler is safe whoever calls it.
+  if (!(user as { roles?: readonly string[] }).roles?.includes(`${type}_admin`)) {
+    return apiError(403, 'FORBIDDEN', 'Institution admin access required', request, { startTime });
+  }
 
   let body: Record<string, any>;
   try {
