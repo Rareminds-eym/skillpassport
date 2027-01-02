@@ -904,6 +904,26 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           return apiError(400, 'VALIDATION_ERROR', 'Missing program_id', context.request, { startTime });
         }
 
+        // A learner may list their own program. Anyone else only a program of their own college.
+        const caller = getContextUser(context);
+        const { data: ownRow, error: ownRowError } = await supabase.from('learners')
+          .select('id').eq('user_id', caller.id).eq('program_id', program_id).limit(1);
+        if (ownRowError) return apiDbError(ownRowError, context.request, { startTime });
+        if (!ownRow?.length) {
+          const own = await ownInstitutions(supabase, caller);
+          if (!own) return apiError(503, 'SERVICE_UNAVAILABLE', 'Unable to verify organization access. Please retry.', context.request, { startTime });
+          const program = await supabase.from('programs').select('department_id').eq('id', program_id).maybeSingle();
+          if (program.error) return apiDbError(program.error, context.request, { startTime });
+          const department = program.data?.department_id
+            ? await supabase.from('departments').select('college_id').eq('id', program.data.department_id).maybeSingle()
+            : null;
+          if (department?.error) return apiDbError(department.error, context.request, { startTime });
+          const collegeId = department?.data?.college_id;
+          if (!collegeId || !own.has(collegeId)) {
+            return apiError(403, 'FORBIDDEN', 'This organization is outside your access', context.request, { startTime });
+          }
+        }
+
         let query = supabase
           .from('learners')
           .select(

@@ -10,18 +10,18 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { useCallback, useEffect, useState } from "react";
-import { SHOW_OPTIONAL_RULES } from "./attendancePolicyFlags";
+import { SHOW_OPTIONAL_RULES, SHOW_UNBUILT_UNITS } from "./attendancePolicyFlags";
 import toast from "react-hot-toast";
 import { ApiError, apiPost } from "@/shared/api/apiClient";
 import { dayText } from "./attendanceDates";
 
 /* ==============================
    Attendance Policy Master (PRD v1.2 FR-01)
-   Talks to POST /api/college-admin/attendance-policy. Nothing is assumed: no percentage, no lock rule and
+   Used by college and school admins: POST /api/{college|school}-admin/attendance-policy. Nothing is assumed: no percentage, no lock rule and
    no unit is filled in for the admin. The institution comes from the login, never from this screen.
    ============================== */
 
-const POLICY_API = "/college-admin/attendance-policy";
+type Institution = "college" | "school";
 
 type PolicyState = "draft" | "in_review" | "approved" | "retired";
 type StateFilter = "all" | PolicyState;
@@ -88,11 +88,14 @@ const STATE_STYLE: Record<PolicyState, string> = {
   retired: "bg-red-50 text-red-700 border-red-200",
 };
 const UNIT_LABEL: Record<string, string> = { period: "Per period", daily: "Per day", am_pm: "Morning / afternoon" };
-const UNIT_REQUIRED = "Choose how attendance is counted (per period, per day or morning / afternoon) before publishing.";
+const UNIT_REQUIRED = "Choose how attendance is counted before publishing.";
+// A unit saved earlier that cannot be marked yet. It is still shown, but cannot be picked or published.
+const isUnbuiltUnit = (unit: string | null) => !SHOW_UNBUILT_UNITS && (unit === "daily" || unit === "am_pm");
+const unbuiltMessage = (unit: string) => `"${UNIT_LABEL[unit]}" attendance is not available yet, so it cannot be published.`;
 
 /** The API answers { success, data }. A failed call throws an ApiError whose message is already plain English. */
-async function callPolicyApi<T>(body: Record<string, unknown>): Promise<T> {
-  const res = await apiPost<{ data: T }>(POLICY_API, body);
+async function callPolicyApi<T>(institution: Institution, body: Record<string, unknown>): Promise<T> {
+  const res = await apiPost<{ data: T }>(`/${institution}-admin/attendance-policy`, body);
   return res.data;
 }
 const errorText = (err: unknown, fallback: string) => (err instanceof ApiError && err.message ? err.message : fallback);
@@ -105,8 +108,8 @@ const LEVEL_STYLE: Record<string, string> = {
   offering: "bg-sky-50 text-sky-700 border-sky-200",
 };
 const levelLabel = (level: string) => LEVEL_LABEL[level] ?? level;
-const scopeLabel = (p: AttendancePolicy) => {
-  if (p.scope_level === "institution") return "Whole college";
+const scopeLabel = (p: AttendancePolicy, institution: Institution) => {
+  if (p.scope_level === "institution") return `Whole ${institution}`;
   const target = p.scope_ref_text ?? p.scope_ref_id;
   return target ? `${levelLabel(p.scope_level)}: ${target}` : levelLabel(p.scope_level);
 };
@@ -183,7 +186,8 @@ const StatsCard = ({ label, value, icon: Icon, color }: {
 /* ==============================
    POLICY FORM (create a draft, or edit a draft)
    ============================== */
-const PolicyModal = ({ isOpen, policy, onClose, onSaved }: {
+const PolicyModal = ({ institution, isOpen, policy, onClose, onSaved }: {
+  institution: Institution;
   isOpen: boolean;
   policy: AttendancePolicy | null;
   onClose: () => void;
@@ -211,6 +215,7 @@ const PolicyModal = ({ isOpen, policy, onClose, onSaved }: {
     if (!form.effectiveFrom) return setProblem("Choose the date this policy starts.");
     if (form.effectiveTo && form.effectiveTo < form.effectiveFrom) return setProblem("The end date cannot be before the start date.");
     if (publish && !form.attendanceUnit) return setProblem(UNIT_REQUIRED);
+    if (publish && isUnbuiltUnit(form.attendanceUnit)) return setProblem(`${unbuiltMessage(form.attendanceUnit)} Choose per period.`);
     // A saved "mark absent after" value is no longer shown, but the server still requires it to be later than "Late after".
     const keptAbsent = policy?.status_rules?.["auto_absent_after_minutes"];
     const lateAfter = ruleNumber(form.lateAfterMinutes);
@@ -221,10 +226,10 @@ const PolicyModal = ({ isOpen, policy, onClose, onSaved }: {
     setSubmitting(true);
     setProblem(null);
     try {
-      const saved = await callPolicyApi<{ policy: AttendancePolicy }>({
+      const saved = await callPolicyApi<{ policy: AttendancePolicy }>(institution, {
         action: "save-attendance-policy",
         policyId: policy?.id,
-        // A new policy covers the whole college. An existing one keeps the target it already has.
+        // A new policy covers the whole institution. An existing one keeps the target it already has.
         scopeLevel: policy?.scope_level ?? "institution",
         scopeRefId: policy?.scope_ref_id ?? null,
         scopeRefText: policy?.scope_ref_text ?? null,
@@ -247,7 +252,7 @@ const PolicyModal = ({ isOpen, policy, onClose, onSaved }: {
       if (publish) {
         // Save first, then publish. If publishing is refused (for example an overlap), the draft is kept.
         try {
-          await callPolicyApi({ action: "publish-attendance-policy", policyId: saved.policy.id });
+          await callPolicyApi(institution, { action: "publish-attendance-policy", policyId: saved.policy.id });
           toast.success("Policy published");
         } catch (err) {
           toast.error(`Saved as a draft, but not published: ${errorText(err, "please try again.")}`);
@@ -276,7 +281,7 @@ const PolicyModal = ({ isOpen, policy, onClose, onSaved }: {
       <div className="space-y-5">
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-900">
           <span className="font-semibold">Applies to: </span>
-          {policy ? scopeLabel(policy) : "Whole college"}
+          {policy ? scopeLabel(policy, institution) : `Whole ${institution}`}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -294,8 +299,11 @@ const PolicyModal = ({ isOpen, policy, onClose, onSaved }: {
             <select value={form.attendanceUnit} onChange={(e) => setForm({ ...form, attendanceUnit: e.target.value as FormValues["attendanceUnit"] })} className={input}>
               <option value="">Not set</option>
               <option value="period">Per period</option>
-              <option value="daily">Per day</option>
-              <option value="am_pm">Morning / afternoon</option>
+              {SHOW_UNBUILT_UNITS && <option value="daily">Per day</option>}
+              {SHOW_UNBUILT_UNITS && <option value="am_pm">Morning / afternoon</option>}
+              {policy?.attendance_unit && isUnbuiltUnit(policy.attendance_unit) && (
+                <option value={policy.attendance_unit} disabled>{UNIT_LABEL[policy.attendance_unit]} (not available yet)</option>
+              )}
             </select>
           </div>
           <div>
@@ -350,7 +358,7 @@ const PolicyModal = ({ isOpen, policy, onClose, onSaved }: {
 /* ==============================
    MAIN SCREEN
    ============================== */
-const AttendancePolicyMaster = () => {
+const AttendancePolicyMaster = ({ institution = "college" }: { institution?: Institution }) => {
   const [policies, setPolicies] = useState<AttendancePolicy[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -368,21 +376,21 @@ const AttendancePolicyMaster = () => {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const data = await callPolicyApi<{ policies: AttendancePolicy[] }>({ action: "list-attendance-policies" });
+      const data = await callPolicyApi<{ policies: AttendancePolicy[] }>(institution, { action: "list-attendance-policies" });
       setPolicies(data.policies ?? []);
     } catch (err) {
       setLoadError(errorText(err, "Attendance policies could not be loaded."));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [institution]);
 
   useEffect(() => { void load(); }, [load]);
 
   const act = async (policy: AttendancePolicy, action: string, done: string) => {
     setBusyId(policy.id);
     try {
-      await callPolicyApi({ action, policyId: policy.id });
+      await callPolicyApi(institution, { action, policyId: policy.id });
       toast.success(done);
       await load();
     } catch (err) {
@@ -397,6 +405,10 @@ const AttendancePolicyMaster = () => {
   const publish = (policy: AttendancePolicy) => {
     if (!policy.attendance_unit) {
       toast.error(`${UNIT_REQUIRED} Use Edit draft.`);
+      return;
+    }
+    if (isUnbuiltUnit(policy.attendance_unit)) {
+      toast.error(unbuiltMessage(policy.attendance_unit));
       return;
     }
     setConfirming(policy);
@@ -424,7 +436,7 @@ const AttendancePolicyMaster = () => {
     setEndBusy(true);
     setEndProblem(null);
     try {
-      await callPolicyApi({ action: "end-attendance-policy", policyId: ending.id, endDate });
+      await callPolicyApi(institution, { action: "end-attendance-policy", policyId: ending.id, endDate });
       toast.success("End date saved");
       setEnding(null);
       await load();
@@ -458,7 +470,7 @@ const AttendancePolicyMaster = () => {
             <div className="flex-1">
               <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">Attendance Policy Master</h1>
               <p className="text-gray-600 text-sm sm:text-base">
-                Set college attendance rules. Drafts can be edited; approved policies are locked.
+                Set {institution} attendance rules. Drafts can be edited; approved policies are locked.
               </p>
             </div>
             <button
@@ -490,7 +502,7 @@ const AttendancePolicyMaster = () => {
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="p-4 sm:p-6 lg:p-8">
             <p className="text-xs text-gray-500 mb-4">
-              Only whole-college policies apply when marking attendance.
+              Only whole-{institution} policies apply when marking attendance.
             </p>
             <div className="flex flex-wrap gap-2 mb-6">
               {([["all", "All"], ["draft", "Drafts"], ["approved", "Approved"]] as [StateFilter, string][]).map(([value, label]) => (
@@ -520,7 +532,7 @@ const AttendancePolicyMaster = () => {
                         <div className="flex-1">
                           <div className="flex items-center gap-3 mb-1">
                             <ClockIcon className="h-5 w-5 text-blue-600" />
-                            <h3 className="font-bold text-gray-900 text-base sm:text-lg">{scopeLabel(policy)}</h3>
+                            <h3 className="font-bold text-gray-900 text-base sm:text-lg">{scopeLabel(policy, institution)}</h3>
                             <span className={`inline-flex items-center text-xs font-medium px-2 py-0.5 rounded-full border ${LEVEL_STYLE[policy.scope_level] ?? LEVEL_STYLE.institution}`}>
                               {levelLabel(policy.scope_level)}
                             </span>
@@ -658,7 +670,7 @@ const AttendancePolicyMaster = () => {
             <div role="dialog" aria-modal="true" aria-labelledby="publish-title" className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
               <h2 id="publish-title" className="text-lg font-semibold text-gray-900">Publish this policy?</h2>
               <p className="mt-2 text-sm text-gray-600">
-                {scopeLabel(confirming)}: {dateText(confirming.effective_from)} – {dateText(confirming.effective_to)}.
+                {scopeLabel(confirming, institution)}: {dateText(confirming.effective_from)} – {dateText(confirming.effective_to)}.
               </p>
               <p className="mt-2 text-sm text-gray-600">Once published it can no longer be edited.</p>
               <div className="mt-6 flex justify-end gap-3">
@@ -679,7 +691,7 @@ const AttendancePolicyMaster = () => {
             <div role="dialog" aria-modal="true" aria-labelledby="delete-title" className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
               <h2 id="delete-title" className="text-lg font-semibold text-gray-900">Delete this draft?</h2>
               <p className="mt-2 text-sm text-gray-600">
-                {scopeLabel(deleting)}: {dateText(deleting.effective_from)} – {dateText(deleting.effective_to)}.
+                {scopeLabel(deleting, institution)}: {dateText(deleting.effective_from)} – {dateText(deleting.effective_to)}.
               </p>
               <p className="mt-2 text-sm text-gray-600">The draft will be removed and cannot be brought back. Published policies are never deleted.</p>
               <div className="mt-6 flex justify-end gap-3">
@@ -694,7 +706,7 @@ const AttendancePolicyMaster = () => {
           </div>
         )}
 
-        <PolicyModal
+        <PolicyModal institution={institution}
           isOpen={showModal}
           policy={editing}
           onClose={() => { setShowModal(false); setEditing(null); }}

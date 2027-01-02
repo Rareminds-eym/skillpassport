@@ -11,6 +11,7 @@ import {
   ChartBarIcon,
   ChartPieIcon,
   ChevronDownIcon,
+  ClipboardDocumentCheckIcon,
   ClipboardDocumentListIcon,
   ClipboardIcon,
   Cog6ToothIcon,
@@ -128,6 +129,11 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
               name: "Attendance & Reports",
               path: "/school-admin/learners/attendance-reports",
               icon: ChartBarIcon,
+            },
+            {
+              name: "Attendance Policies",
+              path: "/school-admin/learners/attendance-policies",
+              icon: ClipboardDocumentListIcon,
             },
             {
               name: "Attendance Corrections",
@@ -607,9 +613,9 @@ const Sidebar = ({ activeTab, setActiveTab, showMobileMenu, onMobileMenuClose }:
             icon: ClipboardDocumentListIcon,
           },
           {
-            name: "Attendance Registers",
+            name: "Attendance Submissions",
             path: "/college-admin/learners/attendance-registers",
-            icon: ClipboardDocumentListIcon,
+            icon: ClipboardDocumentCheckIcon,
           },
           {
             name: "Attendance Leave",

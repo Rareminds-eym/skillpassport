@@ -20,6 +20,10 @@ export type PolicyInstitution = 'college' | 'school';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UNITS = ['period', 'daily', 'am_pm'] as const;
+// No marking screen exists for these yet (D-02 / Q18), and a published school policy with one of them stops period
+// marking. A draft may keep the value; it cannot be approved or published. Remove a unit here once it can be marked.
+const UNBUILT_UNITS: readonly string[] = ['daily', 'am_pm'];
+const UNBUILT_UNIT_MESSAGE = 'Only per period attendance is available, so only a per period policy can be published.';
 // PRD 7.1 precedence, most specific first: offering, cohort or program, institution default.
 export const SCOPE_LEVELS = ['institution', 'cohort', 'offering'] as const;
 const NIL_ORG = '00000000-0000-0000-0000-000000000001';
@@ -320,6 +324,7 @@ export async function handleAttendancePolicyRequest(context: AuthenticatedContex
           return apiError(403, 'SELF_APPROVAL', 'You cannot approve a policy you created', request, { startTime });
         }
         if (!policy.attendance_unit) return apiError(400, 'VALIDATION_ERROR', UNIT_REQUIRED_MESSAGE, request, { startTime });
+        if (UNBUILT_UNITS.includes(policy.attendance_unit)) return apiError(400, 'VALIDATION_ERROR', UNBUILT_UNIT_MESSAGE, request, { startTime });
 
         const overlap = await findOverlap(supabase, column, orgId, policy);
         if (overlap.error) return apiDbError(overlap.error, request, { startTime });
@@ -346,6 +351,7 @@ export async function handleAttendancePolicyRequest(context: AuthenticatedContex
           return apiError(409, 'INVALID_STATE', 'Only a draft policy can be published', request, { startTime });
         }
         if (!policy.attendance_unit) return apiError(400, 'VALIDATION_ERROR', UNIT_REQUIRED_MESSAGE, request, { startTime });
+        if (UNBUILT_UNITS.includes(policy.attendance_unit)) return apiError(400, 'VALIDATION_ERROR', UNBUILT_UNIT_MESSAGE, request, { startTime });
         const overlap = await findOverlap(supabase, column, orgId, policy);
         if (overlap.error) return apiDbError(overlap.error, request, { startTime });
         if (overlap.clash) {

@@ -11,7 +11,7 @@ import { ACCEPTED_STATES } from './attendance-corrections';
 import type { LeaveLearner } from './attendance-leave';
 import { MarkingError, requireDate } from './attendance-marking';
 
-export const HISTORY_PAGE_SIZE = 50;
+export const HISTORY_PAGE_SIZE = 8;
 const MAX_OFFSET = 100_000;
 const UNNAMED = 'Your institution';
 
@@ -84,24 +84,23 @@ async function loadRecords(db: SupabaseClient, learner: LeaveLearner, from: stri
   const school = learner.column === 'school_id';
   let query: any = school
     ? db.from('attendance_records')
-      .select('id, date, status, marked_by, attendance_registers(state), timetable_slots(subject_name, start_time)')
+      .select('id, date, status, marked_by, attendance_registers(state), timetable_slots(subject_name, start_time)', { count: 'exact' })
       .eq('learner_id', learner.id)
       .is('assessment_id', null)
       // A mark with a register counts only once that register is accepted; older marks have no register at all.
       .in('attendance_registers.state', ACCEPTED_STATES)
       .or('register_id.is.null,attendance_registers.not.is.null')
     : db.from('college_attendance_records')
-      .select('id, date, status, marked_by, subject_name, college_attendance_sessions!inner(state, start_time)')
+      .select('id, date, status, marked_by, subject_name, college_attendance_sessions!inner(state, start_time)', { count: 'exact' })
       .eq('learner_id', learner.id)
       .in('college_attendance_sessions.state', ACCEPTED_STATES);
   if (from) query = query.gte('date', from);
   if (to) query = query.lte('date', to);
-  // One extra row tells whether there is a next page.
-  const { data, error } = await query
+  const { data, error, count } = await query
     .order('date', { ascending: false }).order('id', { ascending: false })
-    .range(offset, offset + HISTORY_PAGE_SIZE);
+    .range(offset, offset + HISTORY_PAGE_SIZE - 1);
   if (error) throw error;
-  return (data ?? []) as Array<Record<string, any>>;
+  return { records: (data ?? []) as Array<Record<string, any>>, total: (count ?? 0) as number };
 }
 
 export async function listLearnerAttendance(db: SupabaseClient, learner: LeaveLearner, params: Record<string, unknown>) {
@@ -110,10 +109,8 @@ export async function listLearnerAttendance(db: SupabaseClient, learner: LeaveLe
   if (from && to && to < from) throw new MarkingError(400, 'VALIDATION_ERROR', 'The last date cannot be before the first date');
   const offset = pageOffset(params.offset);
 
-  const found = await loadRecords(db, learner, from, to, offset);
-  const records = found.slice(0, HISTORY_PAGE_SIZE);
-  const hasMore = found.length > HISTORY_PAGE_SIZE;
-  if (records.length === 0) return { records: [] as HistoryRow[], hasMore };
+  const { records, total } = await loadRecords(db, learner, from, to, offset);
+  if (records.length === 0) return { records: [] as HistoryRow[], total };
 
   const school = learner.column === 'school_id';
   const column = school ? 'school_record_id' : 'college_record_id';
@@ -159,5 +156,5 @@ export async function listLearnerAttendance(db: SupabaseClient, learner: LeaveLe
       })),
     };
   });
-  return { records: rows, hasMore };
+  return { records: rows, total };
 }

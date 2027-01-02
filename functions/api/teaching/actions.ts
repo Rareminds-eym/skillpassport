@@ -4,6 +4,7 @@ import { apiError, apiSuccess } from '../../lib/response';
 import { parseTeachingRequest, PLATFORM_TEACHING_ADMIN_ACTIONS, teachingFailure, teachingRpcName } from '../../lib/teaching-contract';
 import { markingErrorResponse } from '../../lib/attendance-marking';
 import { correctionOutcomes, createCorrectionRequest, pendingCorrectionIds } from '../../lib/attendance-corrections';
+import { approvedLeaveLearnerIds } from '../../lib/attendance-leave';
 
 const CAN_EDIT_SUBMITTED_ROLES=['admin','super_admin','rm_admin','rm_manager','college_admin'];
 
@@ -70,11 +71,14 @@ export const onRequestPost = withAuth(async context => {
   // assigned to the session, and only that session's record ids are looked up. A failure here must not stop marking.
   if (operation.action === 'session_roster' && data?.learners?.length) {
     const ids = data.learners.map((row: { id?: string }) => row.id).filter(Boolean) as string[];
+    // These rows are attendance records, so the learner is learner_id.
+    const onLeaveLearnerIds = await approvedLeaveLearnerIds(db, data.learners.map((row: { learner_id?: string }) => row.learner_id) as string[], data.session?.date);
     try {
       const [pendingCorrectionRecordIds, outcomes] = await Promise.all([pendingCorrectionIds(db, 'college', ids), correctionOutcomes(db, 'college', ids)]);
-      return apiSuccess({ ...data, pendingCorrectionRecordIds, correctionOutcomes: outcomes }, context.request);
+      return apiSuccess({ ...data, pendingCorrectionRecordIds, correctionOutcomes: outcomes, onLeaveLearnerIds }, context.request);
     } catch (lookupError) {
       console.error('[teaching] correction lookup:', (lookupError as Error)?.message || lookupError);
+      return apiSuccess({ ...data, onLeaveLearnerIds }, context.request);
     }
   }
   return apiSuccess(data,context.request);

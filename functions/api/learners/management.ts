@@ -210,12 +210,10 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
         return apiSuccess({ totalDays, presentDays, absentDays, lateDays, percentage, isAtRisk: percentage < 75, records: data }, context.request, { startTime });
       }
 
-      case 'mark-attendance-mobile': {
-        const { learnerId, schoolId, date, status, mode, timeIn, otpVerified } = params;
-        const { data, error } = await supabase.from('attendance_records').insert({ learner_id: learnerId, school_id: schoolId, date: date || new Date().toISOString().split('T')[0], status: status || 'present', mode: mode || 'mobile', time_in: timeIn, otp_verified: otpVerified || false }).select().single();
-        if (error) return apiError(500, 'DB_ERROR', error.message, context.request, { startTime });
-        return apiSuccess({ record: data }, context.request, { startTime });
-      }
+      // Disabled: it saved attendance with no role, register or correction check, so a learner could mark
+      // themselves present. Attendance is marked only through the educator register.
+      case 'mark-attendance-mobile':
+        return apiError(403, 'FORBIDDEN', 'Mobile self-marking is not available', context.request, { startTime });
 
       case 'get-attendance-alerts': {
         if (!isAdmin) return apiError(403, 'FORBIDDEN', 'Admin only', context.request, { startTime });

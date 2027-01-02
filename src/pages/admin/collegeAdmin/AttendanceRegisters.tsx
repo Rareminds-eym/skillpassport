@@ -161,7 +161,7 @@ const AttendanceRegisters = () => {
     <div className="min-h-screen bg-gray-50">
       <div className="space-y-6 p-4 sm:p-6 lg:p-8 mx-auto">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">Attendance Registers</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">Attendance Submissions</h1>
           <p className="text-gray-600 text-sm sm:text-base">Track scheduled, overdue, and submitted attendance sessions.</p>
         </div>
 

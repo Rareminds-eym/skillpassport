@@ -8,6 +8,7 @@ import {
   markingErrorResponse, normalizeMarks, requireDate, requireUuid, resolveCollegeTarget, resolveSchoolPeriodTarget,
 } from '../../../lib/attendance-marking';
 import { correctionOutcomes, createCorrectionRequest, pendingCorrectionIds } from '../../../lib/attendance-corrections';
+import { approvedLeaveLearnerIds } from '../../../lib/attendance-leave';
 
 
 
@@ -310,7 +311,8 @@ export async function handleOpenSchoolRegister(params: any, context: Authenticat
     const learners = await getSchoolRoster(supabase, target.classId);
     const existing = await supabase.from('attendance_records').select('learner_id, status, time_in, remarks').eq('register_id', target.registerId);
     if (existing.error) throw existing.error;
-    return apiSuccess({ register: register.data, learners, existingRecords: existing.data ?? [] }, context.request, { startTime });
+    const onLeaveLearnerIds = await approvedLeaveLearnerIds(supabase, learners.map(l => l.id), register.data?.register_date);
+    return apiSuccess({ register: register.data, learners, existingRecords: existing.data ?? [], onLeaveLearnerIds }, context.request, { startTime });
   } catch (error) {
     return markingFailure(error, context, startTime);
   }
@@ -328,7 +330,8 @@ export async function handleOpenCollegeSession(params: any, context: Authenticat
     const learners = await getCollegeRoster(supabase, target.session);
     const existing = await supabase.from('college_attendance_records').select('learner_id, status, time_in, remarks').eq('session_id', target.session.id);
     if (existing.error) throw existing.error;
-    return apiSuccess({ register: session.data, learners, existingRecords: existing.data ?? [] }, context.request, { startTime });
+    const onLeaveLearnerIds = await approvedLeaveLearnerIds(supabase, learners.map(l => l.id), session.data?.date);
+    return apiSuccess({ register: session.data, learners, existingRecords: existing.data ?? [], onLeaveLearnerIds }, context.request, { startTime });
   } catch (error) {
     return markingFailure(error, context, startTime);
   }
@@ -707,7 +710,8 @@ export async function handleStartSchoolAttendanceSession(params: any, context: A
       existingRecords: existingRecords || [],
       pendingCorrectionRecordIds: await pendingCorrectionIds(supabase, 'school', (existingRecords || []).map((r: any) => r.id)),
       correctionOutcomes: await correctionOutcomes(supabase, 'school', (existingRecords || []).map((r: any) => r.id)),
-      isSubmitted: (existingRecords && existingRecords.length > 0)
+      isSubmitted: (existingRecords && existingRecords.length > 0),
+      onLeaveLearnerIds: await approvedLeaveLearnerIds(supabase, (learners || []).map((l: any) => l.id), selectedDate),
     }, context.request, { startTime });
   } catch (error) {
     return markingFailure(error, context, startTime);
@@ -826,6 +830,7 @@ export async function handleStartCollegeAttendanceSession(params: any, context: 
       pendingCorrectionRecordIds: await pendingCorrectionIds(supabase, 'college', (existingRecords || []).map((r: any) => r.id)),
       correctionOutcomes: await correctionOutcomes(supabase, 'college', (existingRecords || []).map((r: any) => r.id)),
       isSubmitted: (existingRecords && existingRecords.length > 0),
+      onLeaveLearnerIds: await approvedLeaveLearnerIds(supabase, (learners || []).map((l: any) => l.id), session.date),
       learners: (learners || []).map((s: any) => ({
         id: s.id,
         name: s.name,

@@ -85,6 +85,8 @@ interface AttendanceSession {
   pendingCorrectionIds?: string[];
   // what happened to the latest decided correction request of each record (approved or rejected), by record id
   correctionOutcomes?: Record<string, CorrectionOutcome>;
+  // learners with approved leave on this date (shown only, never marks anyone); null when the check failed
+  onLeaveLearnerIds?: string[] | null;
 }
 
 interface CorrectionOutcome {
@@ -341,7 +343,7 @@ const MarkAttendance: React.FC = () => {
       const date = new Date(selectedDate);
       const dayOfWeek = date.getDay();
 
-      const response = await apiPost<{ slots: any[] }>('/educator/actions', {
+      const response: any = await apiPost('/educator/actions', {
         action: 'get-school-schedule',
         educatorId,
         schoolId,
@@ -349,7 +351,8 @@ const MarkAttendance: React.FC = () => {
         selectedDate
       });
 
-      await processSchoolSlots(response?.slots || []);
+      const data = response?.data || response;
+      await processSchoolSlots(data?.slots || []);
     } catch (error) {
       logger.error('Error loading school schedule', error);
       setTodaySlots([]);
@@ -406,23 +409,24 @@ const MarkAttendance: React.FC = () => {
       // Optimize: Fetch all class IDs at once
       const classIds = slots?.map((slot: any) => slot.class_id) || [];
 
-      const response = await apiPost<{
-        learnersByClass: Record<string, string[]>;
-        attendanceRecords: Array<{ learner_id: string; slot_id: string }>;
-      }>('/educator/actions', {
+      const response: any = await apiPost('/educator/actions', {
         action: 'process-school-slots',
         schoolId,
         classIds,
         selectedDate,
         allLearnerIds: classIds
       });
+      const data: {
+        learnersByClass?: Record<string, string[]>;
+        attendanceRecords?: Array<{ learner_id: string; slot_id: string }>;
+      } = response?.data || response;
 
       const learnersByClass = new Map<string, string[]>();
-      Object.entries(response?.learnersByClass || {}).forEach(([classId, learnerIds]) => {
+      Object.entries(data?.learnersByClass || {}).forEach(([classId, learnerIds]) => {
         learnersByClass.set(classId, learnerIds);
       });
 
-      const attendanceRecords = response?.attendanceRecords || [];
+      const attendanceRecords = data?.attendanceRecords || [];
 
       // Create a map of slot_id -> Set of learner IDs with attendance marked
       const attendanceBySlot = new Map();
@@ -516,6 +520,7 @@ const MarkAttendance: React.FC = () => {
         isSubmitted: submitted,
         pendingCorrectionIds: roster.pendingCorrectionRecordIds || [],
         correctionOutcomes: roster.correctionOutcomes || {},
+        onLeaveLearnerIds: roster.onLeaveLearnerIds,
         submittedAt: submitted ? undefined : undefined,
       });
       setViewMode("marking");
@@ -558,6 +563,9 @@ const MarkAttendance: React.FC = () => {
         isSubmitted: rosters.every((roster) => roster.session.status === 'completed'),
         pendingCorrectionIds: rosters.flatMap((roster) => roster.pendingCorrectionRecordIds || []),
         correctionOutcomes: Object.assign({}, ...rosters.map((roster) => roster.correctionOutcomes || {})),
+        onLeaveLearnerIds: rosters.some((roster) => roster.onLeaveLearnerIds === null)
+          ? null
+          : rosters.flatMap((roster) => roster.onLeaveLearnerIds || []),
       });
       setViewMode("marking");
     } catch (error) {
@@ -576,7 +584,7 @@ const MarkAttendance: React.FC = () => {
   }));
 
   // Learners start unmarked. Only a saved draft pre-fills marks; nothing is assumed.
-  const showMarkingSession = (slot: TimetableSlot, learners: Learner[], draft: any) => {
+  const showMarkingSession = (slot: TimetableSlot, learners: Learner[], draft: any, onLeaveLearnerIds?: string[] | null) => {
     const records = new Map<string, AttendanceRecord>();
     (Array.isArray(draft) ? draft : []).forEach((row: any) => {
       if (row?.learner_id && ["present", "absent", "late"].includes(row.status)) {
@@ -588,12 +596,12 @@ const MarkAttendance: React.FC = () => {
         });
       }
     });
-    setActiveSession({ slot, learners, records, isSubmitted: false, hasDraft: records.size > 0 });
+    setActiveSession({ slot, learners, records, isSubmitted: false, hasDraft: records.size > 0, onLeaveLearnerIds });
     setViewMode("marking");
   };
 
   // Attendance that is already submitted or locked cannot be opened for marking. It is shown read-only.
-  const showSubmittedSession = (slot: TimetableSlot, learners: Learner[], existing: any[], locked: boolean, pendingCorrectionIds: string[] = [], correctionOutcomes: Record<string, CorrectionOutcome> = {}) => {
+  const showSubmittedSession = (slot: TimetableSlot, learners: Learner[], existing: any[], locked: boolean, pendingCorrectionIds: string[] = [], correctionOutcomes: Record<string, CorrectionOutcome> = {}, onLeaveLearnerIds?: string[] | null) => {
     const records = new Map<string, AttendanceRecord>();
     (existing || []).forEach((record: any) => {
       records.set(record.learner_id, {
@@ -612,6 +620,7 @@ const MarkAttendance: React.FC = () => {
       isLocked: locked,
       pendingCorrectionIds,
       correctionOutcomes,
+      onLeaveLearnerIds,
       submittedAt: existing?.[0]?.created_at ?? existing?.[0]?.marked_at,
     });
     setViewMode("marking");
@@ -631,7 +640,7 @@ const MarkAttendance: React.FC = () => {
         selectedDate
       });
       const data = response?.data || response;
-      showMarkingSession(slot, toLearners(data?.learners, slot), data?.register?.draft_marks);
+      showMarkingSession(slot, toLearners(data?.learners, slot), data?.register?.draft_marks, data?.onLeaveLearnerIds);
     } catch (error) {
       if (isClosedRegister(error)) {
         await viewSubmittedSchoolAttendance(slot, attendanceErrorCode(error) === 'REGISTER_LOCKED');
@@ -652,7 +661,7 @@ const MarkAttendance: React.FC = () => {
         selectedDate
       });
       const data = response?.data || response;
-      showSubmittedSession(slot, toLearners(data?.learners, slot), data?.existingRecords || [], locked, data?.pendingCorrectionRecordIds || [], data?.correctionOutcomes || {});
+      showSubmittedSession(slot, toLearners(data?.learners, slot), data?.existingRecords || [], locked, data?.pendingCorrectionRecordIds || [], data?.correctionOutcomes || {}, data?.onLeaveLearnerIds);
     } catch (error) {
       logger.error('Error loading submitted school attendance', error);
       toast.error(attendanceErrorMessage(error, "Failed to load learners. Please try again."));
@@ -666,7 +675,7 @@ const MarkAttendance: React.FC = () => {
         sessionId: slot.id
       });
       const data = response?.data || response;
-      showMarkingSession(slot, toLearners(data?.learners, slot), data?.register?.draft_marks);
+      showMarkingSession(slot, toLearners(data?.learners, slot), data?.register?.draft_marks, data?.onLeaveLearnerIds);
     } catch (error) {
       if (isClosedRegister(error)) {
         await viewSubmittedCollegeAttendance(slot, attendanceErrorCode(error) === 'REGISTER_LOCKED');
@@ -687,7 +696,7 @@ const MarkAttendance: React.FC = () => {
         semester: parseInt(slot.class_grade?.replace(/\D/g, '') || '1', 10)
       });
       const data = response?.data || response;
-      showSubmittedSession(slot, data?.learners || [], data?.existingRecords || [], locked, data?.pendingCorrectionRecordIds || [], data?.correctionOutcomes || {});
+      showSubmittedSession(slot, data?.learners || [], data?.existingRecords || [], locked, data?.pendingCorrectionRecordIds || [], data?.correctionOutcomes || {}, data?.onLeaveLearnerIds);
     } catch (error) {
       logger.error('Error loading submitted college attendance', error);
       toast.error(attendanceErrorMessage(error, "Failed to load learners. Please try again."));
@@ -1761,6 +1770,12 @@ const MarkingView: React.FC<MarkingViewProps> = ({
         </div>
       </div>
 
+      {session.onLeaveLearnerIds === null && (
+        <p role="alert" className="px-4 sm:px-6 lg:px-8 mb-4 text-sm text-amber-800">
+          Could not check approved leave. Marking still works.
+        </p>
+      )}
+
       {/* Learner List */}
       <div className="px-4 sm:px-6 lg:px-8">
         <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
@@ -1794,6 +1809,7 @@ const MarkingView: React.FC<MarkingViewProps> = ({
                       record={record}
                       isDisabled={readOnly}
                       onUpdate={updateAttendanceRecord}
+                      onLeave={!!session.onLeaveLearnerIds?.includes(learner.id)}
                     />
                     {/* A submitted mark is changed only by a correction an admin approves (PRD 9.1). */}
                     {readOnly && record?.record_id && (
@@ -1993,7 +2009,7 @@ const CorrectionRequestDialog: React.FC<{
         />
         <p className="text-right text-xs text-gray-400" aria-live="polite">{reason.length}/{REASON_MAX}</p>
 
-        <label htmlFor="correction-evidence" className="mt-2 block text-sm font-medium text-gray-700">Evidence (optional)</label>
+        <label htmlFor="correction-evidence" className="mt-2 block text-sm font-medium text-gray-700">Evidence note (optional)</label>
         <input
           id="correction-evidence" value={evidence} onChange={(e) => setEvidence(e.target.value)} maxLength={EVIDENCE_MAX}
           placeholder="For example a leave letter number"
@@ -2051,9 +2067,10 @@ interface LearnerRowProps {
   record?: AttendanceRecord;
   isDisabled: boolean;
   onUpdate: (learnerId: string, field: keyof AttendanceRecord, value: any) => void;
+  onLeave?: boolean;
 }
 
-const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, onUpdate }) => {
+const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, onUpdate, onLeave }) => {
   const statusButtons = [
     { value: "present", label: "Present", icon: CheckCircleIcon, color: "emerald" },
     { value: "absent", label: "Absent", icon: XCircleIcon, color: "rose" },
@@ -2109,6 +2126,11 @@ const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, on
                 <div className="text-xs text-gray-500">
                   {learner.grade} - {learner.section}
                 </div>
+                {onLeave && (
+                  <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                    Approved leave
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -2193,6 +2215,11 @@ const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, on
               <div className="text-xs text-gray-500">
                 Grade {learner.grade} • Section {learner.section}
               </div>
+              {onLeave && (
+                <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                  Approved leave
+                </span>
+              )}
             </div>
           </div>
 

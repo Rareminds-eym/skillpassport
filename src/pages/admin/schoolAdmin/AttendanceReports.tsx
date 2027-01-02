@@ -195,6 +195,10 @@ const AttendanceReports: React.FC = () => {
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [schoolId, setSchoolId] = useState<string | null>(null);
+  // A failed load must never read as "no data" or 0% (PRD 10.2).
+  const [loadError, setLoadError] = useState(false);
+  const [learnersError, setLearnersError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   // Fetch school ID first
   useEffect(() => {
@@ -225,6 +229,8 @@ const AttendanceReports: React.FC = () => {
 
         if (!currentSchoolId) {
           logger.error('No school_id found for this user');
+          setLoadError(true);
+          setLoading(false);
         } else {
           logger.info('Using school_id', { schoolId: currentSchoolId });
         }
@@ -232,11 +238,13 @@ const AttendanceReports: React.FC = () => {
         setSchoolId(currentSchoolId);
       } catch (error) {
         logger.error('Error fetching school ID', error as Error);
+        setLoadError(true);
+        setLoading(false);
       }
     };
 
     fetchSchoolId();
-  }, []);
+  }, [reloadKey]);
 
   // Fetch attendance records from backend
   useEffect(() => {
@@ -282,13 +290,14 @@ const AttendanceReports: React.FC = () => {
         setAttendanceRecords(transformedRecords);
       } catch (err) {
         logger.error('Error', err as Error);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
     };
 
     fetchAttendanceData();
-  }, [schoolId]);
+  }, [schoolId, reloadKey]);
 
   const [learners, setlearners] = useState<Learner[]>([]);
 
@@ -307,11 +316,12 @@ const AttendanceReports: React.FC = () => {
         setlearners(learnersResp.data || []);
       } catch (err) {
         logger.error('Error', err as Error);
+        setLearnersError(true);
       }
     };
 
     fetchlearners();
-  }, [schoolId]);
+  }, [schoolId, reloadKey]);
 
   // Filtered records (MUST be defined before analytics)
   const filteredRecords = useMemo(() => {
@@ -401,8 +411,9 @@ const AttendanceReports: React.FC = () => {
     ).length;
 
     return {
-      todayAttendance: attendancePercentage.toFixed(1),
-      learnersAbsentToday: absentCount,
+      // No records for the day is not the same as 0% attended or 0 absent.
+      todayAttendance: totallearners > 0 ? `${attendancePercentage.toFixed(1)}%` : 'No records',
+      learnersAbsentToday: totallearners > 0 ? absentCount : 'No records',
       learnersBelow75: below75Count,
       chronicAbsentees,
     };
@@ -474,6 +485,13 @@ const AttendanceReports: React.FC = () => {
     { id: "rawlogs", label: "Raw Logs", icon: TableCellsIcon },
   ];
 
+  const retryLoad = () => {
+    setLoadError(false);
+    setLearnersError(false);
+    setLoading(true);
+    setReloadKey((key) => key + 1);
+  };
+
   // Show loading state
   if (loading) {
     return (
@@ -481,6 +499,26 @@ const AttendanceReports: React.FC = () => {
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto"></div>
           <p className="mt-4 text-gray-600">Loading attendance data...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show error state: no totals, tabs or exports built from data that did not load
+  if (loadError) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-gray-50 p-4">
+        <div role="alert" className="bg-white border border-rose-200 rounded-xl p-8 text-center max-w-md">
+          <ExclamationCircleIcon className="h-12 w-12 text-rose-500 mx-auto" />
+          <h2 className="mt-4 text-lg font-semibold text-gray-900">Could not load attendance reports</h2>
+          <p className="mt-2 text-sm text-gray-600">This does not mean there is no attendance. Please try again.</p>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="mt-4 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700"
+          >
+            Try again
+          </button>
         </div>
       </div>
     );
@@ -550,7 +588,7 @@ const AttendanceReports: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <KPICard
             title="Today's Attendance"
-            value={`${analytics.todayAttendance}%`}
+            value={analytics.todayAttendance}
             icon={<CheckCircleIcon className="h-6 w-6" />}
             color="green"
           />
@@ -626,7 +664,15 @@ const AttendanceReports: React.FC = () => {
             )}
 
             {/* Learner Trend Tab */}
-            {activeTab === "learner" && (
+            {activeTab === "learner" && learnersError && (
+              <div role="alert" className="text-center py-8">
+                <p className="text-sm text-rose-700">Could not load the learner list.</p>
+                <button type="button" onClick={retryLoad} className="mt-3 text-sm font-medium text-indigo-600 hover:underline">
+                  Try again
+                </button>
+              </div>
+            )}
+            {activeTab === "learner" && !learnersError && (
               <LearnerTrendTab
                 learners={learners}
                 attendanceRecords={filteredRecords}

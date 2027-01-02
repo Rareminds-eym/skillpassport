@@ -12,6 +12,25 @@ import { dayText } from './attendance-policy';
 import { optionalText, requiredText } from './attendance-corrections';
 
 /**
+ * Which of these learners have approved leave on this day, so the marking screen can say so (PRD 8.1). Ids only:
+ * the reason and evidence never leave. It does not mark anyone. null means the check failed.
+ * Pass only ids from a roster the caller was already allowed to see.
+ */
+export async function approvedLeaveLearnerIds(db: SupabaseClient, learnerIds: string[], date: string | null | undefined): Promise<string[] | null> {
+  const ids = learnerIds.filter(Boolean);
+  if (ids.length === 0) return [];
+  if (!date) return null;
+  const day = String(date).slice(0, 10);
+  const { data, error } = await db.from('attendance_leave_requests').select('learner_id')
+    .in('learner_id', ids).eq('status', 'approved').lte('from_date', day).gte('to_date', day);
+  if (error) {
+    console.error('[attendance] leave lookup:', error.message);
+    return null;
+  }
+  return [...new Set((data ?? []).map((row: any) => row.learner_id as string))];
+}
+
+/**
  * INTERIM limit, not approved by Product: one request covers at most this many days (first and last day both count).
  * Remove or replace it when Product decides the leave rules (D-05).
  */

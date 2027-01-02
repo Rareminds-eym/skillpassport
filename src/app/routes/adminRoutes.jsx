@@ -452,6 +452,7 @@ export const schoolAdminRoutes = (
     <Route path="artifact-reviews" element={<ReviewOperations />} />
     <Route path="learners/admissions" element={<LearnerAdmissions />} />
     <Route path="learners/attendance-reports" element={<AttendanceReports />} />
+    <Route path="learners/attendance-policies" element={<AttendancePolicies institution="school" />} />
     <Route path="learners/attendance-corrections" element={<AttendanceCorrections institution="school" />} />
     <Route path="learners/attendance-leave" element={<AttendanceLeave institution="school" />} />
     <Route path="learners/assessment-results" element={<SchoolAdminAssessmentResults />} />
