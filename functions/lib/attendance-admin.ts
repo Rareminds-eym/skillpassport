@@ -21,7 +21,7 @@ import { AdminGateError, resolveAdminOrganizationId } from './admin-gate';
 import { isRealDate, tokenOrgId } from './attendance-policy';
 import { callAttendanceRpc, markingErrorResponse, MarkingError, requireUuid } from './attendance-marking';
 import { createCorrectionRequest, optionalText, requiredText } from './attendance-corrections';
-import { leaveInsertFailure } from './attendance-leave';
+import { leaveDayCount, leaveInsertFailure, LEAVE_MAX_DAYS } from './attendance-leave';
 import { staffNames } from './attendance-history';
 
 export type AdminInstitution = 'college' | 'school';
@@ -71,6 +71,10 @@ export async function handleAttendanceAdminRequest(context: AuthenticatedContext
   const startTime = Date.now();
   const request = context.request;
   const user = getContextUser(context as any);
+  // The routes check this too. Repeated here so the handler is safe whoever calls it.
+  if (!(user as { roles?: readonly string[] }).roles?.includes(`${type}_admin`)) {
+    return apiError(403, 'FORBIDDEN', 'Institution admin access required', request, { startTime });
+  }
 
   let body: Record<string, any>;
   try {
@@ -169,8 +173,9 @@ export async function handleAttendanceAdminRequest(context: AuthenticatedContext
         // Colleges only for now. School registers are created when a teacher opens them, so a list of
         // "expected but never opened" registers needs register generation (holidays source, dated roster), which is not built.
         if (type !== 'college') throw new MarkingError(400, 'VALIDATION_ERROR', 'The register list is only available for colleges');
-        if (params.fromDate !== undefined && params.fromDate !== null && !isRealDate(params.fromDate)) throw new MarkingError(400, 'VALIDATION_ERROR', 'fromDate must be a real date (YYYY-MM-DD)');
-        if (params.toDate !== undefined && params.toDate !== null && !isRealDate(params.toDate)) throw new MarkingError(400, 'VALIDATION_ERROR', 'toDate must be a real date (YYYY-MM-DD)');
+        const given = (value: unknown) => value !== undefined && value !== null && value !== ''; // empty means no date filter
+        if (given(params.fromDate) && !isRealDate(params.fromDate)) throw new MarkingError(400, 'VALIDATION_ERROR', 'fromDate must be a real date (YYYY-MM-DD)');
+        if (given(params.toDate) && !isRealDate(params.toDate)) throw new MarkingError(400, 'VALIDATION_ERROR', 'toDate must be a real date (YYYY-MM-DD)');
 
         const today = await callAttendanceRpc<string>(db, 'attendance_local_today', { p_policy_id: null });
         let query = db.from(registerTable)
@@ -280,6 +285,9 @@ export async function handleAttendanceAdminRequest(context: AuthenticatedContext
         const learnerId = requireUuid(params.learnerId, 'learnerId');
         if (!isRealDate(params.fromDate) || !isRealDate(params.toDate)) throw new MarkingError(400, 'VALIDATION_ERROR', 'fromDate and toDate must be real dates (YYYY-MM-DD)');
         if (params.toDate < params.fromDate) throw new MarkingError(400, 'VALIDATION_ERROR', 'toDate cannot be before fromDate');
+        if (leaveDayCount(params.fromDate, params.toDate) > LEAVE_MAX_DAYS) {
+          throw new MarkingError(400, 'VALIDATION_ERROR', `One request can cover at most ${LEAVE_MAX_DAYS} days. Send more than one request.`);
+        }
         const reason = optionalText(params.reason, 'reason', 1000);
         const evidenceRef = optionalText(params.evidenceRef, 'evidenceRef', 500);
         const learner = await db.from('learners').select('id').eq('id', learnerId).eq(column, orgId).maybeSingle();
