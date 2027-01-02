@@ -75,8 +75,7 @@ import { RECOMMENDATION_PREPROCESSING_VERSION, RECOMMENDATION_RANKING_POLICY_VER
 
 const env = {
   SUPABASE_URL: 'https://fixture.invalid',
-  SUPABASE_ANON_KEY: 'fixture-anon',
-  SUPABASE_SERVICE_ROLE_KEY: 'fixture-service',
+  SUPABASE_SECRET_KEY: 'fixture-service',
   MATCHING_EMBEDDING_MODEL: 'fixture-model', MATCHING_CATALOG_MODEL: 'fixture-model',
   MATCHING_VECTOR_PIPELINE_VERIFIED: 'true',
 };

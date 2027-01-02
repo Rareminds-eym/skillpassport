@@ -27,11 +27,10 @@ export interface EntitlementManifest {
   is_subscribed: boolean;
   subscription_id: string | null;
   subscription_status: string;
-  plan_id: string;
-  plan_code: string;
-  plan_name: string;
+  plan_id: string | null;
+  plan_code: string | null;
+  plan_name: string | null;
   plan_family: 'recruiter' | 'individual' | 'institution';
-  hierarchy_order: number;
   is_sales_only: boolean;
   features: Record<string, FeatureEntitlement>;
   synced_at: string;

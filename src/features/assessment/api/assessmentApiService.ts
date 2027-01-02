@@ -7,6 +7,7 @@
  */
 
 import { ssoClient } from '@/shared/api/ssoClient';
+import { apiPost } from '@/shared/api/apiClient';
 import {assessmentGrades,resumeAssessmentSnapshot} from '../model/assessmentSession';
 
 const API_BASE = '/api/assessment';
@@ -425,7 +426,6 @@ export async function saveGrowthMapProgress(
  */
 export async function getLatestResult(learnerId: string) {
   if (!learnerId) return null;
-  const { apiPost } = await import('@/shared/api/apiClient');
   const response = await apiPost<{data: any[]}>('/learner-profile/actions', {
     action: 'fetch-personal-assessment-results', learnerId, completedOnly: true,
   });

@@ -3,10 +3,13 @@ import { getWSClient } from '../api/wsRealtimeClient';
 import { ssoClient } from '../api/ssoClient';
 
 const BYPASS_STORAGE_KEY = 'sp_maintenance_bypass';
+/** Carries the visitor's bypass code; the server compares it and never returns the stored token. */
+const BYPASS_HEADER = 'X-Maintenance-Bypass';
 
 interface MaintenanceState {
   isMaintenanceMode: boolean;
-  activeBypassToken: string | null;
+  /** Set only from the server's verdict on the locally stored bypass code. */
+  hasBypassAccess: boolean;
   localBypassToken: string | null;
   maintenanceLoading: boolean;
   checkMaintenanceMode: () => Promise<void>;
@@ -14,6 +17,13 @@ interface MaintenanceState {
   setLocalBypassToken: (token: string | null) => void;
   submitBypassToken: (token: string) => Promise<boolean>;
 }
+
+interface MaintenanceStateResponse {
+  maintenance_mode: string;
+  bypass_valid?: boolean;
+}
+
+type SetMaintenanceState = (partial: Partial<MaintenanceState>) => void;
 
 let _unsubBroadcast: (() => void) | null = null;
 let _unsubAuth: (() => void) | null = null;
@@ -23,56 +33,71 @@ let _hasChecked = false;
 
 const POLL_INTERVAL_MS = 30_000;
 
-async function fetchMaintenanceStateFromApi() {
-  const res = await fetch('/api/maintenance/state');
+async function fetchMaintenanceStateFromApi(bypassToken: string | null) {
+  const res = await fetch('/api/maintenance/state', {
+    headers: bypassToken ? { [BYPASS_HEADER]: bypassToken } : undefined,
+  });
   if (!res.ok) return null;
-  return await res.json() as { maintenance_mode: string; maintenance_bypass_token: string | null };
+  return await res.json() as MaintenanceStateResponse;
 }
 
-function stopPolling() {
+/** Applies a server response; a stored code the server rejects is discarded. */
+function applyMaintenanceState(
+  set: SetMaintenanceState,
+  data: MaintenanceStateResponse,
+  presentedToken: string | null,
+) {
+  const hasBypassAccess = presentedToken !== null && data.bypass_valid === true;
+  if (presentedToken !== null && !hasBypassAccess) {
+    localStorage.removeItem(BYPASS_STORAGE_KEY);
+    set({ localBypassToken: null });
+  }
+  set({
+    isMaintenanceMode: data.maintenance_mode === 'true',
+    hasBypassAccess,
+    maintenanceLoading: false,
+  });
+}
+
+function clearPollTimer() {
   if (_pollTimer) {
     clearInterval(_pollTimer);
     _pollTimer = null;
   }
+}
+
+function stopPolling() {
+  clearPollTimer();
   if (_visibilityHandler) {
     document.removeEventListener('visibilitychange', _visibilityHandler);
     _visibilityHandler = null;
   }
 }
 
-function startPolling(set: (partial: Partial<MaintenanceState>) => void) {
+/** Polls only while the tab is visible; becoming visible refreshes immediately. */
+function startPolling() {
   stopPolling();
 
-  _pollTimer = setInterval(async () => {
-    const data = await fetchMaintenanceStateFromApi();
-    if (data) {
-      set({
-        isMaintenanceMode: data.maintenance_mode === 'true',
-        activeBypassToken: data.maintenance_bypass_token ?? null,
-        maintenanceLoading: false,
-      });
-    }
-  }, POLL_INTERVAL_MS);
+  const refresh = () => { void useMaintenanceStore.getState().refetchMaintenanceState(); };
+  const startTimer = () => {
+    if (!_pollTimer) _pollTimer = setInterval(refresh, POLL_INTERVAL_MS);
+  };
 
   _visibilityHandler = () => {
     if (document.visibilityState === 'visible') {
-      fetchMaintenanceStateFromApi().then(data => {
-        if (data) {
-          set({
-            isMaintenanceMode: data.maintenance_mode === 'true',
-            activeBypassToken: data.maintenance_bypass_token ?? null,
-            maintenanceLoading: false,
-          });
-        }
-      });
+      refresh();
+      startTimer();
+    } else {
+      clearPollTimer();
     }
   };
   document.addEventListener('visibilitychange', _visibilityHandler);
+  if (document.visibilityState === 'visible') startTimer();
 }
 
 export const useMaintenanceStore = create<MaintenanceState>((set) => ({
   isMaintenanceMode: false,
-  activeBypassToken: null,
+  hasBypassAccess: false,
   localBypassToken: localStorage.getItem(BYPASS_STORAGE_KEY),
   maintenanceLoading: true,
   checkMaintenanceMode: async () => {
@@ -81,16 +106,12 @@ export const useMaintenanceStore = create<MaintenanceState>((set) => ({
 
     set({ maintenanceLoading: true });
     try {
-      const res = await fetch('/api/maintenance/state');
-      if (!res.ok) {
-        throw new Error(`Failed to fetch maintenance state: ${res.status}`);
+      const presentedToken = useMaintenanceStore.getState().localBypassToken;
+      const data = await fetchMaintenanceStateFromApi(presentedToken);
+      if (!data) {
+        throw new Error('Failed to fetch maintenance state');
       }
-      const data = await res.json();
-      set({
-        isMaintenanceMode: data.maintenance_mode === 'true',
-        activeBypassToken: data.maintenance_bypass_token ?? null,
-        maintenanceLoading: false,
-      });
+      applyMaintenanceState(set, data, presentedToken);
 
       const broadcastHandler = (event: Record<string, unknown>) => {
         if (event.type !== 'broadcast') return;
@@ -99,7 +120,10 @@ export const useMaintenanceStore = create<MaintenanceState>((set) => ({
         if (payload.key === 'maintenance_mode') {
           set({ isMaintenanceMode: payload.value === 'true' });
         } else if (payload.key === 'maintenance_bypass_token') {
-          set({ activeBypassToken: (payload.value as string) ?? null });
+          // The broadcast only signals a change; re-verify a stored code with the server.
+          if (useMaintenanceStore.getState().localBypassToken !== null) {
+            void useMaintenanceStore.getState().refetchMaintenanceState();
+          }
         }
       };
 
@@ -111,7 +135,7 @@ export const useMaintenanceStore = create<MaintenanceState>((set) => ({
         const ws = getWSClient();
         _unsubBroadcast = ws.subscribeToBroadcast('maintenance-config-updates', broadcastHandler);
       } else {
-        startPolling(set);
+        startPolling();
       }
 
       if (_unsubAuth) {
@@ -133,17 +157,14 @@ export const useMaintenanceStore = create<MaintenanceState>((set) => ({
       });
     } catch (error) {
       console.error('Failed to check maintenance mode', error);
-      set({ isMaintenanceMode: false, activeBypassToken: null, maintenanceLoading: false });
+      set({ isMaintenanceMode: false, hasBypassAccess: false, maintenanceLoading: false });
     }
   },
   refetchMaintenanceState: async () => {
-    const data = await fetchMaintenanceStateFromApi();
+    const presentedToken = useMaintenanceStore.getState().localBypassToken;
+    const data = await fetchMaintenanceStateFromApi(presentedToken);
     if (data) {
-      set({
-        isMaintenanceMode: data.maintenance_mode === 'true',
-        activeBypassToken: data.maintenance_bypass_token ?? null,
-        maintenanceLoading: false,
-      });
+      applyMaintenanceState(set, data, presentedToken);
     }
   },
   setLocalBypassToken: (token: string | null) => {
@@ -152,33 +173,25 @@ export const useMaintenanceStore = create<MaintenanceState>((set) => ({
     } else {
       localStorage.removeItem(BYPASS_STORAGE_KEY);
     }
-    set({ localBypassToken: token });
+    // Access is granted only by the server's verdict, never by setting a code locally.
+    set({ localBypassToken: token, hasBypassAccess: false });
   },
   submitBypassToken: async (token: string) => {
-    // Fast path: check against current store value
-    const current = useMaintenanceStore.getState().activeBypassToken;
-    if (token === current) {
-      localStorage.setItem(BYPASS_STORAGE_KEY, token);
-      set({ localBypassToken: token });
-      return true;
-    }
-    // Re-fetch in case token was generated after our last fetch
     try {
-      const data = await fetchMaintenanceStateFromApi();
-      if (data) {
-        const freshToken = data.maintenance_bypass_token ?? null;
-        set({
-          isMaintenanceMode: data.maintenance_mode === 'true',
-          activeBypassToken: freshToken,
-        });
-        if (token === freshToken) {
-          localStorage.setItem(BYPASS_STORAGE_KEY, token);
-          set({ localBypassToken: token });
-          return true;
-        }
+      const data = await fetchMaintenanceStateFromApi(token);
+      if (data?.bypass_valid === true) {
+        localStorage.setItem(BYPASS_STORAGE_KEY, token);
+        set({ localBypassToken: token });
+        applyMaintenanceState(set, data, token);
+        return true;
       }
-    } catch {}
-    return false;
+      if (data) {
+        set({ isMaintenanceMode: data.maintenance_mode === 'true' });
+      }
+      return false;
+    } catch {
+      return false;
+    }
   },
 }));
 

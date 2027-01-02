@@ -5,6 +5,7 @@
 import { validateFileSizeConfig } from "./api/storage/config/fileSizeLimits";
 import { getSsoGatewayInstance } from "./lib/auth";
 import { getCorsHeaders } from "./lib/cors";
+import { pickPrimaryRole } from "./lib/user-roles";
 import type { PagesFunction } from "./lib/types";
 
 // Validate file size configuration at worker initialization
@@ -111,7 +112,7 @@ export const onRequest: PagesFunction = async (context) => {
               admin: "/",
               owner: "/",
             };
-            const primaryRole = roles[0] ?? "learner";
+            const primaryRole = pickPrimaryRole(roles) ?? "learner";
             targetPath = EDGE_ROLE_DASHBOARD_MAP[primaryRole] ?? "/";
           }
 

@@ -12,7 +12,8 @@ import type { AuthenticatedPagesContext } from '../../lib/types';
 import { getContextUser, withAuth } from '../../lib/auth';
 import { ensureAppUserAndLearner } from '../../lib/heal-user';
 import { apiError, apiSuccess } from '../../lib/response';
-import { ADMIN_ROLES } from '../../lib/roleCategories';
+import { ADMIN_ROLES, ROLE_CATEGORIES } from '../../lib/roleCategories';
+import { canViewProfile, filterProfileByPrivacy, type PrivacySettings } from '../../../src/features/learner-profile/lib/profilePrivacyFilter';
 import { getServiceClient } from '../../lib/supabase';
 
 export const onRequestGet = withAuth(async (context: AuthenticatedPagesContext) => {
@@ -57,6 +58,16 @@ export const onRequestGet = withAuth(async (context: AuthenticatedPagesContext) 
     }
   }
 
+  // Owners and admins of the learner's own institution see the full record; everyone
+  // else gets the privacy-filtered public view, and nothing when visibility forbids it.
+  const viewerType = user.roles?.some((r: string) => (ROLE_CATEGORIES.recruiter as readonly string[]).includes(r)) ? 'recruiter' : 'public';
+  const present = (row: Record<string, any>, privacySettings: Record<string, any>) => {
+    const institutionIds = [row.college_id, row.school_id, row.universityId, row.university_college_id];
+    if (ownProfile || (isAdmin && user.org_id && institutionIds.includes(user.org_id))) return { ...row, privacySettings };
+    const settings = { showEmail: true, showPhone: true, showLocation: true, ...privacySettings } as PrivacySettings;
+    if (!canViewProfile(settings, viewerType)) return null;
+    return { ...filterProfileByPrivacy(row, settings, viewerType), privacySettings: settings };
+  };
   try {
     // Strategy 1: Try full query with all relations by email
     const { data: fullData, error: fullError } = await supabase
@@ -102,10 +113,9 @@ export const onRequestGet = withAuth(async (context: AuthenticatedPagesContext) 
         }
       }
 
-      return apiSuccess({
-        ...fullData,
-        privacySettings
-      }, context.request, { startTime });
+      const visible = present(fullData, privacySettings);
+      if (!visible) return apiError(404, 'NOT_FOUND', 'Learner not found', context.request, { startTime });
+      return apiSuccess(visible, context.request, { startTime });
     }
 
     // Strategy 2: Try simple query without joins
@@ -157,7 +167,9 @@ export const onRequestGet = withAuth(async (context: AuthenticatedPagesContext) 
         education: educationData.data || [],
       };
 
-      return apiSuccess(mergedData, context.request, { startTime });
+      const visible = present(mergedData, privacySettings);
+      if (!visible) return apiError(404, 'NOT_FOUND', 'Learner not found', context.request, { startTime });
+      return apiSuccess(visible, context.request, { startTime });
     }
 
     if (!ownProfile) return apiError(404, 'NOT_FOUND', 'Learner not found', context.request, { startTime });

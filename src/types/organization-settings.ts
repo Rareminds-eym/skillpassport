@@ -1,18 +1,4 @@
 export type VerificationStatus = 'pending' | 'approved' | 'rejected' | 'under_review';
-export type PlanTier = 
-  | 'free' 
-  | 'lite' 
-  | 'starter' 
-  | 'growth' 
-  | 'pro' 
-  | 'enterprise'
-  | 'recruiter_free'
-  | 'recruiter_lite'
-  | 'recruiter_starter'
-  | 'recruiter_growth'
-  | 'recruiter_pro'
-  | 'recruiter_enterprise'
-  | (string & {});
 
 // Stored in organizations table (legal_name), 'name' field is used for display/brand name
 export interface CompanyNames {
@@ -64,7 +50,7 @@ export interface OrganizationRecruitmentSettings {
   recruitment_enabled: boolean;
   max_recruiters: number;
   current_recruiters: number;
-  plan_tier: PlanTier;
+  plan_tier: string;
   features: RecruitmentFeatures;
   official_company_email?: string;
   company_phone_number?: string;

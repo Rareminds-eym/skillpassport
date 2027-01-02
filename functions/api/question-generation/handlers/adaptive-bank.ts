@@ -7,7 +7,7 @@ import { PagesEnv } from '../../../lib/types';
 import { GradeLevel, DifficultyLevel, Subtag, QuestionGenerationResult, Question } from '../adaptive-types';
 import { reorderToPreventConsecutiveSubtags } from '../adaptive-utils';
 import { ALL_SUBTAGS } from '../adaptive-constants';
-import { createSupabaseClient } from '../../../lib/supabase';
+import { getServiceClient } from '../../../lib/supabase';
 
 /**
  * Generate questions from CSV question bank
@@ -24,22 +24,7 @@ async function generateQuestionsFromBank(
     console.log(`🎯 [Question-Bank] Fetching questions`);
     console.log(`📋 Parameters:`, { gradeLevel, phase, difficulty, count, excludeCount: excludeIds.size });
 
-    // Create Supabase client
-    const supabaseUrl = env.SUPABASE_URL;
-    const supabaseKey = env.SUPABASE_ANON_KEY;
-    
-    console.log(`🔑 [Question-Bank] Env check:`, { 
-        hasSupabaseUrl: !!supabaseUrl, 
-        hasSupabaseKey: !!supabaseKey,
-        urlPrefix: supabaseUrl?.substring(0, 20)
-    });
-    
-    if (!supabaseUrl || !supabaseKey) {
-        console.error('❌ [Question-Bank] Missing Supabase credentials');
-        throw new Error('Supabase credentials not configured');
-    }
-    
-    const supabase = createSupabaseClient(env);
+    const supabase = getServiceClient(env);
 
     // Map grade level to numeric grade
     const gradeMap: Record<string, number> = {

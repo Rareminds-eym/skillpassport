@@ -61,7 +61,15 @@ export const useLearnerProjects = (learnerId, enabled = true) => {
         verified_data: item.verified_data,
         pending_edit_data: item.pending_edit_data,
         // Add flag for easy checking in components
-        _hasPendingEdit: item.has_pending_edit === true
+        _hasPendingEdit: item.has_pending_edit === true,
+        // Gallery Publication fields (TSD-1) — merged from gallery_publications table
+        galleryCoverImage: item.galleryCoverImage || null,
+        galleryImages: Array.isArray(item.galleryImages) ? item.galleryImages : [],
+        galleryDescription: item.galleryDescription || null,
+        galleryVideoUrl: item.galleryVideoUrl || null,
+        gallery_status: item.gallery_status || null,
+        enable_gallery: item.enable_gallery ?? true,
+        gallery_publication_id: item.gallery_publication_id || null,
       }));
 
       setProjects(transformedData);

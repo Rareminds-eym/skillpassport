@@ -1,3 +1,4 @@
+// @public-endpoint: Shared shortlist reads by bearer link token; link management stays authenticated.
 import { onRequest as shareRequest } from "../recruiter/shortlist-sharing";
 import { apiError, apiMethodNotAllowed } from "../../lib/response";
 /** Public bearer-link reads only. Link management remains behind recruiter authentication. */

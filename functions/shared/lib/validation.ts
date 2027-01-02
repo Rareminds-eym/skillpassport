@@ -65,34 +65,6 @@ export interface ValidationResult {
 }
 
 /**
- * Validate create freemium subscription request
- */
-export function validateCreateFreemiumRequest(body: unknown): ValidationResult {
-  const issues: ValidationIssue[] = [];
-  const reqBody = body as Record<string, unknown>;
-
-  // Validate userId
-  if (!reqBody.userId) {
-    issues.push({ path: 'userId', message: 'userId is required' });
-  } else if (typeof reqBody.userId !== 'string') {
-    issues.push({ path: 'userId', message: 'userId must be a string' });
-  } else if (!isValidUUID(reqBody.userId)) {
-    issues.push({ path: 'userId', message: 'userId must be a valid UUID' });
-  }
-
-  // Validate email
-  if (!reqBody.email) {
-    issues.push({ path: 'email', message: 'email is required' });
-  } else if (typeof reqBody.email !== 'string') {
-    issues.push({ path: 'email', message: 'email must be a string' });
-  } else if (!isValidEmail(reqBody.email)) {
-    issues.push({ path: 'email', message: 'email must be a valid email address' });
-  }
-
-  return issues.length > 0 ? { valid: false, issues } : { valid: true };
-}
-
-/**
  * Validate subscription upgrade request
  */
 export function validateUpgradeRequest(body: unknown): ValidationResult {

@@ -1,5 +1,4 @@
 // Export all subscription utilities
 export * from './subscriptionHelpers';
 export * from './subscriptionRoutes';
-export * from './featureGating';
 export * from './signupValidation';

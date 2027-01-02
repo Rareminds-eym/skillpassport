@@ -27,7 +27,6 @@ vi.mock('@/entities/learner/lib/learnerType', () => ({ isSchoolLearner: () => fa
 vi.mock('@/features/opportunities/lib/institutionDetails', () => ({ getMissingInstitutionFields: () => [] }));
 vi.mock('@/features/learner-profile', () => ({ useProfileCompletion: () => ({ canApplyToJobs: true, needsProfileCompletion: false }) }));
 vi.mock('@/features/subscription/model/useSubscriptionQuery', () => ({ useSubscriptionQuery: () => f.subscription }));
-vi.mock('@/features/subscription/lib/featureGating', () => ({ checkFeatureAccess: () => ({ hasAccess: true }) }));
 vi.mock('@/features/messaging', () => ({ useMessageNotifications: () => {} }));
 vi.mock('@/shared/api/messageService', () => ({ default: {} }));
 vi.mock('@/features/learner-profile/api', () => ({ learnerPipelineService: { subscribeToPipelineUpdates: () => ({}), unsubscribeFromPipelineUpdates: () => {} } }));
@@ -86,7 +85,7 @@ afterEach(cleanup);
 
 it('keeps valid cached application access during a failed background subscription refresh', async () => {
   f.jobs = [{id: 'job', title: 'Engineer'}];
-  f.subscription = {subscriptionData: {plan: 'premium', status: 'active'}, hasAccess: true, error: new Error('Background refresh failed')};
+  f.subscription = {subscriptionData: {isFreePlan: false, grants: [], status: 'active'}, hasAccess: true, error: new Error('Background refresh failed')};
   mount('?tab=my-jobs');
   await userEvent.click(await screen.findByRole('button', {name: 'Apply Now', exact: true}));
   expect(await screen.findByRole('dialog', {name: 'Confirm Application'})).toBeVisible();
@@ -95,7 +94,7 @@ it('keeps valid cached application access during a failed background subscriptio
 
 it('does not treat expired cached subscription data as verified access after a refresh failure', async () => {
   f.jobs = [{id: 'job', title: 'Engineer'}];
-  f.subscription = {subscriptionData: {plan: 'premium', status: 'expired'}, hasAccess: false, error: new Error('Refresh failed')};
+  f.subscription = {subscriptionData: {isFreePlan: false, grants: [], status: 'expired'}, hasAccess: false, error: new Error('Refresh failed')};
   mount('?tab=my-jobs');
   await userEvent.click(await screen.findByRole('button', {name: 'Apply Now', exact: true}));
   expect(screen.queryByRole('dialog', {name: 'Confirm Application'})).not.toBeInTheDocument();
@@ -103,6 +102,7 @@ it('does not treat expired cached subscription data as verified access after a r
 });
 
 it.each(['grid', 'list'])('opens application confirmation directly from the %s card, keeping details separate', async view => {
+  f.subscription = {subscriptionData: {isFreePlan: false, grants: [], status: 'active'}, error: null, hasAccess: true};
   f.jobs = [{id: 'first-job', title: 'First job'}, {id: 'second-job', title: 'Engineer', company_name: 'Employer', description: 'Full job description.'}];
   f.get.mockImplementation(async id => f.jobs.find(job => job.id === id));
   mount(`?visitPage=5&tab=my-jobs&view=${view}`);
@@ -119,6 +119,7 @@ it.each(['grid', 'list'])('opens application confirmation directly from the %s c
 });
 
 it('starts confirmation for a recommended job that is outside the current result page', async () => {
+  f.subscription = {subscriptionData: {isFreePlan: false, grants: [], status: 'active'}, error: null, hasAccess: true};
   f.jobs = [{id: 'first-job', title: 'First job'}];
   f.recommendations = [{id: 'recommended-job', title: 'Recommended Engineer', application_link: 'https://example.test/apply'}];
   mount('?visitPage=5&tab=my-jobs');

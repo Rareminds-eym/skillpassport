@@ -12,7 +12,7 @@ import { ToggleAutoRenewSchema, validateBody } from '../../validation';
 
 export async function handleToggleAddonAutoRenew(context: AuthenticatedContext): Promise<Response> {
   const startTime = Date.now();
-  const env = context.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
 
   try {
     let body: unknown;

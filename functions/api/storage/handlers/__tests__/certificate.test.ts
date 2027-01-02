@@ -154,6 +154,70 @@ describe('Course Certificate Handler', () => {
       expect(response.headers.get('Content-Type')).toBe('image/png');
     });
 
+    it('should return a page titled with the certificate name in view mode', async () => {
+      const request = new Request(
+        'http://localhost/api/storage/course-certificate?key=certificates/user%201/cert.png&mode=view&name=Python%20Basics'
+      );
+
+      const response = await handleCourseCertificate({ request, env: mockEnv } as any);
+      const html = await response.text();
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
+      expect(response.headers.get('Content-Security-Policy')).toContain("default-src 'none'");
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(html).toContain('<title>Python Basics</title>');
+      expect(html).toContain(
+        'src="/api/storage/course-certificate?key=certificates%2Fuser%201%2Fcert.png&amp;mode=inline"'
+      );
+    });
+
+    it('should escape the name and the key in view mode', async () => {
+      const attack = encodeURIComponent('</title><script>alert(1)</script>"');
+      const request = new Request(
+        `http://localhost/api/storage/course-certificate?key=${attack}&mode=view&name=${attack}`
+      );
+
+      const html = await (await handleCourseCertificate({ request, env: mockEnv } as any)).text();
+
+      expect(html).not.toContain('<script>');
+      expect(html).toContain('<title>&lt;/title&gt;&lt;script&gt;');
+    });
+
+    it.each([
+      ['', 'Certificate'],
+      ['&name=%20%20', 'Certificate'],
+      [`&name=${'a'.repeat(250)}`, 'a'.repeat(200)],
+    ])('should fall back or shorten the title in view mode (%#)', async (name, title) => {
+      const request = new Request(`http://localhost/course-certificate?key=cert.png&mode=view${name}`);
+
+      const html = await (await handleCourseCertificate({ request, env: mockEnv } as any)).text();
+
+      expect(html).toContain(`<title>${title}</title>`);
+    });
+
+    it('should return other file types as the file in view mode', async () => {
+      mockGetObject.mockResolvedValueOnce(
+        new Response('%PDF', { status: 200, headers: { 'Content-Type': 'application/pdf' } })
+      );
+      const request = new Request('http://localhost/course-certificate?key=cert.pdf&mode=view&name=X');
+
+      const response = await handleCourseCertificate({ request, env: mockEnv } as any);
+
+      expect(response.headers.get('Content-Type')).toBe('application/pdf');
+      expect(response.headers.get('Content-Disposition')).toBe('inline; filename="cert.pdf"');
+      expect(await response.text()).toBe('%PDF');
+    });
+
+    it('should return 404 in view mode when the certificate is not found', async () => {
+      mockGetObject.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      const request = new Request('http://localhost/course-certificate?key=none.png&mode=view');
+
+      const response = await handleCourseCertificate({ request, env: mockEnv } as any);
+
+      expect(response.status).toBe(404);
+    });
+
     it('should reject request without key or url parameter', async () => {
       mockExtractKeyFromUrl.mockReturnValueOnce(null);
 

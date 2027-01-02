@@ -77,7 +77,14 @@ export const useLearnerCertificates = (
         verified_data: item.verified_data,
         pending_edit_data: item.pending_edit_data,
         createdAt: item.created_at,
-        updatedAt: item.updated_at
+        updatedAt: item.updated_at,
+        // Gallery Publication fields (TSD-1)
+        galleryCoverImage: item.galleryCoverImage || null,
+        galleryImages: Array.isArray(item.galleryImages) ? item.galleryImages : [],
+        galleryDescription: item.galleryDescription || null,
+        gallery_status: item.gallery_status || null,
+        enable_gallery: item.enable_gallery ?? true,
+        gallery_publication_id: item.gallery_publication_id || null,
       }));
 
       setCertificates(transformedData);

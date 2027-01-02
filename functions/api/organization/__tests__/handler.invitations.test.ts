@@ -17,7 +17,7 @@ vi.mock('../../../lib/auth', () => ({
     !!user && Array.isArray(user.permissions) && user.permissions.includes(permission),
 }));
 
-import { handleOrganizationPost } from '../handler';
+import { handleOrganizationGet, handleOrganizationPost } from '../handler';
 
 const ORG = 'org-1';
 const SESSION_USER: { sub: string; email?: string; permissions?: string[] } = { sub: 'user-1', email: 'learner@example.com', permissions: ['member.invite'] };
@@ -202,5 +202,19 @@ describe('resendInvitation', () => {
 
     expect(res.status).toBe(200);
     expect(fake.rows(INVITATIONS)[0].invitation_token).not.toBe('tok-1');
+  });
+});
+
+describe('getInvitationByToken', () => {
+  it('includes the organization name so invitees need no browser database query', async () => {
+    fake.seed(INVITATIONS, [pending()]);
+    fake.seed('organizations', [{ id: ORG, name: 'Synthetic College' }]);
+    const res = await handleOrganizationGet({
+      request: new Request('http://localhost:8788/api/organization?action=getInvitationByToken&token=tok-1'),
+      data: {}, env: {},
+    } as never);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { data: { id: string; organization_name: string } };
+    expect(body.data).toMatchObject({ id: 'inv-1', organization_name: 'Synthetic College' });
   });
 });

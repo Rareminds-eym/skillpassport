@@ -11,7 +11,7 @@
  * - Requires authentication (protected by withAuth middleware)
  */
 
-import { createSupabaseClient } from '../../../lib/supabase';
+import { getServiceClient } from '../../../lib/supabase';
 import { apiSuccess, apiError } from '../../../lib/response';
 import type { PagesFunction, PagesEnv } from '../../../lib/types';
 import { callOpenRouterWithRetry, getAPIKeys } from '../../shared/ai-config';
@@ -63,7 +63,7 @@ export const handleAiTutorSuggestions: PagesFunction<PagesEnv> = async (context)
   }
 
   try {
-    const supabase = createSupabaseClient(env);
+    const supabase = getServiceClient(env);
     
     // Parse request body
     let body: any;

@@ -34,9 +34,7 @@ Migrated from `cloudflare-workers/course-api` (1561 lines, 6 endpoints)
 
 ## Environment Variables
 
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_SECRET_KEY`
 - `OPENROUTER_API_KEY`
 - `DEEPGRAM_API_KEY` (optional)
 - `GROQ_API_KEY` (optional)

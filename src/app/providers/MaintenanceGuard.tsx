@@ -2,20 +2,12 @@ import { MaintenanceBanner } from '@/app/components/MaintenanceBanner';
 import { MaintenancePage } from '@/pages/MaintenancePage';
 import { useMaintenanceStore } from '@/shared/model/maintenanceStore';
 import { Loader2 } from 'lucide-react';
-import React, { useEffect } from 'react';
+import React from 'react';
 
 export const MaintenanceGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isMaintenanceMode, activeBypassToken, localBypassToken, maintenanceLoading } = useMaintenanceStore();
-
-  // If the active token is revoked (realtime update sets it to null),
-  // clear local storage so the user gets kicked out immediately
-  useEffect(() => {
-    if (activeBypassToken === null && localBypassToken !== null) {
-      useMaintenanceStore.getState().setLocalBypassToken(null);
-    }
-  }, [activeBypassToken, localBypassToken]);
-
-  const hasBypassAccess = localBypassToken !== null && localBypassToken === activeBypassToken;
+  // hasBypassAccess reflects the server's check of the stored code; the store
+  // discards a code the server rejects (for example after revocation).
+  const { isMaintenanceMode, hasBypassAccess, maintenanceLoading } = useMaintenanceStore();
 
   if (maintenanceLoading) {
     return (

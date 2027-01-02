@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), from: vi.fn(), finalize: vi.fn(), record: vi.fn(), patch: vi.fn() }));
 vi.mock('@/shared/api/ssoClient', () => ({ ssoClient: { fetch: mocks.fetch } }));
-vi.mock('@/shared/api/supabaseClient', () => ({ supabase: { from: mocks.from } }));
 vi.mock('../assessmentApiService', () => ({ retryClusterGeneration: vi.fn(), completeAttempt: mocks.finalize }));
 vi.mock('../assessmentRecords', () => ({ fetchOwnAssessmentRecord: mocks.record, patchOwnAssessment: mocks.patch,
   fetchOwnAssessmentPages: vi.fn(), saveOwnAssessmentResponse: vi.fn(), createOwnAssessmentAttempt: vi.fn() }));

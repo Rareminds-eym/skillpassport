@@ -52,7 +52,8 @@ export async function handleSyncRequest(
     return apiSuccess(result, context.request);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error('[sync-handler] Handler error:', message);
+    const stack = err instanceof Error ? err.stack : undefined;
+    console.error('[sync-handler] Handler error:', message, stack);
     return apiError(500, 'INTERNAL_ERROR', 'Sync handler failed', context.request);
   }
 }

@@ -5,7 +5,7 @@
  * Stores in organization_recruitment_settings.metadata JSONB field
  */
 
-import { createSupabaseClient } from '../../../lib/supabase';
+import { getServiceClient } from '../../../lib/supabase';
 import { withAuth, getContextUser } from '../../../lib/auth';
 
 export const onRequestPost = withAuth(async (context: any) => {
@@ -15,7 +15,7 @@ export const onRequestPost = withAuth(async (context: any) => {
         const env = context.env;
 
         // 2. Get user's organization from organization_members
-        const supabase = createSupabaseClient(env);
+        const supabase = getServiceClient(env);
 
         const { data: membership, error: memberError } = await supabase
             .from('organization_members')

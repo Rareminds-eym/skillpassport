@@ -12,7 +12,7 @@ vi.mock('../lib/auth', () => ({
 }));
 vi.mock('../lib/email-service', () => ({ sendEmail: f.sendEmail }));
 vi.mock('../api/email/services/database', () => ({ getPreRegistrationByOrderId: f.lookup }));
-vi.mock('../lib/supabase', () => ({ createSupabaseClient: () => ({}) }));
+vi.mock('../lib/supabase', () => ({ getServiceClient: () => ({}) }));
 
 import { onRequest as emailMiddleware } from '../api/email/_middleware';
 import { onRequestPost as eventConfirmationPost } from '../api/email/event/confirmation';
@@ -31,22 +31,8 @@ function middlewareContext(path: string, method: string, roles: string[]) {
   };
 }
 
-describe('email middleware generic relay gate', () => {
-  it.each([['/send'], ['']])('POST %s requires a platform administrator', async (path) => {
-    const { context, next } = middlewareContext(path, 'POST', ['learner']);
-    const response = await emailMiddleware(context);
-    expect(response.status).toBe(403);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('POST /send allows platform administrators', async () => {
-    const { context, next } = middlewareContext('/send', 'POST', ['super_admin']);
-    const response = await emailMiddleware(context);
-    expect(response.status).toBe(200);
-    expect(next).toHaveBeenCalledOnce();
-  });
-
-  it('other authenticated POST routes still pass withAuth through', async () => {
+describe('email middleware', () => {
+  it('authenticated POST routes still pass withAuth through', async () => {
     const { context, next } = middlewareContext('/event-confirmation', 'POST', ['learner']);
     const response = await emailMiddleware(context);
     expect(response.status).toBe(200);
@@ -136,9 +122,9 @@ describe('PDF receipt ownership', () => {
     expect(response.status).toBe(403);
   });
 
-  it('allows platform administrators', async () => {
+  it('denies system roles that do not own the receipt', async () => {
     const response = await handlePDFReceipt('order_1', {} as never, supabase, { id: 'boss', email: 'boss@example.com', roles: ['super_admin'] });
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(403);
   });
 
   it('denies unauthenticated requests', async () => {

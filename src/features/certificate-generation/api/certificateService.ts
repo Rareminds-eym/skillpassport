@@ -7,24 +7,12 @@ import { apiPost } from '@/shared/api/apiClient';
 import { getApiUrl } from '@/shared/api/apiUtils';
 import { getLogger } from '@/shared/config/logging';
 import { ssoClient } from '@/shared/api/ssoClient';
-import { generateCertificateHTML } from '../lib/certificateTemplate';
-import { generateEducatorCertificateHTML } from '../lib/educatorCertificateTemplate';
+import { renderCourseCertificate } from './certificateTemplateService';
 import html2canvas from 'html2canvas';
 
 const logger = getLogger('certificate-service');
 
-const isEducatorLearnerType = (learnerType: string): boolean => {
-  const normalizedType = learnerType.trim().toLowerCase();
-  return normalizedType === 'educator' || normalizedType === 'teacher';
-};
-
 const STORAGE_API_URL = getApiUrl('storage');
-
-// Certificate dimensions (matching template design)
-// CERTIFICATE_WIDTH and CERTIFICATE_HEIGHT define the render target dimensions (3579px × 2551px)
-// The background graphic asset itself is 3094px × 2551px, centered within the render area
-const CERTIFICATE_WIDTH = 3579;
-const CERTIFICATE_HEIGHT = 2551;
 
 // SSO initialization lock to prevent race conditions
 let ssoInitializationPromise: Promise<{ authenticated: boolean }> | null = null;
@@ -53,8 +41,7 @@ const generateCredentialId = () => {
 };
 
 /**
- * Generates certificate image using html2canvas from the HTML template
- * This ensures all styling and layout from certificateTemplate.ts is properly used
+ * Generates certificate image using html2canvas from the design stored in the database
  * 
  * FIX 6: Course name consistency decision:
  * - This function receives the raw courseName parameter
@@ -63,62 +50,35 @@ const generateCredentialId = () => {
  * - This is intentional: the image shows "Advanced JavaScript", DB stores "Advanced JavaScript - Webinar Participation"
  */
 const generateCertificateImage = async (
+  courseId: string,
   learnerName: string,
   courseName: string,
   completionDate: string,
   credentialId: string,
   learnerIdText: string | null,
   courseType: 'course' | 'webinar' = 'course',
-  learnerType: string = 'learner', // NEW: learner type from database
-  collegeName?: string // NEW: college/institution name for educator certificates
-): Promise<string> => {
-  // Generate the certificate HTML using the appropriate template based on learner_type
-  // Check for both 'educator' and 'teacher' as they both should use the educator template
-  const isEducatorOrTeacher = isEducatorLearnerType(learnerType);
-  
-  logger.info('Certificate template selection', {
-    learnerType,
-    isEducatorOrTeacher,
-    templateUsed: isEducatorOrTeacher ? 'EDUCATOR (GOLD)' : 'STANDARD (BLUE)',
-    collegeName
-  });
-  
-  // Calculate issue date: always current date (when certificate is generated)
-  const issueDate = new Date().toISOString();
-  
-  const certificateHTML = isEducatorOrTeacher
-    ? generateEducatorCertificateHTML(
-        {
-          studentName: learnerName,
-          studentId: learnerIdText || 'N/A',
-          courseName: courseName,
-          completionDate: completionDate, // Event date (webinar date or course completion)
-          credentialId: credentialId,
-          courseType: courseType,
-          collegeName: collegeName,
-          issuedDate: issueDate, // Certificate generation date (always today)
-        },
-        window.location.origin // Use current origin as base URL for assets
-      )
-    : generateCertificateHTML(
-        {
-          studentName: learnerName,
-          studentId: learnerIdText || 'N/A',
-          courseName: courseName,
-          completionDate: completionDate,
-          credentialId: credentialId,
-          courseType: courseType,
-        },
-        window.location.origin // Use current origin as base URL for assets
-      );
+  collegeName?: string // college/institution name, used by designs that print it
+): Promise<{ dataUrl: string; templateId: string }> => {
+  // Throws a message for the learner when no design is set up for this course and learner
+  const { templateId, html: certificateHTML, width: certificateWidth, height: certificateHeight } =
+    await renderCourseCertificate(courseId, {
+      learnerName,
+      learnerId: learnerIdText || 'N/A',
+      courseName,
+      completionDate, // Event date (webinar date or course completion)
+      issueDate: new Date().toISOString(), // Certificate generation date (always today)
+      credentialId,
+      courseType,
+      collegeName,
+    }, window.location.origin); // Use current origin as base URL for assets
 
   // Create a temporary container to render the HTML
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '0';
   container.style.top = '0';
-  container.style.width = `${CERTIFICATE_WIDTH}px`;
-  container.style.height = `${CERTIFICATE_HEIGHT}px`;
+  container.style.width = `${certificateWidth}px`;
+  container.style.height = `${certificateHeight}px`;
   container.style.overflow = 'visible';
   container.style.zIndex = '-9999'; // Behind everything
   container.style.pointerEvents = 'none'; // Prevent interaction
@@ -139,10 +99,10 @@ const generateCertificateImage = async (
     }
 
     // Ensure the element has proper dimensions set
-    certificateElement.style.width = `${CERTIFICATE_WIDTH}px`;
-    certificateElement.style.height = `${CERTIFICATE_HEIGHT}px`;
-    certificateElement.style.minWidth = `${CERTIFICATE_WIDTH}px`;
-    certificateElement.style.minHeight = `${CERTIFICATE_HEIGHT}px`;
+    certificateElement.style.width = `${certificateWidth}px`;
+    certificateElement.style.height = `${certificateHeight}px`;
+    certificateElement.style.minWidth = `${certificateWidth}px`;
+    certificateElement.style.minHeight = `${certificateHeight}px`;
     certificateElement.style.position = 'relative';
 
     // Wait for all images to load
@@ -210,10 +170,10 @@ const generateCertificateImage = async (
     // Wrap in Promise.race to enforce a 15-second timeout
     let timeoutId: ReturnType<typeof setTimeout>;
     const html2canvasPromise = html2canvas(certificateElement, {
-      width: CERTIFICATE_WIDTH,
-      height: CERTIFICATE_HEIGHT,
-      windowWidth: CERTIFICATE_WIDTH,
-      windowHeight: CERTIFICATE_HEIGHT,
+      width: certificateWidth,
+      height: certificateHeight,
+      windowWidth: certificateWidth,
+      windowHeight: certificateHeight,
       scale: 1,
       useCORS: true,
       allowTaint: true, // Allow tainted canvas for same-origin images
@@ -233,14 +193,21 @@ const generateCertificateImage = async (
       .finally(() => clearTimeout(timeoutId));
 
     // Verify canvas dimensions
-    if (canvas.width !== CERTIFICATE_WIDTH || canvas.height !== CERTIFICATE_HEIGHT) {
-      logger.warn(`Canvas dimensions mismatch. Expected: ${CERTIFICATE_WIDTH}x${CERTIFICATE_HEIGHT}, Got: ${canvas.width}x${canvas.height}`);
+    if (canvas.width !== certificateWidth || canvas.height !== certificateHeight) {
+      logger.warn(`Canvas dimensions mismatch. Expected: ${certificateWidth}x${certificateHeight}, Got: ${canvas.width}x${canvas.height}`);
+    }
+
+    // When the browser runs out of memory it returns an empty canvas without an error. A drawn certificate
+    // always has a solid background, so a see-through corner means nothing was drawn: never save that.
+    // Checked before the PNG is made, so a failed drawing does not also pay for the large encode.
+    if (canvas.getContext('2d')?.getImageData(0, 0, 1, 1).data[3] !== 255) {
+      throw new Error('Your certificate could not be created. Please close other tabs or apps and try again.');
     }
 
     // Convert canvas to data URL with high quality
     const dataUrl = canvas.toDataURL('image/png', 1.0);
-    
-    return dataUrl;
+
+    return { dataUrl, templateId };
   } catch (error) {
     logger.error('Failed to generate certificate image', error instanceof Error ? error : new Error(String(error)));
     throw error;
@@ -291,14 +258,9 @@ const uploadToR2 = async (
   blob: Blob,
   learnerId: string,
   courseId: string,
-  credentialId: string,
-  learnerType: string
+  credentialId: string
 ): Promise<string> => {
-  // Keep the template variant in the object key. Besides making stored files
-  // self-describing, this lets the UI distinguish new educator certificates
-  // from legacy learner certificates and regenerate only the legacy ones.
-  const templateVariant = isEducatorLearnerType(learnerType) ? 'educator' : 'learner';
-  const filename = `certificates/${learnerId}/${courseId}/${templateVariant}/${credentialId}.png`;
+  const filename = `certificates/${learnerId}/${courseId}/${credentialId}.png`;
   
   logger.info('Starting R2 upload', { filename, blobSize: blob.size });
   
@@ -394,8 +356,7 @@ export const generateCourseCertificate = async (
   learnerIdText: string | null = null,
   courseType: 'course' | 'webinar' = 'course',
   issuedOnDate: string | null = null,
-  learnerType: string = 'learner', // NEW: learner type from learners table
-  collegeName?: string // NEW: college/institution name for educator certificates
+  collegeName?: string // college/institution name, used by designs that print it
 ): Promise<CertificateResult> => {
   try {
     if (!learnerId?.trim() || !courseId?.trim()) {
@@ -442,15 +403,15 @@ export const generateCourseCertificate = async (
       ? `Certificate of Participation for "${courseName}"` 
       : `Certificate of Completion for "${courseName}"`;
 
-    const certificateDataUrl = await generateCertificateImage(
+    const { dataUrl: certificateDataUrl, templateId } = await generateCertificateImage(
+      courseId,
       learnerName, 
       courseName, 
       completionDate, 
       credentialId, 
       learnerIdText, 
       courseType,
-      learnerType, // Pass learner type to select appropriate template
-      collegeName // Pass college name for educator certificates
+      collegeName
     );
     // FIX 3: Declare certificateUrl without misleading fallback assignment
     // The only path that continues past R2 upload is success (failures return early)
@@ -470,7 +431,7 @@ export const generateCourseCertificate = async (
     }
 
     try {
-      certificateUrl = await uploadToR2(blob, learnerId, courseId, credentialId, learnerType);
+      certificateUrl = await uploadToR2(blob, learnerId, courseId, credentialId);
       logger.info('Certificate uploaded to R2 successfully', { certificateUrl });
     } catch (err) {
       logger.error('Failed to upload certificate to R2 storage', err instanceof Error ? err : new Error('Unknown error'));
@@ -483,7 +444,7 @@ export const generateCourseCertificate = async (
     }
 
     // Save to database and update enrollment
-    const response = await apiPost('/course/actions', {
+    const response = await apiPost<{ success: boolean; error?: string; data?: { certificate_url?: string } }>('/course/actions', {
       action: 'save-certificate',
       learnerId,
       courseId,
@@ -499,7 +460,8 @@ export const generateCourseCertificate = async (
         description: certificateDescription,
         status: 'active',
         approval_status: 'approved',
-        enabled: true
+        enabled: true,
+        template_id: templateId
       }
     });
 
@@ -514,7 +476,8 @@ export const generateCourseCertificate = async (
 
     // Embedding regeneration handled by database trigger on certificates table
 
-    return { success: true, certificateUrl, credentialId, warning };
+    // A course gets one certificate: if one was already saved, the server returns that one.
+    return { success: true, certificateUrl: response.data?.certificate_url || certificateUrl, credentialId, warning };
   } catch (error) {
     logger.error('Failed to generate course certificate', error instanceof Error ? error : new Error('Unknown error'));
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error occurred' };

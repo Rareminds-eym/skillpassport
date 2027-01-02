@@ -19,7 +19,7 @@ type ActionHandler = (params?: any, context?: AuthenticatedContext, startTime?: 
 const actionMap: Record<string, ActionHandler> = {
   // Courses
   'get-all-courses': (params, context, startTime) => coursesHandlers.handleGetAllCourses(params, context!, startTime!),
-  'list-courses': (params, context, startTime) => coursesHandlers.handleGetAllCourses(params, context!, startTime!),
+  'list-courses': (params, context, startTime) => coursesHandlers.handleBrowseCourses(params, context!, startTime!),
   'get-courses-by-school': (params, context, startTime) => coursesHandlers.handleGetCoursesBySchool(params, context!, startTime!),
   'get-courses-by-educator': (params, context, startTime) => coursesHandlers.handleGetCoursesByEducator(params, context!, startTime!),
   'get-course-full-data': (params, context, startTime) => coursesHandlers.handleGetCourseFullData(params, context!, startTime!),
@@ -102,7 +102,6 @@ const actionMap: Record<string, ActionHandler> = {
   'list-school-educators': (params, context, startTime) => educatorInfoHandlers.handleListSchoolEducators(params, context!, startTime!),
   'get-college-lecturer-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetCollegeLecturerByUserId(params, context!, startTime!),
   'fetch-college-lecturer-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetCollegeLecturerByUserId(params, context!, startTime!),
-  'get-university-educator-by-user-id': (params, context, startTime) => educatorInfoHandlers.handleGetUniversityEducatorByUserId(params, context!, startTime!),
   'list-organizations': (params, context, startTime) => educatorInfoHandlers.handleListOrganizations(params, context!, startTime!),
   'save-educator-profile': (params, context, startTime) => educatorInfoHandlers.handleSaveEducatorProfile(params, context!, startTime!),
   'update-educator-media': (params, context, startTime) => educatorInfoHandlers.handleUpdateEducatorMedia(params, context!, startTime!),

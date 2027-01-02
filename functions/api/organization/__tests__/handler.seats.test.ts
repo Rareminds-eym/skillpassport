@@ -6,11 +6,14 @@ import * as ts from 'typescript';
 let fake: FakeSupabase;
 vi.mock('../../../shared/lib/subscription-access', () => ({ requireSubscriptionAccess: vi.fn().mockResolvedValue({ current: { state: { id: 'sub' } } }), getServiceSubscriptionOrg: async (_env: unknown, id: string) => { const row = fake.tables.subscription_cache?.find((r: any) => r.id === id); return row ? { organizationId: row.organization_id, seatCount: row.seat_count ?? null } : null; }, refreshSubscriptionCapacitySnapshot: async () => true }));
 vi.mock('../../../lib/supabase', () => ({ getServiceClient: () => fake }));
-vi.mock('../../../lib/auth', () => ({ getContextUser: (c: { data: { user: { sub: string; email?: string } } }) => ({ ...c.data.user, id: c.data.user.sub }), withAuth: (h: unknown) => h }));
+vi.mock('../../../lib/auth', () => ({ getContextUser: (c: { data: { user: { sub: string; email?: string } } }) => ({ ...c.data.user, id: c.data.user.sub }), hasPermission: (user: { permissions?: string[] } | null, permission: string) => !!user && Array.isArray(user.permissions) && user.permissions.includes(permission), withAuth: (h: unknown) => h }));
 import { handleOrganizationGet, handleOrganizationPost } from '../handler';
 import { onRequestPost } from '../../subscription/actions';
 function context(body: object, sub = 'outsider', email?: string) {
   return { request: new Request('http://localhost/api/organization', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), env: {}, data: { user: { sub, email } } } as never;
+}
+function removal(body: object, sub: string, permissions: string[], org_id = 'org') {
+  return { request: new Request('http://localhost/api/organization', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), env: {}, data: { user: { sub, org_id, permissions } } } as never;
 }
 function get(url: string, sub = 'outsider') { return { request: new Request('http://localhost'+url), env: {}, data: { user: { sub } } } as never; }
 function admin() { fake.seed('organization_members', [{ user_id: 'admin', organization_id: 'org', role: 'owner', status: 'active' }]); }
@@ -77,7 +80,35 @@ it('member removal denies outsider and invokes the atomic operation for verified
   const body = { action: 'removeMember', memberId: 'learner', memberType: 'learner', organizationType: 'college', organizationId: 'org' };
   const rpc = vi.spyOn(fake, 'rpc').mockResolvedValue({ data: { success: true }, error: null } as never);
   expect((await handleOrganizationPost(context(body))).status).toBe(403); expect(rpc).not.toHaveBeenCalled();
-  admin(); expect((await handleOrganizationPost(context(body,'admin'))).status).toBe(200); expect(rpc.mock.calls[0][0]).toBe('remove_organization_seat_member'); expect(fake.writes()).toHaveLength(0);
+  admin(); expect((await handleOrganizationPost(removal(body, 'admin', ['member.remove']))).status).toBe(200); expect(rpc.mock.calls[0][0]).toBe('remove_organization_seat_member'); expect(fake.writes()).toHaveLength(0);
+});
+it('member removal follows member.remove, not a hardcoded admin role list', async () => {
+  const body = { action: 'removeMember', memberId: 'learner', memberType: 'learner', organizationType: 'school', organizationId: 'org' };
+  const rpc = vi.spyOn(fake, 'rpc').mockResolvedValue({ data: { success: true }, error: null } as never);
+  fake.seed('organization_members', [{ user_id: 'educator', organization_id: 'org', role: 'school_educator', status: 'active' }]);
+  expect((await handleOrganizationPost(removal(body, 'educator', []))).status).toBe(403);
+  expect((await handleOrganizationPost(removal(body, 'educator', ['member.remove'], 'other-org'))).status).toBe(403);
+  expect(rpc).not.toHaveBeenCalled();
+  expect((await handleOrganizationPost(removal(body, 'educator', ['member.remove']))).status).toBe(200);
+  expect(rpc.mock.calls[0][1]).toMatchObject({ p_actor: 'educator', p_organization: 'org' });
+});
+it('a delegated member.remove cannot remove the actor or an organization administrator', async () => {
+  const body = (memberId: string) => ({ action: 'removeMember', memberId, memberType: 'learner', organizationType: 'school', organizationId: 'org' });
+  const rpc = vi.spyOn(fake, 'rpc').mockResolvedValue({ data: { success: true }, error: null } as never);
+  fake.seed('organization_members', [
+    { user_id: 'educator', organization_id: 'org', role: 'member', status: 'active' },
+    { user_id: 'owner-user', organization_id: 'org', role: 'owner', status: 'active' },
+  ]);
+  fake.seed('learners', [
+    { id: 'self-profile', user_id: 'educator', school_id: 'org' },
+    { id: 'owner-profile', user_id: 'owner-user', school_id: 'org' },
+  ]);
+  expect((await handleOrganizationPost(removal(body('self-profile'), 'educator', ['member.remove']))).status).toBe(403);
+  expect((await handleOrganizationPost(removal(body('owner-profile'), 'educator', ['member.remove']))).status).toBe(403);
+  expect(rpc).not.toHaveBeenCalled();
+  fake.seed('organization_members', [{ user_id: 'admin', organization_id: 'org', role: 'admin', status: 'active' }]);
+  expect((await handleOrganizationPost(removal(body('owner-profile'), 'admin', ['member.remove']))).status).toBe(200);
+  expect(rpc).toHaveBeenCalledTimes(1);
 });
 it('pool-linked invitation acceptance delegates the complete transaction', async () => {
   fake.seed('organization_invitations', [{ id: 'inv', invitation_token: 'token', status: 'pending', expires_at: '2099-01-01', invitee_role: 'learner', invitee_email: 'synthetic@example.invalid', license_pool_id: 'pool' }]);

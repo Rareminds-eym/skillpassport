@@ -7,6 +7,7 @@
 
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
+import { useAuthStore } from '@/shared/model/authStore';
 import type { OrgContext, UserOrgContexts } from '../model/types';
 
 const logger = getLogger('orgContext');
@@ -77,8 +78,7 @@ export const getUserOrgContexts = async (): Promise<UserOrgContexts> => {
 
         // Get current user from auth store (SSO-based auth)
         // NOTE: We don't use supabase.auth.getUser() because auth is handled by SSO
-        const authStore = await import('@/shared/model/authStore');
-        const user = authStore.useAuthStore.getState().user;
+        const user = useAuthStore.getState().user;
 
         if (!user) {
             console.warn('[orgContextService] No authenticated user found in auth store');

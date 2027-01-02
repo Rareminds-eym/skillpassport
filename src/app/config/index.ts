@@ -5,4 +5,3 @@
  */
 
 export * from './registrationConfig';
-export * from './subscriptionPlans';

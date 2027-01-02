@@ -2,7 +2,54 @@
 import { withEducatorCourseAccess } from '../../../lib/educator-course-access';
 import { apiSuccess, apiDbError, apiError } from '../../../lib/response';
 import { COURSE_CATALOG_SELECT, presentCatalogCourse } from '../../../lib/course-catalog';
+import { getServiceClient } from '../../../lib/supabase';
+import { ROLE_CATEGORIES } from '../../../lib/roleCategories';
 
+/** Resource Studio is a learning catalog, separate from course management grants. */
+export async function handleBrowseCourses(params: any, context: AuthenticatedContext, startTime: number) {
+  const user = context.data.user;
+  if (!user?.sub || !ROLE_CATEGORIES.educator.some(role => user.roles?.includes(role))) {
+    return apiError(403, 'FORBIDDEN', 'Educator access is required', context.request, { startTime });
+  }
+  const { page = 1, pageSize = 6, search = '', filterStatus = 'all', sortBy = 'created_at' } = params;
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100000 ||
+      !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 50 ||
+      typeof search !== 'string' || search.length > 200 ||
+      !['all', 'Active', 'Upcoming'].includes(filterStatus) ||
+      !['created_at', 'title', 'enrollment_count'].includes(sortBy)) {
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid catalog pagination or filters', context.request, { startTime });
+  }
+  const db = getServiceClient(context.env);
+  let query = db
+    .from('courses')
+    .select(COURSE_CATALOG_SELECT, { count: 'exact' })
+    .is('school_id', null)
+    .is('deleted_at', null)
+    .in('status', filterStatus === 'all' ? ['Active', 'Upcoming'] : [filterStatus]);
+  if (search.trim()) {
+    // Quote the PostgREST filter value and treat SQL wildcard characters literally.
+    const pattern = search.trim()
+      .replace(/[\\%_]/g, char => `\\${char}`)
+      .replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    query = query.or(['title', 'code', 'description'].map(field => `${field}.ilike."%${pattern}%"`).join(','));
+  }
+  const offset = (page - 1) * pageSize;
+  const { data, error, count } = await query
+    .order(sortBy, { ascending: sortBy === 'title', nullsFirst: false })
+    .order('course_id', { ascending: true })
+    .range(offset, offset + pageSize - 1);
+  if (error) return apiDbError(error, context.request, { startTime });
+  const ownerIds = [...new Set((data || []).map(course => course.educator_id).filter(Boolean))];
+  const names = new Map<string, string>();
+  if (ownerIds.length) {
+    const owners = await db.from('users').select('id,firstName,lastName').in('id', ownerIds);
+    if (owners.error) return apiDbError(owners.error, context.request, { startTime });
+    for (const owner of owners.data || []) names.set(owner.id, `${owner.firstName || ''} ${owner.lastName || ''}`.trim());
+  }
+  return apiSuccess({ courses: (data || []).map(course => ({
+    ...presentCatalogCourse(course), educator_name: names.get(course.educator_id) || null,
+  })), total: count ?? 0 }, context.request, { startTime });
+}
 
 export const handleGetAllCourses = withEducatorCourseAccess("list", async (params: any, context: AuthenticatedContext, startTime: number, access) => {
   const supabase = access.db;

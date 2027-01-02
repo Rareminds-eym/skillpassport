@@ -56,7 +56,7 @@ export const onRequest: PagesFunction = async (context) => {
             const user = getContextUser(authContext);
 
             // Get Supabase client
-            const env = authContext.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+            const env = authContext.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
             const supabase = getServiceClient(env);
 
             // Store error log in database

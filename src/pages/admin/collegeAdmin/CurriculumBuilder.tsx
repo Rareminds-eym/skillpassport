@@ -11,7 +11,7 @@ import { useIsMutating } from '@tanstack/react-query';
 import { ArrowUpTrayIcon, ClipboardDocumentCheckIcon, XMarkIcon } from '@heroicons/react/24/outline';
 
 // Import the college-adapted curriculum builder UI
-import { CollegeCurriculumBuilderUI, curriculumApprovalService, curriculumService, type CurriculumOutcome, type CurriculumUnit } from '@/features/college-admin';
+import { CollegeCurriculumBuilderUI, curriculumApprovalService, curriculumService, exportCurriculum, type CurriculumOutcome, type CurriculumUnit } from '@/features/college-admin';
 import { getLogger } from '@/shared/config/logging';
 const logger = getLogger('college-curriculum-builder');
 
@@ -865,7 +865,6 @@ const CollegeCurriculumBuilderContent: React.FC = () => {
         };
 
         // Use the same export service as school curriculum builder
-        const { exportCurriculum } = await import('@/features/college-admin');
         exportCurriculum('pdf', exportData);
 
         // Dismiss loading and show success

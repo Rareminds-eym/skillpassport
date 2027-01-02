@@ -296,6 +296,10 @@ export async function authorizeProfileAction(db: SupabaseClient, user: any, acti
     validateUpdates(copy, true);
     await academicUpdates(copy);
     params.enrollmentData = {...copy, user_id: data.user_id, email: identity.data!.email, [scope.column]: scope.id};
+  } else if (['save-project-with-gallery', 'save-certificate-with-gallery', 'toggle-gallery-publication'].includes(action)) {
+    // TSD-1: Gallery save actions — only the authenticated learner can call these for their own projects/certificates
+    check(uuid(actor), 'Authenticated learner required');
+    // No additional params needed — actions.ts resolves learner from auth.uid() directly
   } else {
     throw new ProfileAccessError('Unsupported profile capability');
   }

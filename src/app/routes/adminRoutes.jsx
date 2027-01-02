@@ -3,6 +3,7 @@ import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 import { OrganizationGuard } from "@/app/guards";
 const AdminLayout = lazy(() => import("../layouts/AdminLayout"));
+const NotFound = lazy(() => import("@/pages/NotFound"));
 import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 
 // Role constants
@@ -11,6 +12,9 @@ const SCHOOL_ADMIN_ROLES = ["school_admin"];
 const UNIVERSITY_ADMIN_ROLES = ["university_admin"];
 
 const ReviewOperations = lazy(() => import("@/features/artifact-review").then(module => ({ default: module.ReviewOperations })));
+const ConnectSessionsPanel = lazy(() =>
+  import("@/features/connect/ui/ConnectSessionsPanel").then((m) => ({ default: m.ConnectSessionsPanel }))
+);
 
 // Shared imports
 const CoursePlayer = lazy(() => import("@/pages/learner/CoursePlayer"));
@@ -347,6 +351,18 @@ export const collegeAdminRoutes = (
     }
   >
     <Route path="dashboard" element={<CollegeDashboard />} />
+    <Route
+      path="online-sessions"
+      element={
+        <ConnectSessionsPanel
+          title="Online Sessions & Webinars"
+          subtitle="Manage college sessions, cross-college invites, and webinars"
+          canManageModeFlag={true}
+          canApproveCrossOrg={true}
+          defaultMode="webinar"
+        />
+      }
+    />
     <Route path="artifact-reviews" element={<ReviewOperations />} />
     <Route path="departments/management" element={<DepartmentManagement />} />
     <Route path="departments/mapping" element={<CourseMapping />} />
@@ -392,6 +408,7 @@ export const collegeAdminRoutes = (
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/college-admin/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );
 
@@ -414,6 +431,18 @@ export const schoolAdminRoutes = (
     }
   >
     <Route path="dashboard" element={<SchoolAdminDashboard />} />
+    <Route
+      path="online-sessions"
+      element={
+        <ConnectSessionsPanel
+          title="Online Sessions & Webinars"
+          subtitle="Manage school sessions, cross-school invites, and webinars"
+          canManageModeFlag={true}
+          canApproveCrossOrg={true}
+          defaultMode="webinar"
+        />
+      }
+    />
     <Route path="artifact-reviews" element={<ReviewOperations />} />
     <Route path="learners/admissions" element={<LearnerAdmissions />} />
     <Route path="learners/attendance-reports" element={<AttendanceReports />} />
@@ -450,6 +479,7 @@ export const schoolAdminRoutes = (
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/school-admin/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );
 
@@ -472,6 +502,18 @@ export const universityAdminRoutes = (
     }
   >
     <Route path="dashboard" element={<UniversityAdminDashboard />} />
+    <Route
+      path="online-sessions"
+      element={
+        <ConnectSessionsPanel
+          title="University Webinars & Sessions"
+          subtitle="Conduct webinars for affiliated colleges and invite partner universities"
+          canManageModeFlag={true}
+          canApproveCrossOrg={true}
+          defaultMode="webinar"
+        />
+      }
+    />
     <Route path="colleges/registration" element={<CollegeRegistration />} />
     <Route path="colleges/programs" element={<ProgramAllocation />} />
     <Route path="courses" element={<UniversityAdminCourses />} />
@@ -518,5 +560,6 @@ export const universityAdminRoutes = (
     <Route path="subscription/bulk-purchase" element={<BulkPurchasePage />} />
     <Route path="subscription/member-view" element={<MemberSubscriptionPage />} />
     <Route path="" element={<Navigate to="/university-admin/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );

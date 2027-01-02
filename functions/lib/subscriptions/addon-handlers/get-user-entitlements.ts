@@ -14,7 +14,7 @@ import { apiSuccess, apiDbError, apiError } from '../../response';
 
 export async function handleGetUserEntitlements(context: AuthenticatedContext): Promise<Response> {
   const startTime = Date.now();
-  const env = context.env as { SUPABASE_URL: string; SUPABASE_SERVICE_ROLE_KEY: string };
+  const env = context.env as { SUPABASE_URL: string; SUPABASE_SECRET_KEY: string };
 
   try {
     const supabase = getServiceClient(env);

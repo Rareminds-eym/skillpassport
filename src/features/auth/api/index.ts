@@ -4,6 +4,7 @@
  * Legacy Supabase auth services have been removed.
  * All authentication goes through @rareminds-eym/auth-client via ssoClient.
  */
+import { useAuthStore } from '@/shared/model/authStore';
 
 // Types (kept for backward compatibility with consumers)
 // Re-export shim: `UserRole` is canonically defined ONCE in the generated module.
@@ -35,13 +36,11 @@ export const signIn = async (_email: string, _password: string): Promise<AuthRes
 };
 
 export const signOut = async (): Promise<void> => {
-  const { useAuthStore } = await import('@/shared/model/authStore');
   await useAuthStore.getState().logout();
 };
 
 // Legacy role lookup stub
 export const getUserRole = async (_userId: string, _email: string) => {
-  const { useAuthStore } = await import('@/shared/model/authStore');
   const user = useAuthStore.getState().user;
   return {
     role: user?.role || null,

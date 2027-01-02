@@ -5,6 +5,7 @@
  */
 
 import { createLogger } from '../../../../lib/logger';
+import { supabaseSecretRest } from '../../../../lib/supabase';
 import type { PagesEnv } from '../../../../lib/types';
 
 const logger = createLogger('write-db');
@@ -39,19 +40,8 @@ export interface WriteDbWithDelete extends WriteDb {
 }
 
 export function createWriteDb(env: PagesEnv): WriteDbWithDelete {
-  const baseUrl = env.SUPABASE_URL;
-  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!baseUrl || !serviceRoleKey) {
-    throw new Error('Write DB requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
-  }
-
-  const base = `${baseUrl}/rest/v1`;
-  const headers: Record<string, string> = {
-    apikey: serviceRoleKey,
-    Authorization: `Bearer ${serviceRoleKey}`,
-    Accept: 'application/json',
-  };
+  const { restUrl: base, headers: auth } = supabaseSecretRest(env);
+  const headers: Record<string, string> = { ...auth, Accept: 'application/json' };
 
   async function request<T>(path: string, init: RequestInit): Promise<T | null> {
     const response = await fetch(`${base}/${path}`, { ...init, headers: { ...headers, ...init.headers } });

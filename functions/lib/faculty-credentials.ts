@@ -56,14 +56,14 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character => ({
 }[character]!));
 
 /** Never log the email body, provider error, or plaintext credential. */
-export async function sendFacultyCredentials(env: PagesEnv, email: string, name: string, password: string, loginUrl = facultyLoginUrl(env)): Promise<CredentialsEmailStatus> {
+export async function sendFacultyCredentials(env: PagesEnv, email: string, name: string, password: string, loginUrl: string, institution: 'school' | 'college'): Promise<CredentialsEmailStatus> {
   if (!env.EMAIL_SERVICE) return 'failed';
-  const text = `Hello ${name},\n\nYour college administrator has created or reset your SkillPassport login credentials.\n\nEmail: ${email}\nTemporary password: ${password}\nSign in: ${loginUrl}\n\nThis password replaces any previous password. Please change it in your account settings after signing in.\nIf you did not expect this email, contact your college administrator.`;
+  const text = `Hello ${name},\n\nYour ${institution} administrator has created or reset your SkillPassport login credentials.\n\nEmail: ${email}\nTemporary password: ${password}\nSign in: ${loginUrl}\n\nThis password replaces any previous password. Please change it in your account settings after signing in.\nIf you did not expect this email, contact your ${institution} administrator.`;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const result = await Promise.race([
       env.EMAIL_SERVICE.sendEmail({ to: email, subject: 'Your SkillPassport login credentials', text,
-        html: `<p>Hello ${escapeHtml(name)},</p><p>Your college administrator has created or reset your login credentials.</p><p>Email: ${escapeHtml(email)}<br>Temporary password: <strong>${escapeHtml(password)}</strong></p><p><a href="${loginUrl}">Sign in to SkillPassport</a></p><p>This replaces any previous password. Change it in your account settings after signing in.</p>` }),
+        html: `<p>Hello ${escapeHtml(name)},</p><p>Your ${institution} administrator has created or reset your login credentials.</p><p>Email: ${escapeHtml(email)}<br>Temporary password: <strong>${escapeHtml(password)}</strong></p><p><a href="${loginUrl}">Sign in to SkillPassport</a></p><p>This replaces any previous password. Change it in your account settings after signing in.</p>` }),
       new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); }),
     ]);
     return result?.success === true ? 'sent' : 'failed';
@@ -111,7 +111,7 @@ export async function resendFacultyCredentials(env: PagesEnv, db: SupabaseClient
       throw new FacultyCredentialsError(429, 'Your administrator account has reached its reset limit. Wait five minutes before trying again.', 'RESET_RATE_LIMITED');
     throw new FacultyCredentialsError(503, 'Could not reset credentials. No credential email was sent. Try again later.');
   }
-  const emailStatus = await sendFacultyCredentials(env, target.email, [faculty.first_name, faculty.last_name].filter(Boolean).join(' ') || 'Educator', password, loginUrl);
+  const emailStatus = await sendFacultyCredentials(env, target.email, [faculty.first_name, faculty.last_name].filter(Boolean).join(' ') || 'Educator', password, loginUrl, 'college');
   const statusSaved = await recordCredentialStatus(db, faculty.id, emailStatus, attemptedAt);
   return { emailStatus, email: target.email, passwordChanged: true, statusSaved, attemptedAt };
 }

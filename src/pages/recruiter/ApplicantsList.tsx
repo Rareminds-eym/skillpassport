@@ -6,6 +6,7 @@ import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { AppliedJobsService } from '@/features/opportunities';
 import { getAllPipelineCandidatesByStage, moveCandidateToStage } from '@/features/opportunities';
+import { addCandidateToPipeline } from '@/features/recruiter-pipeline/api/pipelineService';
 import { apiPost } from '@/shared/api/apiClient';
 import { EyeIcon, ChatBubbleLeftIcon, MagnifyingGlassIcon, ArrowDownTrayIcon, ChevronRightIcon, ChevronDownIcon, ChevronUpIcon, SparklesIcon, XMarkIcon, UsersIcon } from '@heroicons/react/24/outline';
 import { MessageModal } from '@/features/messaging';
@@ -340,7 +341,6 @@ const ApplicantsList: React.FC = () => {
         }
 
         // Use the addCandidateToPipeline service which handles duplicates
-        const { addCandidateToPipeline } = await import('@/features/recruiter-pipeline/api/pipelineService');
 
         const result = await addCandidateToPipeline({
           opportunity_id: applicant.opportunity_id,

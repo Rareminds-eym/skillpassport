@@ -72,7 +72,6 @@ export {
   updateUserProfile,
   verifyDocument,
   logActivity,
-  resetUserPassword,
   updatePassword,
 } from './api';
 

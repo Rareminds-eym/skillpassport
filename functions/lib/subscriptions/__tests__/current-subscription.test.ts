@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.resetAllMocks(); io.authenticated = true; io.user = { sub: actor, membership_status: 'active', is_email_verified: true };
   io.current.mockResolvedValue(snapshot()); io.database.mockReturnValue({});
   io.projection.mockResolvedValue({ projection: { bundle: { draft: { plan: { id: plan, code: 'pln_' + 'a'.repeat(32), productId: product },
-    name: 'Synthetic', revisionNumber: 1, audiences: ['synthetic'], features: [] }, includedCredits: { rules: [] } } } });
+    name: 'Synthetic', revisionNumber: 1, audiences: ['synthetic'], purchaseMode: 'free', features: [] }, includedCredits: { rules: [] } } } });
   io.readConsumption.mockResolvedValue(null); io.readAllocation.mockResolvedValue(null);
   io.inventory.mockResolvedValue([{ key: 'synthetic_credit', type: 'metered' }]);
 });
@@ -57,7 +57,7 @@ describe('subscription consumer owner boundary', () => {
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(io.current).toHaveBeenCalledExactlyOnceWith('synthetic-token', id, product);
     expect(io.projection).toHaveBeenCalledExactlyOnceWith({}, plan, revision, product);
-    expect(await response.json()).toMatchObject({ state: { revisionId: revision } });
+    expect(await response.json()).toMatchObject({ state: { revisionId: revision }, plan: { name: 'Synthetic', purchaseMode: 'free' } });
   });
   it.each(['', '?subscriptionId=bad', '?subscriptionId=' + id + '&subscriptionId=' + id, '?subscriptionId=' + id + '&actorId=' + actor])('rejects query %s before SSO', async query => {
     expect((await run(current, query)).status).toBe(400); expect(io.current).not.toHaveBeenCalled();

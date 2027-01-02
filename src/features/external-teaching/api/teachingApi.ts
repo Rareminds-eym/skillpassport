@@ -26,9 +26,6 @@ export interface CreateCombinedSessionInput {
   mappings: { mappingId: string; mappingVersion: number }[]; courseId: string; date: string; startTime: string; endTime: string;
   requestId: string; room?: string; remarks?: string;
 }
-export interface CancelCombinedSessionInput extends CombinedGroupInput { reason: string }
-export interface ReplaceCombinedSessionInput extends CombinedGroupInput { mappingIds: string[]; reason: string }
-export interface MarkCombinedStaffInput extends CombinedGroupInput { status: TeachingAttendanceStatus; reason: string }
 export interface CombinedClassMarks {
   sessionId: string; version: number; attendanceRevision: number; records: { learnerId: string; status: TeachingAttendanceStatus }[];
 }
@@ -37,7 +34,4 @@ export interface CombinedSessionsResult { groupId: string; sessions: CombinedSes
 
 export const listApprovedCombinedGroups = (input: { collegeId: string; date: string }): Promise<ApprovedCombinedGroup[]> => teaching('combined_groups', { ...input });
 export const createCombinedSession = (input: CreateCombinedSessionInput): Promise<CombinedSessionsResult> => teaching('create_combined_session', { ...input });
-export const cancelCombinedSession = (input: CancelCombinedSessionInput): Promise<{ cancelled: true; groupId: string; count: number }> => teaching('cancel_combined_session', { ...input });
-export const replaceCombinedSession = (input: ReplaceCombinedSessionInput): Promise<{ updated: true; groupId: string }> => teaching('replace_combined_session', { ...input });
-export const markCombinedStaff = (input: MarkCombinedStaffInput): Promise<{ updated: true; groupId: string }> => teaching('mark_combined_staff', { ...input });
 export const markCombinedLearners = (input: MarkCombinedLearnersInput): Promise<{ updated: true } & CombinedSessionsResult> => teaching('mark_combined_learners', { ...input });

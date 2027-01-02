@@ -104,6 +104,26 @@ export async function ssoGetUserByEmail(env: SsoEnv, email: string): Promise<any
   return env.SSO_SERVICE.getUserByEmail(email);
 }
 
+/**
+ * ZOHO-WEBHOOK-01: create a SkillPassport account for a career-site
+ * applicant arriving via the Zoho Recruit webhook. No organization_id/seat
+ * check (unlike learner admission) - sso-worker auto-creates a personal
+ * placeholder organization for the candidate.
+ */
+export async function ssoCreateCandidateUser(
+  env: SsoEnv,
+  data: { email: string; name: string },
+): Promise<{
+  success: boolean;
+  user_id?: string;
+  temp_password?: string;
+  error?: string;
+  errorCode?: string;
+  sync_warning?: string;
+}> {
+  return env.SSO_SERVICE.createCandidateUser(data);
+}
+
 export async function ssoGetUserById(env: SsoEnv, userId: string): Promise<any> {
   return env.SSO_SERVICE.getUserById(userId);
 }
@@ -134,10 +154,6 @@ export async function ssoCreateSubscription(env: SsoEnv, data: any): Promise<any
 
 export async function ssoGetSubscriptionByPayment(env: SsoEnv, paymentId: string): Promise<any> {
   return env.SSO_SERVICE.getSubscriptionByPayment(paymentId);
-}
-
-export async function ssoCreateFreemiumSubscription(env: SsoEnv, data: any): Promise<any> {
-  return env.SSO_SERVICE.createFreemiumSubscription(data);
 }
 
 export async function ssoRecordTransaction(env: SsoEnv, data: any): Promise<any> {

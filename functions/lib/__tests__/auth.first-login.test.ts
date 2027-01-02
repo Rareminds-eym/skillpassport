@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ metadata: { must_change_password: true } as Record<string, unknown> }));
 vi.mock('@rareminds-eym/auth-core', () => ({ createAuth: () => ({
   authenticate: (handler: any) => (request: Request) => handler(request, { user: {
-    sub: 'trainer-1', is_email_verified: true, user_metadata: fixture.metadata,
+    sub: 'trainer-1', is_email_verified: true, membership_status: 'active', user_metadata: fixture.metadata,
   } }),
 }) }));
 import { withAuth } from '../auth';

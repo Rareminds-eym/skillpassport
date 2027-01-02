@@ -91,7 +91,7 @@ export const currentSubscriptionEndpoint = subscriptionConsumerEndpoint('GET', a
         && r.recipient === p.recipient && r.audiences.includes(current.audience)))) throw new Error('Owner projection scope differs');
     return draft;
   });
-  return Response.json({ ...current, plan: { ...draft.plan, name: draft.name, revisionNumber: draft.revisionNumber },
+  return Response.json({ ...current, plan: { ...draft.plan, name: draft.name, revisionNumber: draft.revisionNumber, purchaseMode: draft.purchaseMode },
     features: draft.features }, { headers: subscriptionResponseHeaders });
 }, 'current');
 

@@ -106,15 +106,7 @@ export default function InvitationSignup() {
             setInvitation(inv);
             setState(prev => ({ ...prev, email: inv.email }));
 
-            // Get organization name
-            const { supabase } = await import('@/shared/api');
-            const { data } = await supabase
-                .from('organizations')
-                .select('name')
-                .eq('id', inv.organizationId)
-                .single();
-
-            setOrganizationName(data?.name || 'Organization');
+            setOrganizationName(inv.organizationName);
         } catch (error) {
             logger.error('Failed to load invitation', error as Error);
             toast.error('Failed to load invitation details');

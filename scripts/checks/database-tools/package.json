@@ -1,0 +1,12 @@
+{
+  "name": "skillpassport-database-ci",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.13.0 <25"
+  },
+  "dependencies": {
+    "libpg-query": "17.8.3",
+    "squawk-cli": "2.75.0"
+  }
+}

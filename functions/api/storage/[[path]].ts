@@ -8,7 +8,7 @@ import { jsonResponse } from '../../lib/response';
 import { corsHeaders } from '../../lib/cors';
 import { withAuth, getContextUser } from '../../lib/auth';
 import type { AuthUser } from '../../lib/auth';
-import { createSupabaseClient, createSupabaseAdminClient } from '../../lib/supabase';
+import { createSupabaseAdminClient } from '../../lib/supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createAuthenticationError } from './utils/error-handling';
 import { createLogger } from '../../lib/logger';
@@ -23,6 +23,7 @@ import { handleDocumentAccess } from './handlers/document-access';
 import { handleSignedUrl, handleSignedUrls } from './handlers/signed-url';
 import { handleUploadPaymentReceipt, handleGetPaymentReceipt, handleGetPaymentReceiptPresigned } from './handlers/payment-receipt';
 import { handleCourseCertificate } from './handlers/certificate';
+import { handleCertificateDesignImage } from './handlers/certificate-design-image';
 import { handleExtractContent } from './handlers/extract-content';
 import { handleListFiles } from './handlers/list-files';
 import { handleGetAuthenticatedUrl } from './handlers/get-authenticated-url';
@@ -81,6 +82,11 @@ export const onRequest: PagesFunction = async (context) => {
       return handleCourseCertificate(context);
     }
 
+    // Public endpoint: certificate design images (borders, logos) drawn into a learner's certificate
+    if (path === '/certificate-design-image') {
+      return handleCertificateDesignImage(context);
+    }
+
     // Token-based auth endpoint: media proxy uses signed tokens
     if (path === '/media-proxy') {
       return handleMediaProxy(context);
@@ -94,7 +100,7 @@ export const onRequest: PagesFunction = async (context) => {
       const authenticatedContext: AuthenticatedContext = {
         ...context,
         user: user,
-        supabase: createSupabaseClient(env as any),
+        supabase: createSupabaseAdminClient(env as any),
         supabaseAdmin: createSupabaseAdminClient(env as any),
       };
 

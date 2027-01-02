@@ -20,7 +20,7 @@ export const onRequestPost: PagesFunction = async (context) => {
 export async function handleUpdateRegistrationPaymentStatus(context: any): Promise<Response> {
   const env = context.env as unknown as PaymentWorkerEnv & {
     SUPABASE_URL: string;
-    SUPABASE_SERVICE_ROLE_KEY: string;
+    SUPABASE_SECRET_KEY: string;
   };
 
   try {

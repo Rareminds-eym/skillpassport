@@ -2,6 +2,7 @@ import { lazy, Outlet } from "react";
 import { Navigate, Route } from "react-router-dom";
 import SubscriptionProtectedRoute from "@/features/subscription/ui/shared/SubscriptionProtectedRoute";
 const LearnerLayout = lazy(() => import("../layouts/LearnerLayout"));
+const NotFound = lazy(() => import("@/pages/NotFound"));
 import { AdminRouteErrorElement } from "../layouts/AdminRouteErrorBoundary";
 import { DigitalPortfolioThemeProvider } from "@/features/digital-portfolio/providers/DigitalPortfolioThemeProvider";
 
@@ -120,5 +121,6 @@ export const learnerRoutes = (
     <Route path="digital-portfolio/settings/profile" element={<DigitalPortfolioThemeProvider><div className="-mx-6 -my-8"><DigitalProfileSettings /></div></DigitalPortfolioThemeProvider>} />
 
     <Route path="" element={<Navigate to="/learner/dashboard" replace />} />
+    <Route path="*" element={<NotFound />} />
   </Route>
 );

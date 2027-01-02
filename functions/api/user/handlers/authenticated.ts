@@ -9,17 +9,25 @@ import { requireAdminRequestFeature } from '../../../lib/admin-gate';
  */
 
 import { FacultyCredentialsError, facultyLoginUrl, generateFacultyPassword, recordCredentialStatus, requireFacultyAdmin, sendFacultyCredentials } from '../../../lib/faculty-credentials';
-import { apiError, apiSuccess } from '../../../lib/response';
+import { apiDbError, apiError, apiSuccess } from '../../../lib/response';
 import { resolveUserOrganization } from '../../../lib/resolve-organization';
+import { activeSchoolClasses } from '../../../lib/school-classes';
 import { ssoCreateMember } from '../../../lib/sso-client';
 import { createSupabaseAdminClient } from '../../../lib/supabase';
 import type { PagesEnv } from '../../../lib/types';
+import { normalizeAcademicYear, placeLearnersInSchoolClasses } from '../../../../src/shared/lib/schoolClassPlacement';
 import type { Fetcher } from "@cloudflare/workers-types";
 import {
   generatePassword,
   splitName,
   validateEmail,
 } from '../utils/helpers';
+
+/** True for a link that our own upload endpoint returned and that fits the 500 characters the learner sync keeps. */
+function isUploadedPicture(value: unknown, env: PagesEnv, request: Request): value is string {
+  const storage = env.CLOUDFLARE_R2_PUBLIC_URL?.replace(/\/+$/, '') || `${new URL(request.url).origin}/api/storage`;
+  return typeof value === 'string' && value.length <= 500 && value.startsWith(`${storage}/`);
+}
 
 /**
  * Handle admin creating a learner
@@ -37,8 +45,12 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
       enrollmentNumber?: string;
       grade?: string;
       section?: string;
+      academicYear?: string;
       guardianName?: string;
       guardianPhone?: string;
+      guardianEmail?: string;
+      guardianRelation?: string;
+      profilePicture?: string;
       rollNumber?: string;
       category?: string;
       quota?: string;
@@ -63,6 +75,9 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
 
   if (!validateEmail(learner.email)) {
     return apiError(400, 'VALIDATION_ERROR', 'Invalid email format', request);
+  }
+  if (learner.guardianEmail && !validateEmail(learner.guardianEmail)) {
+    return apiError(400, 'VALIDATION_ERROR', 'Invalid guardian email format', request);
   }
 
   let scope;
@@ -91,6 +106,28 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
   const schoolId = scope.type === 'school' ? organizationId : null;
   const collegeId = scope.type === 'college' ? organizationId : null;
 
+  // The class and the picture are for school admins only; educator requests, including their CSV rows, stay as they were.
+  const isSchoolAdmin = Boolean(schoolId && actor.roles?.includes('school_admin'));
+  // Any other link is dropped, not refused: the educator CSV template, which school admins can also use, has outside links.
+  const profilePicture = isSchoolAdmin && isUploadedPicture(learner.profilePicture, env, request) ? learner.profilePicture : undefined;
+
+  // The sync only logs a missing or full class, so check it before the account exists.
+  let grade = learner.grade;
+  let section = learner.section;
+  let academicYear: string | null = null;
+  if (isSchoolAdmin && schoolId && learner.academicYear) {
+    const { data: classes, error } = await activeSchoolClasses(supabaseAdmin, schoolId);
+    if (error) return apiDbError(error, request);
+    const [placement] = placeLearnersInSchoolClasses([learner], classes);
+    const schoolClass = classes.find(c => c.id === placement.classId);
+    if (!schoolClass) {
+      return apiError(400, 'VALIDATION_ERROR', placement.error || 'Grade, section and academic year are required', request);
+    }
+    grade = schoolClass.grade;
+    section = schoolClass.section;
+    academicYear = normalizeAcademicYear(schoolClass.academic_year);
+  }
+
   // NEW APPROACH: Call SSO Worker's createLearnerUser RPC
   // This creates user in SSO, syncs to Skillpassport, and queues invitation email
   try {
@@ -107,10 +144,14 @@ export async function handleCreateLearner(request: Request, env: PagesEnv, actor
       metadata: {
         dateOfBirth: learner.dateOfBirth || undefined,
         gender: learner.gender || undefined,
-        grade: learner.grade || undefined,
-        section: learner.section || undefined,
+        grade: grade || undefined,
+        section: section || undefined,
+        admission_academic_year: academicYear || undefined,
         guardianName: learner.guardianName || undefined,
         guardianPhone: learner.guardianPhone || undefined,
+        guardianEmail: learner.guardianEmail || undefined,
+        guardianRelation: learner.guardianRelation || undefined,
+        profilePicture,
         roll_number: learner.rollNumber || undefined,
         category: learner.category || undefined,
         quota: learner.quota || undefined,
@@ -271,17 +312,34 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
   }
 
   let ssoUserId: string;
+  let recovering = false;
   try {
-    const ssoMember = await ssoCreateMember(
-      { SSO_SERVICE: env.SSO_SERVICE as unknown as Fetcher },
-      {
-      email: teacher.email.toLowerCase(),
-      password: teacherPassword,
-      role: 'school_educator',
-      org_id: ssoOrgId,
-    });
-    if (!ssoMember?.user_id) throw new Error('SSO member creation returned invalid user_id');
-    ssoUserId = ssoMember.user_id;
+    // A previous attempt can leave the SSO member without an app profile. Only that
+    // exact state is recovered (same rules as college faculty onboarding).
+    const existing = await env.SSO_SERVICE.getUserByEmail(teacher.email.toLowerCase());
+    if (existing) {
+      const [target, memberships, profile] = await Promise.all([
+        env.SSO_SERVICE.getUserById(existing.id),
+        env.SSO_SERVICE.getUserMemberships(existing.id),
+        supabaseAdmin.from('school_educators').select('id').eq('user_id', existing.id).maybeSingle(),
+      ]);
+      const matching = memberships.memberships?.some(m => m.org_id === ssoOrgId && m.status === 'active' && (m.roles ?? [m.role]).includes('school_educator'));
+      if (profile.error || profile.data || !matching || !target || target.is_blocked || !target.is_email_verified || existing.id === user.id)
+        return apiError(409, 'VALIDATION_ERROR', 'This email already belongs to an account that cannot be recovered through teacher onboarding.', request);
+      ssoUserId = existing.id;
+      recovering = true;
+    } else {
+      const ssoMember = await ssoCreateMember(
+        { SSO_SERVICE: env.SSO_SERVICE as unknown as Fetcher },
+        {
+        email: teacher.email.toLowerCase(),
+        password: teacherPassword,
+        role: 'school_educator',
+        org_id: ssoOrgId,
+      });
+      if (!ssoMember?.user_id) throw new Error('SSO member creation returned invalid user_id');
+      ssoUserId = ssoMember.user_id;
+    }
   } catch (ssoErr) {
     return apiError(400, 'VALIDATION_ERROR', (ssoErr as Error).message || 'Failed to create teacher account', request);
   }
@@ -289,7 +347,9 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
   try {
     // Create app-DB users profile row (FK target for school_educators).
     // Mirrors the SSO user id; this is a profile shadow, not an auth record.
-    await supabaseAdmin.from('users').insert({
+    const { data: shadow, error: shadowError } = await supabaseAdmin.from('users').select('id,organizationId').eq('id', ssoUserId).maybeSingle();
+    if (shadowError || (shadow?.organizationId && shadow.organizationId !== schoolId)) throw new Error('Could not safely recover the teacher profile.');
+    const { error: userInsertError } = shadow ? { error: null } : await supabaseAdmin.from('users').insert({
       id: ssoUserId,
       email: teacher.email.toLowerCase(),
       firstName: teacher.first_name,
@@ -304,6 +364,9 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
         entityType: 'educator',
       },
     });
+    if (userInsertError) {
+      throw new Error(`Failed to create user profile: ${userInsertError.message}`);
+    }
 
     // Create school_educators record
     const educatorData = {
@@ -357,9 +420,18 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
 
     console.log('✅ Teacher record created successfully:', teacherRecord);
 
+    // A recovered SSO member gets a fresh password before the credentials email.
+    let canSend = true;
+    if (recovering) {
+      try {
+        const reset = await env.SSO_SERVICE.adminResetPassword({ admin_user_id: user.id, admin_roles: ['school_admin'], admin_org_id: ssoOrgId, target_user_id: ssoUserId, new_password: teacherPassword });
+        canSend = reset?.success === true;
+      } catch { canSend = false; }
+    }
+
     // Send credentials email — password is never returned to the browser.
     const teacherFullName = `${teacher.first_name} ${teacher.last_name}`;
-    const emailStatus = await sendFacultyCredentials(env, teacher.email.toLowerCase(), teacherFullName, teacherPassword, loginUrl);
+    const emailStatus = canSend ? await sendFacultyCredentials(env, teacher.email.toLowerCase(), teacherFullName, teacherPassword, loginUrl, 'school') : 'failed';
 
     // Persist delivery status so the admin can see if it failed and retry.
     try {
@@ -381,8 +453,8 @@ export async function handleCreateTeacher(request: Request, env: PagesEnv, user:
       emailStatus,
     }, request);
   } catch (error) {
-    // Best-effort rollback of the app-DB profile row. The SSO user already
-    // exists; it is reused on a corrected retry (duplicate email is rejected).
+    // Best-effort rollback of the app-DB profile row. The SSO member is kept and
+    // recovered when the admin retries onboarding with the same email.
     if (ssoUserId) {
       await supabaseAdmin.from('users').delete().eq('id', ssoUserId);
     }
@@ -677,7 +749,7 @@ export async function handleCreateCollegeStaff(request: Request, env: PagesEnv, 
         canSend = reset?.success === true;
       } catch { canSend = false; }
     }
-    const emailStatus = canSend ? await sendFacultyCredentials(env, staff.email.toLowerCase(), staff.name, staffPassword, loginUrl) : 'failed';
+    const emailStatus = canSend ? await sendFacultyCredentials(env, staff.email.toLowerCase(), staff.name, staffPassword, loginUrl, 'college') : 'failed';
     const statusSaved = await recordCredentialStatus(supabaseAdmin, staffRecord.id, emailStatus);
     // Never return the password to the browser.
     return apiSuccess({

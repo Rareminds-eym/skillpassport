@@ -11,10 +11,10 @@ import { createClient } from '@supabase/supabase-js';
 
 // Get environment variables
 const supabaseUrl = process.env.SUPABASE_URL || '';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_KEY || '';
+const supabaseServiceKey = process.env.SUPABASE_SECRET_KEY || '';
 
 if (!supabaseUrl || !supabaseServiceKey) {
-    console.error('❌ Missing required environment variables: SUPABASE_URL and SUPABASE_SERVICE_KEY');
+    console.error('❌ Missing required environment variables: SUPABASE_URL and SUPABASE_SECRET_KEY');
     process.exit(1);
 }
 

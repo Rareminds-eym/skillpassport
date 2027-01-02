@@ -104,6 +104,15 @@ export function ApplicationDetailsDialog({ application, onClose }) {
               ...(job && (job.status !== 'open' || !job.is_active)
                 ? [['Opening', 'No longer accepting new applications']]
                 : []),
+              ...(detail?.zoho_candidate_profile?.expected_salary
+                ? [['Expected salary', detail.zoho_candidate_profile.expected_salary]]
+                : []),
+              ...(detail?.zoho_candidate_profile?.experience_years
+                ? [['Experience', `${detail.zoho_candidate_profile.experience_years} years`]]
+                : []),
+              ...(detail?.zoho_candidate_profile?.current_job_title
+                ? [['Current job title', detail.zoho_candidate_profile.current_job_title]]
+                : []),
             ].map(([label, value]) => (
               <div key={label} className="min-w-0">
                 <dt className="font-medium text-slate-900">{label}</dt>

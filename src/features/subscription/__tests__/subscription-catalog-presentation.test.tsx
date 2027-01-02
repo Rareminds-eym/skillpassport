@@ -39,7 +39,7 @@ describe('restored QA catalog presentation', () => {
     const row = { id: id(20), planId: offer.plan.id, productId: catalog.productId, subject, status: 'active', kind: 'initialized',
       revisionId: offer.revisionId, version: 1, lifecycleOperations: ['upgrade'] };
     const current = { schemaVersion: 1, actorId: catalog.actorId, audience: 'learner', activatedAt: 1000, subscriptionEndsAt: null,
-      access: 'full', pools: [], features: [], plan: { ...offer.plan, name: offer.name, revisionNumber: 1 },
+      access: 'full', pools: [], features: [], plan: { ...offer.plan, name: offer.name, revisionNumber: 1, purchaseMode: offer.purchaseMode },
       state: { id: row.id, planId: row.planId, revisionId: row.revisionId, productId: catalog.productId, subject, version: 1,
         status: 'active', periodStartsAt: 1000, periodEndsAt: null, validity: 'perpetual', trialEndsAt: null,
         renewalEnabled: false, cancelledAt: null, paymentFailedAt: null, scheduledChange: null } };
@@ -89,7 +89,7 @@ describe('restored QA catalog presentation', () => {
     const row = { id: id(20), planId: id(21), productId: catalog.productId, subject, status: 'active', kind: 'initialized',
       revisionId: id(22), version: 1, lifecycleOperations: ['upgrade'] };
     const current = { schemaVersion: 1, actorId: catalog.actorId, audience: 'learner', activatedAt: 1000, subscriptionEndsAt: null,
-      access: 'full', pools: [], features: [], plan: { id: row.planId, code: 'free', productId: catalog.productId, name: 'Free', revisionNumber: 1 },
+      access: 'full', pools: [], features: [], plan: { id: row.planId, code: 'free', productId: catalog.productId, name: 'Free', revisionNumber: 1, purchaseMode: 'free' },
       state: { id: row.id, planId: row.planId, revisionId: row.revisionId, productId: catalog.productId, subject, version: 1,
         status: 'active', periodStartsAt: 1000, periodEndsAt: null, validity: 'perpetual', trialEndsAt: null,
         renewalEnabled: false, cancelledAt: null, paymentFailedAt: null, scheduledChange: null } };
@@ -117,7 +117,7 @@ describe('restored QA catalog presentation', () => {
     const row = { id: id(20), planId: offer.plan.id, productId: catalog.productId, subject, status: 'active', kind: 'initialized',
       revisionId: offer.revisionId, version: 1, lifecycleOperations: ['renew', 'upgrade'] };
     const current = { schemaVersion: 1, actorId: catalog.actorId, audience: 'learner', activatedAt: 1000, subscriptionEndsAt: 9999999999999,
-      access: 'full', pools: [], features: [], plan: { ...offer.plan, name: offer.name, revisionNumber: 1 },
+      access: 'full', pools: [], features: [], plan: { ...offer.plan, name: offer.name, revisionNumber: 1, purchaseMode: offer.purchaseMode },
       state: { id: row.id, planId: row.planId, revisionId: row.revisionId, productId: catalog.productId, subject, version: 1,
         status: 'active', periodStartsAt: 1000, periodEndsAt: 9999999999999, trialEndsAt: null,
         renewalEnabled: true, cancelledAt: null, paymentFailedAt: null, scheduledChange: null } };
@@ -495,7 +495,7 @@ it.each(['learner', 'school_admin', 'college_admin'])('does not expose a free da
   const free = { ...offer, plan: { ...offer.plan, id: id(70) }, revisionId: id(71), name: 'Existing free plan', audiences: [audience], purchaseMode: 'free', prices: [] };
   const row = { id: id(20), planId: free.plan.id, productId: catalog.productId, subject, status: 'active', kind: 'initialized', revisionId: free.revisionId, version: 1, lifecycleOperations: ['upgrade'] };
   const current = { schemaVersion: 1, actorId: catalog.actorId, audience, activatedAt: 1000, subscriptionEndsAt: null, access: 'full', pools: [], features: [],
-    plan: { ...free.plan, name: free.name, revisionNumber: 1 }, state: { id: row.id, planId: row.planId, revisionId: row.revisionId, productId: catalog.productId, subject,
+    plan: { ...free.plan, name: free.name, revisionNumber: 1, purchaseMode: free.purchaseMode }, state: { id: row.id, planId: row.planId, revisionId: row.revisionId, productId: catalog.productId, subject,
       version: 1, status: 'active', periodStartsAt: 1000, periodEndsAt: null, validity: 'perpetual', trialEndsAt: null, renewalEnabled: false, cancelledAt: null, paymentFailedAt: null, scheduledChange: null } };
   fetchMock.mockImplementation((url: string) => {
     if (url === '/api/subscriptions/catalog') return response({ ...catalog, audience, subjectKind: subject.kind, eligiblePlanId: offer.plan.id, offerAccepted: false,

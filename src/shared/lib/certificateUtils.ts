@@ -63,6 +63,26 @@ export const getCertificateProxyUrl = (
 };
 
 /**
+ * Get the link that opens a certificate in a tab titled with its name.
+ * Links that don't point to our certificate endpoint are returned unchanged.
+ */
+export const getCertificateViewUrl = (link: string, name?: string): string => {
+  try {
+    const url = new URL(link, window.location.origin);
+    if (url.pathname !== '/api/storage/course-certificate') {
+      return link;
+    }
+    url.searchParams.set('mode', 'view');
+    if (name?.trim()) {
+      url.searchParams.set('name', name.trim());
+    }
+    return url.toString();
+  } catch {
+    return link;
+  }
+};
+
+/**
  * Download a certificate file to the user's device.
  */
 export const downloadCertificate = async (certificateUrl: string, courseName: string): Promise<void> => {
@@ -115,8 +135,9 @@ export const downloadCertificate = async (certificateUrl: string, courseName: st
  * Handles both data URLs and regular URLs
  * 
  * @param certUrl - Certificate URL (data URL or regular URL)
+ * @param name - Certificate name shown as the tab title
  */
-export const viewCertificate = (certUrl: string): void => {
+export const viewCertificate = (certUrl: string, name?: string): void => {
   if (!certUrl) {
     toast.error('Certificate URL not found');
     return;
@@ -195,7 +216,7 @@ export const viewCertificate = (certUrl: string): void => {
     }
     
     // Attempt to open proxy URL in new window
-    const newWindow = window.open(viewUrl, '_blank');
+    const newWindow = window.open(getCertificateViewUrl(viewUrl, name), '_blank');
     
     if (!newWindow) {
       // Popup was blocked - provide user feedback

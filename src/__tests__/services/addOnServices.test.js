@@ -27,18 +27,8 @@ const mockSupabaseChain = () => {
   return chain;
 };
 
-vi.mock('@/shared/api/supabaseClient', () => ({
-  supabase: {
-    from: vi.fn(() => mockSupabaseChain()),
-    auth: {
-      getUser: vi.fn(),
-      getSession: vi.fn()
-    }
-  }
-}));
 
 // Import services after mocking
-import { supabase } from '@/shared/api/supabaseClient';
 
 vi.mock('@/shared/api/apiClient', () => ({
   apiGet: vi.fn(),
