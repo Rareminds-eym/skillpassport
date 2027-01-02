@@ -19,6 +19,7 @@ import {
   getFaculty,
 } from '@/features/college-admin';
 import { apiPost } from '@/shared/api/apiClient';
+import { SHOW_ATTENDANCE_THRESHOLD } from '@/shared/config/attendanceThreshold';
 import { formatProgramLabel } from '@/shared/lib';
 import { getLogger } from "@/shared/config/logging";
 
@@ -189,7 +190,7 @@ const EnhancedSubjectCard = ({ subjectGroup, onView, onDelete }: any) => {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [menuOpen]);
 
-  const attendanceColor =
+  const attendanceColor = !SHOW_ATTENDANCE_THRESHOLD ? 'from-indigo-500 to-purple-500' :
     subjectGroup.avgAttendancePercentage >= 75 ? 'from-emerald-500 to-green-500' :
       subjectGroup.avgAttendancePercentage >= 50 ? 'from-amber-500 to-orange-500' :
         'from-rose-500 to-red-500';
@@ -600,6 +601,7 @@ const AttendanceTracking: React.FC = () => {
     try {
       const response: any = await apiPost('/college-admin/attendance', {
         action: 'get-attendance-records',
+        collegeId,
         subjectName,
       });
 
@@ -613,6 +615,7 @@ const AttendanceTracking: React.FC = () => {
     try {
       const response: any = await apiPost('/college-admin/attendance', {
         action: 'get-learner-count',
+        collegeId,
         department,
         course,
         semester,
@@ -832,6 +835,7 @@ const AttendanceTracking: React.FC = () => {
       // Fetch sessions
       const sessionsResponse: any = await apiPost('/college-admin/attendance', {
         action: 'get-sessions',
+        collegeId,
         subjectGroup: {
           subject: subjectGroup.subject,
           department: subjectGroup.department,
@@ -849,6 +853,7 @@ const AttendanceTracking: React.FC = () => {
         const rosters = await Promise.all(trainingRows.map((row: any) => teaching('session_roster', { sessionId: row.id })));
         const currentRosterResponse: any = await apiPost('/college-admin/attendance', {
           action: 'get-subject-learners',
+          collegeId,
           department: subjectGroup.department,
           course: subjectGroup.course,
           semester: subjectGroup.semester,
@@ -904,6 +909,7 @@ const AttendanceTracking: React.FC = () => {
         const exactProgramId = sessionsForLearners.map((s: any) => s.program_id).find((id: any) => !!id) || null;
         const learnersResponse: any = await apiPost('/college-admin/attendance', {
           action: 'get-subject-learners',
+          collegeId,
           department: subjectGroup.department,
           course: subjectGroup.course,
           semester: subjectGroup.semester,
@@ -941,6 +947,7 @@ const AttendanceTracking: React.FC = () => {
       try {
         await apiPost('/college-admin/attendance', {
           action: 'delete-sessions',
+          collegeId,
           subjectGroup: {
             subject: subjectGroup.subject,
             department: subjectGroup.department,
@@ -1357,14 +1364,16 @@ const AttendanceTracking: React.FC = () => {
             icon={<UserGroupIcon className="h-6 w-6" />}
             color="purple"
           />
-          <KPICard
-            title="Low Attendance"
-            value={analytics.lowAttendanceSessions}
-            icon={<BellAlertIcon className="h-6 w-6" />}
-            color="red"
-            change={-5.0}
-            changeLabel="vs last week"
-          />
+          {SHOW_ATTENDANCE_THRESHOLD && (
+            <KPICard
+              title="Low Attendance"
+              value={analytics.lowAttendanceSessions}
+              icon={<BellAlertIcon className="h-6 w-6" />}
+              color="red"
+              change={-5.0}
+              changeLabel="vs last week"
+            />
+          )}
         </div>
       </div>
 
@@ -1748,7 +1757,7 @@ const AttendanceTracking: React.FC = () => {
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-center">
                             <span
-                              className={`text-sm font-bold ${subjectGroup.avgAttendancePercentage >= 75
+                              className={`text-sm font-bold ${!SHOW_ATTENDANCE_THRESHOLD ? "text-gray-900" : subjectGroup.avgAttendancePercentage >= 75
                                 ? "text-green-600"
                                 : subjectGroup.avgAttendancePercentage >= 50
                                   ? "text-yellow-600"
