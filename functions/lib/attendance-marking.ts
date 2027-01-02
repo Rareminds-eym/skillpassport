@@ -58,8 +58,8 @@ const MAX_MARKS = 2000;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?$/;
 
 function requireTime(value: unknown): string | null {
-  if (typeof value !== 'string' || value === '') return null;
-  if (!TIME_RE.test(value)) throw new MarkingError(400, 'VALIDATION_ERROR', 'timeIn must be a time such as 09:30');
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !TIME_RE.test(value)) throw new MarkingError(400, 'VALIDATION_ERROR', 'timeIn must be a time such as 09:30');
   return value;
 }
 
