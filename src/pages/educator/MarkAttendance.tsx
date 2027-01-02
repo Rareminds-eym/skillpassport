@@ -16,13 +16,15 @@ import {
     ClockIcon,
     MagnifyingGlassIcon,
     MapPinIcon,
+    PencilSquareIcon,
     UsersIcon,
     XCircleIcon,
     XMarkIcon,
 } from "@heroicons/react/24/outline";
 import React, { useEffect, useMemo, useState } from "react";
 import { getLogger } from '@/shared/config/logging';
-import { apiPost } from '@/shared/api/apiClient';
+import { ApiError, apiPost } from '@/shared/api/apiClient';
+import toast from 'react-hot-toast';
 
 const logger = getLogger('MarkAttendance');
 
@@ -65,6 +67,9 @@ interface AttendanceRecord {
   status: "present" | "absent" | "late";
   time_in?: string;
   remarks?: string;
+  // The saved record this mark came from (for a correction request) and, for a trainer, the session it belongs to.
+  record_id?: string;
+  session_id?: string;
 }
 
 interface AttendanceSession {
@@ -72,7 +77,24 @@ interface AttendanceSession {
   learners: Learner[];
   records: Map<string, AttendanceRecord>;
   isSubmitted: boolean;
+  isLocked?: boolean;
   submittedAt?: string;
+  // true while a saved draft exists on the server, so "Discard draft" is offered
+  hasDraft?: boolean;
+  // records of this submitted register that already have a correction request waiting for an admin
+  pendingCorrectionIds?: string[];
+  // what happened to the latest decided correction request of each record (approved or rejected), by record id
+  correctionOutcomes?: Record<string, CorrectionOutcome>;
+  // learners with approved leave on this date (shown only, never marks anyone); null when the check failed
+  onLeaveLearnerIds?: string[] | null;
+}
+
+interface CorrectionOutcome {
+  status: 'approved' | 'applied' | 'rejected';
+  oldStatus: string | null;
+  newStatus: string | null;
+  decidedAt: string | null;
+  decidedBy: string | null;
 }
 
 // ==================== UTILITIES ====================
@@ -85,26 +107,50 @@ const formatTime = (time: string): string => {
   return time.slice(0, 5); // HH:MM
 };
 
-const isSlotLocked = (slotDate: string): boolean => {
-  const slot = new Date(slotDate);
+// Today's date (YYYY-MM-DD) on the user's own clock. toISOString() gives the UTC day, which is still "yesterday"
+// before about 05:30 in India.
+const todayLocal = (): string => {
   const now = new Date();
-  
-  // Set slot date to end of day (23:59:59)
-  const slotEOD = new Date(slot);
-  slotEOD.setHours(23, 59, 59, 999);
-  
-  // If current time is past the slot's EOD, it's locked
-  return now > slotEOD;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 };
+
+// Stopgap until Product decides the lock rules (decision D-05): a school or college period from an earlier day
+// that was never submitted cannot be opened for marking. Submitted ones stay open for viewing.
+const isPastUnmarked = (slotDate: string, marked: boolean): boolean =>
+  !marked && slotDate < todayLocal();
+
+// The server refuses a marking request with a code. Show the reason in plain English, not a generic failure.
+const ATTENDANCE_MESSAGES: Record<string, string> = {
+  ALREADY_SUBMITTED: "This attendance is already submitted. Ask an admin to make a correction.",
+  REGISTER_LOCKED: "This register is locked. Ask an admin to make a correction.",
+  INCOMPLETE_ROSTER: "The class list has changed or a learner is unmarked. Go back, open the register again and check every learner.",
+  FUTURE_DATE: "This date is in the future. Attendance can only be marked on or after the day.",
+  FORBIDDEN: "You are not assigned to this register.",
+  INVALID_STATE: "This register cannot be marked in its current state.",
+};
+const attendanceErrorCode = (error: unknown): string | undefined => (error instanceof ApiError ? error.code : undefined);
+const attendanceErrorMessage = (error: unknown, fallback: string): string => {
+  const code = attendanceErrorCode(error);
+  if (code && ATTENDANCE_MESSAGES[code]) return ATTENDANCE_MESSAGES[code];
+  return error instanceof ApiError && error.message ? error.message : fallback;
+};
+
+// Only the learner, status, time and remark are sent. Who is marking, the school and the learner names come from the server.
+const toMarkPayload = (records: Map<string, AttendanceRecord>) =>
+  Array.from(records.values()).map((record) => ({
+    learnerId: record.learner_id,
+    status: record.status,
+    timeIn: record.time_in || null,
+    remarks: record.remarks || null,
+  }));
 
 // ==================== MAIN COMPONENT ====================
 const MarkAttendance: React.FC = () => {
   const assignedTeaching=useAssignedTeaching();
   const [attendanceParams,setAttendanceParams]=useSearchParams();
   const examTab=attendanceParams.get('tab')==='exams';
-  const [selectedDate, setSelectedDate] = useState<string>(
-    new Date().toISOString().split("T")[0]
-  );
+  const [selectedDate, setSelectedDate] = useState<string>(todayLocal());
   const [todaySlots, setTodaySlots] = useState<TimetableSlot[]>([]);
   const [activeSession, setActiveSession] = useState<AttendanceSession | null>(null);
   const [loading, setLoading] = useState(false);
@@ -114,13 +160,23 @@ const MarkAttendance: React.FC = () => {
   const [schoolId, setSchoolId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"schedule" | "marking">("schedule");
   const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  // The learner whose submitted mark the educator is asking to correct.
+  const [correctionFor, setCorrectionFor] = useState<{ learner: Learner; record: AttendanceRecord } | null>(null);
+  // In-page yes/no question (replaces the browser's confirm box). Resolves true on the confirm button, false otherwise.
+  const [question, setQuestion] = useState<(ConfirmOptions & { resolve: (answer: boolean) => void }) | null>(null);
+  const askConfirm = (options: ConfirmOptions) => new Promise<boolean>((resolve) => setQuestion({ ...options, resolve }));
+  const answerQuestion = (answer: boolean) => {
+    question?.resolve(answer);
+    setQuestion(null);
+  };
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(6);
   const [selectedClass, setSelectedClass] = useState<string>("all");
   const [selectedSubject, setSelectedSubject] = useState<string>("all");
   const [educatorType, setEducatorType] = useState<'school' | 'college' | null>(null);
   const [collegeId, setCollegeId] = useState<string | null>(null);
-  const [facultyName, setFacultyName] = useState<string>('');
+  const [, setFacultyName] = useState<string>('');
 
   // Get current educator info (school or college)
   useEffect(() => {
@@ -230,6 +286,7 @@ const MarkAttendance: React.FC = () => {
       const slots: TimetableSlot[] = events.map((event, index: number) => {
         const session: any = event.representative;
         const grouped = Boolean(event.groupId);
+        const allSubmitted = event.sessions.every((s: any) => s.status === 'completed');
         return {
           id: event.key,
           day_of_week: new Date(selectedDate).getDay(),
@@ -245,8 +302,10 @@ const MarkAttendance: React.FC = () => {
           class_grade: `Semester ${session.semester}`,
           class_section: grouped ? 'Combined' : session.section,
           total_learners: event.sessions.reduce((sum: number, s: any) => sum + (s.total_learners || 0), 0),
-          attendance_marked: event.sessions.every((s: any) => s.status === 'completed'),
-          is_locked: isSlotLocked(selectedDate) && !assignedTeaching?.retainExpiredAssignments,
+          attendance_marked: allSubmitted,
+          // Same rule as school and college: a past day that was never submitted is locked; submitted ones stay viewable.
+          // Trainers who are allowed to keep expired assignments are not locked out of past days.
+          is_locked: isPastUnmarked(selectedDate, allSubmitted) && !assignedTeaching?.retainExpiredAssignments,
           version: grouped ? undefined : session.version,
           attendanceRevision: grouped ? undefined : session.attendance_revision,
           ...(grouped ? { combined_group_id: event.groupId as string, group_session_ids: event.sessions.map((s: any) => s.id) } : {}),
@@ -284,7 +343,7 @@ const MarkAttendance: React.FC = () => {
       const date = new Date(selectedDate);
       const dayOfWeek = date.getDay();
 
-      const response = await apiPost<{ slots: any[] }>('/educator/actions', {
+      const response: any = await apiPost('/educator/actions', {
         action: 'get-school-schedule',
         educatorId,
         schoolId,
@@ -292,7 +351,8 @@ const MarkAttendance: React.FC = () => {
         selectedDate
       });
 
-      await processSchoolSlots(response?.slots || []);
+      const data = response?.data || response;
+      await processSchoolSlots(data?.slots || []);
     } catch (error) {
       logger.error('Error loading school schedule', error);
       setTodaySlots([]);
@@ -332,7 +392,7 @@ const MarkAttendance: React.FC = () => {
         class_section: session.section,
         total_learners: session.total_learners || 0,
         attendance_marked: session.status === 'completed',
-        is_locked: isSlotLocked(selectedDate)
+        is_locked: isPastUnmarked(selectedDate, session.status === 'completed'),
       }));
 
       logger.info('Converted college slots', { collegeSlots });
@@ -349,23 +409,24 @@ const MarkAttendance: React.FC = () => {
       // Optimize: Fetch all class IDs at once
       const classIds = slots?.map((slot: any) => slot.class_id) || [];
 
-      const response = await apiPost<{
-        learnersByClass: Record<string, string[]>;
-        attendanceRecords: Array<{ learner_id: string; slot_id: string }>;
-      }>('/educator/actions', {
+      const response: any = await apiPost('/educator/actions', {
         action: 'process-school-slots',
         schoolId,
         classIds,
         selectedDate,
         allLearnerIds: classIds
       });
+      const data: {
+        learnersByClass?: Record<string, string[]>;
+        attendanceRecords?: Array<{ learner_id: string; slot_id: string }>;
+      } = response?.data || response;
 
       const learnersByClass = new Map<string, string[]>();
-      Object.entries(response?.learnersByClass || {}).forEach(([classId, learnerIds]) => {
+      Object.entries(data?.learnersByClass || {}).forEach(([classId, learnerIds]) => {
         learnersByClass.set(classId, learnerIds);
       });
 
-      const attendanceRecords = response?.attendanceRecords || [];
+      const attendanceRecords = data?.attendanceRecords || [];
 
       // Create a map of slot_id -> Set of learner IDs with attendance marked
       const attendanceBySlot = new Map();
@@ -378,15 +439,11 @@ const MarkAttendance: React.FC = () => {
         }
       });
 
-      // Check if slot is locked once
-      const isDateLocked = isSlotLocked(selectedDate);
-
       // Format slots with pre-fetched data
       const formattedSlots: TimetableSlot[] = (slots || []).map((slot: any) => {
         const classLearnerIds = learnersByClass.get(slot.class_id) || [];
         const slotAttendanceSet = attendanceBySlot.get(slot.id) || new Set();
         const attendanceMarked = classLearnerIds.some(id => slotAttendanceSet.has(id));
-        const locked = isDateLocked && !attendanceMarked;
 
         return {
           id: slot.id,
@@ -402,7 +459,7 @@ const MarkAttendance: React.FC = () => {
           class_section: slot.school_classes?.section || "",
           total_learners: slot.school_classes?.current_learners || 0,
           attendance_marked: attendanceMarked,
-          is_locked: locked,
+          is_locked: isPastUnmarked(selectedDate, attendanceMarked),
         };
       });
 
@@ -416,7 +473,7 @@ const MarkAttendance: React.FC = () => {
 
   const startAttendanceSession = async (slot: TimetableSlot) => {
     if (!slot || !slot.id) {
-      alert("Error: Invalid slot information. Please refresh the page and try again.");
+      toast.error("Error: Invalid slot information. Please refresh the page and try again.");
       return;
     }
 
@@ -430,7 +487,7 @@ const MarkAttendance: React.FC = () => {
         await startCollegeAttendanceSession(slot);
       }
     } catch (error) {
-      alert("Failed to load learners. Please try again.");
+      toast.error("Failed to load learners. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -450,29 +507,26 @@ const MarkAttendance: React.FC = () => {
         grade: String(s.semester ?? slot.class_grade),
         section: s.section || slot.class_section,
       }));
+      // Nobody is marked unless the server already holds a mark for them (PRD ATT-FR-03, 7.1: unmarked is never present).
       const recordsMap = new Map<string, AttendanceRecord>();
       const submitted = session.status === 'completed';
-      formattedlearners.forEach((learner) => {
-        const existing = (roster.learners || []).find((s: any) => s.learner_id === learner.id);
-        const status = submitted && existing?.status ? existing.status : "present";
-        recordsMap.set(learner.id, {
-          learner_id: learner.id,
-          status,
-          time_in: undefined,
-          remarks: "",
-        });
+      (roster.learners || []).forEach((s: any) => {
+        if (s.status) recordsMap.set(s.learner_id, { learner_id: s.learner_id, status: s.status, time_in: undefined, remarks: "", record_id: s.id, session_id: session.id });
       });
       setActiveSession({
         slot: { ...slot, version: session.version, attendanceRevision: session.attendance_revision },
         learners: formattedlearners,
         records: recordsMap,
         isSubmitted: submitted,
+        pendingCorrectionIds: roster.pendingCorrectionRecordIds || [],
+        correctionOutcomes: roster.correctionOutcomes || {},
+        onLeaveLearnerIds: roster.onLeaveLearnerIds,
         submittedAt: submitted ? undefined : undefined,
       });
       setViewMode("marking");
     } catch (error) {
       logger.error('Error starting assigned attendance session', error);
-      alert("Failed to load learners. Please try again.");
+      toast.error("Failed to load learners. Please try again.");
     }
   };
 
@@ -485,7 +539,6 @@ const MarkAttendance: React.FC = () => {
       const formattedlearners: Learner[] = [];
       const recordsMap = new Map<string, AttendanceRecord>();
       const classes: GroupClassRoster[] = rosters.map((roster, index) => {
-        const submitted = roster.session.status === 'completed';
         (roster.learners || []).forEach((s: any) => {
           formattedlearners.push({
             id: s.learner_id,
@@ -494,12 +547,7 @@ const MarkAttendance: React.FC = () => {
             grade: String(s.semester ?? slot.class_grade),
             section: `Class ${index + 1}`,
           });
-          recordsMap.set(s.learner_id, {
-            learner_id: s.learner_id,
-            status: submitted && s.status ? s.status : "present",
-            time_in: undefined,
-            remarks: "",
-          });
+          if (s.status) recordsMap.set(s.learner_id, { learner_id: s.learner_id, status: s.status, time_in: undefined, remarks: "", record_id: s.id, session_id: ids[index] });
         });
         return {
           sessionId: ids[index],
@@ -513,130 +561,145 @@ const MarkAttendance: React.FC = () => {
         learners: formattedlearners,
         records: recordsMap,
         isSubmitted: rosters.every((roster) => roster.session.status === 'completed'),
+        pendingCorrectionIds: rosters.flatMap((roster) => roster.pendingCorrectionRecordIds || []),
+        correctionOutcomes: Object.assign({}, ...rosters.map((roster) => roster.correctionOutcomes || {})),
+        onLeaveLearnerIds: rosters.some((roster) => roster.onLeaveLearnerIds === null)
+          ? null
+          : rosters.flatMap((roster) => roster.onLeaveLearnerIds || []),
       });
       setViewMode("marking");
     } catch (error) {
       logger.error('Error starting combined attendance session', error);
-      alert("Failed to load learners. Please try again.");
+      toast.error("Failed to load learners. Please try again.");
     }
+  };
+
+  const toLearners = (rows: any[], slot: TimetableSlot): Learner[] => (rows || []).map((s: any) => ({
+    id: s.id,
+    name: s.name,
+    roll_number: s.roll_number || "N/A",
+    grade: s.grade || slot.class_grade,
+    section: s.section || slot.class_section,
+    profile_picture: s.profilePicture,
+  }));
+
+  // Learners start unmarked. Only a saved draft pre-fills marks; nothing is assumed.
+  const showMarkingSession = (slot: TimetableSlot, learners: Learner[], draft: any, onLeaveLearnerIds?: string[] | null) => {
+    const records = new Map<string, AttendanceRecord>();
+    (Array.isArray(draft) ? draft : []).forEach((row: any) => {
+      if (row?.learner_id && ["present", "absent", "late"].includes(row.status)) {
+        records.set(row.learner_id, {
+          learner_id: row.learner_id,
+          status: row.status,
+          time_in: row.time_in ?? undefined,
+          remarks: row.remarks ?? "",
+        });
+      }
+    });
+    setActiveSession({ slot, learners, records, isSubmitted: false, hasDraft: records.size > 0, onLeaveLearnerIds });
+    setViewMode("marking");
+  };
+
+  // Attendance that is already submitted or locked cannot be opened for marking. It is shown read-only.
+  const showSubmittedSession = (slot: TimetableSlot, learners: Learner[], existing: any[], locked: boolean, pendingCorrectionIds: string[] = [], correctionOutcomes: Record<string, CorrectionOutcome> = {}, onLeaveLearnerIds?: string[] | null) => {
+    const records = new Map<string, AttendanceRecord>();
+    (existing || []).forEach((record: any) => {
+      records.set(record.learner_id, {
+        learner_id: record.learner_id,
+        status: record.status,
+        time_in: record.time_in,
+        remarks: record.remarks,
+        record_id: record.id,
+      });
+    });
+    setActiveSession({
+      slot,
+      learners,
+      records,
+      isSubmitted: true,
+      isLocked: locked,
+      pendingCorrectionIds,
+      correctionOutcomes,
+      onLeaveLearnerIds,
+      submittedAt: existing?.[0]?.created_at ?? existing?.[0]?.marked_at,
+    });
+    setViewMode("marking");
+  };
+
+  const isClosedRegister = (error: unknown) => {
+    const code = attendanceErrorCode(error);
+    return code === 'ALREADY_SUBMITTED' || code === 'REGISTER_LOCKED';
   };
 
   const startSchoolAttendanceSession = async (slot: TimetableSlot) => {
     try {
-      const response = await apiPost<{
-        learners: Array<{ id: string; name: string; roll_number: string; grade: string; section: string; profilePicture?: string }>;
-        existingRecords: any[];
-        isSubmitted: boolean;
-      }>('/educator/actions', {
+      // Opens the period register (creating it if needed) and returns the class list and any saved draft.
+      const response: any = await apiPost('/educator/actions', {
+        action: 'open-school-register',
+        slotId: slot.id,
+        selectedDate
+      });
+      const data = response?.data || response;
+      showMarkingSession(slot, toLearners(data?.learners, slot), data?.register?.draft_marks, data?.onLeaveLearnerIds);
+    } catch (error) {
+      if (isClosedRegister(error)) {
+        await viewSubmittedSchoolAttendance(slot, attendanceErrorCode(error) === 'REGISTER_LOCKED');
+        return;
+      }
+      logger.error('Error opening school register', error);
+      toast.error(attendanceErrorMessage(error, "Failed to load learners. Please try again."));
+    }
+  };
+
+  const viewSubmittedSchoolAttendance = async (slot: TimetableSlot, locked: boolean) => {
+    try {
+      const response: any = await apiPost('/educator/actions', {
         action: 'start-school-attendance-session',
         schoolId,
         slotId: slot.id,
         classId: slot.class_id,
         selectedDate
       });
-
-      const formattedlearners: Learner[] = (response?.learners || []).map((s: any) => ({
-        id: s.id,
-        name: s.name,
-        roll_number: s.roll_number || "N/A",
-        grade: s.grade || slot.class_grade,
-        section: s.section || slot.class_section,
-        profile_picture: s.profilePicture,
-      }));
-
-      const recordsMap = new Map<string, AttendanceRecord>();
-      const existingForThisSlot = response?.existingRecords || [];
-      const isSubmitted = response?.isSubmitted || false;
-
-      if (isSubmitted) {
-        existingForThisSlot.forEach((record: any) => {
-          recordsMap.set(record.learner_id, {
-            learner_id: record.learner_id,
-            status: record.status,
-            time_in: record.time_in,
-            remarks: record.remarks,
-          });
-        });
-      } else {
-        formattedlearners.forEach((learner) => {
-          recordsMap.set(learner.id, {
-            learner_id: learner.id,
-            status: "present",
-            time_in: undefined,
-            remarks: "",
-          });
-        });
-      }
-
-      setActiveSession({
-        slot,
-        learners: formattedlearners,
-        records: recordsMap,
-        isSubmitted,
-        submittedAt: isSubmitted ? existingForThisSlot[0]?.created_at : undefined,
-      });
-
-      setViewMode("marking");
+      const data = response?.data || response;
+      showSubmittedSession(slot, toLearners(data?.learners, slot), data?.existingRecords || [], locked, data?.pendingCorrectionRecordIds || [], data?.correctionOutcomes || {}, data?.onLeaveLearnerIds);
     } catch (error) {
-      logger.error('Error starting school attendance session', error);
-      alert("Failed to load learners. Please try again.");
+      logger.error('Error loading submitted school attendance', error);
+      toast.error(attendanceErrorMessage(error, "Failed to load learners. Please try again."));
     }
   };
 
   const startCollegeAttendanceSession = async (slot: TimetableSlot) => {
     try {
-      const response = await apiPost<{
-        existingRecords: any[];
-        isSubmitted: boolean;
-        learners: Array<{ id: string; name: string; roll_number: string; grade: string; section: string; profilePicture?: string }>;
-      }>('/educator/actions', {
+      const response: any = await apiPost('/educator/actions', {
+        action: 'open-college-session',
+        sessionId: slot.id
+      });
+      const data = response?.data || response;
+      showMarkingSession(slot, toLearners(data?.learners, slot), data?.register?.draft_marks, data?.onLeaveLearnerIds);
+    } catch (error) {
+      if (isClosedRegister(error)) {
+        await viewSubmittedCollegeAttendance(slot, attendanceErrorCode(error) === 'REGISTER_LOCKED');
+        return;
+      }
+      logger.error('Error opening college session', error);
+      toast.error(attendanceErrorMessage(error, "Failed to load learners. Please try again."));
+    }
+  };
+
+  const viewSubmittedCollegeAttendance = async (slot: TimetableSlot, locked: boolean) => {
+    try {
+      const response: any = await apiPost('/educator/actions', {
         action: 'start-college-attendance-session',
         sessionId: slot.id,
         selectedDate,
         classId: slot.class_id,
         semester: parseInt(slot.class_grade?.replace(/\D/g, '') || '1', 10)
       });
-
-      // Unwrap the response - apiPost wraps it in { success, data, error }
       const data = response?.data || response;
-      const existingRecords = data?.existingRecords || [];
-      const isSubmitted = data?.isSubmitted || false;
-      const formattedlearners = data?.learners || [];
-
-      const recordsMap = new Map<string, AttendanceRecord>();
-
-      if (isSubmitted) {
-        existingRecords.forEach((record: any) => {
-          recordsMap.set(record.learner_id, {
-            learner_id: record.learner_id,
-            status: record.status,
-            time_in: record.time_in,
-            remarks: record.remarks,
-          });
-        });
-      } else {
-        formattedlearners.forEach((learner: any) => {
-          recordsMap.set(learner.id, {
-            learner_id: learner.id,
-            status: "present",
-            time_in: undefined,
-            remarks: "",
-          });
-        });
-      }
-
-      setActiveSession({
-        slot,
-        learners: formattedlearners as Learner[],
-        records: recordsMap,
-        isSubmitted,
-        submittedAt: isSubmitted ? existingRecords[0]?.marked_at : undefined,
-      });
-
-      setViewMode("marking");
+      showSubmittedSession(slot, data?.learners || [], data?.existingRecords || [], locked, data?.pendingCorrectionRecordIds || [], data?.correctionOutcomes || {}, data?.onLeaveLearnerIds);
     } catch (error) {
-      logger.error('Error starting college attendance session', error);
-      alert("Failed to load learners. Please try again.");
+      logger.error('Error loading submitted college attendance', error);
+      toast.error(attendanceErrorMessage(error, "Failed to load learners. Please try again."));
     }
   };
 
@@ -658,15 +721,13 @@ const MarkAttendance: React.FC = () => {
         updatedRecords.set(id, { ...record });
       });
 
-      // Get the current record or create a new one
-      const currentRecord = updatedRecords.get(learnerId) || {
-        learner_id: learnerId,
-        status: "present" as "present" | "absent" | "late",
-      };
+      // A learner has no mark until a status is chosen, so a time or remark alone creates nothing.
+      const currentRecord = updatedRecords.get(learnerId);
+      if (!currentRecord && field !== "status") return prevSession;
 
       // Update the specific field
       updatedRecords.set(learnerId, {
-        ...currentRecord,
+        ...(currentRecord || { learner_id: learnerId, status: value }),
         [field]: value,
       });
 
@@ -678,8 +739,20 @@ const MarkAttendance: React.FC = () => {
     });
   };
 
-  const markAllAs = (status: "present" | "absent") => {
+  const markAllAs = async (status: "present" | "absent") => {
     if (!activeSession) return;
+
+    // Bulk marking needs an explicit yes (PRD ATT-FR-03). Say how many existing marks it will replace.
+    const total = activeSession.learners.length;
+    const alreadyMarked = activeSession.records.size;
+    const replaces = alreadyMarked > 0 ? ` This replaces the ${alreadyMarked} mark${alreadyMarked > 1 ? "s" : ""} already chosen.` : "";
+    const yes = await askConfirm({
+      title: `Mark everyone as ${status}?`,
+      message: `Mark all ${total} learner${total === 1 ? "" : "s"} as ${status}?${replaces}`,
+      confirmLabel: status === "present" ? "Yes, mark all present" : "Yes, mark all absent",
+      tone: status === "present" ? "good" : "danger",
+    });
+    if (!yes) return;
 
     const updatedRecords = new Map(activeSession.records);
     activeSession.learners.forEach((learner) => {
@@ -690,9 +763,8 @@ const MarkAttendance: React.FC = () => {
       updatedRecords.set(learner.id, {
         ...record,
         status,
-        time_in: status === "present"
-          ? new Date().toTimeString().slice(0, 5) 
-          : undefined,
+        // A time is recorded only when a person enters it; bulk marking never writes the clock time.
+        time_in: undefined,
       });
     });
 
@@ -710,7 +782,7 @@ const MarkAttendance: React.FC = () => {
     }
 
     if (!activeSession.slot.id) {
-      alert("Error: Invalid slot information. Please refresh and try again.");
+      toast.error("Error: Invalid slot information. Please refresh and try again.");
       return;
     }
 
@@ -720,11 +792,25 @@ const MarkAttendance: React.FC = () => {
 
     if (markedlearners < totallearners) {
       const unmarkedCount = totallearners - markedlearners;
-      alert(`Please mark attendance for all learners. ${unmarkedCount} learner${unmarkedCount > 1 ? 's' : ''} still need${unmarkedCount === 1 ? 's' : ''} attendance marked.`);
+      toast.error(`Please mark attendance for all learners. ${unmarkedCount} learner${unmarkedCount > 1 ? 's' : ''} still need${unmarkedCount === 1 ? 's' : ''} attendance marked.`);
       return;
     }
 
-    // if (!confirm(activeSession.isSubmitted ? "Update attendance? This will replace the existing records." : "Submit attendance? This will save the records.")) return;
+    // The teacher reviews the totals and confirms before the register is submitted (PRD ATT-FR-03, section 8.1).
+    const counts = { present: 0, absent: 0, late: 0 };
+    activeSession.records.forEach((record) => {
+      if (record.status === "present" || record.status === "absent" || record.status === "late") counts[record.status] += 1;
+    });
+    const confirmText = `Submit attendance for ${totallearners} learner${totallearners === 1 ? "" : "s"}? `
+      + `${counts.present} present, ${counts.absent} absent, ${counts.late} late.`
+      + " After you submit, only an admin can change it.";
+    const yes = await askConfirm({
+      title: "Submit attendance?",
+      message: confirmText.replace(/^Submit attendance for /, "You are about to submit attendance for ").replace("? ", ". "),
+      confirmLabel: "Yes, submit",
+      tone: "good",
+    });
+    if (!yes) return;
 
     setSubmitting(true);
     try {
@@ -737,7 +823,11 @@ const MarkAttendance: React.FC = () => {
       }
     } catch (error) {
       logger.error('Attendance submission error', error);
-      alert("Failed to submit attendance. Please try again.");
+      toast.error(attendanceErrorMessage(error, "Failed to submit attendance. Please try again."));
+      if (isClosedRegister(error)) {
+        setViewMode("schedule");
+        if (assignedTeaching) loadAssignedSchedule(); else loadTodaySchedule();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -750,7 +840,7 @@ const MarkAttendance: React.FC = () => {
       const statuses = Object.fromEntries(Array.from(activeSession.records.values()).filter((record) => record.status).map((record) => [record.learner_id, record.status]));
       const payload = combinedMarkPayload(activeSession.slot.combined_group_id, activeSession.slot.group_classes, statuses);
       if (!payload) {
-        alert("Select at least one learner attendance status.");
+        toast.error("Select at least one learner attendance status.");
         return;
       }
       await markCombinedLearners(payload);
@@ -766,14 +856,14 @@ const MarkAttendance: React.FC = () => {
     const version = activeSession.slot.version;
     const attendanceRevision = activeSession.slot.attendanceRevision;
     if (!version && version !== 0) {
-      alert("Session data is stale. Please go back and reopen the class.");
+      toast.error("Session data is stale. Please go back and reopen the class.");
       return;
     }
     const records = Array.from(activeSession.records.values())
       .filter((record) => record.status)
       .map((record) => ({ learnerId: record.learner_id, status: record.status }));
     if (records.length === 0) {
-      alert("Select at least one learner attendance status.");
+      toast.error("Select at least one learner attendance status.");
       return;
     }
     await teaching('mark_learners', {
@@ -795,28 +885,12 @@ const MarkAttendance: React.FC = () => {
     if (!activeSession || !educatorUserId || !schoolId) return;
 
     try {
-      const recordsToInsert = Array.from(activeSession.records.values()).map((record) => ({
-        learner_id: record.learner_id,
-        school_id: schoolId,
-        date: selectedDate,
-        status: record.status,
-        time_in: record.time_in || null,
-        time_out: null,
-        marked_by: educatorUserId,
-        remarks: record.remarks || null,
-        mode: "manual",
-        otp_verified: false,
-        slot_id: activeSession.slot.id,
-      }));
-
+      // Who is marking, the school and the class list come from the server. Only the slot, date and marks are sent.
       await apiPost('/educator/actions', {
         action: 'submit-school-attendance',
-        schoolId,
         selectedDate,
         slotId: activeSession.slot.id,
-        educatorId,
-        records: recordsToInsert,
-        isResubmit: activeSession.isSubmitted
+        records: toMarkPayload(activeSession.records),
       });
 
       setActiveSession({
@@ -836,67 +910,11 @@ const MarkAttendance: React.FC = () => {
     if (!activeSession || !educatorUserId || !collegeId) return;
 
     try {
-      // Parse class_id to extract department and program info
-      // Format: "Department-ProgramName-Semester-Section"
-      const classParts = activeSession.slot.class_id.split('-');
-      const section = classParts[classParts.length - 1];
-      const semester = classParts[classParts.length - 2];
-      const programName = classParts.slice(1, classParts.length - 2).join('-');
-      const departmentName = classParts[0];
-
-      const recordsToInsert = Array.from(activeSession.records.values()).map((record) => ({
-        session_id: activeSession.slot.id,
-        learner_id: record.learner_id,
-        learner_name: activeSession.learners.find(s => s.id === record.learner_id)?.name || "Unknown",
-        roll_number: activeSession.learners.find(s => s.id === record.learner_id)?.roll_number || "N/A",
-        date: selectedDate,
-        status: record.status,
-        time_in: record.time_in || null,
-        time_out: null,
-        subject_name: activeSession.slot.subject_name,
-        faculty_id: educatorId,
-        faculty_name: facultyName || 'Faculty',
-        location: activeSession.slot.room_number,
-        remarks: record.remarks || null,
-        marked_by: educatorUserId,
-        marked_at: new Date().toISOString(),
-        college_id: collegeId,
-        department_name: departmentName,
-        program_name: programName,
-        semester: parseInt(semester, 10),
-        section: section,
-      }));
-
-      // Calculate attendance statistics
-      const presentCount = recordsToInsert.filter(r => r.status === 'present').length;
-      const absentCount = recordsToInsert.filter(r => r.status === 'absent').length;
-      const lateCount = recordsToInsert.filter(r => r.status === 'late').length;
-      const excusedCount = recordsToInsert.filter(r => r.status === 'excused').length;
-      const totalLearners = activeSession.learners.length;
-      const attendancePercentage = totalLearners > 0 
-        ? ((presentCount + lateCount + excusedCount) / totalLearners) * 100 
-        : 0;
-
-      // Session update data
-      const sessionUpdateData = {
-        total_learners: totalLearners,
-        present_count: presentCount,
-        absent_count: absentCount,
-        late_count: lateCount,
-        excused_count: excusedCount,
-        attendance_percentage: attendancePercentage,
-        status: 'completed',
-      };
-
+      // The session details, the learner names and the counts come from the server. Only the session and marks are sent.
       await apiPost('/educator/actions', {
         action: 'submit-college-attendance',
         sessionId: activeSession.slot.id,
-        selectedDate,
-        classId: activeSession.slot.class_id,
-        educatorId,
-        records: recordsToInsert,
-        sessionUpdateData,
-        isResubmit: activeSession.isSubmitted
+        records: toMarkPayload(activeSession.records),
       });
 
       setActiveSession({
@@ -909,6 +927,78 @@ const MarkAttendance: React.FC = () => {
     } catch (error) {
       logger.error('Error submitting college attendance', error);
       throw error;
+    }
+  };
+
+  // Saves the marks so far. Partial marks are allowed. A draft is not counted until it is submitted.
+  const saveDraft = async () => {
+    if (!activeSession || assignedTeaching) return;
+    if (activeSession.records.size === 0) {
+      toast.error("Mark at least one learner before saving a draft.");
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      await apiPost('/educator/actions', {
+        action: 'save-attendance-draft',
+        ...(educatorType === 'college'
+          ? { sessionId: activeSession.slot.id }
+          : { slotId: activeSession.slot.id, selectedDate }),
+        marks: toMarkPayload(activeSession.records),
+      });
+      setActiveSession((current) => (current ? { ...current, hasDraft: true } : current));
+      toast.success("Draft saved. It is not counted in attendance until you submit.");
+    } catch (error) {
+      logger.error('Error saving attendance draft', error);
+      toast.error(attendanceErrorMessage(error, "Failed to save the draft. Please try again."));
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  // Sends a correction request for a submitted mark. The server checks the educator may ask and keeps the old value.
+  const sendCorrectionRequest = async (target: { learner: Learner; record: AttendanceRecord }, newStatus: string, reason: string, evidenceRef = '') => {
+    if (!activeSession || !target.record.record_id) throw new Error('This mark cannot be corrected from here.');
+    if (assignedTeaching) {
+      await teaching('request_correction', {
+        sessionId: target.record.session_id || activeSession.slot.id, recordId: target.record.record_id, newStatus, reason,
+        ...(evidenceRef ? { evidenceRef } : {}),
+      });
+    } else {
+      await apiPost('/educator/actions', {
+        action: 'request-attendance-correction', kind: educatorType, recordId: target.record.record_id, newStatus, reason,
+        ...(evidenceRef ? { evidenceRef } : {}),
+      });
+    }
+    const recordId = target.record.record_id;
+    setActiveSession((current) => (current ? { ...current, pendingCorrectionIds: [...(current.pendingCorrectionIds || []), recordId] } : current));
+  };
+
+  // Throws away the saved draft and clears every mark on screen. Nothing is counted either way.
+  const discardDraft = async () => {
+    if (!activeSession || assignedTeaching) return;
+    const yes = await askConfirm({
+      title: "Discard the saved draft?",
+      message: "Your saved marks will be deleted and every learner will be unmarked again.",
+      confirmLabel: "Yes, discard",
+      tone: "danger",
+    });
+    if (!yes) return;
+    setSavingDraft(true);
+    try {
+      await apiPost('/educator/actions', {
+        action: 'discard-attendance-draft',
+        ...(educatorType === 'college'
+          ? { sessionId: activeSession.slot.id }
+          : { slotId: activeSession.slot.id, selectedDate }),
+      });
+      setActiveSession((current) => (current ? { ...current, records: new Map(), hasDraft: false } : current));
+      toast.success("Draft discarded. All learners are unmarked.");
+    } catch (error) {
+      logger.error('Error discarding attendance draft', error);
+      toast.error(attendanceErrorMessage(error, "Failed to discard the draft. Please try again."));
+    } finally {
+      setSavingDraft(false);
     }
   };
 
@@ -925,12 +1015,14 @@ const MarkAttendance: React.FC = () => {
   }, [activeSession, searchQuery]);
 
   const attendanceStats = useMemo(() => {
-    if (!activeSession) return { present: 0, absent: 0, late: 0, total: 0 };
+    if (!activeSession) return { present: 0, absent: 0, late: 0, total: 0, unmarked: 0 };
 
-    const stats = { present: 0, absent: 0, late: 0, total: activeSession.learners.length };
+    const stats = { present: 0, absent: 0, late: 0, total: activeSession.learners.length, unmarked: 0 };
     activeSession.records.forEach((record) => {
       stats[record.status]++;
     });
+    // Learners nobody has marked yet (PRD section 12: show missing marks). Never counted as present or absent (PRD 7.1).
+    stats.unmarked = Math.max(0, stats.total - stats.present - stats.absent - stats.late);
 
     return stats;
   }, [activeSession]);
@@ -982,7 +1074,24 @@ const MarkAttendance: React.FC = () => {
           markAllAs={markAllAs}
           submitAttendance={submitAttendance}
           submitting={submitting}
+          saveDraft={saveDraft}
+          discardDraft={discardDraft}
+          onRequestCorrection={(learner, record) => setCorrectionFor({ learner, record })}
+          savingDraft={savingDraft}
+          standardFlow={!assignedTeaching}
           onBack={() => setViewMode("schedule")}
+        />
+      )}
+      {question && <ConfirmDialog question={question} onAnswer={answerQuestion} />}
+      {correctionFor && activeSession && (
+        <CorrectionRequestDialog
+          learner={correctionFor.learner}
+          currentStatus={correctionFor.record.status}
+          onClose={() => setCorrectionFor(null)}
+          onSend={async (newStatus, reason, evidenceRef) => {
+            await sendCorrectionRequest(correctionFor, newStatus, reason, evidenceRef);
+            setCorrectionFor(null);
+          }}
         />
       )}
     </div>
@@ -1179,8 +1288,8 @@ const ScheduleView: React.FC<ScheduleViewProps> = ({
             <span className="font-semibold text-gray-900">{dayName}, {formattedDate}</span>
           </div>
           
-          {/* Deadline Notice - Only show for current/future dates */}
-          {!isSlotLocked(selectedDate) && selectedDate !== new Date().toISOString().split("T")[0] && (
+          {/* Deadline notice: only for dates after today */}
+          {selectedDate > todayLocal() && (
             <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
               <ClockIcon className="h-4 w-4 text-amber-600" />
               <span>
@@ -1483,7 +1592,7 @@ const SlotCard: React.FC<SlotCardProps> = ({ slot, isFuture, onStartSession }) =
             </>
           ) : slot.attendance_marked ? (
             <>
-              View/Edit Attendance
+              Open Attendance
               <ChevronRightIcon className="h-5 w-5" />
             </>
           ) : (
@@ -1504,11 +1613,17 @@ interface MarkingViewProps {
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   filteredlearners: Learner[];
-  attendanceStats: { present: number; absent: number; late: number; total: number };
+  attendanceStats: { present: number; absent: number; late: number; total: number; unmarked: number };
   updateAttendanceRecord: (learnerId: string, field: keyof AttendanceRecord, value: any) => void;
   markAllAs: (status: "present" | "absent") => void;
   submitAttendance: () => void;
   submitting: boolean;
+  saveDraft: () => void;
+  discardDraft: () => void;
+  onRequestCorrection: (learner: Learner, record: AttendanceRecord) => void;
+  savingDraft: boolean;
+  // false for assigned-training sessions, which keep their own submit and update flow
+  standardFlow: boolean;
   onBack: () => void;
 }
 
@@ -1522,13 +1637,20 @@ const MarkingView: React.FC<MarkingViewProps> = ({
   markAllAs,
   submitAttendance,
   submitting,
+  saveDraft,
+  discardDraft,
+  onRequestCorrection,
+  savingDraft,
+  standardFlow,
   onBack,
 }) => {
   if (!session) return null;
 
-  const attendancePercentage = session.learners.length > 0
-    ? ((attendanceStats.present + attendanceStats.late) / attendanceStats.total * 100).toFixed(0)
-    : "0";
+  // Submitted or locked attendance is changed only through an approved correction, for every educator.
+  const readOnly = session.isSubmitted;
+
+  // How many learners have a mark. A plain count, not a percentage: no attendance rate is assumed (PRD 7.1, 7.2).
+  const markedCount = attendanceStats.total - attendanceStats.unmarked;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-8">
@@ -1575,8 +1697,8 @@ const MarkingView: React.FC<MarkingViewProps> = ({
 
             {/* Attendance Badge */}
             <div className="bg-white/10 backdrop-blur-sm rounded-lg px-6 py-4 text-center border border-white/20">
-              <div className="text-3xl font-bold">{attendancePercentage}%</div>
-              <div className="text-xs text-white/80 mt-1">Attendance</div>
+              <div className="text-3xl font-bold">{markedCount} / {attendanceStats.total}</div>
+              <div className="text-xs text-white/80 mt-1">Marked</div>
             </div>
           </div>
 
@@ -1584,13 +1706,13 @@ const MarkingView: React.FC<MarkingViewProps> = ({
           {session.isSubmitted && (
             <div className="mt-4 inline-flex items-center gap-2 px-3 py-1.5 bg-emerald-500 rounded-lg text-sm font-semibold">
               <CheckCircleIcon className="h-4 w-4" />
-              Submitted
+              {session.isLocked ? 'Locked' : 'Submitted'}
             </div>
           )}
         </div>
 
         {/* Stats Row */}
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="bg-emerald-50 rounded-lg p-3 border border-emerald-200">
             <div className="text-2xl font-bold text-emerald-700">{attendanceStats.present}</div>
             <div className="text-xs text-emerald-600 font-medium">Present</div>
@@ -1602,6 +1724,10 @@ const MarkingView: React.FC<MarkingViewProps> = ({
           <div className="bg-amber-50 rounded-lg p-3 border border-amber-200">
             <div className="text-2xl font-bold text-amber-700">{attendanceStats.late}</div>
             <div className="text-xs text-amber-600 font-medium">Late</div>
+          </div>
+          <div className="bg-gray-100 rounded-lg p-3 border border-gray-300" data-testid="missing-marks">
+            <div className="text-2xl font-bold text-gray-700">{attendanceStats.unmarked}</div>
+            <div className="text-xs text-gray-600 font-medium">Not marked</div>
           </div>
         </div>
       </div>
@@ -1621,7 +1747,7 @@ const MarkingView: React.FC<MarkingViewProps> = ({
             />
           </div>
 
-          {/* Quick Actions - Always show to allow editing */}
+          {!readOnly && (
           <div className="flex gap-2">
               <button
                 type = "button"
@@ -1640,8 +1766,15 @@ const MarkingView: React.FC<MarkingViewProps> = ({
                 All Absent
               </button>
             </div>
+          )}
         </div>
       </div>
+
+      {session.onLeaveLearnerIds === null && (
+        <p role="alert" className="px-4 sm:px-6 lg:px-8 mb-4 text-sm text-amber-800">
+          Could not check approved leave. Marking still works.
+        </p>
+      )}
 
       {/* Learner List */}
       <div className="px-4 sm:px-6 lg:px-8">
@@ -1667,26 +1800,84 @@ const MarkingView: React.FC<MarkingViewProps> = ({
             ) : (
               filteredlearners.map((learner) => {
                 const record = session.records.get(learner.id);
+                const pending = !!record?.record_id && (session.pendingCorrectionIds || []).includes(record.record_id);
+                const outcome = record?.record_id ? session.correctionOutcomes?.[record.record_id] : undefined;
                 return (
-                  <LearnerRow
-                    key={learner.id}
-                    learner={learner}
-                    record={record}
-                    isDisabled={false} // Allow editing even after submission
-                    onUpdate={updateAttendanceRecord}
-                  />
+                  <div key={learner.id}>
+                    <LearnerRow
+                      learner={learner}
+                      record={record}
+                      isDisabled={readOnly}
+                      onUpdate={updateAttendanceRecord}
+                      onLeave={!!session.onLeaveLearnerIds?.includes(learner.id)}
+                    />
+                    {/* A submitted mark is changed only by a correction an admin approves (PRD 9.1). */}
+                    {readOnly && record?.record_id && (
+                      <div className="px-6 pb-3 -mt-1 flex flex-wrap items-center justify-end gap-2 text-xs">
+                        {pending ? (
+                          <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 font-medium text-amber-700">Correction requested</span>
+                        ) : (
+                          <>
+                            {outcome && <CorrectionOutcomeNote outcome={outcome} />}
+                            <button
+                              type="button"
+                              onClick={() => onRequestCorrection(learner, record)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50"
+                              aria-label={`Request correction for ${learner.name}`}
+                            >
+                              <PencilSquareIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                              Request correction
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })
             )}
           </div>
         </div>
 
-        {/* Submit Button - Always show to allow resubmission */}
-        <div className="mt-6 flex justify-end">
+        {readOnly ? (
+          <div className="mt-6 bg-gray-50 border border-gray-200 rounded-lg p-4 text-center text-sm text-gray-700">
+            This attendance is {session.isLocked ? 'locked' : 'submitted'} and cannot be edited here. To change a mark, ask an admin to make a correction.
+          </div>
+        ) : (
+          <div className="mt-6 flex flex-wrap justify-end gap-3">
+            {standardFlow && session.hasDraft && (
+              <button
+                type = "button"
+                onClick={discardDraft}
+                disabled={submitting || savingDraft}
+                title="Delete the saved draft and unmark everyone"
+                className="flex items-center gap-2 px-6 py-3 bg-white text-red-700 border border-red-300 rounded-lg font-semibold hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                Discard draft
+              </button>
+            )}
+            {standardFlow && (
+              <button
+                type = "button"
+                onClick={saveDraft}
+                disabled={submitting || savingDraft || attendanceStats.present + attendanceStats.absent + attendanceStats.late === 0}
+                title="A draft is not counted in attendance until you submit"
+                className="flex items-center gap-2 px-6 py-3 bg-white text-indigo-700 border border-indigo-300 rounded-lg font-semibold hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {savingDraft ? (
+                  <>
+                    <ArrowPathIcon className="h-5 w-5 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  'Save draft'
+                )}
+              </button>
+            )}
             <button
               type = "button"
               onClick={submitAttendance}
-              disabled={submitting}
+              disabled={submitting || savingDraft}
               className="flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
             >
               {submitting ? (
@@ -1697,11 +1888,12 @@ const MarkingView: React.FC<MarkingViewProps> = ({
               ) : (
                 <>
                   <CheckCircleIcon className="h-5 w-5" />
-                  {session.isSubmitted ? 'Update Attendance' : 'Submit Attendance'}
+                  Submit Attendance
                 </>
               )}
             </button>
-        </div>
+          </div>
+        )}
 
         {session.isSubmitted && session.submittedAt && (
           <div className="mt-6 bg-emerald-50 border border-emerald-200 rounded-lg p-4 text-center">
@@ -1715,15 +1907,170 @@ const MarkingView: React.FC<MarkingViewProps> = ({
   );
 };
 
+// ==================== CORRECTION REQUEST DIALOG ====================
+const STATUS_NAMES: Record<string, string> = { present: "Present", absent: "Absent", late: "Late", excused: "Excused" };
+
+// What happened to the latest decided request for a mark: who decided and when.
+const CorrectionOutcomeNote: React.FC<{ outcome: CorrectionOutcome }> = ({ outcome }) => {
+  const rejected = outcome.status === 'rejected';
+  const who = outcome.decidedBy ? ` by ${outcome.decidedBy}` : '';
+  const when = outcome.decidedAt ? ` on ${new Date(outcome.decidedAt).toLocaleDateString()}` : '';
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-gray-500">
+      <span className={`inline-flex items-center rounded-full border px-2.5 py-1 font-medium ${rejected ? "border-gray-200 bg-gray-50 text-gray-600" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
+        {rejected ? "Correction rejected" : `Corrected to ${STATUS_NAMES[outcome.newStatus ?? ""] ?? outcome.newStatus ?? "a new value"}`}
+      </span>
+      <span>{rejected ? "Rejected" : "Approved"}{who}{when}</span>
+    </span>
+  );
+};
+
+const STATUS_CHIP: Record<string, string> = {
+  present: "border-emerald-300 bg-emerald-100 text-emerald-700",
+  absent: "border-rose-300 bg-rose-100 text-rose-700",
+  late: "border-amber-300 bg-amber-100 text-amber-700",
+  excused: "border-sky-300 bg-sky-100 text-sky-700",
+};
+const REASON_SUGGESTIONS = ["Marked by mistake", "On duty (OD)", "Medical leave", "Arrived late"];
+const REASON_MAX = 1000;
+const EVIDENCE_MAX = 500;
+
+// Shows the original value, asks for the proposed value and a reason, and sends nothing until the educator confirms.
+const CorrectionRequestDialog: React.FC<{
+  learner: Learner;
+  currentStatus: string;
+  onClose: () => void;
+  onSend: (newStatus: string, reason: string, evidenceRef: string) => Promise<void>;
+}> = ({ learner, currentStatus, onClose, onSend }) => {
+  const [newStatus, setNewStatus] = useState("");
+  const [reason, setReason] = useState("");
+  const [evidence, setEvidence] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // A suggestion fills an empty reason box, or is added after what was already written.
+  const addSuggestion = (text: string) => {
+    setReason((current) => (current.trim() ? `${current.trim()}. ${text}` : text).slice(0, REASON_MAX));
+  };
+
+  const send = async () => {
+    if (!newStatus) return setProblem("Choose the status it should be.");
+    if (!reason.trim()) return setProblem("Write the reason for the correction.");
+    setBusy(true);
+    setProblem(null);
+    try {
+      await onSend(newStatus, reason.trim(), evidence.trim());
+    } catch (error) {
+      setProblem(error instanceof ApiError && error.message ? error.message : "The request could not be sent. Please try again.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={() => !busy && onClose()} />
+      <div role="dialog" aria-modal="true" aria-labelledby="correction-title" className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+        <h2 id="correction-title" className="text-lg font-semibold text-gray-900">Request a correction</h2>
+        <p className="mt-1 text-sm text-gray-600">{learner.name}. An admin will review this. The mark stays as it is until it is approved.</p>
+        <dl className="mt-4 text-sm">
+          <dt className="text-gray-500">Original status</dt>
+          <dd className="font-medium text-gray-900">{STATUS_NAMES[currentStatus] ?? currentStatus}</dd>
+        </dl>
+
+        <p id="correction-status-label" className="mt-4 text-sm font-medium text-gray-700">Proposed status</p>
+        <div role="radiogroup" aria-labelledby="correction-status-label" className="mt-2 flex flex-wrap gap-2">
+          {Object.entries(STATUS_NAMES).filter(([value]) => value !== currentStatus).map(([value, label]) => {
+            const chosen = newStatus === value;
+            return (
+              <button
+                key={value} type="button" role="radio" aria-checked={chosen} onClick={() => setNewStatus(value)}
+                className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-all ${chosen ? STATUS_CHIP[value] : "border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-50"}`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <label htmlFor="correction-reason" className="mt-4 block text-sm font-medium text-gray-700">Reason</label>
+        <div className="mt-1 flex flex-wrap gap-1.5" aria-label="Quick reasons">
+          {REASON_SUGGESTIONS.map((text) => (
+            <button
+              key={text} type="button" onClick={() => addSuggestion(text)}
+              className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-100"
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+        <textarea
+          id="correction-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={REASON_MAX}
+          className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+        />
+        <p className="text-right text-xs text-gray-400" aria-live="polite">{reason.length}/{REASON_MAX}</p>
+
+        <label htmlFor="correction-evidence" className="mt-2 block text-sm font-medium text-gray-700">Evidence note (optional)</label>
+        <input
+          id="correction-evidence" value={evidence} onChange={(e) => setEvidence(e.target.value)} maxLength={EVIDENCE_MAX}
+          placeholder="For example a leave letter number"
+          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+        />
+        <p className="mt-1 text-xs text-gray-500">A note about where the proof is kept. Only admins can see it.</p>
+
+        {problem && <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{problem}</div>}
+        <div className="mt-5 flex justify-end gap-3">
+          <button type="button" onClick={onClose} disabled={busy} className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-xl hover:bg-gray-50 disabled:opacity-50">
+            Cancel
+          </button>
+          <button type="button" onClick={() => void send()} disabled={busy} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 disabled:opacity-50">
+            {busy ? "Sending..." : "Send request"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ==================== CONFIRM DIALOG ====================
+interface ConfirmOptions {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone: "good" | "danger";
+}
+
+const ConfirmDialog: React.FC<{ question: ConfirmOptions; onAnswer: (answer: boolean) => void }> = ({ question, onAnswer }) => (
+  <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" onClick={() => onAnswer(false)} />
+    <div role="dialog" aria-modal="true" aria-labelledby="confirm-title" className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+      <h2 id="confirm-title" className="text-lg font-semibold text-gray-900">{question.title}</h2>
+      <p className="mt-2 text-sm text-gray-600">{question.message}</p>
+      <div className="mt-6 flex justify-end gap-3">
+        <button type="button" onClick={() => onAnswer(false)} className="px-4 py-2.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-xl hover:bg-gray-50">
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => onAnswer(true)}
+          className={`px-4 py-2.5 text-sm font-medium text-white rounded-xl ${question.tone === "danger" ? "bg-red-600 hover:bg-red-700" : "bg-indigo-600 hover:bg-indigo-700"}`}
+        >
+          {question.confirmLabel}
+        </button>
+      </div>
+    </div>
+  </div>
+);
+
 // ==================== LEARNER ROW COMPONENT ====================
 interface LearnerRowProps {
   learner: Learner;
   record?: AttendanceRecord;
   isDisabled: boolean;
   onUpdate: (learnerId: string, field: keyof AttendanceRecord, value: any) => void;
+  onLeave?: boolean;
 }
 
-const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, onUpdate }) => {
+const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, onUpdate, onLeave }) => {
   const statusButtons = [
     { value: "present", label: "Present", icon: CheckCircleIcon, color: "emerald" },
     { value: "absent", label: "Absent", icon: XCircleIcon, color: "rose" },
@@ -1779,6 +2126,11 @@ const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, on
                 <div className="text-xs text-gray-500">
                   {learner.grade} - {learner.section}
                 </div>
+                {onLeave && (
+                  <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                    Approved leave
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1795,9 +2147,9 @@ const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, on
                     onClick={() => {
                       if (!isDisabled) {
                         onUpdate(learner.id, "status", btn.value);
-                        if (btn.value === "present" || btn.value === "late") {
-                          onUpdate(learner.id, "time_in", new Date().toTimeString().slice(0, 5));
-                        } else if (btn.value === "absent") {
+                        // No clock time is written when a status is clicked: a time is typed only where it is needed (PRD 7.1).
+                        // An absent learner has no time.
+                        if (btn.value === "absent") {
                           onUpdate(learner.id, "time_in", undefined);
                         }
                       }
@@ -1863,6 +2215,11 @@ const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, on
               <div className="text-xs text-gray-500">
                 Grade {learner.grade} • Section {learner.section}
               </div>
+              {onLeave && (
+                <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                  Approved leave
+                </span>
+              )}
             </div>
           </div>
 
@@ -1879,9 +2236,9 @@ const LearnerRow: React.FC<LearnerRowProps> = ({ learner, record, isDisabled, on
                     onClick={() => {
                       if (!isDisabled) {
                         onUpdate(learner.id, "status", btn.value);
-                        if (btn.value === "present" || btn.value === "late") {
-                          onUpdate(learner.id, "time_in", new Date().toTimeString().slice(0, 5));
-                        } else if (btn.value === "absent") {
+                        // No clock time is written when a status is clicked: a time is typed only where it is needed (PRD 7.1).
+                        // An absent learner has no time.
+                        if (btn.value === "absent") {
                           onUpdate(learner.id, "time_in", undefined);
                         }
                       }
