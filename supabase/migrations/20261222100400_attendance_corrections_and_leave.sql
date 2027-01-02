@@ -52,6 +52,11 @@ CREATE INDEX IF NOT EXISTS attendance_corrections_college_record
   ON public.attendance_corrections (college_record_id) WHERE college_record_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS attendance_corrections_status
   ON public.attendance_corrections (status);
+-- Only one request per record can wait for a decision, even when two arrive at the same moment.
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_corrections_one_pending_school
+  ON public.attendance_corrections (school_record_id) WHERE school_record_id IS NOT NULL AND status = 'pending';
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_corrections_one_pending_college
+  ON public.attendance_corrections (college_record_id) WHERE college_record_id IS NOT NULL AND status = 'pending';
 
 -- After a decision the content of a correction cannot change. Only status may still move
 -- (for example approved -> applied), and that is controlled by the decide/apply functions.
