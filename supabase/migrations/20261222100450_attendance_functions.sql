@@ -323,7 +323,11 @@ BEGIN
     (learner_id, school_id, date, status, mode, time_in, marked_by, remarks, slot_id, register_id)
   SELECT (r->>'learner_id')::uuid, reg.school_id, reg.register_date, r->>'status', 'manual',
          NULLIF(r->>'time_in', '')::time, p_actor, NULLIF(r->>'remarks', ''), reg.slot_id, reg.id
-  FROM jsonb_array_elements(p_records) AS r;
+  FROM jsonb_array_elements(p_records) AS r
+  -- Marks saved before registers existed already hold this learner, date and period: take them over.
+  ON CONFLICT (learner_id, date, slot_id) DO UPDATE
+    SET status = EXCLUDED.status, mode = EXCLUDED.mode, time_in = EXCLUDED.time_in, remarks = EXCLUDED.remarks,
+        marked_by = EXCLUDED.marked_by, register_id = EXCLUDED.register_id;
 
   UPDATE public.attendance_registers
      SET state = 'submitted', actual_educator_id = p_educator_id, draft_marks = NULL
