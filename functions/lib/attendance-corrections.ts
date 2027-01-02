@@ -73,6 +73,8 @@ export async function createCorrectionRequest(
     old_decision: record.decision, new_decision: newDecision,
     reason, evidence_ref: evidenceRef, requested_by: requestedBy,
   }).select().single();
+  // The database allows one waiting request per record; this is the second of two sent at the same moment.
+  if (error?.code === '23505') throw new MarkingError(409, 'INVALID_STATE', 'A correction for this record is already pending');
   if (error) throw error;
   return data as Record<string, any>;
 }

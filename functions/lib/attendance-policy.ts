@@ -357,8 +357,8 @@ export async function handleAttendancePolicyRequest(context: AuthenticatedContex
         if (overlap.clash) {
           return apiError(409, 'POLICY_OVERLAP', overlapMessage(overlap.clash), request, { startTime });
         }
-        // Someone else's policy that was already sent for review is a normal approval; your own is a direct publish.
-        const approvalPath = policy.created_by === user.id ? 'admin_direct' : 'reviewed';
+        // Only someone else's policy that was sent for review counts as reviewed; anything else is a direct publish.
+        const approvalPath = policy.state === 'in_review' && policy.created_by !== user.id ? 'reviewed' : 'admin_direct';
         const { data, error } = await supabase.from('attendance_policies')
           .update({ state: 'approved', approved_by: user.id, approved_at: new Date().toISOString(), approval_path: approvalPath })
           .eq('id', policy.id).eq(column, orgId).in('state', ['draft', 'in_review'])

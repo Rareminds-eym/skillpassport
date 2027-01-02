@@ -27,6 +27,12 @@ const MAX_IMPORT_ROWS = 2000;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(:([0-5]\d))?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** The database keeps attendance history: a session that has started or has marks cannot be deleted (code 55000). */
+function sessionDeleteError(error: { code?: string }, request: Request, startTime: number): Response {
+  if (error.code !== '55000') return apiDbError(error, request, { startTime });
+  return apiError(409, 'CONFLICT', 'Attendance has already started for one or more of these sessions, so they cannot be deleted. Cancel them instead.', request, { startTime });
+}
+
 interface ImportRowError { row: number; field?: string; message: string; }
 
 /**
@@ -968,7 +974,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .eq('semester', subjectGroup.semester)
           .eq('section', subjectGroup.section);
 
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return sessionDeleteError(error, context.request, startTime);
 
         return apiSuccess({ deleted: true }, context.request, { startTime });
       }
@@ -1572,7 +1578,7 @@ export const onRequestPost = withAuth(async (context: AuthenticatedContext) => {
           .delete()
           .eq('id', sessionId);
 
-        if (error) return apiDbError(error, context.request, { startTime });
+        if (error) return sessionDeleteError(error, context.request, startTime);
 
         return apiSuccess({ deleted: true }, context.request, { startTime });
       }
