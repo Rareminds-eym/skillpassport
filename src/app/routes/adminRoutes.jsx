@@ -93,6 +93,9 @@ const AttendanceTracking = lazy(() =>
   import("@/pages/admin/collegeAdmin/Attendancetracking")
 );
 const AttendancePolicies = lazy(() => import("@/pages/admin/collegeAdmin/AttendancePolicyMaster"));
+const AttendanceCorrections = lazy(() => import("@/pages/admin/collegeAdmin/AttendanceCorrections"));
+const AttendanceRegisters = lazy(() => import("@/pages/admin/collegeAdmin/AttendanceRegisters"));
+const AttendanceLeave = lazy(() => import("@/pages/admin/collegeAdmin/AttendanceLeave"));
 const GraduationEligibility = lazy(() =>
   import("@/pages/admin/collegeAdmin/GraduationEligibility")
 );
@@ -371,6 +374,9 @@ export const collegeAdminRoutes = (
     <Route path="learners/enrolled" element={<EnrolledLearners />} />
     <Route path="learners/attendance" element={<AttendanceTracking />} />
     <Route path="learners/attendance-policies" element={<AttendancePolicies />} />
+    <Route path="learners/attendance-corrections" element={<AttendanceCorrections />} />
+    <Route path="learners/attendance-registers" element={<AttendanceRegisters />} />
+    <Route path="learners/attendance-leave" element={<AttendanceLeave />} />
     <Route path="learners/performance" element={<PerformanceMonitoring />} />
     <Route path="learners/assessment-results" element={<CollegeAdminAssessmentResults />} />
     <Route path="learners/graduation" element={<GraduationEligibility />} />
@@ -446,6 +452,9 @@ export const schoolAdminRoutes = (
     <Route path="artifact-reviews" element={<ReviewOperations />} />
     <Route path="learners/admissions" element={<LearnerAdmissions />} />
     <Route path="learners/attendance-reports" element={<AttendanceReports />} />
+    <Route path="learners/attendance-policies" element={<AttendancePolicies institution="school" />} />
+    <Route path="learners/attendance-corrections" element={<AttendanceCorrections institution="school" />} />
+    <Route path="learners/attendance-leave" element={<AttendanceLeave institution="school" />} />
     <Route path="learners/assessment-results" element={<SchoolAdminAssessmentResults />} />
     <Route path="learners/verifications" element={<SchoolAdminVerifications />} />
     <Route path="learners/digital-portfolio" element={<SchoolAdminDigitalPortfolio />} />

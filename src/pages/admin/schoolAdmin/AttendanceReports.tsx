@@ -2,7 +2,8 @@
 import { KPICard } from '@/features/analytics';
 import { apiPost } from '@/shared/api/apiClient';
 import { getLogger } from '@/shared/config/logging';
-import { Pagination, SearchBar } from '@/shared/ui';
+import Pagination from '@/features/admin/ui/Pagination';
+import { SearchBar } from '@/shared/ui';
 import {
   AcademicCapIcon,
   ArrowDownTrayIcon,
@@ -28,6 +29,7 @@ import {
 import React, { useEffect, useMemo, useState } from "react";
 import ReactApexChart from '@/shared/ui/ApexChart';
 import toast from 'react-hot-toast';
+import { SHOW_ATTENDANCE_THRESHOLD } from '@/shared/config/attendanceThreshold';
 import { useAuthStore } from '@/shared/model/authStore';
 
 
@@ -193,6 +195,10 @@ const AttendanceReports: React.FC = () => {
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [schoolId, setSchoolId] = useState<string | null>(null);
+  // A failed load must never read as "no data" or 0% (PRD 10.2).
+  const [loadError, setLoadError] = useState(false);
+  const [learnersError, setLearnersError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   // Fetch school ID first
   useEffect(() => {
@@ -223,6 +229,8 @@ const AttendanceReports: React.FC = () => {
 
         if (!currentSchoolId) {
           logger.error('No school_id found for this user');
+          setLoadError(true);
+          setLoading(false);
         } else {
           logger.info('Using school_id', { schoolId: currentSchoolId });
         }
@@ -230,11 +238,13 @@ const AttendanceReports: React.FC = () => {
         setSchoolId(currentSchoolId);
       } catch (error) {
         logger.error('Error fetching school ID', error as Error);
+        setLoadError(true);
+        setLoading(false);
       }
     };
 
     fetchSchoolId();
-  }, []);
+  }, [reloadKey]);
 
   // Fetch attendance records from backend
   useEffect(() => {
@@ -268,7 +278,7 @@ const AttendanceReports: React.FC = () => {
           timeIn: record.timeIn,
           timeOut: record.timeOut,
           remarks: record.remarks,
-          teacher: 'Teacher',
+          teacher: record.teacher || 'Not recorded',
           source: record.source as "manual" | "rfid" | "biometric",
         }));
 
@@ -280,13 +290,14 @@ const AttendanceReports: React.FC = () => {
         setAttendanceRecords(transformedRecords);
       } catch (err) {
         logger.error('Error', err as Error);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
     };
 
     fetchAttendanceData();
-  }, [schoolId]);
+  }, [schoolId, reloadKey]);
 
   const [learners, setlearners] = useState<Learner[]>([]);
 
@@ -305,11 +316,12 @@ const AttendanceReports: React.FC = () => {
         setlearners(learnersResp.data || []);
       } catch (err) {
         logger.error('Error', err as Error);
+        setLearnersError(true);
       }
     };
 
     fetchlearners();
-  }, [schoolId]);
+  }, [schoolId, reloadKey]);
 
   // Filtered records (MUST be defined before analytics)
   const filteredRecords = useMemo(() => {
@@ -399,8 +411,9 @@ const AttendanceReports: React.FC = () => {
     ).length;
 
     return {
-      todayAttendance: attendancePercentage.toFixed(1),
-      learnersAbsentToday: absentCount,
+      // No records for the day is not the same as 0% attended or 0 absent.
+      todayAttendance: totallearners > 0 ? `${attendancePercentage.toFixed(1)}%` : 'No records',
+      learnersAbsentToday: totallearners > 0 ? absentCount : 'No records',
       learnersBelow75: below75Count,
       chronicAbsentees,
     };
@@ -472,6 +485,13 @@ const AttendanceReports: React.FC = () => {
     { id: "rawlogs", label: "Raw Logs", icon: TableCellsIcon },
   ];
 
+  const retryLoad = () => {
+    setLoadError(false);
+    setLearnersError(false);
+    setLoading(true);
+    setReloadKey((key) => key + 1);
+  };
+
   // Show loading state
   if (loading) {
     return (
@@ -479,6 +499,26 @@ const AttendanceReports: React.FC = () => {
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto"></div>
           <p className="mt-4 text-gray-600">Loading attendance data...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show error state: no totals, tabs or exports built from data that did not load
+  if (loadError) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-gray-50 p-4">
+        <div role="alert" className="bg-white border border-rose-200 rounded-xl p-8 text-center max-w-md">
+          <ExclamationCircleIcon className="h-12 w-12 text-rose-500 mx-auto" />
+          <h2 className="mt-4 text-lg font-semibold text-gray-900">Could not load attendance reports</h2>
+          <p className="mt-2 text-sm text-gray-600">This does not mean there is no attendance. Please try again.</p>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="mt-4 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700"
+          >
+            Try again
+          </button>
         </div>
       </div>
     );
@@ -548,11 +588,9 @@ const AttendanceReports: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <KPICard
             title="Today's Attendance"
-            value={`${analytics.todayAttendance}%`}
+            value={analytics.todayAttendance}
             icon={<CheckCircleIcon className="h-6 w-6" />}
             color="green"
-            change={2.5}
-            changeLabel="vs yesterday"
           />
           <KPICard
             title="Absent Today"
@@ -560,20 +598,24 @@ const AttendanceReports: React.FC = () => {
             icon={<XCircleIcon className="h-6 w-6" />}
             color="red"
           />
-          <KPICard
-            title="Below 75% Attendance"
-            value={analytics.learnersBelow75}
-            icon={<ExclamationCircleIcon className="h-6 w-6" />}
-            color="yellow"
-          />
-          <KPICard
-            title="Chronic Absentees"
-            value={analytics.chronicAbsentees}
-            icon={<BellAlertIcon className="h-6 w-6" />}
-            color="red"
-            change={-1}
-            changeLabel="vs last month"
-          />
+          {SHOW_ATTENDANCE_THRESHOLD && (
+            <>
+              <KPICard
+                title="Below 75% Attendance"
+                value={analytics.learnersBelow75}
+                icon={<ExclamationCircleIcon className="h-6 w-6" />}
+                color="yellow"
+              />
+              <KPICard
+                title="Chronic Absentees"
+                value={analytics.chronicAbsentees}
+                icon={<BellAlertIcon className="h-6 w-6" />}
+                color="red"
+                change={-1}
+                changeLabel="vs last month"
+              />
+            </>
+          )}
         </div>
       </div>
 
@@ -622,7 +664,15 @@ const AttendanceReports: React.FC = () => {
             )}
 
             {/* Learner Trend Tab */}
-            {activeTab === "learner" && (
+            {activeTab === "learner" && learnersError && (
+              <div role="alert" className="text-center py-8">
+                <p className="text-sm text-rose-700">Could not load the learner list.</p>
+                <button type="button" onClick={retryLoad} className="mt-3 text-sm font-medium text-indigo-600 hover:underline">
+                  Try again
+                </button>
+              </div>
+            )}
+            {activeTab === "learner" && !learnersError && (
               <LearnerTrendTab
                 learners={learners}
                 attendanceRecords={filteredRecords}
@@ -908,7 +958,7 @@ const DailySummaryTab = ({ selectedDate, setSelectedDate, attendanceRecords, fil
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
             {dailyData.map((row: any, idx: number) => (
-              <tr key={idx} className={parseFloat(row.percentage) < 75 ? "bg-rose-50" : ""}>
+              <tr key={idx} className={SHOW_ATTENDANCE_THRESHOLD && parseFloat(row.percentage) < 75 ? "bg-rose-50" : ""}>
                 <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                   {row.class}
                 </td>
@@ -931,7 +981,7 @@ const DailySummaryTab = ({ selectedDate, setSelectedDate, attendanceRecords, fil
                   {row.excused}
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap">
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${parseFloat(row.percentage) >= 75
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${!SHOW_ATTENDANCE_THRESHOLD ? "bg-gray-100 text-gray-800" : parseFloat(row.percentage) >= 75
                       ? "bg-emerald-100 text-emerald-800"
                       : "bg-rose-100 text-rose-800"
                     }`}>
@@ -1306,11 +1356,11 @@ const LearnerTrendTab = ({ learners, attendanceRecords, selectedLearner, setSele
           >
             <div className="flex items-start gap-4">
               <div className="flex-shrink-0">
-                <div className={`h-12 w-12 rounded-full flex items-center justify-center ${parseFloat(learner.percentage) >= 75
+                <div className={`h-12 w-12 rounded-full flex items-center justify-center ${!SHOW_ATTENDANCE_THRESHOLD ? "bg-indigo-100" : parseFloat(learner.percentage) >= 75
                     ? "bg-emerald-100 group-hover:bg-emerald-200"
                     : "bg-rose-100 group-hover:bg-rose-200"
                   }`}>
-                  <UserIcon className={`h-6 w-6 ${parseFloat(learner.percentage) >= 75 ? "text-emerald-600" : "text-rose-600"
+                  <UserIcon className={`h-6 w-6 ${!SHOW_ATTENDANCE_THRESHOLD ? "text-indigo-600" : parseFloat(learner.percentage) >= 75 ? "text-emerald-600" : "text-rose-600"
                     }`} />
                 </div>
               </div>
@@ -1327,7 +1377,7 @@ const LearnerTrendTab = ({ learners, attendanceRecords, selectedLearner, setSele
                   {learner.rollNumber}
                 </p>
                 <div className="mt-3 flex items-center gap-3">
-                  <div className={`text-2xl font-bold ${parseFloat(learner.percentage) >= 75 ? "text-emerald-600" : "text-rose-600"
+                  <div className={`text-2xl font-bold ${!SHOW_ATTENDANCE_THRESHOLD ? "text-gray-900" : parseFloat(learner.percentage) >= 75 ? "text-emerald-600" : "text-rose-600"
                     }`}>
                     {learner.percentage}%
                   </div>
@@ -1342,7 +1392,7 @@ const LearnerTrendTab = ({ learners, attendanceRecords, selectedLearner, setSele
             <div className="mt-4">
               <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all ${parseFloat(learner.percentage) >= 75
+                  className={`h-full rounded-full transition-all ${!SHOW_ATTENDANCE_THRESHOLD ? "bg-indigo-500" : parseFloat(learner.percentage) >= 75
                       ? "bg-gradient-to-r from-emerald-500 to-green-500"
                       : "bg-gradient-to-r from-rose-500 to-red-500"
                     }`}
@@ -1352,7 +1402,7 @@ const LearnerTrendTab = ({ learners, attendanceRecords, selectedLearner, setSele
             </div>
 
             {/* Warning Badge */}
-            {parseFloat(learner.percentage) < 75 && (
+            {SHOW_ATTENDANCE_THRESHOLD && parseFloat(learner.percentage) < 75 && (
               <div className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-medium">
                 <ExclamationCircleIcon className="h-3.5 w-3.5" />
                 Below 75%
@@ -1447,7 +1497,7 @@ const ChronicAbsenteeTab = ({ attendanceRecords, learners, filters, searchQuery,
         ...d,
         percentage: ((d.present + d.late + d.excused) / d.totalDays * 100).toFixed(1),
       }))
-      .filter(d => parseFloat(d.percentage) < 75 || d.consecutiveAbsences >= 5)
+      .filter(d => (SHOW_ATTENDANCE_THRESHOLD && parseFloat(d.percentage) < 75) || d.consecutiveAbsences >= 5)
       .sort((a, b) => parseFloat(a.percentage) - parseFloat(b.percentage));
   }, [attendanceRecords, learners, duration]);
 
@@ -1570,7 +1620,7 @@ const ChronicAbsenteeTab = ({ attendanceRecords, learners, filters, searchQuery,
                   {row.class}-{row.section}
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap">
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${parseFloat(row.percentage) < 50
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${!SHOW_ATTENDANCE_THRESHOLD ? "bg-gray-100 text-gray-800" : parseFloat(row.percentage) < 50
                       ? "bg-rose-100 text-rose-800"
                       : parseFloat(row.percentage) < 75
                         ? "bg-amber-100 text-amber-800"
@@ -1634,9 +1684,9 @@ const ChronicAbsenteeTab = ({ attendanceRecords, learners, filters, searchQuery,
       {chronicData.length === 0 && (
         <div className="text-center py-12">
           <CheckCircleIcon className="mx-auto h-12 w-12 text-emerald-400" />
-          <h3 className="mt-2 text-sm font-medium text-gray-900">No chronic absentees</h3>
+          <h3 className="mt-2 text-sm font-medium text-gray-900">{SHOW_ATTENDANCE_THRESHOLD ? "No chronic absentees" : "No long absences"}</h3>
           <p className="mt-1 text-sm text-gray-500">
-            All learners have good attendance records.
+            {SHOW_ATTENDANCE_THRESHOLD ? "All learners have good attendance records." : "No learner has 5 or more absences in a row."}
           </p>
         </div>
       )}
@@ -2013,7 +2063,7 @@ const ClasswiseTab = ({ attendanceRecords, dateRange, setDateRange, filters, exp
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {classwiseData.map((row: any, idx: number) => (
-                <tr key={idx} className={parseFloat(row.percentage) < 75 ? "bg-rose-50" : ""}>
+                <tr key={idx} className={SHOW_ATTENDANCE_THRESHOLD && parseFloat(row.percentage) < 75 ? "bg-rose-50" : ""}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{row.class}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{row.section}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{row.totalDays}</td>
@@ -2022,7 +2072,7 @@ const ClasswiseTab = ({ attendanceRecords, dateRange, setDateRange, filters, exp
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-amber-600 font-medium">{row.late}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-blue-600 font-medium">{row.excused}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${parseFloat(row.percentage) >= 75
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${!SHOW_ATTENDANCE_THRESHOLD ? "bg-gray-100 text-gray-800" : parseFloat(row.percentage) >= 75
                         ? "bg-emerald-100 text-emerald-800"
                         : "bg-rose-100 text-rose-800"
                       }`}>
@@ -2063,7 +2113,7 @@ const RawLogsTab = ({ attendanceRecords, filteredRecords, searchQuery, setSearch
       <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
         <SearchBar
           value={searchQuery}
-          onChange={setSearchQuery}
+          onChange={(value: string) => { setSearchQuery(value); setCurrentPage(1); }}
           placeholder="Search by learner name, roll number, or class..."
         />
         <button
